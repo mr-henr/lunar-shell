@@ -39,6 +39,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The launcher could stay open after a click outside it; it now closes when
+  another window takes the focus or when the dock or top bar is clicked.
+- Launcher ranking: exact and word-start matches now beat scattered fuzzy
+  ones (`wifi` finds Wi-Fi before Firewall), accents and punctuation are
+  ignored, translated apps are also found by their technical name (`note`
+  finds Bloco de Notas), and files only match when they contain the text as
+  typed.
 - Icons could stay magnified after the mouse left the dock; the cursor is now
   also checked while the dock is hovered.
 - The ends of the glass plate could be cut off while moving across icons; the

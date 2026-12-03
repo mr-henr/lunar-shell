@@ -7,7 +7,7 @@
 
 use lunar_core::config::{self, LauncherConfig};
 use lunar_core::i18n::{tr, Lang, Text};
-use lunar_core::launcher::{parse_query, search, settings_entries, Entry, History, Kind};
+use lunar_core::launcher::{app_keywords, parse_query, search, settings_entries, Entry, History, Kind};
 use lunar_core::{calc, files};
 use shell_win::{apps, clipboard, icons, launch, windows_list};
 use std::collections::HashMap;
@@ -28,8 +28,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_NEXT, VK_PRIOR, VK_RETURN, VK_SHIFT, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, PostMessageW, SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SW_HIDE, SW_SHOW, WM_ACTIVATE,
-    WM_APP, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    GetCursorPos, GetForegroundWindow, KillTimer, PostMessageW, SetTimer, SetWindowPos, ShowWindow, HWND_TOPMOST,
+    SWP_NOACTIVATE, SW_HIDE, SW_SHOW, WM_ACTIVATE, WM_ACTIVATEAPP, WM_APP, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_TIMER,
 };
 use windows::UI::Composition::{
     AnimationIterationBehavior, CompositionRoundedRectangleGeometry, CompositionSurfaceBrush, Compositor,
@@ -40,6 +41,12 @@ use windows::UI::Composition::{
 pub const WM_LAUNCHER_APPS: u32 = WM_APP + 10;
 /// A worker thread finished indexing files (`lparam`: `Box<Vec<Entry>>`).
 pub const WM_LAUNCHER_FILES: u32 = WM_APP + 11;
+
+/// While open, how often the launcher checks that it still has the focus.
+const TIMER_FOCUS: usize = 20;
+const FOCUS_POLL_MS: u32 = 150;
+/// How long the launcher may wait to receive the focus after opening.
+const FOCUS_GRACE: Duration = Duration::from_millis(1000);
 
 const APPS_TTL: Duration = Duration::from_secs(120);
 const FILES_TTL: Duration = Duration::from_secs(300);
@@ -146,6 +153,8 @@ pub struct Launcher {
     chip_zones: Vec<(f32, f32, f32, f32)>,
     rows_top: f32,
     last_mouse: (i32, i32),
+    shown_at: Instant,
+    had_focus: bool,
 }
 
 impl Launcher {
@@ -180,6 +189,8 @@ impl Launcher {
             chip_zones: Vec::new(),
             rows_top: 0.0,
             last_mouse: (i32::MIN, i32::MIN),
+            shown_at: Instant::now(),
+            had_focus: false,
         };
         // Warm the catalogs so the first Win press is instant.
         launcher.load_apps();
@@ -270,10 +281,15 @@ impl Launcher {
         self.place_window();
         self.render();
         self.visible = true;
+        self.shown_at = Instant::now();
+        self.had_focus = false;
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_SHOW);
         }
         windows_list::force_foreground(self.hwnd);
+        unsafe {
+            SetTimer(Some(self.hwnd), TIMER_FOCUS, FOCUS_POLL_MS, None);
+        }
     }
 
     pub fn hide(&mut self) {
@@ -282,7 +298,20 @@ impl Launcher {
         }
         self.visible = false;
         unsafe {
+            let _ = KillTimer(Some(self.hwnd), TIMER_FOCUS);
             let _ = ShowWindow(self.hwnd, SW_HIDE);
+        }
+    }
+
+    /// Closes the panel once another window has the focus. Activation
+    /// messages alone are not reliable here: the focus was taken with
+    /// `AttachThreadInput`, and some deactivations never arrive.
+    fn check_focus(&mut self) {
+        let fg = unsafe { GetForegroundWindow() };
+        if fg == self.hwnd {
+            self.had_focus = true;
+        } else if self.had_focus || self.shown_at.elapsed() > FOCUS_GRACE {
+            self.hide();
         }
     }
 
@@ -328,10 +357,10 @@ impl Launcher {
                 .filter(|a| !is_noise(&a.name))
                 .map(|a| Entry {
                     kind: Kind::Apps,
+                    keywords: app_keywords(&a.target),
                     name: a.name,
                     target: a.target,
                     subtitle: String::new(),
-                    keywords: String::new(),
                 })
                 .collect();
             log::info!("launcher: {} apps listed in {:?}", entries.len(), started.elapsed());
@@ -815,13 +844,15 @@ impl Launcher {
                     return None;
                 }
             }
-            WM_ACTIVATE => {
+            WM_ACTIVATE | WM_ACTIVATEAPP => {
                 // Clicking elsewhere or switching apps closes the panel.
-                if wparam.0 & 0xFFFF == 0 {
+                let lost = if msg == WM_ACTIVATE { wparam.0 & 0xFFFF == 0 } else { wparam.0 == 0 };
+                if lost && self.visible {
                     self.hide();
                 }
                 return None;
             }
+            WM_TIMER if wparam.0 == TIMER_FOCUS => self.check_focus(),
             WM_MOUSEMOVE => self.on_mouse_move(point(lparam)),
             WM_LBUTTONDOWN => {}
             WM_LBUTTONUP => self.on_click(point(lparam)),

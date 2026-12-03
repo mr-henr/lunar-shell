@@ -152,9 +152,17 @@ pub fn search(entries: &[Entry], query: &Query, default_kinds: &[Kind], history:
         let pattern = Pattern::parse(&query.text, CaseMatching::Ignore, Normalization::Smart);
         let mut matcher = Matcher::new(nucleo_matcher::Config::DEFAULT);
         let mut buf = Vec::new();
-        let lower = query.text.to_lowercase();
+        let q = Folded::query(&query.text);
         for (i, e) in entries.iter().enumerate() {
             if !allowed(e.kind) {
+                continue;
+            }
+            let literal = literal_score(&Folded::new(&e.name), &q)
+                .max(literal_score(&Folded::new(&e.keywords), &q).map(|s| s * 3 / 4));
+            let files = matches!(e.kind, Kind::Files | Kind::Folders);
+            // Files are many and their names arbitrary: scattered fuzzy
+            // matches there are noise, so they need the text as typed.
+            if files && literal.is_none() {
                 continue;
             }
             let name_score = pattern.score(Utf32Str::new(&e.name, &mut buf), &mut matcher);
@@ -163,11 +171,13 @@ pub fn search(entries: &[Entry], query: &Query, default_kinds: &[Kind], history:
             } else {
                 pattern.score(Utf32Str::new(&e.keywords, &mut buf), &mut matcher).map(|s| s * 3 / 4)
             };
-            let Some(base) = name_score.max(key_score) else { continue };
-            let mut score = base + e.kind.weight() + history.boost(&e.target);
-            if e.name.to_lowercase().starts_with(&lower) {
-                score += 80;
+            let fuzzy = name_score.max(key_score);
+            if fuzzy.is_none() && literal.is_none() {
+                continue;
             }
+            let literal = literal.unwrap_or(0);
+            let literal = if files { literal / 2 } else { literal };
+            let score = fuzzy.unwrap_or(0) + literal + e.kind.weight() + history.boost(&e.target);
             hits.push(Hit { index: i, score });
         }
     }
@@ -176,6 +186,107 @@ pub fn search(entries: &[Entry], query: &Query, default_kinds: &[Kind], history:
     });
     hits.truncate(limit);
     hits
+}
+
+/// Text reduced for literal comparison: lower case, accents removed, and
+/// only letters and digits kept, so "Wi-Fi" and "wifi" are equal.
+struct Folded {
+    joined: String,
+    words: Vec<String>,
+}
+
+impl Folded {
+    /// Words split on spaces and punctuation and at camelCase boundaries.
+    fn new(text: &str) -> Self {
+        let words: Vec<String> = split_words(text).iter().map(|w| fold(w)).filter(|w| !w.is_empty()).collect();
+        Self { joined: words.concat(), words }
+    }
+
+    /// The query keeps its own word breaks only (no camelCase split).
+    fn query(text: &str) -> Self {
+        let words: Vec<String> = text.split_whitespace().map(fold).filter(|w| !w.is_empty()).collect();
+        Self { joined: words.concat(), words }
+    }
+}
+
+fn fold(text: &str) -> String {
+    text.chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'í' | 'ì' | 'î' | 'ï' => 'i',
+            'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
+            'ú' | 'ù' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
+            'ñ' => 'n',
+            c => c,
+        })
+        .filter(|c| c.is_alphanumeric())
+        .collect()
+}
+
+fn split_words(text: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut current = String::new();
+    let mut prev_lower = false;
+    for c in text.chars() {
+        if !c.is_alphanumeric() {
+            if !current.is_empty() {
+                words.push(std::mem::take(&mut current));
+            }
+            prev_lower = false;
+            continue;
+        }
+        if c.is_uppercase() && prev_lower && !current.is_empty() {
+            words.push(std::mem::take(&mut current));
+        }
+        prev_lower = c.is_lowercase() || c.is_ascii_digit();
+        current.push(c);
+    }
+    if !current.is_empty() {
+        words.push(current);
+    }
+    words
+}
+
+/// Bonus for how literally the text contains the query, or `None`.
+fn literal_score(text: &Folded, q: &Folded) -> Option<u32> {
+    if q.joined.is_empty() || text.joined.is_empty() {
+        return None;
+    }
+    if text.joined == q.joined {
+        return Some(400);
+    }
+    if text.joined.starts_with(&q.joined) {
+        return Some(250);
+    }
+    let word_prefix = |qw: &String| text.words.iter().any(|w| w.starts_with(qw.as_str()));
+    if q.words.iter().all(word_prefix) {
+        return Some(160);
+    }
+    if text.joined.contains(&q.joined) {
+        return Some(90);
+    }
+    if q.words.iter().all(|qw| text.joined.contains(qw.as_str())) {
+        return Some(60);
+    }
+    None
+}
+
+/// Searchable words hidden in an app target, so an app is found by its
+/// English or technical name even when its display name is translated:
+/// `shell:AppsFolder\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App` gives
+/// "Microsoft Windows Notepad" and `...\notepad.exe` gives "notepad".
+pub fn app_keywords(target: &str) -> String {
+    let last = target.rsplit(['\\', '/']).next().unwrap_or(target);
+    let last = last.split('!').next().unwrap_or(last);
+    let last = last.split('_').next().unwrap_or(last);
+    let last = last.strip_suffix(".exe").or_else(|| last.strip_suffix(".EXE")).unwrap_or(last);
+    if last.starts_with('{') {
+        return String::new();
+    }
+    split_words(last).join(" ")
 }
 
 /// True if `path` sits inside an excluded folder name or has an excluded
@@ -337,5 +448,56 @@ mod tests {
         let entries = settings_entries(Lang::En);
         let hits = search(&entries, &parse_query("papel de parede"), &Kind::ALL, &History::default(), 3);
         assert_eq!(entries[hits[0].index].target, "ms-settings:personalization-background");
+    }
+
+    #[test]
+    fn literal_matches_beat_scattered_ones() {
+        let mut wifi = entry(Kind::Settings, "Wi-Fi");
+        wifi.keywords = "wireless rede sem fio internet".into();
+        let mut security = entry(Kind::Settings, "Windows Security");
+        security.keywords = "antivirus defender firewall".into();
+        let entries = vec![entry(Kind::Apps, "Windows Defender Firewall"), security, wifi];
+        let hits = search(&entries, &parse_query("wifi"), &Kind::ALL, &History::default(), 5);
+        assert_eq!(entries[hits[0].index].name, "Wi-Fi");
+    }
+
+    #[test]
+    fn translated_apps_are_found_by_their_technical_name() {
+        let mut notepad = entry(Kind::Apps, "Bloco de Notas");
+        notepad.keywords = app_keywords("shell:AppsFolder\\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App");
+        let entries = vec![entry(Kind::Files, "notes.md"), entry(Kind::Apps, "Calculadora"), notepad];
+        let hits = search(&entries, &parse_query("note"), &Kind::ALL, &History::default(), 5);
+        assert_eq!(entries[hits[0].index].name, "Bloco de Notas");
+    }
+
+    #[test]
+    fn files_need_the_text_as_typed() {
+        let entries = vec![
+            entry(Kind::Apps, "Google Chrome"),
+            entry(Kind::Files, "cash-hero-memo.txt"),
+            entry(Kind::Files, "Characters_overview_meeting.docx"),
+            entry(Kind::Files, "chrome-setup.exe"),
+        ];
+        let hits = search(&entries, &parse_query("chrome"), &Kind::ALL, &History::default(), 5);
+        let names: Vec<&str> = hits.iter().map(|h| entries[h.index].name.as_str()).collect();
+        assert_eq!(names, ["Google Chrome", "chrome-setup.exe"]);
+    }
+
+    #[test]
+    fn app_keywords_from_targets() {
+        assert_eq!(
+            app_keywords("shell:AppsFolder\\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App"),
+            "Microsoft Windows Notepad"
+        );
+        assert_eq!(app_keywords("shell:AppsFolder\\{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\notepad.exe"), "notepad");
+        assert_eq!(app_keywords("shell:AppsFolder\\{6D809377-6AF0-444B-8957-A3773F02200E}"), "");
+        assert_eq!(app_keywords("Chrome"), "Chrome");
+    }
+
+    #[test]
+    fn accents_and_punctuation_are_ignored() {
+        let entries = vec![entry(Kind::Settings, "Configurações de Rede")];
+        let hits = search(&entries, &parse_query("configuracoes"), &Kind::ALL, &History::default(), 5);
+        assert_eq!(hits.len(), 1);
     }
 }
