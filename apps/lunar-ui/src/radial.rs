@@ -43,7 +43,7 @@ pub const WM_RADIAL_DONE: u32 = WM_APP + 52;
 
 /// How long the invisible ring waits for OLE to report dragged files.
 const TIMER_ARM: usize = 50;
-const ARM_MS: u32 = 700;
+const ARM_MS: u32 = 450;
 /// After the button is released, how long to wait for OLE's drop call,
 /// which can arrive after the hook's release notice.
 const TIMER_END: usize = 51;
@@ -92,6 +92,10 @@ pub struct Radial {
     /// Top-left of the window on screen.
     origin: (i32, i32),
     notices: Vec<Toast>,
+    /// Notices to take back from the island (a finished "Converting").
+    retracted: Vec<u32>,
+    /// The "Converting" notice of each running job, oldest first.
+    pending: std::collections::VecDeque<Option<u32>>,
     next_notice: u32,
 }
 
@@ -155,6 +159,8 @@ impl Radial {
             scale: 1.0,
             origin: (0, 0),
             notices: Vec::new(),
+            retracted: Vec::new(),
+            pending: std::collections::VecDeque::new(),
             next_notice: u32::MAX,
         })
     }
@@ -183,6 +189,15 @@ impl Radial {
     /// Notices for the island (conversion started, finished, failed).
     pub fn take_notices(&mut self) -> Vec<Toast> {
         std::mem::take(&mut self.notices)
+    }
+
+    /// Notices to remove from the island because they are out of date.
+    pub fn take_retracted(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.retracted)
+    }
+
+    fn files(&self, n: usize) -> String {
+        format!("{n} {}", tr(self.lang, if n == 1 { Text::File } else { Text::Files }))
     }
 
     // ------------------------------------------------------------ show/hide
@@ -320,35 +335,46 @@ impl Radial {
         let paths = std::mem::take(&mut self.paths);
         log::info!("converting {} file(s) to {}", paths.len(), target.label());
         // Audio and video can take a while: say that it started.
+        let mut pending = None;
         if target.category() != Category::Image || paths.len() > 3 {
-            let body = format!("{} {} → {}", paths.len(), tr(self.lang, Text::Files), target.label());
-            self.notice(format!("{}…", tr(self.lang, Text::Converting)), body, None);
+            let body = format!("{} → {}", self.files(paths.len()), target.label());
+            let icon = paths.first().map(|p| p.to_string_lossy().into_owned());
+            pending = Some(self.notice(format!("{}…", tr(self.lang, Text::Converting)), body, icon.as_deref(), None));
         }
+        self.pending.push_back(pending);
         convert::spawn(self.hwnd, WM_RADIAL_DONE, paths, target, self.cfg.jpeg_quality);
     }
 
     fn on_done(&mut self, outcome: Outcome) {
+        // Jobs finish in the order they started more often than not; close
+        // the oldest "Converting" notice.
+        if let Some(Some(id)) = self.pending.pop_front() {
+            self.retracted.push(id);
+        }
         let label = outcome.target.map(|t| t.label()).unwrap_or_default();
         if let Some(first) = outcome.outputs.first() {
             let name = first.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let body = if outcome.outputs.len() == 1 {
                 name
             } else {
-                format!("{} {} · {name}", outcome.outputs.len(), tr(self.lang, Text::Files))
+                format!("{} · {name}", self.files(outcome.outputs.len()))
             };
             let title = format!("{} → {label}", tr(self.lang, Text::Converted));
-            self.notice(title, body, Some(first.to_string_lossy().into_owned()));
+            let path = first.to_string_lossy().into_owned();
+            self.notice(title, body, Some(&path), Some(path.clone()));
         }
         if let Some((path, reason)) = outcome.failed.first() {
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let extra = outcome.failed.len().saturating_sub(1);
             let body = if extra > 0 { format!("{name} (+{extra}) · {reason}") } else { format!("{name} · {reason}") };
-            self.notice(format!("{} → {label}", tr(self.lang, Text::ConvertFailed)), body, None);
+            let icon = path.to_string_lossy().into_owned();
+            self.notice(format!("{} → {label}", tr(self.lang, Text::ConvertFailed)), body, Some(&icon), None);
         }
     }
 
-    fn notice(&mut self, title: String, body: String, reveal: Option<String>) {
-        let icon = reveal.as_deref().and_then(icons::for_path).filter(|p| p.width == p.height).map(|p| Artwork {
+    /// Queues a notice with the icon of `icon_of`; returns its id.
+    fn notice(&mut self, title: String, body: String, icon_of: Option<&str>, reveal: Option<String>) -> u32 {
+        let icon = icon_of.and_then(icons::for_path).filter(|p| p.width == p.height).map(|p| Artwork {
             size: p.width,
             bgra: p.bgra,
             key: 0,
@@ -363,6 +389,7 @@ impl Radial {
             icon,
             reveal,
         });
+        self.next_notice
     }
 
     // -------------------------------------------------------------- render
@@ -425,7 +452,7 @@ impl Radial {
         let count = if self.paths.len() == 1 {
             self.paths[0].extension().map(|e| e.to_string_lossy().to_uppercase()).unwrap_or_default()
         } else {
-            format!("{} {}", self.paths.len(), tr(self.lang, Text::Files))
+            self.files(self.paths.len())
         };
         let (tw, th) = self.text(&self.hub_text, &count, TEXT_FONT, 10.5, 170)?;
         let top = half - (gh + th + 2.0 * s) / 2.0;

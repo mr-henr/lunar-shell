@@ -853,6 +853,11 @@ impl Island {
         }
     }
 
+    /// Removes notices from Lunar itself that are out of date.
+    pub fn retract_local(&mut self, ids: Vec<u32>) {
+        self.on_notification(Event::Removed(ids));
+    }
+
     /// Queues a notice from Lunar itself (for example a finished conversion).
     pub fn notify_local(&mut self, toast: Toast) {
         self.on_notification(Event::Arrived(toast));

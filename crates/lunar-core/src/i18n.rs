@@ -65,6 +65,7 @@ pub enum Text {
     Converted,
     ConvertFailed,
     Files,
+    File,
 }
 
 pub fn tr(lang: Lang, text: Text) -> &'static str {
@@ -127,6 +128,8 @@ pub fn tr(lang: Lang, text: Text) -> &'static str {
         (Lang::PtBr, ConvertFailed) => "Não foi possível converter",
         (Lang::En, Files) => "files",
         (Lang::PtBr, Files) => "arquivos",
+        (Lang::En, File) => "file",
+        (Lang::PtBr, File) => "arquivo",
     }
 }
 

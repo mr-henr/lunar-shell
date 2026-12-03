@@ -261,6 +261,10 @@ impl App {
             island.set_hidden(fullscreen);
         }
         if let Some(radial) = self.radial.as_mut() {
+            let retracted = radial.take_retracted();
+            if let (false, Some(island)) = (retracted.is_empty(), self.island.as_mut()) {
+                island.retract_local(retracted);
+            }
             for notice in radial.take_notices() {
                 match self.island.as_mut() {
                     Some(island) => island.notify_local(notice),

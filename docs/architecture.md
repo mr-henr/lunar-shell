@@ -195,7 +195,7 @@ planned for phase 4.
   drag start to the converter window; it never blocks or changes input.
 - **What is dragged.** The converter window (`LunarShell.Radial`, an OLE drop
   target) appears under the pointer with its visuals at zero opacity. If an
-  OLE drag carrying files (`CF_HDROP`) enters it within 700 ms,
+  OLE drag carrying files (`CF_HDROP`) enters it within 450 ms,
   `lunar_core::convert::targets_for` picks the formats every file can become
   and the ring fades in; otherwise (no OLE drag, or nothing convertible) the
   window hides and the drag continues untouched. The window region is a
