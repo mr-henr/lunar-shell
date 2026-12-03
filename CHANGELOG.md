@@ -60,6 +60,10 @@ All notable changes to this project are documented here. The format follows
 - The `lunar-dock` app is now `lunar-ui` and hosts the dock, the top bar and
   the launcher in one process.
 - `shell.win_key` defaults to `launcher`.
+- The dock floats over windows by default (`dock.reserve_space = false`), so
+  maximized windows reach the bottom of the screen, like macOS.
+- Settings files carry a `version` and are migrated at startup, so files
+  written by older builds pick up the new defaults above.
 
 - The dock hides while a full-screen app (game, video, F11 browser) is in the
   foreground and comes back when it leaves. Maximized windows do not count.

@@ -76,7 +76,7 @@ impl Default for DockConfig {
             tint: "#16181D".into(),
             tint_opacity: 0.45,
             edge_light: 0.35,
-            reserve_space: true,
+            reserve_space: false,
             animation_ms: 110,
         }
     }
@@ -196,6 +196,10 @@ pub struct PinnedApp {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    /// Settings format version, used to migrate files written by older
+    /// builds. Missing in files older than version 2.
+    #[serde(default)]
+    pub version: u32,
     pub shell: ShellConfig,
     pub dock: DockConfig,
     pub topbar: TopBarConfig,
@@ -206,6 +210,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            version: CONFIG_VERSION,
             shell: ShellConfig::default(),
             dock: DockConfig::default(),
             topbar: TopBarConfig::default(),
@@ -217,6 +222,9 @@ impl Default for Config {
         }
     }
 }
+
+/// Current settings format version. See [`Config::migrate`].
+pub const CONFIG_VERSION: u32 = 2;
 
 #[derive(Debug)]
 pub enum ConfigError {
@@ -249,7 +257,14 @@ impl Config {
     /// Reads the file; creates it with defaults if it does not exist.
     pub fn load_or_create(path: &Path) -> Result<Self, ConfigError> {
         match std::fs::read_to_string(path) {
-            Ok(text) => Self::from_toml(&text),
+            Ok(text) => {
+                let mut cfg = Self::from_toml(&text)?;
+                if cfg.migrate() {
+                    log::info!("settings migrated to version {CONFIG_VERSION}");
+                    cfg.save(path)?;
+                }
+                Ok(cfg)
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let cfg = Config::default();
                 if let Some(dir) = path.parent() {
@@ -267,6 +282,24 @@ impl Config {
             std::fs::create_dir_all(dir).map_err(ConfigError::Io)?;
         }
         std::fs::write(path, self.to_toml()).map_err(ConfigError::Io)
+    }
+
+    /// Updates settings written by older builds whose old defaults are now
+    /// wrong. Returns true if anything changed (the file should be saved).
+    pub fn migrate(&mut self) -> bool {
+        if self.version >= CONFIG_VERSION {
+            return false;
+        }
+        if self.version < 2 {
+            // Version 1 defaults: the dock reserved screen space, so maximized
+            // windows stopped above it, and the Windows key opened Start.
+            self.dock.reserve_space = false;
+            if self.shell.win_key == WinKeyAction::Start {
+                self.shell.win_key = WinKeyAction::Launcher;
+            }
+        }
+        self.version = CONFIG_VERSION;
+        true
     }
 
     /// Clamps values to safe ranges so the layout never breaks.
@@ -358,5 +391,25 @@ mod tests {
         assert_eq!(parse_color("#FF0080"), (255, 255, 0, 128));
         assert_eq!(parse_color("80102030"), (0x80, 0x10, 0x20, 0x30));
         assert_eq!(parse_color("nope"), (255, 0x16, 0x18, 0x1D));
+    }
+
+    #[test]
+    fn version_1_files_are_migrated() {
+        let mut cfg = Config::from_toml("[shell]\nwin_key = \"start\"\n[dock]\nreserve_space = true\n").unwrap();
+        assert_eq!(cfg.version, 0);
+        assert!(cfg.migrate());
+        assert!(!cfg.dock.reserve_space);
+        assert_eq!(cfg.shell.win_key, WinKeyAction::Launcher);
+        assert_eq!(cfg.version, CONFIG_VERSION);
+        assert!(!cfg.migrate());
+    }
+
+    #[test]
+    fn current_files_keep_user_choices() {
+        let text = format!("version = {CONFIG_VERSION}\n[shell]\nwin_key = \"start\"\n[dock]\nreserve_space = true\n");
+        let mut cfg = Config::from_toml(&text).unwrap();
+        assert!(!cfg.migrate());
+        assert!(cfg.dock.reserve_space);
+        assert_eq!(cfg.shell.win_key, WinKeyAction::Start);
     }
 }

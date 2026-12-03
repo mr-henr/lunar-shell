@@ -4,6 +4,11 @@ Lunar reads `%APPDATA%\Lunar\config.toml`. The file is created with defaults
 on first run and reloaded automatically when it changes. Missing keys use their
 defaults and out-of-range values are clamped, so a partial file is fine.
 
+The top-level `version` key records the settings format. Files written by
+older builds are migrated once at startup and saved again; for example,
+version 1 files get `dock.reserve_space = false` and `shell.win_key =
+"launcher"`, the new defaults.
+
 ## `[shell]`
 
 | Key | Type | Default | Description |
@@ -27,7 +32,7 @@ defaults and out-of-range values are clamped, so a partial file is fine.
 | `tint` | string | `"#16181D"` | `#RRGGBB` | Glass tint color |
 | `tint_opacity` | number | `0.45` | 0 to 1 | Tint opacity over the blur |
 | `edge_light` | number | `0.35` | 0 to 1 | Brightness of the 1 px edge light |
-| `reserve_space` | bool | `true` | | Keep maximized windows off the dock |
+| `reserve_space` | bool | `false` | | Keep maximized windows off the dock. By default the dock floats over windows, which fill the screen to the bottom edge |
 | `animation_ms` | integer | `110` | 0 to 1000 | Animation duration; `0` disables animations |
 
 ## `[topbar]`
