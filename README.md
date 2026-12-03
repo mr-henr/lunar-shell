@@ -33,8 +33,9 @@ replacing them. Lunar takes a different path:
 
 ## Status
 
-Lunar is in **pre-alpha**. Phase 0 (foundation) and phase 1 (dock) are
-implemented; see the [roadmap](docs/roadmap.md).
+Lunar is in **pre-alpha**. Phases 0 (foundation) and 1 (dock) are implemented
+and phase 2 (top bar and launcher) is in progress; see the
+[roadmap](docs/roadmap.md).
 
 | Feature | State |
 | --- | --- |
@@ -44,8 +45,10 @@ implemented; see the [roadmap](docs/roadmap.md).
 | Stay above windows, hide during full-screen apps | Implemented |
 | Windows key capture (Start, nothing, or Lunar launcher) | Implemented |
 | Supervisor with crash recovery and autostart | Implemented |
-| Live-reloaded `config.toml` | Implemented |
-| Top bar, tray, dynamic island, launcher, widgets, wallpapers | Planned |
+| Live-reloaded `config.toml`, English and Portuguese (Brazil) interface | Implemented |
+| Top bar: clock, date, CPU and RAM, Quick Settings and notifications | Implemented |
+| Launcher on the Windows key: apps, settings, folders, files, calculator, type filters and exclusions | Implemented |
+| Own tray icons, dynamic island, clipboard history, widgets, wallpapers | Planned |
 
 ## Getting started
 
@@ -63,7 +66,8 @@ cargo build --release
 .\target\release\lunar.exe
 ```
 
-`lunar.exe` is the supervisor; it starts `lunar-dock.exe` from the same folder.
+`lunar.exe` is the supervisor; it starts `lunar-ui.exe` (dock, top bar and launcher) from
+the same folder.
 
 To start Lunar when you sign in:
 
@@ -77,8 +81,8 @@ To start Lunar when you sign in:
 | Situation | What to do |
 | --- | --- |
 | Something looks wrong | Press **Ctrl + Alt + Shift + Esc**: Lunar restores the native taskbar and quits |
-| Lunar is not running and the taskbar is still hidden | Run `lunar-dock.exe --restore-taskbar` |
-| The dock keeps crashing | The supervisor restores the taskbar automatically after 3 crashes in 60 s |
+| Lunar is not running and the taskbar is still hidden | Run `lunar-ui.exe --restore-taskbar` |
+| Lunar keeps crashing | The supervisor restores the taskbar automatically after 3 crashes in 60 s |
 
 ## Configuration
 
@@ -89,7 +93,8 @@ open the file. See [docs/configuration.md](docs/configuration.md) for every opti
 ```toml
 [shell]
 hide_taskbar = true
-win_key = "start"        # "start" | "none" | "launcher"
+win_key = "launcher"     # "launcher" | "start" | "none"
+language = "auto"        # "auto" | "en" | "pt-BR"
 
 [dock]
 position = "bottom"      # "bottom" | "left" | "right"
@@ -99,6 +104,14 @@ corner_radius = 18
 tint = "#16181D"
 tint_opacity = 0.45
 
+[topbar]
+enabled = true
+show_seconds = false
+
+[launcher]
+default_kinds = ["apps", "settings", "folders", "files", "calculator"]
+exclude_dirs = ["node_modules", ".git", "AppData"]
+
 [[pinned]]
 path = 'C:\Windows\explorer.exe'
 name = "File Explorer"
@@ -106,16 +119,32 @@ name = "File Explorer"
 
 Logs are written to `%LOCALAPPDATA%\Lunar\logs`.
 
+## Launcher
+
+Tap the **Windows key** to open the launcher, type, and press **Enter**.
+
+| Input | Action |
+| --- | --- |
+| `a:` `s:` `p:` `f:` prefix | Search only apps, settings, folders or files |
+| `=` prefix, or any expression like `12*(3+4)` | Calculator; Enter copies the result |
+| Up / Down, Page Up / Page Down | Move the selection |
+| Tab / Shift + Tab | Switch the type filter (All, Apps, Settings, Folders, Files) |
+| Shift + Enter | Show a file or folder in Explorer |
+| Esc | Clear the query, then close |
+
+Results you open often rank higher. Types left out of `default_kinds` stay
+reachable with their prefix.
+
 ## Project layout
 
 ```text
 apps/
   lunar/          supervisor: starts modules, restarts them, autostart
-  lunar-dock/     the dock
+  lunar-ui/       dock, top bar and launcher (one process, one UI thread)
 crates/
-  lunar-core/     settings, layout math, logging (platform independent, tested)
-  shell-win/      Windows shell plumbing: taskbar, AppBar, windows, hooks, icons
-  ui-kit/         UI toolkit on the Windows Visual Layer: glass, surfaces, animation
+  lunar-core/     settings, layout math, search, calculator, i18n, logging (platform independent, tested)
+  shell-win/      Windows shell plumbing: taskbar, AppBar, windows, hooks, icons, apps, system info
+  ui-kit/         UI toolkit on the Windows Visual Layer: glass, text, surfaces, animation
 docs/             architecture, roadmap, configuration, development guides
 ```
 

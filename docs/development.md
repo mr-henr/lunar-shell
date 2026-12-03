@@ -11,7 +11,7 @@
 
 ```powershell
 cargo build                     # debug build
-cargo run -p lunar-dock         # run the dock directly (no supervisor)
+cargo run -p lunar-ui           # run dock, top bar and launcher directly (no supervisor)
 cargo test --workspace          # unit tests
 cargo fmt --all                 # format
 cargo clippy --workspace --all-targets -- -D warnings
@@ -39,9 +39,9 @@ cargo build --release --target x86_64-pc-windows-gnu   # needs mingw-w64
 
 ## Recovering during development
 
-If you stop the dock with a debugger, the native taskbar stays hidden. Run
-`cargo run -p lunar-dock -- --restore-taskbar` or press
-Ctrl + Alt + Shift + Esc while the dock is running.
+If you stop `lunar-ui` with a debugger, the native taskbar stays hidden. Run
+`cargo run -p lunar-ui -- --restore-taskbar` or press
+Ctrl + Alt + Shift + Esc while Lunar is running.
 
 ## Coding standards
 

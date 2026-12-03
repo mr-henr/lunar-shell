@@ -4,13 +4,14 @@ use windows::core::{w, BOOL, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::System::Threading::{
-    GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    AttachThreadInput, GetCurrentProcessId, GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW,
+    PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW,
-    GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, PostMessageW, RegisterShellHookWindow,
-    RegisterWindowMessageW, SetForegroundWindow, ShowWindow, GWL_EXSTYLE, GW_OWNER, SW_MINIMIZE, SW_RESTORE, WM_CLOSE,
-    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    BringWindowToTop, EnumWindows, GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowTextLengthW,
+    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, PostMessageW,
+    RegisterShellHookWindow, RegisterWindowMessageW, SetForegroundWindow, ShowWindow, GWL_EXSTYLE, GW_OWNER,
+    SW_MINIMIZE, SW_RESTORE, WM_CLOSE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,4 +157,24 @@ pub fn register_shell_hook(hwnd: HWND) -> u32 {
 /// Message Explorer broadcasts when it recreates its taskbar (Explorer restarted).
 pub fn taskbar_created_message() -> u32 {
     unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) }
+}
+
+/// Brings `hwnd` to the foreground even when Windows' focus-stealing rules
+/// would refuse it, by briefly sharing input state with the current
+/// foreground thread. Used for the launcher, which the user just summoned.
+pub fn force_foreground(hwnd: HWND) {
+    unsafe {
+        let fg = GetForegroundWindow();
+        let fg_thread = GetWindowThreadProcessId(fg, None);
+        let me = GetCurrentThreadId();
+        let attach = fg_thread != 0 && fg_thread != me;
+        if attach {
+            let _ = AttachThreadInput(me, fg_thread, true);
+        }
+        let _ = SetForegroundWindow(hwnd);
+        let _ = BringWindowToTop(hwnd);
+        if attach {
+            let _ = AttachThreadInput(me, fg_thread, false);
+        }
+    }
 }

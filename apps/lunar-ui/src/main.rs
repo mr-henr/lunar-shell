@@ -1,18 +1,22 @@
-//! Lunar dock.
+//! Lunar UI: the dock, the top bar and the launcher, in one process.
 //!
 //! Usage:
-//!   lunar-dock                   start the dock
-//!   lunar-dock --restore-taskbar gives the native taskbar back and exits
+//!   lunar-ui                   start the shell surfaces
+//!   lunar-ui --restore-taskbar gives the native taskbar back and exits
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(windows)]
 mod dock;
 #[cfg(windows)]
+mod launcher;
+#[cfg(windows)]
+mod topbar;
+#[cfg(windows)]
 mod window;
 
 #[cfg(windows)]
 fn main() {
-    lunar_core::logging::init(&lunar_core::config::log_dir(), "dock");
+    lunar_core::logging::init(&lunar_core::config::log_dir(), "ui");
     if std::env::args().any(|a| a == "--restore-taskbar") {
         shell_win::taskbar::restore();
         return;
@@ -29,11 +33,11 @@ fn main() {
             1
         }
     };
-    log::info!("dock exited with code {code}");
+    log::info!("Lunar UI exited with code {code}");
     std::process::exit(code);
 }
 
 #[cfg(not(windows))]
 fn main() {
-    eprintln!("lunar-dock only runs on Windows.");
+    eprintln!("lunar-ui only runs on Windows.");
 }

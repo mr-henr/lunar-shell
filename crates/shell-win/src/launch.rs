@@ -25,3 +25,9 @@ pub fn open(path: &str, args: Option<&str>) -> bool {
     }
     ok
 }
+
+/// Opens File Explorer with `path` selected.
+pub fn show_in_folder(path: &str) -> bool {
+    let args = format!("/select,\"{path}\"");
+    open("explorer.exe", Some(&args))
+}

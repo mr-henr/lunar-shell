@@ -1,0 +1,341 @@
+//! Launcher search: query parsing, ranking, usage history and the built-in
+//! list of Windows settings pages. Platform independent and unit tested; the
+//! Windows side only feeds entries in and draws the results.
+
+use crate::i18n::Lang;
+use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
+use nucleo_matcher::{Matcher, Utf32Str};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::Path;
+
+/// What a search result is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Apps,
+    Settings,
+    Folders,
+    Files,
+    Calculator,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 5] = [Kind::Apps, Kind::Settings, Kind::Folders, Kind::Files, Kind::Calculator];
+
+    /// Ranking bonus: apps first, then settings, folders, files.
+    fn weight(self) -> u32 {
+        match self {
+            Kind::Calculator => 400,
+            Kind::Apps => 120,
+            Kind::Settings => 60,
+            Kind::Folders => 30,
+            Kind::Files => 0,
+        }
+    }
+
+    pub fn label(self, lang: Lang) -> &'static str {
+        match (self, lang) {
+            (Kind::Apps, Lang::En) => "Apps",
+            (Kind::Apps, Lang::PtBr) => "Apps",
+            (Kind::Settings, Lang::En) => "Settings",
+            (Kind::Settings, Lang::PtBr) => "Configurações",
+            (Kind::Folders, Lang::En) => "Folders",
+            (Kind::Folders, Lang::PtBr) => "Pastas",
+            (Kind::Files, Lang::En) => "Files",
+            (Kind::Files, Lang::PtBr) => "Arquivos",
+            (Kind::Calculator, Lang::En) => "Calculator",
+            (Kind::Calculator, Lang::PtBr) => "Calculadora",
+        }
+    }
+
+    /// Short prefix that restricts a query to this kind, e.g. `a: chrome`.
+    pub fn prefix(self) -> &'static str {
+        match self {
+            Kind::Apps => "a:",
+            Kind::Settings => "s:",
+            Kind::Folders => "p:",
+            Kind::Files => "f:",
+            Kind::Calculator => "=",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry {
+    pub kind: Kind,
+    /// Text shown and matched.
+    pub name: String,
+    /// What to open: a path, a URI or `shell:AppsFolder\<AppUserModelID>`.
+    pub target: String,
+    /// Second line: folder of a file, or a hint.
+    pub subtitle: String,
+    /// Extra words that match but are not shown (synonyms, other language).
+    pub keywords: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Query {
+    /// Restricts the search to one kind (from a prefix or a chip).
+    pub kind: Option<Kind>,
+    pub text: String,
+}
+
+/// Splits an optional kind prefix (`a:`, `s:`, `p:`, `f:`, `=`) from the text.
+pub fn parse_query(raw: &str) -> Query {
+    let trimmed = raw.trim_start();
+    for kind in Kind::ALL {
+        let p = kind.prefix();
+        if trimmed.len() >= p.len() && trimmed[..p.len()].eq_ignore_ascii_case(p) {
+            return Query { kind: Some(kind), text: trimmed[p.len()..].trim().to_string() };
+        }
+    }
+    Query { kind: None, text: raw.trim().to_string() }
+}
+
+/// How often each target was opened. Saved between sessions.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct History {
+    #[serde(default)]
+    pub counts: HashMap<String, u32>,
+}
+
+impl History {
+    pub fn load(path: &Path) -> Self {
+        std::fs::read_to_string(path).ok().and_then(|t| toml::from_str(&t).ok()).unwrap_or_default()
+    }
+
+    pub fn save(&self, path: &Path) {
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Ok(text) = toml::to_string(self) {
+            let _ = std::fs::write(path, text);
+        }
+    }
+
+    pub fn record(&mut self, target: &str) {
+        *self.counts.entry(target.to_string()).or_default() += 1;
+    }
+
+    fn boost(&self, target: &str) -> u32 {
+        // Grows fast at first, then flattens: 1 use = 40, 10 = 133, 100 = 266.
+        self.counts.get(target).map(|&n| (40.0 * (1.0 + n as f32).log2()) as u32).unwrap_or(0)
+    }
+}
+
+/// One ranked result: index into the entry list and its score.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Hit {
+    pub index: usize,
+    pub score: u32,
+}
+
+/// Ranks `entries` for `query`. With an empty query it returns the most used
+/// entries. `default_kinds` applies when the query has no kind prefix.
+pub fn search(entries: &[Entry], query: &Query, default_kinds: &[Kind], history: &History, limit: usize) -> Vec<Hit> {
+    let allowed = |k: Kind| match query.kind {
+        Some(only) => k == only,
+        None => default_kinds.contains(&k),
+    };
+    let mut hits: Vec<Hit> = Vec::new();
+
+    if query.text.is_empty() {
+        hits = entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| allowed(e.kind) && e.kind == Kind::Apps)
+            .map(|(i, e)| Hit { index: i, score: history.boost(&e.target) })
+            .filter(|h| h.score > 0)
+            .collect();
+    } else {
+        let pattern = Pattern::parse(&query.text, CaseMatching::Ignore, Normalization::Smart);
+        let mut matcher = Matcher::new(nucleo_matcher::Config::DEFAULT);
+        let mut buf = Vec::new();
+        let lower = query.text.to_lowercase();
+        for (i, e) in entries.iter().enumerate() {
+            if !allowed(e.kind) {
+                continue;
+            }
+            let name_score = pattern.score(Utf32Str::new(&e.name, &mut buf), &mut matcher);
+            let key_score = if e.keywords.is_empty() {
+                None
+            } else {
+                pattern.score(Utf32Str::new(&e.keywords, &mut buf), &mut matcher).map(|s| s * 3 / 4)
+            };
+            let Some(base) = name_score.max(key_score) else { continue };
+            let mut score = base + e.kind.weight() + history.boost(&e.target);
+            if e.name.to_lowercase().starts_with(&lower) {
+                score += 80;
+            }
+            hits.push(Hit { index: i, score });
+        }
+    }
+    hits.sort_by(|a, b| {
+        b.score.cmp(&a.score).then_with(|| entries[a.index].name.len().cmp(&entries[b.index].name.len()))
+    });
+    hits.truncate(limit);
+    hits
+}
+
+/// True if `path` sits inside an excluded folder name or has an excluded
+/// extension. Comparisons ignore case. Works with `/` and `\`.
+pub fn is_excluded(path: &str, exclude_dirs: &[String], exclude_extensions: &[String]) -> bool {
+    let parts: Vec<&str> = path.split(['\\', '/']).filter(|p| !p.is_empty()).collect();
+    if let Some((file, dirs)) = parts.split_last() {
+        if dirs.iter().any(|d| exclude_dirs.iter().any(|x| x.eq_ignore_ascii_case(d))) {
+            return true;
+        }
+        if exclude_dirs.iter().any(|x| x.eq_ignore_ascii_case(file)) {
+            return true;
+        }
+        if let Some((_, ext)) = file.rsplit_once('.') {
+            return exclude_extensions.iter().any(|x| x.trim_start_matches('.').eq_ignore_ascii_case(ext));
+        }
+    }
+    false
+}
+
+/// Windows settings pages, searchable in English and Portuguese.
+pub fn settings_entries(lang: Lang) -> Vec<Entry> {
+    const PAGES: &[(&str, &str, &str, &str)] = &[
+        ("Display", "Tela", "ms-settings:display", "monitor resolution brightness resolucao brilho escala scale"),
+        ("Sound", "Som", "ms-settings:sound", "audio volume speakers alto-falantes microfone microphone"),
+        ("Notifications", "Notificações", "ms-settings:notifications", "alerts alertas do not disturb nao perturbe"),
+        ("Power and battery", "Energia e bateria", "ms-settings:powersleep", "power sleep suspender bateria battery"),
+        ("Storage", "Armazenamento", "ms-settings:storagesense", "disk disco space espaco cleanup limpeza"),
+        ("Multitasking", "Multitarefa", "ms-settings:multitasking", "snap desktops areas de trabalho"),
+        ("About this PC", "Sobre este PC", "ms-settings:about", "system info sistema rename renomear specs"),
+        ("Bluetooth and devices", "Bluetooth e dispositivos", "ms-settings:bluetooth", "pair parear devices"),
+        ("Printers and scanners", "Impressoras e scanners", "ms-settings:printers", "print imprimir"),
+        ("Mouse", "Mouse", "ms-settings:mousetouchpad", "cursor pointer ponteiro"),
+        ("Touchpad", "Touchpad", "ms-settings:devices-touchpad", "gestures gestos"),
+        ("Wi-Fi", "Wi-Fi", "ms-settings:network-wifi", "wireless rede sem fio internet"),
+        ("Network and internet", "Rede e internet", "ms-settings:network", "ethernet vpn proxy ip"),
+        ("VPN", "VPN", "ms-settings:network-vpn", "network rede"),
+        ("Personalization", "Personalização", "ms-settings:personalization", "theme tema colors cores wallpaper"),
+        ("Background", "Plano de fundo", "ms-settings:personalization-background", "wallpaper papel de parede"),
+        ("Colors", "Cores", "ms-settings:colors", "dark mode modo escuro accent destaque"),
+        ("Themes", "Temas", "ms-settings:themes", "personalization personalizacao"),
+        ("Fonts", "Fontes", "ms-settings:fonts", "typeface tipografia"),
+        (
+            "Installed apps",
+            "Aplicativos instalados",
+            "ms-settings:appsfeatures",
+            "uninstall desinstalar programs programas",
+        ),
+        ("Default apps", "Aplicativos padrão", "ms-settings:defaultapps", "browser navegador open with abrir com"),
+        ("Startup apps", "Aplicativos de inicialização", "ms-settings:startupapps", "boot inicializacao autostart"),
+        ("Accounts", "Contas", "ms-settings:yourinfo", "user usuario profile perfil"),
+        ("Sign-in options", "Opções de entrada", "ms-settings:signinoptions", "password senha pin hello"),
+        ("Date and time", "Data e hora", "ms-settings:dateandtime", "clock relogio timezone fuso horario"),
+        ("Language and region", "Idioma e região", "ms-settings:regionlanguage", "language idioma keyboard teclado"),
+        ("Typing", "Digitação", "ms-settings:typing", "keyboard teclado autocorrect"),
+        ("Gaming", "Jogos", "ms-settings:gaming-gamebar", "game bar xbox"),
+        ("Accessibility", "Acessibilidade", "ms-settings:easeofaccess", "narrator narrador magnifier lupa contrast"),
+        (
+            "Privacy and security",
+            "Privacidade e segurança",
+            "ms-settings:privacy",
+            "permissions permissoes camera location",
+        ),
+        ("Windows Security", "Segurança do Windows", "ms-settings:windowsdefender", "antivirus defender firewall"),
+        ("Windows Update", "Windows Update", "ms-settings:windowsupdate", "updates atualizacoes"),
+        ("Recovery", "Recuperação", "ms-settings:recovery", "reset restaurar reinstall"),
+        ("Night light", "Luz noturna", "ms-settings:nightlight", "blue light luz azul"),
+        ("Focus", "Foco", "ms-settings:quiethours", "focus assist concentracao"),
+        ("Clipboard", "Área de transferência", "ms-settings:clipboard", "copy paste copiar colar history historico"),
+        ("Control Panel", "Painel de Controle", "control.exe", "classic classico"),
+        ("Task Manager", "Gerenciador de Tarefas", "taskmgr.exe", "processes processos cpu memory memoria"),
+    ];
+    PAGES
+        .iter()
+        .map(|&(en, pt, uri, keys)| {
+            let (name, other) = match lang {
+                Lang::En => (en, pt),
+                Lang::PtBr => (pt, en),
+            };
+            Entry {
+                kind: Kind::Settings,
+                name: name.to_string(),
+                target: uri.to_string(),
+                subtitle: Kind::Settings.label(lang).to_string(),
+                keywords: format!("{other} {keys}"),
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(kind: Kind, name: &str) -> Entry {
+        Entry { kind, name: name.into(), target: format!("t:{name}"), subtitle: String::new(), keywords: String::new() }
+    }
+
+    #[test]
+    fn prefixes_select_a_kind() {
+        assert_eq!(parse_query("a: chrome"), Query { kind: Some(Kind::Apps), text: "chrome".into() });
+        assert_eq!(parse_query("F:report"), Query { kind: Some(Kind::Files), text: "report".into() });
+        assert_eq!(parse_query("=2+2"), Query { kind: Some(Kind::Calculator), text: "2+2".into() });
+        assert_eq!(parse_query("  notes "), Query { kind: None, text: "notes".into() });
+    }
+
+    #[test]
+    fn apps_rank_above_files_with_the_same_name() {
+        let entries = vec![entry(Kind::Files, "chrome.txt"), entry(Kind::Apps, "Chrome")];
+        let hits = search(&entries, &parse_query("chrome"), &Kind::ALL, &History::default(), 5);
+        assert_eq!(hits[0].index, 1);
+    }
+
+    #[test]
+    fn default_kinds_are_respected_unless_a_prefix_is_used() {
+        let entries = vec![entry(Kind::Files, "notes.md"), entry(Kind::Apps, "Notepad")];
+        let only_apps = [Kind::Apps];
+        let hits = search(&entries, &parse_query("note"), &only_apps, &History::default(), 5);
+        assert_eq!(hits.len(), 1);
+        let hits = search(&entries, &parse_query("f: note"), &only_apps, &History::default(), 5);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(entries[hits[0].index].kind, Kind::Files);
+    }
+
+    #[test]
+    fn history_promotes_frequent_targets() {
+        let entries = vec![entry(Kind::Apps, "Code"), entry(Kind::Apps, "Codec Tool")];
+        let mut h = History::default();
+        for _ in 0..20 {
+            h.record("t:Codec Tool");
+        }
+        let hits = search(&entries, &parse_query("code"), &Kind::ALL, &h, 5);
+        assert_eq!(hits[0].index, 1);
+    }
+
+    #[test]
+    fn empty_query_shows_most_used_apps() {
+        let entries = vec![entry(Kind::Apps, "A"), entry(Kind::Apps, "B"), entry(Kind::Files, "C")];
+        let mut h = History::default();
+        h.record("t:B");
+        h.record("t:C");
+        let hits = search(&entries, &parse_query(""), &Kind::ALL, &h, 5);
+        assert_eq!(hits.iter().map(|x| x.index).collect::<Vec<_>>(), vec![1]);
+    }
+
+    #[test]
+    fn exclusions() {
+        let dirs = vec!["node_modules".to_string(), ".git".to_string()];
+        let exts = vec!["tmp".to_string(), ".log".to_string()];
+        assert!(is_excluded(r"C:\code\app\node_modules\x\index.js", &dirs, &exts));
+        assert!(is_excluded("C:/code/app/.git", &dirs, &exts));
+        assert!(is_excluded(r"C:\Users\me\a.TMP", &dirs, &exts));
+        assert!(is_excluded(r"C:\Users\me\b.log", &dirs, &exts));
+        assert!(!is_excluded(r"C:\Users\me\report.pdf", &dirs, &exts));
+    }
+
+    #[test]
+    fn settings_match_in_both_languages() {
+        let entries = settings_entries(Lang::En);
+        let hits = search(&entries, &parse_query("papel de parede"), &Kind::ALL, &History::default(), 3);
+        assert_eq!(entries[hits[0].index].target, "ms-settings:personalization-background");
+    }
+}

@@ -1,5 +1,7 @@
 //! User settings, read from `%APPDATA%\Lunar\config.toml`.
 
+use crate::i18n::LanguageSetting;
+use crate::launcher::Kind;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -22,12 +24,12 @@ impl DockPosition {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum WinKeyAction {
-    /// Let Windows open the native Start menu (default until the launcher ships).
-    #[default]
+    /// Let Windows open the native Start menu.
     Start,
     /// Swallow the key: nothing opens.
     None,
-    /// Open the Lunar launcher (phase 2; opens "All apps" until then).
+    /// Open the Lunar launcher (default).
+    #[default]
     Launcher,
 }
 
@@ -86,11 +88,98 @@ pub struct ShellConfig {
     /// Hide the native taskbar while Lunar runs.
     pub hide_taskbar: bool,
     pub win_key: WinKeyAction,
+    /// Interface language: "auto", "en" or "pt-BR".
+    pub language: LanguageSetting,
 }
 
 impl Default for ShellConfig {
     fn default() -> Self {
-        Self { hide_taskbar: true, win_key: WinKeyAction::Start }
+        Self { hide_taskbar: true, win_key: WinKeyAction::Launcher, language: LanguageSetting::Auto }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TopBarConfig {
+    pub enabled: bool,
+    /// Bar height in logical pixels.
+    pub height: f32,
+    pub tint: String,
+    pub tint_opacity: f32,
+    pub edge_light: f32,
+    pub show_cpu: bool,
+    pub show_ram: bool,
+    pub show_seconds: bool,
+    /// Reserve screen space so maximized windows start below the bar.
+    pub reserve_space: bool,
+}
+
+impl Default for TopBarConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            height: 30.0,
+            tint: "#0E1014".into(),
+            tint_opacity: 0.35,
+            edge_light: 0.15,
+            show_cpu: true,
+            show_ram: true,
+            show_seconds: false,
+            reserve_space: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LauncherConfig {
+    /// Kinds searched when the query has no prefix. Remove one to leave it
+    /// out of normal searches; it stays reachable with its prefix.
+    pub default_kinds: Vec<Kind>,
+    /// Folders indexed for files and folders. Empty means the user folders
+    /// (Desktop, Documents, Downloads, Pictures, Music, Videos).
+    pub file_roots: Vec<String>,
+    /// Folder names skipped anywhere in the tree.
+    pub exclude_dirs: Vec<String>,
+    /// File extensions skipped (without the dot).
+    pub exclude_extensions: Vec<String>,
+    pub max_results: usize,
+    /// Upper bound on indexed files and folders, to cap memory use.
+    pub max_indexed: usize,
+    pub width: f32,
+    pub tint: String,
+    pub tint_opacity: f32,
+    pub corner_radius: f32,
+}
+
+impl Default for LauncherConfig {
+    fn default() -> Self {
+        Self {
+            default_kinds: Kind::ALL.to_vec(),
+            file_roots: Vec::new(),
+            exclude_dirs: [
+                "node_modules",
+                ".git",
+                ".svn",
+                ".hg",
+                "target",
+                "__pycache__",
+                ".venv",
+                "venv",
+                ".cache",
+                "$RECYCLE.BIN",
+                "AppData",
+            ]
+            .map(String::from)
+            .to_vec(),
+            exclude_extensions: ["tmp", "temp", "lnk", "ini", "db", "log"].map(String::from).to_vec(),
+            max_results: 8,
+            max_indexed: 200_000,
+            width: 640.0,
+            tint: "#14161B".into(),
+            tint_opacity: 0.62,
+            corner_radius: 16.0,
+        }
     }
 }
 
@@ -109,6 +198,8 @@ pub struct PinnedApp {
 pub struct Config {
     pub shell: ShellConfig,
     pub dock: DockConfig,
+    pub topbar: TopBarConfig,
+    pub launcher: LauncherConfig,
     pub pinned: Vec<PinnedApp>,
 }
 
@@ -117,6 +208,8 @@ impl Default for Config {
         Self {
             shell: ShellConfig::default(),
             dock: DockConfig::default(),
+            topbar: TopBarConfig::default(),
+            launcher: LauncherConfig::default(),
             pinned: vec![
                 PinnedApp { path: r"C:\Windows\explorer.exe".into(), args: None, name: Some("File Explorer".into()) },
                 PinnedApp { path: r"C:\Windows\System32\notepad.exe".into(), args: None, name: Some("Notepad".into()) },
@@ -189,6 +282,16 @@ impl Config {
         d.tint_opacity = d.tint_opacity.clamp(0.0, 1.0);
         d.edge_light = d.edge_light.clamp(0.0, 1.0);
         d.animation_ms = d.animation_ms.clamp(0, 1000);
+        let t = &mut self.topbar;
+        t.height = t.height.clamp(20.0, 64.0);
+        t.tint_opacity = t.tint_opacity.clamp(0.0, 1.0);
+        t.edge_light = t.edge_light.clamp(0.0, 1.0);
+        let l = &mut self.launcher;
+        l.max_results = l.max_results.clamp(1, 20);
+        l.max_indexed = l.max_indexed.clamp(1_000, 2_000_000);
+        l.width = l.width.clamp(360.0, 1600.0);
+        l.tint_opacity = l.tint_opacity.clamp(0.0, 1.0);
+        l.corner_radius = l.corner_radius.clamp(0.0, 64.0);
     }
 }
 
@@ -213,6 +316,11 @@ pub fn config_path() -> PathBuf {
     config_dir().join("config.toml")
 }
 
+/// Launcher usage history, next to the settings file.
+pub fn history_path() -> PathBuf {
+    config_dir().join("launcher_history.toml")
+}
+
 /// `%LOCALAPPDATA%\Lunar\logs`.
 pub fn log_dir() -> PathBuf {
     std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".")).join("Lunar").join("logs")
@@ -234,7 +342,8 @@ mod tests {
         let cfg = Config::from_toml("[dock]\nposition = \"left\"\n").unwrap();
         assert_eq!(cfg.dock.position, DockPosition::Left);
         assert_eq!(cfg.dock.icon_size, DockConfig::default().icon_size);
-        assert_eq!(cfg.shell.win_key, WinKeyAction::Start);
+        assert_eq!(cfg.shell.win_key, WinKeyAction::Launcher);
+        assert_eq!(cfg.launcher.default_kinds.len(), 5);
     }
 
     #[test]

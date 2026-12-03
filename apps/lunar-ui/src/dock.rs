@@ -2,15 +2,15 @@
 
 use crate::window::request_exit;
 use lunar_core::config::{self, Config, DockPosition, PinnedApp, WinKeyAction};
+use lunar_core::i18n::{tr, Lang, Text};
 use lunar_core::layout::{self, DockLayout, DockMetrics};
 use shell_win::appbar::{AppBar, Edge};
 use shell_win::windows_list::{self, AppWindow};
 use shell_win::{icons, keyboard, launch, taskbar};
 use std::collections::HashMap;
-use std::path::PathBuf;
-use std::time::SystemTime;
+use std::rc::Rc;
 use ui_kit::glass::{Glass, GlassStyle};
-use ui_kit::{anim, argb, Ui, Vector2, Vector3};
+use ui_kit::{anim, argb, Composition, Vector2, Vector3, WindowRoot};
 use windows::core::{h, Interface, Result};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -35,7 +35,7 @@ pub const WM_WINKEY: u32 = WM_APP + 1;
 pub const WM_APPBAR: u32 = WM_APP + 2;
 
 const TIMER_REFRESH: usize = 1;
-const TIMER_WATCH: usize = 2;
+pub const TIMER_WATCH: usize = 2;
 /// Runs only while the mouse is over the dock: a safety net for missed leave events.
 const TIMER_HOVER: usize = 3;
 /// Shrinks the input region once the un-magnify animation has finished.
@@ -82,9 +82,13 @@ struct ItemSpec {
 pub struct Dock {
     hwnd: HWND,
     cfg: Config,
-    cfg_path: PathBuf,
-    cfg_mtime: Option<SystemTime>,
-    ui: Ui,
+    lang: Lang,
+    comp: Rc<Composition>,
+    win: WindowRoot,
+    /// Set when the dock changed and saved the settings (pin/unpin).
+    saved: Option<Config>,
+    /// Set when the user asked to reload the settings from the menu.
+    reload_requested: bool,
     glass: Glass,
     divider: SpriteVisual,
     icons_layer: ContainerVisual,
@@ -108,10 +112,6 @@ pub struct Dock {
     taskbar_created_msg: u32,
 }
 
-fn mtime(path: &PathBuf) -> Option<SystemTime> {
-    std::fs::metadata(path).and_then(|m| m.modified()).ok()
-}
-
 fn edge_of(p: DockPosition) -> Edge {
     match p {
         DockPosition::Bottom => Edge::Bottom,
@@ -125,21 +125,18 @@ fn wide(s: &str) -> Vec<u16> {
 }
 
 impl Dock {
-    pub fn new(hwnd: HWND) -> Result<Self> {
-        let cfg_path = config::config_path();
-        let cfg = Config::load_or_create(&cfg_path).unwrap_or_else(|e| {
-            log::error!("{e}; using defaults");
-            Config::default()
-        });
+    pub fn new(hwnd: HWND, comp: Rc<Composition>, cfg: Config, lang: Lang) -> Result<Self> {
         ui_kit::backdrop::enable(hwnd);
-        let ui = Ui::new(hwnd)?;
-        let (glass, divider, icons_layer, item_anim) = Self::create_layers(&ui, &cfg)?;
+        let win = comp.attach(hwnd)?;
+        let (glass, divider, icons_layer, item_anim) = Self::create_layers(&comp, &win, &cfg)?;
         let dock = Self {
             hwnd,
-            cfg_mtime: mtime(&cfg_path),
             cfg,
-            cfg_path,
-            ui,
+            lang,
+            comp,
+            win,
+            saved: None,
+            reload_requested: false,
             glass,
             divider,
             icons_layer,
@@ -163,10 +160,11 @@ impl Dock {
     }
 
     fn create_layers(
-        ui: &Ui,
+        comp: &Composition,
+        win: &WindowRoot,
         cfg: &Config,
     ) -> Result<(Glass, SpriteVisual, ContainerVisual, ImplicitAnimationCollection)> {
-        let c = &ui.compositor;
+        let c = &comp.compositor;
         let d = &cfg.dock;
         let ms = d.animation_ms;
         let (_, r, g, b) = config::parse_color(&d.tint);
@@ -185,7 +183,7 @@ impl Dock {
         let icons_layer = c.CreateContainerVisual()?;
         icons_layer.SetRelativeSizeAdjustment(Vector2 { x: 1.0, y: 1.0 })?;
 
-        let children = ui.root.Children()?;
+        let children = win.root.Children()?;
         children.RemoveAll()?;
         children.InsertAtTop(&glass.visual)?;
         children.InsertAtTop(&divider)?;
@@ -265,7 +263,7 @@ impl Dock {
         }
     }
 
-    fn monitor_rect() -> RECT {
+    pub(crate) fn monitor_rect() -> RECT {
         let monitor = unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) };
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         unsafe {
@@ -333,13 +331,13 @@ impl Dock {
         let size = (self.metrics.icon * self.metrics.max_scale).ceil() as u32;
         let brush: Option<CompositionBrush> = match pixels {
             Some(px) => self
-                .ui
+                .comp
                 .graphics
                 .image_brush(px.width, px.height, &px.bgra, size)
                 .and_then(|b| b.cast())
                 .map_err(|e| log::warn!("icon for {key}: {e}"))
                 .ok(),
-            None => self.ui.compositor.CreateColorBrushWithColor(argb(160, 90, 96, 110)).and_then(|b| b.cast()).ok(),
+            None => self.comp.compositor.CreateColorBrushWithColor(argb(160, 90, 96, 110)).and_then(|b| b.cast()).ok(),
         };
         if let Some(b) = &brush {
             self.icon_cache.insert(key.to_string(), b.clone());
@@ -349,7 +347,7 @@ impl Dock {
 
     fn new_item(&mut self, spec: ItemSpec) -> Result<Item> {
         let ItemSpec { key, path, args, name, pinned, hwnd } = spec;
-        let c = &self.ui.compositor;
+        let c = &self.comp.compositor;
         let visual = c.CreateSpriteVisual()?;
         visual.SetSize(Vector2 { x: self.metrics.icon, y: self.metrics.icon })?;
         visual.SetImplicitAnimations(&self.item_anim)?;
@@ -685,20 +683,23 @@ impl Dock {
         };
         if let Some(i) = target {
             let it = &self.items[i];
-            add(CMD_PIN, if it.pinned { "Unpin from dock" } else { "Pin to dock" });
+            add(CMD_PIN, tr(self.lang, if it.pinned { Text::Unpin } else { Text::Pin }));
             if !it.path.is_empty() {
-                add(CMD_NEW_WINDOW, "New window");
+                add(CMD_NEW_WINDOW, tr(self.lang, Text::NewWindow));
             }
             if !it.windows.is_empty() {
-                add(CMD_CLOSE, if it.windows.len() > 1 { "Close all windows" } else { "Close window" });
+                add(
+                    CMD_CLOSE,
+                    tr(self.lang, if it.windows.len() > 1 { Text::CloseAllWindows } else { Text::CloseWindow }),
+                );
             }
             unsafe {
                 let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
             }
         }
-        add(CMD_EDIT_CONFIG, "Edit settings (config.toml)");
-        add(CMD_RELOAD, "Reload settings");
-        add(CMD_QUIT, "Quit Lunar");
+        add(CMD_EDIT_CONFIG, tr(self.lang, Text::EditSettings));
+        add(CMD_RELOAD, tr(self.lang, Text::ReloadSettings));
+        add(CMD_QUIT, tr(self.lang, Text::Quit));
 
         let mut cursor = POINT::default();
         let cmd = unsafe {
@@ -732,9 +733,9 @@ impl Dock {
                 self.schedule_refresh();
             }
             (CMD_EDIT_CONFIG, _) => {
-                launch::open(&self.cfg_path.to_string_lossy(), None);
+                launch::open(&config::config_path().to_string_lossy(), None);
             }
-            (CMD_RELOAD, _) => self.reload_config(),
+            (CMD_RELOAD, _) => self.reload_requested = true,
             (CMD_QUIT, _) => request_exit(self.hwnd, 0),
             _ => {}
         }
@@ -748,10 +749,10 @@ impl Dock {
         } else if !it.path.is_empty() {
             self.cfg.pinned.push(PinnedApp { path: it.path.clone(), args: None, name: Some(it.name.clone()) });
         }
-        if let Err(e) = self.cfg.save(&self.cfg_path) {
+        if let Err(e) = self.cfg.save(&config::config_path()) {
             log::error!("could not save settings: {e}");
         }
-        self.cfg_mtime = mtime(&self.cfg_path);
+        self.saved = Some(self.cfg.clone());
         self.sync_items();
         self.render();
     }
@@ -789,9 +790,6 @@ impl Dock {
                 if self.taskbar_hidden && taskbar::any_visible() {
                     taskbar::hide();
                 }
-                if mtime(&self.cfg_path) != self.cfg_mtime {
-                    self.reload_config();
-                }
             }
             _ => {}
         }
@@ -801,16 +799,6 @@ impl Dock {
         if id == HOTKEY_EMERGENCY {
             log::warn!("emergency hotkey: restoring the native taskbar and quitting");
             request_exit(self.hwnd, 0);
-        }
-    }
-
-    pub fn on_win_key(&mut self) {
-        match self.cfg.shell.win_key {
-            // Until the Lunar launcher exists (phase 2), open the "All apps" folder.
-            WinKeyAction::Launcher => {
-                launch::open("shell:AppsFolder", None);
-            }
-            WinKeyAction::None | WinKeyAction::Start => {}
         }
     }
 
@@ -884,21 +872,11 @@ impl Dock {
         None
     }
 
-    fn reload_config(&mut self) {
-        self.cfg_mtime = mtime(&self.cfg_path);
-        let cfg = match std::fs::read_to_string(&self.cfg_path)
-            .map_err(|e| e.to_string())
-            .and_then(|t| Config::from_toml(&t).map_err(|e| e.to_string()))
-        {
-            Ok(c) => c,
-            Err(e) => {
-                log::error!("settings not reloaded: {e}");
-                return;
-            }
-        };
-        log::info!("settings reloaded");
+    /// Applies new settings: rebuilds the visuals and re-applies shell options.
+    pub fn apply_config(&mut self, cfg: Config, lang: Lang) {
         self.cfg = cfg;
-        match Self::create_layers(&self.ui, &self.cfg) {
+        self.lang = lang;
+        match Self::create_layers(&self.comp, &self.win, &self.cfg) {
             Ok((glass, divider, layer, anim)) => {
                 self.glass = glass;
                 self.divider = divider;
@@ -909,12 +887,30 @@ impl Dock {
         }
         self.items.clear();
         self.icon_cache.clear();
+        self.last_region = (0, 0, 0, 0);
         if let Err(e) = self.apply_shell_settings() {
             log::error!("shell settings: {e}");
         }
         self.layout_window();
         self.sync_items();
         self.render();
+    }
+
+    /// Settings the dock changed and saved itself, if any.
+    pub fn take_saved_config(&mut self) -> Option<Config> {
+        self.saved.take()
+    }
+
+    pub fn take_reload_request(&mut self) -> bool {
+        std::mem::take(&mut self.reload_requested)
+    }
+
+    pub fn hwnd(&self) -> HWND {
+        self.hwnd
+    }
+
+    pub fn is_fullscreen(&self) -> bool {
+        self.fullscreen
     }
 }
 

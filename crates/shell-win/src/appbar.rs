@@ -3,11 +3,13 @@
 
 use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::UI::Shell::{
-    SHAppBarMessage, ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, APPBARDATA,
+    SHAppBarMessage, ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS,
+    APPBARDATA,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Edge {
+    Top,
     Bottom,
     Left,
     Right,
@@ -16,6 +18,7 @@ pub enum Edge {
 impl Edge {
     fn code(self) -> u32 {
         match self {
+            Edge::Top => ABE_TOP,
             Edge::Bottom => ABE_BOTTOM,
             Edge::Left => ABE_LEFT,
             Edge::Right => ABE_RIGHT,
@@ -49,6 +52,7 @@ impl AppBar {
     pub fn reserve(&self, edge: Edge, monitor: RECT, thickness: i32) -> RECT {
         let mut rc = monitor;
         match edge {
+            Edge::Top => rc.bottom = rc.top + thickness,
             Edge::Bottom => rc.top = rc.bottom - thickness,
             Edge::Left => rc.right = rc.left + thickness,
             Edge::Right => rc.left = rc.right - thickness,
@@ -69,6 +73,7 @@ impl AppBar {
         }
         // The system may have moved the edge because of other AppBars.
         match edge {
+            Edge::Top => abd.rc.bottom = abd.rc.top + thickness,
             Edge::Bottom => abd.rc.top = abd.rc.bottom - thickness,
             Edge::Left => abd.rc.right = abd.rc.left + thickness,
             Edge::Right => abd.rc.left = abd.rc.right - thickness,

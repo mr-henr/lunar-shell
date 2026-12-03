@@ -9,7 +9,8 @@ defaults and out-of-range values are clamped, so a partial file is fine.
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `hide_taskbar` | bool | `true` | Hide the native taskbar while Lunar runs |
-| `win_key` | `"start"` \| `"none"` \| `"launcher"` | `"start"` | What tapping the Windows key does. `launcher` opens "All apps" until the Lunar launcher ships in phase 2 |
+| `win_key` | `"launcher"` \| `"start"` \| `"none"` | `"launcher"` | What tapping the Windows key does: open the Lunar launcher, the native Start menu, or nothing. `Win + <key>` shortcuts always keep working |
+| `language` | `"auto"` \| `"en"` \| `"pt-BR"` | `"auto"` | Interface language. `auto` follows the Windows display language |
 
 ## `[dock]`
 
@@ -28,6 +29,53 @@ defaults and out-of-range values are clamped, so a partial file is fine.
 | `edge_light` | number | `0.35` | 0 to 1 | Brightness of the 1 px edge light |
 | `reserve_space` | bool | `true` | | Keep maximized windows off the dock |
 | `animation_ms` | integer | `110` | 0 to 1000 | Animation duration; `0` disables animations |
+
+## `[topbar]`
+
+| Key | Type | Default | Range | Description |
+| --- | --- | --- | --- | --- |
+| `enabled` | bool | `true` | | Show the top bar |
+| `height` | number | `30` | 20 to 64 | Bar height in logical pixels |
+| `tint` | string | `"#0E1014"` | `#RRGGBB` | Glass tint color |
+| `tint_opacity` | number | `0.35` | 0 to 1 | Tint opacity over the blur |
+| `edge_light` | number | `0.15` | 0 to 1 | Brightness of the edge light |
+| `show_cpu` | bool | `true` | | CPU usage on the left |
+| `show_ram` | bool | `true` | | Memory usage on the left |
+| `show_seconds` | bool | `false` | | Seconds in the clock |
+| `reserve_space` | bool | `true` | | Keep maximized windows below the bar |
+
+Clicking the stats opens Task Manager. Clicking the clock or the bell opens the
+notification center (`Win + N`); clicking the Wi-Fi and volume icons opens
+Quick Settings (`Win + A`).
+
+## `[launcher]`
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `default_kinds` | list | all kinds | Kinds searched without a prefix: `"apps"`, `"settings"`, `"folders"`, `"files"`, `"calculator"`. A kind left out is still reachable with its prefix |
+| `file_roots` | list of paths | user folders | Folders indexed for files and folders. Empty means Desktop, Documents, Downloads, Pictures, Music, Videos and OneDrive. `%VAR%` references are expanded |
+| `exclude_dirs` | list | `node_modules`, `.git`, `target`, `AppData`, ... | Folder names skipped anywhere in the tree (case-insensitive) |
+| `exclude_extensions` | list | `tmp`, `temp`, `lnk`, `ini`, `db`, `log` | File extensions skipped, without the dot |
+| `max_results` | integer | `8` | Rows shown (1 to 20) |
+| `max_indexed` | integer | `200000` | Upper bound on indexed files and folders, to cap memory use |
+| `width` | number | `640` | Panel width in logical pixels |
+| `tint` | string | `"#14161B"` | Glass tint color |
+| `tint_opacity` | number | `0.62` | Tint opacity over the blur |
+| `corner_radius` | number | `16` | Panel corner radius |
+
+Query prefixes: `a:` apps, `s:` settings, `p:` folders, `f:` files, `=`
+calculator. Example that keeps files out of normal searches and indexes a
+projects folder:
+
+```toml
+[launcher]
+default_kinds = ["apps", "settings", "folders", "calculator"]
+file_roots = ['%USERPROFILE%\Documents', 'D:\Projects']
+exclude_dirs = ["node_modules", ".git", "target", "bin", "obj"]
+```
+
+The launch history used for ranking is stored in
+`%APPDATA%\Lunar\launcher_history.toml`.
 
 ## `[[pinned]]`
 

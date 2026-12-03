@@ -33,24 +33,33 @@ A full shell-replacement mode is planned for phase 6.
 
 ```text
 lunar.exe (supervisor)
- └── lunar-dock.exe   dock (phase 1)
-     ...              top bar, island, launcher (later phases, same pattern)
+ └── lunar-ui.exe     dock, top bar and launcher on one UI thread
+                      (island and widgets join it in later phases)
 ```
 
 - **Supervisor** (`apps/lunar`). Deliberately tiny and rarely changed. Starts
   each module, restarts it with back-off when it crashes, and after 3 crashes
   within 60 seconds restores the native taskbar and stops. A clean exit (code
   0) means the user quit, so the supervisor exits too.
-- **Dock** (`apps/lunar-dock`). Single-instance per user session. Installs a
-  panic hook that restores the native taskbar before the process dies.
+- **UI** (`apps/lunar-ui`). Single-instance per user session. One `App`
+  owns the dock, the top bar and the launcher, shares one compositor and one
+  settings object between them, and routes each window message by handle. A
+  settings change (file edit or a pin from the dock menu) is applied to every
+  surface at once. Installs a panic hook that restores the native taskbar
+  before the process dies.
+
+Keeping the surfaces in one process saves the per-process cost of a
+compositor, Direct2D device and DirectWrite factory (several MB each) and
+makes cross-surface behavior trivial, such as hiding the top bar together with
+the dock during a full-screen app.
 
 ## Crates
 
 | Crate | Responsibility | Platform |
 | --- | --- | --- |
-| `lunar-core` | Settings model and TOML I/O, dock layout math, logging | Any (unit tested) |
-| `shell-win` | Taskbar hide/restore, AppBar, window enumeration, shell hook, Windows key hook, icon extraction, launching | Windows |
-| `ui-kit` | Visual Layer setup, glass plate, Direct2D drawing surfaces, implicit animations, backdrop | Windows |
+| `lunar-core` | Settings model and TOML I/O, dock layout math, launcher search and ranking, file index, calculator, translations, logging | Any (unit tested) |
+| `shell-win` | Taskbar hide/restore, AppBar, window enumeration, shell hook, Windows key hook, icon extraction, launching, installed apps, clipboard, CPU/RAM and locale | Windows |
+| `ui-kit` | Visual Layer setup, glass plate, Direct2D drawing surfaces, DirectWrite text, implicit animations, backdrop | Windows |
 
 Platform-independent logic lives in `lunar-core` on purpose: it runs in CI on
 any OS and keeps the Windows-specific crates thin.
@@ -86,6 +95,48 @@ Win32 popup window (WS_EX_NOREDIRECTIONBITMAP)
   notifications can be lost when the window region changes. The timer stops as
   soon as the mouse leaves, so it costs nothing at rest.
 
+## Top bar
+
+A second AppBar on the top edge with the same glass. Text is drawn once per
+change with DirectWrite into a composition surface: the clock timer fires
+exactly at the next minute (or second) boundary, and CPU and RAM are sampled
+every 2 seconds from `GetSystemTimes` and `GlobalMemoryStatusEx`. The bar hides
+together with the dock during full-screen apps.
+
+The right side opens the native Quick Settings (`Win + A`) and notification
+center (`Win + N`). Hosting tray icons directly needs Lunar to own a
+`Shell_TrayWnd` window, which is planned for phase 6.
+
+## Launcher
+
+```text
+Windows key tap ─► keyboard hook ─► WM_APP+1 ─► App ─► Launcher::toggle
+                                                          │
+             worker thread: shell:AppsFolder ─► WM_APP+10 ┤ catalog: apps + settings pages
+             worker thread: file walk          ─► WM_APP+11 ┘ files and folders
+```
+
+- **Sources.** Installed apps come from the shell's `AppsFolder`, which lists
+  classic programs and Store apps with their AppUserModelIDs. Settings are a
+  built-in list of about 40 `ms-settings:` pages with English and Portuguese
+  keywords. Files and folders come from a walk of the configured roots that
+  skips hidden and system items, links, `exclude_dirs` and
+  `exclude_extensions`. Both lists are built on worker threads and handed back
+  with a posted message; apps refresh after 2 minutes and files after 5 when
+  the launcher opens.
+- **Ranking.** `nucleo-matcher` scores the query against names and keywords,
+  plus a weight per kind (apps before settings, folders and files), a prefix
+  bonus, and a history boost that grows with the log of the launch count.
+- **Filters.** A query prefix (`a:`, `s:`, `p:`, `f:`, `=`) or a chip restricts
+  the search to one kind; otherwise `default_kinds` applies.
+- **Window.** A topmost popup that, unlike the dock, takes focus. A window
+  region matches the panel so clicks outside reach the window below, which
+  deactivates and closes the launcher. Icons are cached per app and per file
+  extension.
+
+A faster file index based on the NTFS master file table and USN journal is
+planned for phase 4.
+
 ## Magnification math
 
 `lunar_core::layout::compute` places `n` icons along one axis. Each icon's
@@ -106,10 +157,11 @@ The hook watches `LWin`/`RWin`. If the key is released with no other key
 pressed in between, it injects an unassigned virtual key (`0xE8`) before the
 release. Explorer then sees a shortcut instead of a tap and does not open
 Start, while every `Win + <key>` shortcut keeps working. The tap is forwarded
-to the dock as `WM_APP + 1`.
+as `WM_APP + 1` and opens or closes the launcher.
 
 ## Threading
 
-Each UI module is single-threaded: one Win32 message loop that also drives the
+`lunar-ui` has one UI thread: one Win32 message loop that also drives the
 `DispatcherQueue` required by the Visual Layer. The keyboard hook runs on the
-same thread, so the thread must never block.
+same thread, so the thread must never block. Slow work (listing apps, walking
+folders) runs on short-lived worker threads that post their result back.

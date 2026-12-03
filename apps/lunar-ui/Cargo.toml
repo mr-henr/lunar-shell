@@ -1,6 +1,6 @@
 [package]
-name = "lunar-dock"
-description = "Lunar macOS-style dock"
+name = "lunar-ui"
+description = "Lunar shell surfaces: dock, top bar and launcher"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

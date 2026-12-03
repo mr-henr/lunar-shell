@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/lunar-core", "crates/shell-win", "crates/ui-kit", "apps/lunar", "apps/lunar-dock"]
+members = ["crates/lunar-core", "crates/shell-win", "crates/ui-kit", "apps/lunar", "apps/lunar-ui"]
 
 [workspace.package]
 version = "0.1.0"

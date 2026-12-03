@@ -1,0 +1,93 @@
+//! User interface language. Lunar ships English and Brazilian Portuguese.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lang {
+    En,
+    PtBr,
+}
+
+/// Language setting in `config.toml`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum LanguageSetting {
+    /// Follow the Windows display language.
+    #[default]
+    #[serde(rename = "auto")]
+    Auto,
+    #[serde(rename = "en")]
+    En,
+    #[serde(rename = "pt-BR")]
+    PtBr,
+}
+
+impl LanguageSetting {
+    /// Resolves `auto` using the Windows UI language tag (for example `pt-BR`).
+    pub fn resolve(self, system_tag: &str) -> Lang {
+        match self {
+            LanguageSetting::En => Lang::En,
+            LanguageSetting::PtBr => Lang::PtBr,
+            LanguageSetting::Auto if system_tag.to_ascii_lowercase().starts_with("pt") => Lang::PtBr,
+            LanguageSetting::Auto => Lang::En,
+        }
+    }
+}
+
+/// Every user-visible string outside the launcher's data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Text {
+    Pin,
+    Unpin,
+    NewWindow,
+    CloseWindow,
+    CloseAllWindows,
+    EditSettings,
+    ReloadSettings,
+    Quit,
+    SearchPlaceholder,
+    AllKinds,
+    NoResults,
+    CopyResult,
+}
+
+pub fn tr(lang: Lang, text: Text) -> &'static str {
+    use Text::*;
+    match (lang, text) {
+        (Lang::En, Pin) => "Pin to dock",
+        (Lang::PtBr, Pin) => "Fixar na dock",
+        (Lang::En, Unpin) => "Unpin from dock",
+        (Lang::PtBr, Unpin) => "Desafixar da dock",
+        (Lang::En, NewWindow) => "New window",
+        (Lang::PtBr, NewWindow) => "Nova janela",
+        (Lang::En, CloseWindow) => "Close window",
+        (Lang::PtBr, CloseWindow) => "Fechar janela",
+        (Lang::En, CloseAllWindows) => "Close all windows",
+        (Lang::PtBr, CloseAllWindows) => "Fechar todas as janelas",
+        (Lang::En, EditSettings) => "Edit settings (config.toml)",
+        (Lang::PtBr, EditSettings) => "Editar configurações (config.toml)",
+        (Lang::En, ReloadSettings) => "Reload settings",
+        (Lang::PtBr, ReloadSettings) => "Recarregar configurações",
+        (Lang::En, Quit) => "Quit Lunar",
+        (Lang::PtBr, Quit) => "Sair do Lunar",
+        (Lang::En, SearchPlaceholder) => "Search apps, files, settings...",
+        (Lang::PtBr, SearchPlaceholder) => "Buscar apps, arquivos, configurações...",
+        (Lang::En, AllKinds) => "All",
+        (Lang::PtBr, AllKinds) => "Tudo",
+        (Lang::En, NoResults) => "No results",
+        (Lang::PtBr, NoResults) => "Nenhum resultado",
+        (Lang::En, CopyResult) => "Enter copies the result",
+        (Lang::PtBr, CopyResult) => "Enter copia o resultado",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auto_follows_system() {
+        assert_eq!(LanguageSetting::Auto.resolve("pt-BR"), Lang::PtBr);
+        assert_eq!(LanguageSetting::Auto.resolve("en-US"), Lang::En);
+        assert_eq!(LanguageSetting::En.resolve("pt-BR"), Lang::En);
+    }
+}

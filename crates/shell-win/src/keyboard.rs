@@ -88,3 +88,23 @@ pub fn uninstall() {
         }
     }
 }
+
+/// Presses `Win + key` (for example `A` for Quick Settings, `N` for the
+/// notification center). The hook ignores injected keys, so this does not
+/// trigger the launcher.
+pub fn send_win_combo(key: u16) {
+    let k = |vk: u16, up: bool| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VIRTUAL_KEY(vk),
+                dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() },
+                ..Default::default()
+            },
+        },
+    };
+    let inputs = [k(VK_LWIN.0, false), k(key, false), k(key, true), k(VK_LWIN.0, true)];
+    unsafe {
+        SendInput(&inputs, size_of::<INPUT>() as i32);
+    }
+}

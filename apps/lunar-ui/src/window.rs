@@ -1,0 +1,315 @@
+//! Win32 plumbing shared by every Lunar surface: window classes, the message
+//! loop, and the [`App`] that owns the dock, the top bar and the launcher and
+//! routes each window message to the right one.
+//!
+//! All surfaces live on one UI thread and share one compositor, so the
+//! process stays small and idle when nothing moves.
+
+use crate::dock::{Dock, TIMER_WATCH, WM_APPBAR, WM_WINKEY};
+use crate::launcher::Launcher;
+use crate::topbar::TopBar;
+use lunar_core::config::{self, Config, WinKeyAction};
+use lunar_core::i18n::Lang;
+use shell_win::sysinfo;
+use std::cell::{Cell, RefCell};
+use std::path::Path;
+use std::rc::Rc;
+use std::time::SystemTime;
+use ui_kit::Composition;
+use windows::core::{w, Result, PCWSTR};
+use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, LoadCursorW, PostMessageW,
+    PostQuitMessage, RegisterClassW, TranslateMessage, CS_DBLCLKS, IDC_ARROW, MA_ACTIVATE, MA_NOACTIVATE, MSG,
+    WINDOW_EX_STYLE, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_LBUTTONUP, WM_MBUTTONUP,
+    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE,
+    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+};
+
+/// Not exported by the `windows` crate under this feature set.
+const WM_MOUSELEAVE: u32 = 0x02A3;
+
+const CLASS_DOCK: PCWSTR = w!("LunarShell.Dock");
+const CLASS_TOPBAR: PCWSTR = w!("LunarShell.TopBar");
+const CLASS_LAUNCHER: PCWSTR = w!("LunarShell.Launcher");
+
+thread_local! {
+    static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+    static EXIT_CODE: Cell<i32> = const { Cell::new(0) };
+    /// Raw handles, readable while the app is borrowed (e.g. during WM_DESTROY).
+    static DOCK_HWND: Cell<isize> = const { Cell::new(0) };
+    static LAUNCHER_HWND: Cell<isize> = const { Cell::new(0) };
+}
+
+/// Closes every Lunar window; the process then exits with `code`.
+/// Safe to call from inside a handler: the close is posted, not sent.
+pub fn request_exit(hwnd: HWND, code: i32) {
+    EXIT_CODE.with(|c| c.set(code));
+    unsafe {
+        let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+    }
+}
+
+fn mtime(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+fn lparam_point(lparam: LPARAM) -> (i32, i32) {
+    let x = (lparam.0 & 0xFFFF) as u16 as i16 as i32;
+    let y = ((lparam.0 >> 16) & 0xFFFF) as u16 as i16 as i32;
+    (x, y)
+}
+
+fn resolve_lang(cfg: &Config) -> Lang {
+    cfg.shell.language.resolve(&sysinfo::locale_name())
+}
+
+fn create_window(class: PCWSTR, title: PCWSTR, ex: WINDOW_EX_STYLE) -> Result<HWND> {
+    let instance = unsafe { GetModuleHandleW(None)? };
+    unsafe { CreateWindowExW(ex, class, title, WS_POPUP, 0, 0, 1, 1, None, None, Some(instance.into()), None) }
+}
+
+fn surface_style() -> WINDOW_EX_STYLE {
+    WINDOW_EX_STYLE(WS_EX_NOREDIRECTIONBITMAP.0 | WS_EX_TOOLWINDOW.0 | WS_EX_TOPMOST.0 | WS_EX_NOACTIVATE.0)
+}
+
+fn create_topbar(comp: &Rc<Composition>, cfg: &Config) -> Option<TopBar> {
+    let hwnd = match create_window(CLASS_TOPBAR, w!("Lunar Top Bar"), surface_style()) {
+        Ok(h) => h,
+        Err(e) => {
+            log::error!("top bar window: {e}");
+            return None;
+        }
+    };
+    match TopBar::new(hwnd, comp.clone(), cfg.topbar.clone()) {
+        Ok(bar) => Some(bar),
+        Err(e) => {
+            log::error!("top bar: {e}");
+            unsafe {
+                let _ = DestroyWindow(hwnd);
+            }
+            None
+        }
+    }
+}
+
+/// Every surface of the shell plus the settings they share.
+struct App {
+    comp: Rc<Composition>,
+    cfg: Config,
+    cfg_mtime: Option<SystemTime>,
+    dock: Dock,
+    topbar: Option<TopBar>,
+    launcher: Launcher,
+}
+
+impl App {
+    fn dispatch(&mut self, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
+        let display = matches!(msg, WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SETTINGCHANGE);
+        let result = if hwnd == self.dock.hwnd() {
+            self.dock_message(msg, wparam, lparam)
+        } else if hwnd == self.launcher.hwnd() {
+            if display {
+                self.launcher.on_display_change();
+            }
+            self.launcher.handle(msg, wparam, lparam)
+        } else if let Some(bar) = self.topbar.as_mut().filter(|b| b.hwnd() == hwnd) {
+            if display {
+                bar.on_display_change();
+            }
+            bar.handle(msg, wparam, lparam)
+        } else {
+            None
+        };
+        self.after_message();
+        result
+    }
+
+    fn dock_message(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
+        let d = &mut self.dock;
+        match msg {
+            WM_MOUSEMOVE => d.on_mouse_move(lparam_point(lparam)),
+            WM_MOUSELEAVE => d.on_mouse_leave(),
+            WM_LBUTTONUP => d.on_click(lparam_point(lparam), false),
+            WM_MBUTTONUP => d.on_click(lparam_point(lparam), true),
+            WM_RBUTTONUP => d.on_context_menu(lparam_point(lparam)),
+            WM_TIMER => {
+                d.on_timer(wparam.0);
+                if wparam.0 == TIMER_WATCH {
+                    self.check_config_file();
+                }
+            }
+            WM_HOTKEY => d.on_hotkey(wparam.0 as i32),
+            WM_WINKEY => {
+                if self.cfg.shell.win_key == WinKeyAction::Launcher {
+                    self.launcher.toggle();
+                }
+            }
+            WM_APPBAR => d.on_appbar_notify(wparam.0 as u32, lparam),
+            WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SETTINGCHANGE => d.on_display_change(),
+            _ => d.on_registered_message(msg, wparam)?,
+        }
+        Some(LRESULT(0))
+    }
+
+    /// Work that follows any message: settings changed by a surface, and
+    /// hiding the top bar with the dock while a full-screen app runs.
+    fn after_message(&mut self) {
+        if self.dock.take_reload_request() {
+            self.reload();
+        }
+        if let Some(cfg) = self.dock.take_saved_config() {
+            self.cfg = cfg;
+            self.cfg_mtime = mtime(&config::config_path());
+        }
+        let fullscreen = self.dock.is_fullscreen();
+        if let Some(bar) = self.topbar.as_mut() {
+            bar.set_hidden(fullscreen);
+        }
+    }
+
+    fn check_config_file(&mut self) {
+        if mtime(&config::config_path()) != self.cfg_mtime {
+            self.reload();
+        }
+    }
+
+    fn reload(&mut self) {
+        let path = config::config_path();
+        self.cfg_mtime = mtime(&path);
+        let cfg = match std::fs::read_to_string(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|t| Config::from_toml(&t).map_err(|e| e.to_string()))
+        {
+            Ok(c) => c,
+            Err(e) => {
+                log::error!("settings not reloaded: {e}");
+                return;
+            }
+        };
+        log::info!("settings reloaded");
+        let lang = resolve_lang(&cfg);
+        self.dock.apply_config(cfg.clone(), lang);
+        match (cfg.topbar.enabled, self.topbar.as_mut()) {
+            (true, Some(bar)) => bar.apply_config(cfg.topbar.clone()),
+            (true, None) => self.topbar = create_topbar(&self.comp, &cfg),
+            (false, Some(_)) => self.close_topbar(),
+            (false, None) => {}
+        }
+        self.launcher.apply_config(cfg.launcher.clone(), lang);
+        self.cfg = cfg;
+    }
+
+    fn close_topbar(&mut self) {
+        if let Some(mut bar) = self.topbar.take() {
+            bar.shutdown();
+            unsafe {
+                let _ = DestroyWindow(bar.hwnd());
+            }
+        }
+    }
+
+    fn shutdown(mut self) {
+        self.launcher.hide();
+        self.close_topbar();
+        unsafe {
+            let _ = DestroyWindow(self.launcher.hwnd());
+        }
+        self.dock.shutdown();
+    }
+}
+
+fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
+    APP.with(|a| a.try_borrow_mut().ok().and_then(|mut a| a.as_mut().map(f)))
+}
+
+unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match msg {
+        WM_MOUSEACTIVATE => {
+            // Only the launcher takes focus; the dock and bar never steal it.
+            let launcher = LAUNCHER_HWND.with(|h| h.get()) == hwnd.0 as isize;
+            return LRESULT(if launcher { MA_ACTIVATE } else { MA_NOACTIVATE } as isize);
+        }
+        WM_DESTROY if DOCK_HWND.with(|h| h.get()) == hwnd.0 as isize => {
+            if let Some(app) = APP.with(|a| a.try_borrow_mut().ok().and_then(|mut a| a.take())) {
+                app.shutdown();
+            }
+            unsafe { PostQuitMessage(EXIT_CODE.with(|c| c.get())) };
+            return LRESULT(0);
+        }
+        _ => {}
+    }
+    if let Some(Some(result)) = with_app(|app| app.dispatch(hwnd, msg, wparam, lparam)) {
+        return result;
+    }
+    unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+}
+
+fn register_class(name: PCWSTR) -> Result<()> {
+    let instance = unsafe { GetModuleHandleW(None)? };
+    let class = WNDCLASSW {
+        style: CS_DBLCLKS,
+        lpfnWndProc: Some(wndproc),
+        hInstance: instance.into(),
+        hCursor: unsafe { LoadCursorW(None, IDC_ARROW)? },
+        lpszClassName: name,
+        ..Default::default()
+    };
+    if unsafe { RegisterClassW(&class) } == 0 {
+        return Err(windows::core::Error::from_thread());
+    }
+    Ok(())
+}
+
+/// Creates every surface and runs the shell until it quits. Returns the exit code.
+pub fn run() -> Result<i32> {
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+
+    // Single instance per user session.
+    let _mutex = unsafe { CreateMutexW(None, true, w!("Local\\LunarShell.UI"))? };
+    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        log::info!("Lunar UI already running; exiting");
+        return Ok(0);
+    }
+
+    let cfg_path = config::config_path();
+    let cfg = Config::load_or_create(&cfg_path).unwrap_or_else(|e| {
+        log::error!("{e}; using defaults");
+        Config::default()
+    });
+    let lang = resolve_lang(&cfg);
+
+    for class in [CLASS_DOCK, CLASS_TOPBAR, CLASS_LAUNCHER] {
+        register_class(class)?;
+    }
+    let comp = Rc::new(Composition::new()?);
+
+    let dock_hwnd = create_window(CLASS_DOCK, w!("Lunar Dock"), surface_style())?;
+    DOCK_HWND.with(|h| h.set(dock_hwnd.0 as isize));
+    let dock = Dock::new(dock_hwnd, comp.clone(), cfg.clone(), lang)?;
+
+    let launcher_ex = WINDOW_EX_STYLE(WS_EX_NOREDIRECTIONBITMAP.0 | WS_EX_TOOLWINDOW.0 | WS_EX_TOPMOST.0);
+    let launcher_hwnd = create_window(CLASS_LAUNCHER, w!("Lunar Launcher"), launcher_ex)?;
+    LAUNCHER_HWND.with(|h| h.set(launcher_hwnd.0 as isize));
+    let launcher = Launcher::new(launcher_hwnd, comp.clone(), cfg.launcher.clone(), lang)?;
+
+    let topbar = if cfg.topbar.enabled { create_topbar(&comp, &cfg) } else { None };
+
+    let app = App { comp, cfg_mtime: mtime(&cfg_path), cfg, dock, topbar, launcher };
+    APP.with(|a| *a.borrow_mut() = Some(app));
+    with_app(|app| app.dock.show());
+
+    let mut msg = MSG::default();
+    while unsafe { GetMessageW(&mut msg, None, 0, 0) }.as_bool() {
+        unsafe {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    Ok(EXIT_CODE.with(|c| c.get()))
+}

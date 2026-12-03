@@ -1,0 +1,896 @@
+//! Launcher: the search panel that replaces Start. Finds apps, Windows
+//! settings, folders and files, and evaluates simple math.
+//!
+//! The catalog of apps and the file index are built on worker threads and
+//! handed back to the UI thread with a posted message, so typing never waits
+//! for the disk.
+
+use lunar_core::config::{self, LauncherConfig};
+use lunar_core::i18n::{tr, Lang, Text};
+use lunar_core::launcher::{parse_query, search, settings_entries, Entry, History, Kind};
+use lunar_core::{calc, files};
+use shell_win::{apps, clipboard, icons, launch, windows_list};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+use ui_kit::glass::{Glass, GlassStyle};
+use ui_kit::surface::{TextStyle, Weight};
+use ui_kit::{anim, argb, Color, Composition, Vector2, Vector3, WindowRoot};
+use windows::core::{h, Result};
+use windows::Foundation::TimeSpan;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    CreateRoundRectRgn, GetMonitorInfoW, MonitorFromPoint, SetWindowRgn, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
+};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_NEXT, VK_PRIOR, VK_RETURN, VK_SHIFT, VK_TAB, VK_UP,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetCursorPos, PostMessageW, SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SW_HIDE, SW_SHOW, WM_ACTIVATE,
+    WM_APP, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+};
+use windows::UI::Composition::{
+    AnimationIterationBehavior, CompositionRoundedRectangleGeometry, CompositionSurfaceBrush, Compositor,
+    ContainerVisual, SpriteVisual,
+};
+
+/// A worker thread finished listing installed apps (`lparam`: `Box<Vec<Entry>>`).
+pub const WM_LAUNCHER_APPS: u32 = WM_APP + 10;
+/// A worker thread finished indexing files (`lparam`: `Box<Vec<Entry>>`).
+pub const WM_LAUNCHER_FILES: u32 = WM_APP + 11;
+
+const APPS_TTL: Duration = Duration::from_secs(120);
+const FILES_TTL: Duration = Duration::from_secs(300);
+
+const TEXT_FONT: &str = "Segoe UI Variable Text";
+const ICON_FONT: &str = "Segoe MDL2 Assets";
+const GLYPH_SEARCH: char = '\u{E721}';
+const GLYPH_SETTINGS: char = '\u{E713}';
+const GLYPH_CALC: char = '\u{E8EF}';
+
+// Layout in device-independent pixels; multiplied by the DPI scale.
+const PAD: f32 = 12.0;
+const SEARCH_H: f32 = 54.0;
+const CHIPS_H: f32 = 38.0;
+const GAP: f32 = 6.0;
+const ROW_H: f32 = 46.0;
+const ICON: f32 = 28.0;
+
+/// Chips shown under the search box. `None` is "All".
+const CHIPS: [Option<Kind>; 5] = [None, Some(Kind::Apps), Some(Kind::Settings), Some(Kind::Folders), Some(Kind::Files)];
+
+#[derive(Clone)]
+struct ResultItem {
+    kind: Kind,
+    name: String,
+    subtitle: String,
+    target: String,
+}
+
+#[derive(Clone)]
+enum Icon {
+    Image(CompositionSurfaceBrush),
+    Glyph(CompositionSurfaceBrush, f32, f32),
+}
+
+struct Pill {
+    visual: SpriteVisual,
+    geometry: CompositionRoundedRectangleGeometry,
+}
+
+impl Pill {
+    fn new(c: &Compositor, color: Color) -> Result<Self> {
+        let visual = c.CreateSpriteVisual()?;
+        visual.SetBrush(&c.CreateColorBrushWithColor(color)?)?;
+        let geometry = c.CreateRoundedRectangleGeometry()?;
+        visual.SetClip(&c.CreateGeometricClipWithGeometry(&geometry)?)?;
+        Ok(Self { visual, geometry })
+    }
+
+    fn set_rect(&self, x: f32, y: f32, w: f32, h: f32, radius: f32) -> Result<()> {
+        self.visual.SetOffset(Vector3 { x, y, z: 0.0 })?;
+        self.visual.SetSize(Vector2 { x: w, y: h })?;
+        self.geometry.SetSize(Vector2 { x: w, y: h })?;
+        self.geometry.SetCornerRadius(Vector2 { x: radius, y: radius })
+    }
+
+    fn set_color(&self, c: &Compositor, color: Color) -> Result<()> {
+        self.visual.SetBrush(&c.CreateColorBrushWithColor(color)?)
+    }
+}
+
+struct Row {
+    icon: SpriteVisual,
+    name: SpriteVisual,
+    subtitle: SpriteVisual,
+}
+
+struct Visuals {
+    glass: Glass,
+    search_icon: SpriteVisual,
+    query: SpriteVisual,
+    caret: SpriteVisual,
+    chips: Vec<(Pill, SpriteVisual)>,
+    separator: SpriteVisual,
+    highlight: Pill,
+    rows: Vec<Row>,
+    empty: SpriteVisual,
+}
+
+pub struct Launcher {
+    hwnd: HWND,
+    comp: Rc<Composition>,
+    win: WindowRoot,
+    cfg: LauncherConfig,
+    lang: Lang,
+    v: Visuals,
+    scale: f32,
+    width: f32,
+    visible: bool,
+    query: String,
+    high_surrogate: Option<u16>,
+    chip: usize,
+    selected: usize,
+    results: Vec<ResultItem>,
+    apps: Vec<Entry>,
+    settings: Vec<Entry>,
+    files: Vec<Entry>,
+    apps_at: Option<Instant>,
+    apps_loading: bool,
+    files_at: Option<Instant>,
+    files_loading: bool,
+    history: History,
+    icons: HashMap<String, Option<Icon>>,
+    chip_zones: Vec<(f32, f32, f32, f32)>,
+    rows_top: f32,
+    last_mouse: (i32, i32),
+}
+
+impl Launcher {
+    pub fn new(hwnd: HWND, comp: Rc<Composition>, cfg: LauncherConfig, lang: Lang) -> Result<Self> {
+        ui_kit::backdrop::enable(hwnd);
+        let win = comp.attach(hwnd)?;
+        let v = Self::create_visuals(&comp, &win, &cfg)?;
+        let mut launcher = Self {
+            hwnd,
+            comp,
+            win,
+            settings: settings_entries(lang),
+            cfg,
+            lang,
+            v,
+            scale: 1.0,
+            width: 0.0,
+            visible: false,
+            query: String::new(),
+            high_surrogate: None,
+            chip: 0,
+            selected: 0,
+            results: Vec::new(),
+            apps: Vec::new(),
+            files: Vec::new(),
+            apps_at: None,
+            apps_loading: false,
+            files_at: None,
+            files_loading: false,
+            history: History::load(&config::history_path()),
+            icons: HashMap::new(),
+            chip_zones: Vec::new(),
+            rows_top: 0.0,
+            last_mouse: (i32::MIN, i32::MIN),
+        };
+        // Warm the catalogs so the first Win press is instant.
+        launcher.load_apps();
+        launcher.load_files();
+        Ok(launcher)
+    }
+
+    fn create_visuals(comp: &Composition, win: &WindowRoot, cfg: &LauncherConfig) -> Result<Visuals> {
+        let c = &comp.compositor;
+        let (_, r, g, b) = config::parse_color(&cfg.tint);
+        let style = GlassStyle {
+            corner_radius: cfg.corner_radius,
+            tint: argb((cfg.tint_opacity * 255.0) as u8, r, g, b),
+            edge_light: 0.3,
+        };
+        let glass = Glass::new(c, &style, &c.CreateImplicitAnimationCollection()?)?;
+        let children = win.root.Children()?;
+        children.RemoveAll()?;
+        children.InsertAtTop(&glass.visual)?;
+
+        let content: ContainerVisual = c.CreateContainerVisual()?;
+        content.SetRelativeSizeAdjustment(Vector2 { x: 1.0, y: 1.0 })?;
+        children.InsertAtTop(&content)?;
+        let layer = content.Children()?;
+        let sprite = || -> Result<SpriteVisual> {
+            let s = c.CreateSpriteVisual()?;
+            layer.InsertAtTop(&s)?;
+            Ok(s)
+        };
+
+        let highlight = Pill::new(c, argb(34, 255, 255, 255))?;
+        highlight.visual.SetImplicitAnimations(&anim::implicit(c, 90, &["Offset"], &[])?)?;
+        layer.InsertAtTop(&highlight.visual)?;
+
+        let search_icon = sprite()?;
+        let query = sprite()?;
+        let caret = sprite()?;
+        caret.SetBrush(&c.CreateColorBrushWithColor(argb(230, 255, 255, 255))?)?;
+        let blink = c.CreateScalarKeyFrameAnimation()?;
+        blink.InsertKeyFrame(0.0, 1.0)?;
+        blink.InsertKeyFrame(0.48, 1.0)?;
+        blink.InsertKeyFrame(0.52, 0.0)?;
+        blink.InsertKeyFrame(0.96, 0.0)?;
+        blink.InsertKeyFrame(1.0, 1.0)?;
+        blink.SetDuration(TimeSpan { duration: 10_600_000 })?;
+        blink.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+        caret.StartAnimation(h!("Opacity"), &blink)?;
+
+        let mut chips = Vec::new();
+        for _ in CHIPS {
+            let pill = Pill::new(c, argb(18, 255, 255, 255))?;
+            layer.InsertAtTop(&pill.visual)?;
+            chips.push((pill, sprite()?));
+        }
+        let separator = sprite()?;
+        separator.SetBrush(&c.CreateColorBrushWithColor(argb(28, 255, 255, 255))?)?;
+
+        let mut rows = Vec::new();
+        for _ in 0..cfg.max_results {
+            rows.push(Row { icon: sprite()?, name: sprite()?, subtitle: sprite()? });
+        }
+        let empty = sprite()?;
+        Ok(Visuals { glass, search_icon, query, caret, chips, separator, highlight, rows, empty })
+    }
+
+    pub fn hwnd(&self) -> HWND {
+        self.hwnd
+    }
+
+    // ------------------------------------------------------------ show/hide
+
+    pub fn toggle(&mut self) {
+        if self.visible {
+            self.hide();
+        } else {
+            self.show();
+        }
+    }
+
+    pub fn show(&mut self) {
+        self.query.clear();
+        self.high_surrogate = None;
+        self.chip = 0;
+        self.selected = 0;
+        self.load_apps();
+        self.load_files();
+        self.update_results();
+        self.place_window();
+        self.render();
+        self.visible = true;
+        unsafe {
+            let _ = ShowWindow(self.hwnd, SW_SHOW);
+        }
+        windows_list::force_foreground(self.hwnd);
+    }
+
+    pub fn hide(&mut self) {
+        if !self.visible {
+            return;
+        }
+        self.visible = false;
+        unsafe {
+            let _ = ShowWindow(self.hwnd, SW_HIDE);
+        }
+    }
+
+    fn place_window(&mut self) {
+        let dpi = unsafe { GetDpiForWindow(self.hwnd) };
+        self.scale = if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 };
+        let s = self.scale;
+        // The monitor under the mouse, like Spotlight.
+        let mut pt = POINT::default();
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        unsafe {
+            let _ = GetCursorPos(&mut pt);
+            let _ = GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY), &mut info);
+        }
+        let mon = info.rcWork;
+        let mon_w = mon.right - mon.left;
+        let w = ((self.cfg.width * s) as i32).min(mon_w - 32);
+        let h = self.max_height().ceil() as i32;
+        let x = mon.left + (mon_w - w) / 2;
+        let y = mon.top + ((mon.bottom - mon.top) as f32 * 0.18) as i32;
+        self.width = w as f32;
+        unsafe {
+            let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);
+        }
+    }
+
+    fn max_height(&self) -> f32 {
+        (PAD + SEARCH_H + CHIPS_H + GAP + self.cfg.max_results as f32 * ROW_H + PAD) * self.scale
+    }
+
+    // ---------------------------------------------------------------- data
+
+    fn load_apps(&mut self) {
+        if self.apps_loading || self.apps_at.is_some_and(|t| t.elapsed() < APPS_TTL) {
+            return;
+        }
+        self.apps_loading = true;
+        let target = self.hwnd.0 as isize;
+        std::thread::spawn(move || {
+            let started = Instant::now();
+            let entries: Vec<Entry> = apps::enumerate()
+                .into_iter()
+                .filter(|a| !is_noise(&a.name))
+                .map(|a| Entry {
+                    kind: Kind::Apps,
+                    name: a.name,
+                    target: a.target,
+                    subtitle: String::new(),
+                    keywords: String::new(),
+                })
+                .collect();
+            log::info!("launcher: {} apps listed in {:?}", entries.len(), started.elapsed());
+            post_box(target, WM_LAUNCHER_APPS, entries);
+        });
+    }
+
+    fn load_files(&mut self) {
+        if self.files_loading || self.files_at.is_some_and(|t| t.elapsed() < FILES_TTL) {
+            return;
+        }
+        if !self.cfg.default_kinds.iter().any(|k| matches!(k, Kind::Files | Kind::Folders))
+            && self.cfg.file_roots.is_empty()
+            && self.files_at.is_some()
+        {
+            return;
+        }
+        self.files_loading = true;
+        let roots: Vec<PathBuf> = if self.cfg.file_roots.is_empty() {
+            std::env::var_os("USERPROFILE").map(|h| files::default_roots(&PathBuf::from(h))).unwrap_or_default()
+        } else {
+            self.cfg.file_roots.iter().map(|r| PathBuf::from(expand_env(r))).collect()
+        };
+        let (dirs, exts, max) =
+            (self.cfg.exclude_dirs.clone(), self.cfg.exclude_extensions.clone(), self.cfg.max_indexed);
+        let target = self.hwnd.0 as isize;
+        std::thread::spawn(move || {
+            let started = Instant::now();
+            let entries = files::index(&roots, &dirs, &exts, max);
+            log::info!("launcher: {} files and folders indexed in {:?}", entries.len(), started.elapsed());
+            post_box(target, WM_LAUNCHER_FILES, entries);
+        });
+    }
+
+    fn update_results(&mut self) {
+        let mut q = parse_query(&self.query);
+        if q.kind.is_none() {
+            q.kind = CHIPS[self.chip];
+        }
+        let limit = self.cfg.max_results;
+        let defaults = &self.cfg.default_kinds;
+        let mut out = Vec::new();
+
+        let calc_allowed = match q.kind {
+            Some(k) => k == Kind::Calculator,
+            None => defaults.contains(&Kind::Calculator),
+        };
+        if calc_allowed && !q.text.is_empty() {
+            if let Some(value) = calc::evaluate(&q.text) {
+                let shown = calc::format(value);
+                out.push(ResultItem {
+                    kind: Kind::Calculator,
+                    name: format!("= {shown}"),
+                    subtitle: format!("{}  ·  {}", q.text, tr(self.lang, Text::CopyResult)),
+                    target: shown,
+                });
+            }
+        }
+
+        let mut hits: Vec<(u32, &Entry)> = Vec::new();
+        for list in [&self.apps, &self.settings] {
+            hits.extend(
+                search(list, &q, defaults, &self.history, limit).into_iter().map(|h| (h.score, &list[h.index])),
+            );
+        }
+        if !q.text.is_empty() {
+            hits.extend(
+                search(&self.files, &q, defaults, &self.history, limit)
+                    .into_iter()
+                    .map(|h| (h.score, &self.files[h.index])),
+            );
+        }
+        hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.len().cmp(&b.1.name.len())));
+        for (_, e) in hits.into_iter().take(limit.saturating_sub(out.len())) {
+            let subtitle = if e.subtitle.is_empty() { e.kind.label(self.lang).to_string() } else { e.subtitle.clone() };
+            out.push(ResultItem { kind: e.kind, name: e.name.clone(), subtitle, target: e.target.clone() });
+        }
+        self.results = out;
+        self.selected = self.selected.min(self.results.len().saturating_sub(1));
+    }
+
+    fn icon_for(&mut self, item: &ResultItem) -> Option<Icon> {
+        let key = match item.kind {
+            Kind::Apps => item.target.clone(),
+            Kind::Settings => "#settings".into(),
+            Kind::Calculator => "#calc".into(),
+            Kind::Folders => "#folder".into(),
+            Kind::Files => {
+                let ext = item.target.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+                // These carry their own icon; everything else shares one per type.
+                if matches!(ext.as_str(), "exe" | "ico" | "lnk" | "url" | "msc" | "cpl" | "appref-ms") || ext.is_empty()
+                {
+                    item.target.clone()
+                } else {
+                    format!(".{ext}")
+                }
+            }
+        };
+        if let Some(icon) = self.icons.get(&key) {
+            return icon.clone();
+        }
+        let s = self.scale;
+        let px = (ICON * s).round() as u32;
+        let g = &self.comp.graphics;
+        let glyph = |ch: char| -> Option<Icon> {
+            let style = TextStyle {
+                font: ICON_FONT,
+                size: 20.0 * s,
+                weight: Weight::Regular,
+                color: argb(235, 255, 255, 255),
+                max_width: 64.0 * s,
+            };
+            g.text(&ch.to_string(), &style).ok().map(|t| Icon::Glyph(t.brush, t.width, t.height))
+        };
+        let icon = match item.kind {
+            Kind::Settings => glyph(GLYPH_SETTINGS),
+            Kind::Calculator => glyph(GLYPH_CALC),
+            Kind::Apps => icons::for_shell_item(&item.target, 64)
+                .or_else(|| icons::for_path(&item.target))
+                .and_then(|p| g.image_brush(p.width, p.height, &p.bgra, px).ok().map(Icon::Image)),
+            Kind::Files | Kind::Folders => icons::for_path(&item.target)
+                .and_then(|p| g.image_brush(p.width, p.height, &p.bgra, px).ok().map(Icon::Image)),
+        };
+        self.icons.insert(key, icon.clone());
+        icon
+    }
+
+    // -------------------------------------------------------------- render
+
+    fn render(&mut self) {
+        if let Err(e) = self.try_render() {
+            log::warn!("launcher render: {e}");
+        }
+    }
+
+    fn text(
+        &self,
+        sprite: &SpriteVisual,
+        text: &str,
+        size: f32,
+        weight: Weight,
+        alpha: u8,
+        max: f32,
+    ) -> Result<(f32, f32)> {
+        let img = self.comp.graphics.text(
+            text,
+            &TextStyle {
+                font: TEXT_FONT,
+                size: size * self.scale,
+                weight,
+                color: argb(alpha, 255, 255, 255),
+                max_width: max,
+            },
+        )?;
+        sprite.SetBrush(&img.brush)?;
+        sprite.SetSize(Vector2 { x: img.width, y: img.height })?;
+        Ok((img.width, img.height))
+    }
+
+    fn try_render(&mut self) -> Result<()> {
+        let s = self.scale;
+        let w = self.width;
+        let c = self.comp.compositor.clone();
+        let pad = PAD * s;
+        let at =
+            |sprite: &SpriteVisual, x: f32, y: f32| sprite.SetOffset(Vector3 { x: x.round(), y: y.round(), z: 0.0 });
+
+        // Search row.
+        let icon_style = TextStyle {
+            font: ICON_FONT,
+            size: 16.0 * s,
+            weight: Weight::Regular,
+            color: argb(170, 255, 255, 255),
+            max_width: 40.0 * s,
+        };
+        let glyph = self.comp.graphics.text(&GLYPH_SEARCH.to_string(), &icon_style)?;
+        self.v.search_icon.SetBrush(&glyph.brush)?;
+        self.v.search_icon.SetSize(Vector2 { x: glyph.width, y: glyph.height })?;
+        at(&self.v.search_icon, pad + 14.0 * s, pad + (SEARCH_H * s - glyph.height) / 2.0)?;
+
+        let text_x = pad + 46.0 * s;
+        let max_text = w - text_x - pad - 16.0 * s;
+        let (shown, alpha) = if self.query.is_empty() {
+            (tr(self.lang, Text::SearchPlaceholder).to_string(), 110)
+        } else {
+            (self.query.clone(), 245)
+        };
+        let (qw, qh) = self.text(&self.v.query.clone(), &shown, 19.0, Weight::Regular, alpha, max_text)?;
+        let qy = pad + (SEARCH_H * s - qh) / 2.0;
+        at(&self.v.query, text_x, qy)?;
+        let caret_h = 22.0 * s;
+        let caret_x = if self.query.is_empty() { text_x } else { text_x + qw + 1.0 * s };
+        self.v.caret.SetSize(Vector2 { x: (1.5 * s).max(1.0), y: caret_h })?;
+        at(&self.v.caret, caret_x, pad + (SEARCH_H * s - caret_h) / 2.0)?;
+
+        // Kind chips.
+        self.chip_zones.clear();
+        let chip_h = 26.0 * s;
+        let chip_y = pad + SEARCH_H * s + (CHIPS_H * s - chip_h) / 2.0;
+        let mut x = pad + 8.0 * s;
+        for (i, kind) in CHIPS.iter().enumerate() {
+            let label = match kind {
+                None => tr(self.lang, Text::AllKinds),
+                Some(k) => k.label(self.lang),
+            };
+            let active = i == self.chip;
+            let (pill, sprite) = &self.v.chips[i];
+            let (tw, th) = self.text(sprite, label, 12.5, Weight::SemiBold, if active { 245 } else { 175 }, w / 3.0)?;
+            let cw = tw + 24.0 * s;
+            pill.set_color(&c, argb(if active { 64 } else { 16 }, 255, 255, 255))?;
+            pill.set_rect(x, chip_y, cw, chip_h, chip_h / 2.0)?;
+            at(sprite, x + 12.0 * s, chip_y + (chip_h - th) / 2.0)?;
+            self.chip_zones.push((x, chip_y, x + cw, chip_y + chip_h));
+            x += cw + 6.0 * s;
+        }
+
+        // Results.
+        let sep_y = pad + (SEARCH_H + CHIPS_H) * s + 2.0 * s;
+        self.v.separator.SetSize(Vector2 { x: w - 2.0 * pad, y: 1.0 })?;
+        at(&self.v.separator, pad, sep_y)?;
+        self.rows_top = pad + (SEARCH_H + CHIPS_H + GAP) * s;
+        let row_h = ROW_H * s;
+        let name_x = pad + 54.0 * s;
+        let max_name = w - name_x - pad - 12.0 * s;
+        let results = self.results.clone();
+        for (i, row) in self.v.rows.iter().enumerate() {
+            let visible = i < results.len();
+            row.icon.SetIsVisible(visible)?;
+            row.name.SetIsVisible(visible)?;
+            row.subtitle.SetIsVisible(visible)?;
+        }
+        for (i, item) in results.iter().enumerate().take(self.v.rows.len()) {
+            let y = self.rows_top + i as f32 * row_h;
+            let (icon_sprite, name, subtitle) =
+                (self.v.rows[i].icon.clone(), self.v.rows[i].name.clone(), self.v.rows[i].subtitle.clone());
+            let box_x = pad + 14.0 * s;
+            let box_y = y + (row_h - ICON * s) / 2.0;
+            match self.icon_for(item) {
+                Some(Icon::Image(brush)) => {
+                    icon_sprite.SetBrush(&brush)?;
+                    icon_sprite.SetSize(Vector2 { x: ICON * s, y: ICON * s })?;
+                    at(&icon_sprite, box_x, box_y)?;
+                }
+                Some(Icon::Glyph(brush, gw, gh)) => {
+                    icon_sprite.SetBrush(&brush)?;
+                    icon_sprite.SetSize(Vector2 { x: gw, y: gh })?;
+                    at(&icon_sprite, box_x + (ICON * s - gw) / 2.0, box_y + (ICON * s - gh) / 2.0)?;
+                }
+                None => icon_sprite.SetIsVisible(false)?,
+            }
+            let (_, nh) = self.text(&name, &item.name, 14.0, Weight::Regular, 245, max_name)?;
+            let (_, sh) = self.text(&subtitle, &item.subtitle, 11.5, Weight::Regular, 140, max_name)?;
+            let top = y + (row_h - nh - sh) / 2.0;
+            at(&name, name_x, top)?;
+            at(&subtitle, name_x, top + nh)?;
+        }
+
+        let no_results = results.is_empty() && !self.query.trim().is_empty();
+        self.v.empty.SetIsVisible(no_results)?;
+        if no_results {
+            let (_, eh) =
+                self.text(&self.v.empty.clone(), tr(self.lang, Text::NoResults), 13.0, Weight::Regular, 140, max_name)?;
+            at(&self.v.empty, name_x, self.rows_top + (row_h - eh) / 2.0)?;
+        }
+
+        // Highlight behind the selected row.
+        let has_rows = !results.is_empty();
+        self.v.highlight.visual.SetIsVisible(has_rows)?;
+        if has_rows {
+            let y = self.rows_top + self.selected as f32 * row_h;
+            self.v.highlight.set_rect(pad + 4.0 * s, y, w - 2.0 * pad - 8.0 * s, row_h, 10.0 * s)?;
+        }
+
+        // Panel and input region follow the content.
+        let rows = if has_rows { results.len().min(self.v.rows.len()) } else { usize::from(no_results) };
+        let height = if rows == 0 { sep_y + pad } else { self.rows_top + rows as f32 * row_h + pad };
+        self.v.glass.set_bounds(0.0, 0.0, w, height)?;
+        let r = (self.cfg.corner_radius * s * 2.0) as i32;
+        unsafe {
+            let rgn = CreateRoundRectRgn(0, 0, w as i32 + 1, height.ceil() as i32 + 1, r, r);
+            SetWindowRgn(self.hwnd, Some(rgn), true);
+        }
+        Ok(())
+    }
+
+    // --------------------------------------------------------------- input
+
+    fn set_query(&mut self, query: String) {
+        self.query = query;
+        self.selected = 0;
+        self.update_results();
+        self.render();
+    }
+
+    fn on_char(&mut self, unit: u16) {
+        match unit {
+            0x08 => {
+                let mut q = self.query.clone();
+                q.pop();
+                self.set_query(q);
+            }
+            // Ctrl+Backspace: delete the last word.
+            0x7F => {
+                let trimmed = self.query.trim_end();
+                let cut = trimmed.rfind(|c: char| c.is_whitespace() || "\\/.-_".contains(c)).map_or(0, |i| i + 1);
+                self.set_query(trimmed[..cut].to_string());
+            }
+            // Ctrl+V.
+            0x16 => {
+                if let Some(text) = clipboard::get_text(self.hwnd) {
+                    let line = text.lines().next().unwrap_or_default().to_string();
+                    self.set_query(format!("{}{line}", self.query));
+                }
+            }
+            // Ctrl+A / Ctrl+U: clear.
+            0x01 | 0x15 => self.set_query(String::new()),
+            u if u < 0x20 => {}
+            0xD800..=0xDBFF => self.high_surrogate = Some(unit),
+            0xDC00..=0xDFFF => {
+                if let Some(high) = self.high_surrogate.take() {
+                    let s = String::from_utf16_lossy(&[high, unit]);
+                    self.set_query(format!("{}{s}", self.query));
+                }
+            }
+            u => {
+                if let Some(ch) = char::from_u32(u as u32) {
+                    let mut q = self.query.clone();
+                    q.push(ch);
+                    self.set_query(q);
+                }
+            }
+        }
+    }
+
+    fn move_selection(&mut self, delta: isize) {
+        let n = self.results.len();
+        if n == 0 {
+            return;
+        }
+        self.selected = (self.selected as isize + delta).rem_euclid(n as isize) as usize;
+        self.render();
+    }
+
+    fn cycle_chip(&mut self, delta: isize) {
+        self.chip = (self.chip as isize + delta).rem_euclid(CHIPS.len() as isize) as usize;
+        self.selected = 0;
+        self.update_results();
+        self.render();
+    }
+
+    fn on_key(&mut self, vk: u16) -> bool {
+        let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
+        match vk {
+            k if k == VK_ESCAPE.0 => {
+                if self.query.is_empty() {
+                    self.hide();
+                } else {
+                    self.set_query(String::new());
+                }
+            }
+            k if k == VK_DOWN.0 => self.move_selection(1),
+            k if k == VK_UP.0 => self.move_selection(-1),
+            k if k == VK_NEXT.0 || k == VK_END.0 => {
+                self.selected = self.results.len().saturating_sub(1);
+                self.render();
+            }
+            k if k == VK_PRIOR.0 || k == VK_HOME.0 => {
+                self.selected = 0;
+                self.render();
+            }
+            k if k == VK_TAB.0 => self.cycle_chip(if shift { -1 } else { 1 }),
+            k if k == VK_RETURN.0 => self.open(self.selected, shift),
+            _ => return false,
+        }
+        true
+    }
+
+    /// Opens result `index`. With `reveal`, files and folders are shown in
+    /// Explorer instead.
+    fn open(&mut self, index: usize, reveal: bool) {
+        let Some(item) = self.results.get(index).cloned() else { return };
+        self.hide();
+        let ok = match item.kind {
+            Kind::Calculator => {
+                clipboard::set_text(self.hwnd, &item.target);
+                return;
+            }
+            Kind::Files | Kind::Folders if reveal => launch::show_in_folder(&item.target),
+            _ => launch::open(&item.target, None),
+        };
+        if ok {
+            self.history.record(&item.target);
+            self.history.save(&config::history_path());
+        } else {
+            log::warn!("launcher: could not open {}", item.target);
+        }
+    }
+
+    fn row_at(&self, y: f32) -> Option<usize> {
+        if y < self.rows_top {
+            return None;
+        }
+        let i = ((y - self.rows_top) / (ROW_H * self.scale)) as usize;
+        (i < self.results.len()).then_some(i)
+    }
+
+    fn on_mouse_move(&mut self, pt: (i32, i32)) {
+        // Ignore the synthetic move sent when the panel appears under a still mouse.
+        if pt == self.last_mouse {
+            return;
+        }
+        let first = self.last_mouse.0 == i32::MIN;
+        self.last_mouse = pt;
+        if first {
+            return;
+        }
+        if let Some(i) = self.row_at(pt.1 as f32) {
+            if i != self.selected {
+                self.selected = i;
+                self.render();
+            }
+        }
+    }
+
+    fn on_click(&mut self, pt: (i32, i32)) {
+        let (x, y) = (pt.0 as f32, pt.1 as f32);
+        if let Some(i) = self.chip_zones.iter().position(|&(x0, y0, x1, y1)| x >= x0 && x <= x1 && y >= y0 && y <= y1) {
+            self.chip = i;
+            self.selected = 0;
+            self.update_results();
+            self.render();
+            return;
+        }
+        if let Some(i) = self.row_at(y) {
+            let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
+            self.open(i, shift);
+        }
+    }
+
+    // ------------------------------------------------------------- plumbing
+
+    pub fn apply_config(&mut self, cfg: LauncherConfig, lang: Lang) {
+        let reindex = cfg.file_roots != self.cfg.file_roots
+            || cfg.exclude_dirs != self.cfg.exclude_dirs
+            || cfg.exclude_extensions != self.cfg.exclude_extensions
+            || cfg.max_indexed != self.cfg.max_indexed;
+        self.cfg = cfg;
+        if lang != self.lang {
+            self.lang = lang;
+            self.settings = settings_entries(lang);
+        }
+        match Self::create_visuals(&self.comp, &self.win, &self.cfg) {
+            Ok(v) => self.v = v,
+            Err(e) => log::error!("launcher visuals: {e}"),
+        }
+        self.icons.clear();
+        if reindex {
+            self.files_at = None;
+            self.load_files();
+        }
+        if self.visible {
+            self.update_results();
+            self.place_window();
+            self.render();
+        }
+    }
+
+    pub fn on_display_change(&mut self) {
+        self.icons.clear();
+        if self.visible {
+            self.place_window();
+            self.render();
+        }
+    }
+
+    pub fn handle(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
+        match msg {
+            WM_CHAR => self.on_char(wparam.0 as u16),
+            WM_KEYDOWN => {
+                if !self.on_key(wparam.0 as u16) {
+                    return None;
+                }
+            }
+            WM_ACTIVATE => {
+                // Clicking elsewhere or switching apps closes the panel.
+                if wparam.0 & 0xFFFF == 0 {
+                    self.hide();
+                }
+                return None;
+            }
+            WM_MOUSEMOVE => self.on_mouse_move(point(lparam)),
+            WM_LBUTTONDOWN => {}
+            WM_LBUTTONUP => self.on_click(point(lparam)),
+            WM_LAUNCHER_APPS | WM_LAUNCHER_FILES => {
+                // SAFETY: posted by `post_box` with a leaked `Box<Vec<Entry>>`.
+                let entries = *unsafe { Box::from_raw(lparam.0 as *mut Vec<Entry>) };
+                if msg == WM_LAUNCHER_APPS {
+                    self.apps = entries;
+                    self.apps_at = Some(Instant::now());
+                    self.apps_loading = false;
+                } else {
+                    self.files = entries;
+                    self.files_at = Some(Instant::now());
+                    self.files_loading = false;
+                }
+                if self.visible {
+                    self.update_results();
+                    self.render();
+                }
+            }
+            _ => return None,
+        }
+        Some(LRESULT(0))
+    }
+}
+
+fn point(lparam: LPARAM) -> (i32, i32) {
+    ((lparam.0 & 0xFFFF) as u16 as i16 as i32, ((lparam.0 >> 16) & 0xFFFF) as u16 as i16 as i32)
+}
+
+/// Hands `value` to the UI thread through a posted message. If the window is
+/// gone, the value is dropped here instead of leaking.
+fn post_box<T>(hwnd: isize, msg: u32, value: T) {
+    let raw = Box::into_raw(Box::new(value));
+    let posted = unsafe { PostMessageW(Some(HWND(hwnd as *mut _)), msg, WPARAM(0), LPARAM(raw as isize)) };
+    if posted.is_err() {
+        // SAFETY: the message was not queued, so nobody else owns `raw`.
+        drop(unsafe { Box::from_raw(raw) });
+    }
+}
+
+/// Start menu entries that are not apps: uninstallers, readmes, web links.
+fn is_noise(name: &str) -> bool {
+    let n = name.to_lowercase();
+    ["uninstall", "desinstalar", "readme", "leia-me", "release notes", "website"].iter().any(|w| n.contains(w))
+}
+
+/// Expands `%VAR%` references, e.g. `%USERPROFILE%\Projects`.
+fn expand_env(path: &str) -> String {
+    let mut out = String::new();
+    let mut rest = path;
+    while let Some(start) = rest.find('%') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        match after.find('%') {
+            Some(end) => {
+                let name = &after[..end];
+                match std::env::var(name) {
+                    Ok(v) => out.push_str(&v),
+                    Err(_) => out.push_str(&rest[start..start + end + 2]),
+                }
+                rest = &after[end + 1..];
+            }
+            None => {
+                out.push_str(&rest[start..]);
+                rest = "";
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}

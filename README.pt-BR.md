@@ -33,8 +33,9 @@ menu Iniciar nativos, em vez de substituí-los. O Lunar segue outro caminho:
 
 ## Situação
 
-O Lunar está em **pré-alfa**. A Fase 0 (fundação) e a Fase 1 (dock) estão
-implementadas; veja o [roadmap](docs/roadmap.md).
+O Lunar está em **pré-alfa**. As Fases 0 (fundação) e 1 (dock) estão
+implementadas e a Fase 2 (barra superior e launcher) está em andamento; veja o
+[roadmap](docs/roadmap.md).
 
 | Recurso | Situação |
 | --- | --- |
@@ -44,8 +45,10 @@ implementadas; veja o [roadmap](docs/roadmap.md).
 | Ficar acima das janelas e se esconder em apps de tela cheia | Pronto |
 | Captura da tecla Windows (Iniciar, nada ou launcher do Lunar) | Pronto |
 | Supervisor com recuperação de falhas e início automático | Pronto |
-| `config.toml` com recarga ao vivo | Pronto |
-| Barra superior, bandeja, ilha dinâmica, launcher, widgets, wallpapers | Planejado |
+| `config.toml` com recarga ao vivo, interface em inglês e português (Brasil) | Pronto |
+| Barra superior: relógio, data, CPU e RAM, Configurações rápidas e notificações | Pronto |
+| Launcher na tecla Windows: apps, configurações, pastas, arquivos, calculadora, filtros por tipo e exclusões | Pronto |
+| Ícones próprios da bandeja, ilha dinâmica, histórico da área de transferência, widgets, wallpapers | Planejado |
 
 ## Primeiros passos
 
@@ -63,7 +66,8 @@ cargo build --release
 .\target\release\lunar.exe
 ```
 
-O `lunar.exe` é o supervisor; ele inicia o `lunar-dock.exe` da mesma pasta.
+O `lunar.exe` é o supervisor; ele inicia o `lunar-ui.exe` (dock, barra superior e
+launcher) da mesma pasta.
 
 Para iniciar o Lunar ao entrar no Windows:
 
@@ -77,28 +81,47 @@ Para iniciar o Lunar ao entrar no Windows:
 | Situação | O que fazer |
 | --- | --- |
 | Algo parece errado | Pressione **Ctrl + Alt + Shift + Esc**: o Lunar devolve a barra nativa e fecha |
-| O Lunar não está rodando e a barra continua escondida | Execute `lunar-dock.exe --restore-taskbar` |
-| A dock continua caindo | O supervisor devolve a barra sozinho após 3 quedas em 60 s |
+| O Lunar não está rodando e a barra continua escondida | Execute `lunar-ui.exe --restore-taskbar` |
+| O Lunar continua caindo | O supervisor devolve a barra sozinho após 3 quedas em 60 s |
 
 ## Configuração
 
 As configurações ficam em `%APPDATA%\Lunar\config.toml`, criado na primeira
 execução. As mudanças valem na hora. Clique com o botão direito na dock e
-escolha **Edit settings** para abrir o arquivo. Veja todas as opções em
+escolha **Editar configurações** para abrir o arquivo. Veja todas as opções em
 [docs/configuration.md](docs/configuration.md).
 
 Os logs ficam em `%LOCALAPPDATA%\Lunar\logs`.
+
+O idioma da interface segue o Windows; para fixar um, use
+`language = "pt-BR"` ou `language = "en"` na seção `[shell]`.
+
+## Launcher
+
+Toque na **tecla Windows** para abrir o launcher, digite e pressione **Enter**.
+
+| Entrada | Ação |
+| --- | --- |
+| Prefixo `a:` `s:` `p:` `f:` | Busca só apps, configurações, pastas ou arquivos |
+| Prefixo `=`, ou qualquer conta como `12*(3+4)` | Calculadora; Enter copia o resultado |
+| Setas para cima e para baixo, Page Up / Page Down | Move a seleção |
+| Tab / Shift + Tab | Troca o filtro de tipo (Tudo, Apps, Configurações, Pastas, Arquivos) |
+| Shift + Enter | Mostra o arquivo ou a pasta no Explorer |
+| Esc | Limpa a busca e depois fecha |
+
+Os resultados que você abre com frequência sobem no ranking. Tipos removidos de
+`default_kinds` continuam acessíveis pelo prefixo.
 
 ## Estrutura do projeto
 
 ```text
 apps/
   lunar/          supervisor: inicia e reinicia os módulos, início automático
-  lunar-dock/     a dock
+  lunar-ui/       dock, barra superior e launcher (um processo, uma thread de UI)
 crates/
-  lunar-core/     configuração, cálculo de layout, log (independe de plataforma, com testes)
-  shell-win/      integração com o shell do Windows: barra, AppBar, janelas, hooks, ícones
-  ui-kit/         kit de UI sobre a Visual Layer: vidro, superfícies, animação
+  lunar-core/     configuração, layout, busca, calculadora, idiomas, log (independe de plataforma, com testes)
+  shell-win/      integração com o shell do Windows: barra, AppBar, janelas, hooks, ícones, apps, sistema
+  ui-kit/         kit de UI sobre a Visual Layer: vidro, texto, superfícies, animação
 docs/             arquitetura, roadmap, configuração, guia de desenvolvimento
 ```
 

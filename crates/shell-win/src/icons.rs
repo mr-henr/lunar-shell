@@ -2,15 +2,16 @@
 
 use crate::wide;
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, GetObjectW, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
-    DIB_RGB_COLORS, HGDIOBJ,
+    DIB_RGB_COLORS, HBITMAP, HGDIOBJ,
 };
 use windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES;
 use windows::Win32::UI::Controls::{IImageList, ILD_TRANSPARENT};
 use windows::Win32::UI::Shell::{
-    SHGetFileInfoW, SHGetImageList, SHFILEINFOW, SHGFI_SYSICONINDEX, SHIL_EXTRALARGE, SHIL_JUMBO,
+    IShellItemImageFactory, SHCreateItemFromParsingName, SHGetFileInfoW, SHGetImageList, SHFILEINFOW,
+    SHGFI_SYSICONINDEX, SHIL_EXTRALARGE, SHIL_JUMBO, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyIcon, GetClassLongPtrW, GetIconInfo, SendMessageTimeoutW, GCLP_HICON, HICON, ICONINFO, ICON_BIG,
@@ -158,4 +159,51 @@ pub fn for_window(hwnd: HWND) -> Option<IconPixels> {
         result = unsafe { GetClassLongPtrW(hwnd, GCLP_HICON) };
     }
     (result != 0).then(|| hicon_to_pixels(HICON(result as *mut _))).flatten()
+}
+
+/// Reads a 32-bit `HBITMAP` from the shell image factory (premultiplied
+/// alpha) and deletes it.
+fn take_shell_bitmap(bitmap: HBITMAP) -> Option<IconPixels> {
+    let result = (|| {
+        let mut bmp = BITMAP::default();
+        let got =
+            unsafe { GetObjectW(HGDIOBJ(bitmap.0), size_of::<BITMAP>() as i32, Some(&mut bmp as *mut _ as *mut _)) };
+        if got == 0 || bmp.bmWidth <= 0 || bmp.bmHeight == 0 {
+            return None;
+        }
+        let (w, h) = (bmp.bmWidth as u32, bmp.bmHeight.unsigned_abs());
+        let mut bi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w as i32,
+                biHeight: -(h as i32),
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut px = vec![0u8; (w * h * 4) as usize];
+        let dc = unsafe { CreateCompatibleDC(None) };
+        let lines = unsafe { GetDIBits(dc, bitmap, 0, h, Some(px.as_mut_ptr() as *mut _), &mut bi, DIB_RGB_COLORS) };
+        unsafe {
+            let _ = DeleteDC(dc);
+        }
+        (lines != 0).then_some(IconPixels { width: w, height: h, bgra: px })
+    })();
+    unsafe {
+        let _ = DeleteObject(HGDIOBJ(bitmap.0));
+    }
+    result
+}
+
+/// Icon of any shell item by parsing name: a path, or a
+/// `shell:AppsFolder\...` app target (Store apps included).
+pub fn for_shell_item(parsing_name: &str, size: i32) -> Option<IconPixels> {
+    let name = wide(parsing_name);
+    let factory: IShellItemImageFactory = unsafe { SHCreateItemFromParsingName(PCWSTR(name.as_ptr()), None) }.ok()?;
+    let bitmap =
+        unsafe { factory.GetImage(SIZE { cx: size, cy: size }, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK) }.ok()?;
+    take_shell_bitmap(bitmap)
 }

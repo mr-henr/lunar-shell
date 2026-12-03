@@ -23,19 +23,17 @@ use windows::UI::Composition::{Compositor, ContainerVisual};
 pub use windows::UI::Color;
 pub use windows_numerics::{Vector2, Vector3};
 
-/// A compositor bound to a Win32 window.
-pub struct Ui {
+/// Composition resources shared by every window on one UI thread.
+pub struct Composition {
     _queue: DispatcherQueueController,
     pub compositor: Compositor,
-    _target: DesktopWindowTarget,
-    pub root: ContainerVisual,
     pub graphics: surface::Graphics,
 }
 
-impl Ui {
-    /// Sets up composition for `hwnd`. Call once, on the window's thread.
-    /// The window needs `WS_EX_NOREDIRECTIONBITMAP` to be transparent.
-    pub fn new(hwnd: HWND) -> Result<Self> {
+impl Composition {
+    /// Sets up composition for the calling thread. Call once per UI thread,
+    /// before creating any [`WindowRoot`].
+    pub fn new() -> Result<Self> {
         let queue = unsafe {
             CreateDispatcherQueueController(DispatcherQueueOptions {
                 dwSize: size_of::<DispatcherQueueOptions>() as u32,
@@ -44,14 +42,26 @@ impl Ui {
             })?
         };
         let compositor = Compositor::new()?;
-        let interop: ICompositorDesktopInterop = compositor.cast()?;
+        let graphics = surface::Graphics::new(&compositor)?;
+        Ok(Self { _queue: queue, compositor, graphics })
+    }
+
+    /// Binds a visual tree to `hwnd`. The window needs
+    /// `WS_EX_NOREDIRECTIONBITMAP` to be transparent.
+    pub fn attach(&self, hwnd: HWND) -> Result<WindowRoot> {
+        let interop: ICompositorDesktopInterop = self.compositor.cast()?;
         let target = unsafe { interop.CreateDesktopWindowTarget(hwnd, true)? };
-        let root = compositor.CreateContainerVisual()?;
+        let root = self.compositor.CreateContainerVisual()?;
         root.SetRelativeSizeAdjustment(Vector2 { x: 1.0, y: 1.0 })?;
         target.SetRoot(&root)?;
-        let graphics = surface::Graphics::new(&compositor)?;
-        Ok(Self { _queue: queue, compositor, _target: target, root, graphics })
+        Ok(WindowRoot { _target: target, root })
     }
+}
+
+/// The visual tree of one window.
+pub struct WindowRoot {
+    _target: DesktopWindowTarget,
+    pub root: ContainerVisual,
 }
 
 /// Color from (a, r, g, b).

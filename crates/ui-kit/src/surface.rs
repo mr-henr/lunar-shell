@@ -1,32 +1,68 @@
 //! Drawing surfaces: Direct2D draws, the Visual Layer displays.
 
-use windows::core::{Interface, Result};
+use windows::core::{w, Interface, Result, PCWSTR};
 use windows::Graphics::DirectX::{DirectXAlphaMode, DirectXPixelFormat};
 use windows::Graphics::SizeInt32;
 use windows::Win32::Foundation::POINT;
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U,
+    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1Device, ID2D1DeviceContext, ID2D1Factory1, D2D1_BITMAP_OPTIONS_NONE,
-    D2D1_BITMAP_PROPERTIES1, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
+    D2D1_BITMAP_PROPERTIES1, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_FACTORY_TYPE_SINGLE_THREADED,
+    D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
 };
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11CreateDevice, ID3D11Device, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION,
 };
+use windows::Win32::Graphics::DirectWrite::{
+    DWriteCreateFactory, IDWriteFactory, DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL,
+    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_METRICS,
+    DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
+};
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::System::WinRT::Composition::{ICompositionDrawingSurfaceInterop, ICompositorInterop};
+use windows::UI::Color;
 use windows::UI::Composition::{
     CompositionBitmapInterpolationMode, CompositionGraphicsDevice, CompositionStretch, CompositionSurfaceBrush,
     Compositor,
 };
+use windows_numerics::Vector2;
 
 pub struct Graphics {
     pub device: CompositionGraphicsDevice,
     compositor: Compositor,
     _d2d: ID2D1Device,
+    dwrite: IDWriteFactory,
+}
+
+/// Font weight for [`TextStyle`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Weight {
+    Regular,
+    SemiBold,
+}
+
+/// How to draw a piece of text.
+#[derive(Debug, Clone, Copy)]
+pub struct TextStyle<'a> {
+    /// Font family. Missing families fall back to the system UI font.
+    pub font: &'a str,
+    /// Size in physical pixels.
+    pub size: f32,
+    pub weight: Weight,
+    pub color: Color,
+    /// Longer text is cut with an ellipsis.
+    pub max_width: f32,
+}
+
+/// A text image ready to put on a sprite.
+pub struct TextImage {
+    pub brush: CompositionSurfaceBrush,
+    pub width: f32,
+    pub height: f32,
 }
 
 fn d3d_device(kind: D3D_DRIVER_TYPE) -> Result<ID3D11Device> {
@@ -55,49 +91,105 @@ impl Graphics {
         let d2d = unsafe { factory.CreateDevice(&dxgi)? };
         let interop: ICompositorInterop = compositor.cast()?;
         let device = unsafe { interop.CreateGraphicsDevice(&d2d)? };
-        Ok(Self { device, compositor: compositor.clone(), _d2d: d2d })
+        let dwrite: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
+        Ok(Self { device, compositor: compositor.clone(), _d2d: d2d, dwrite })
     }
 
-    /// Creates a brush from premultiplied BGRA pixels, resampled to `size` x
-    /// `size` pixels with a high-quality filter.
-    pub fn image_brush(&self, width: u32, height: u32, bgra: &[u8], size: u32) -> Result<CompositionSurfaceBrush> {
-        let size = size.max(1);
+    /// Draws `text` into a new surface sized to fit it.
+    pub fn text(&self, text: &str, style: &TextStyle) -> Result<TextImage> {
+        let utf16: Vec<u16> = text.encode_utf16().collect();
+        let family: Vec<u16> = style.font.encode_utf16().chain([0]).collect();
+        let weight = match style.weight {
+            Weight::Regular => DWRITE_FONT_WEIGHT_NORMAL,
+            Weight::SemiBold => DWRITE_FONT_WEIGHT_SEMI_BOLD,
+        };
+        let format = unsafe {
+            self.dwrite.CreateTextFormat(
+                PCWSTR(family.as_ptr()),
+                None,
+                weight,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                style.size,
+                w!(""),
+            )?
+        };
+        unsafe {
+            format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            let sign = self.dwrite.CreateEllipsisTrimmingSign(&format)?;
+            let trimming = DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, ..Default::default() };
+            format.SetTrimming(&trimming, &sign)?;
+        }
+        let layout =
+            unsafe { self.dwrite.CreateTextLayout(&utf16, &format, style.max_width.max(1.0), style.size * 2.0)? };
+        let mut m = DWRITE_TEXT_METRICS::default();
+        unsafe { layout.GetMetrics(&mut m)? };
+        let width = m.widthIncludingTrailingWhitespace.min(style.max_width).ceil().max(1.0);
+        let height = m.height.ceil().max(1.0);
+        let c = style.color;
+        let color =
+            D2D1_COLOR_F { r: c.R as f32 / 255.0, g: c.G as f32 / 255.0, b: c.B as f32 / 255.0, a: c.A as f32 / 255.0 };
+        let brush = self.draw(width as u32, height as u32, |dc, x, y| unsafe {
+            let fill = dc.CreateSolidColorBrush(&color, None)?;
+            dc.DrawTextLayout(Vector2 { x, y }, &layout, &fill, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+            Ok(())
+        })?;
+        brush.SetStretch(CompositionStretch::None)?;
+        brush.SetHorizontalAlignmentRatio(0.0)?;
+        brush.SetVerticalAlignmentRatio(0.0)?;
+        Ok(TextImage { brush, width, height })
+    }
+
+    /// Creates a `width` x `height` surface, lets `paint` draw on it with
+    /// Direct2D (origin passed as x, y) and returns a brush showing it.
+    pub fn draw(
+        &self,
+        width: u32,
+        height: u32,
+        paint: impl FnOnce(&ID2D1DeviceContext, f32, f32) -> Result<()>,
+    ) -> Result<CompositionSurfaceBrush> {
         let surface = self.device.CreateDrawingSurface2(
-            SizeInt32 { Width: size as i32, Height: size as i32 },
+            SizeInt32 { Width: width.max(1) as i32, Height: height.max(1) as i32 },
             DirectXPixelFormat::B8G8R8A8UIntNormalized,
             DirectXAlphaMode::Premultiplied,
         )?;
         let interop: ICompositionDrawingSurfaceInterop = surface.cast()?;
         let mut offset = POINT::default();
         let dc: ID2D1DeviceContext = unsafe { interop.BeginDraw(None, &mut offset)? };
-        let drawn = (|| -> Result<()> {
-            unsafe {
-                dc.SetDpi(96.0, 96.0);
-                dc.Clear(None);
-                let props = D2D1_BITMAP_PROPERTIES1 {
-                    pixelFormat: D2D1_PIXEL_FORMAT {
-                        format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                        alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-                    },
-                    dpiX: 96.0,
-                    dpiY: 96.0,
-                    bitmapOptions: D2D1_BITMAP_OPTIONS_NONE,
-                    colorContext: std::mem::ManuallyDrop::new(None),
-                };
-                let bitmap =
-                    dc.CreateBitmap(D2D_SIZE_U { width, height }, Some(bgra.as_ptr() as *const _), width * 4, &props)?;
-                let x = offset.x as f32;
-                let y = offset.y as f32;
-                let dest = D2D_RECT_F { left: x, top: y, right: x + size as f32, bottom: y + size as f32 };
-                dc.DrawBitmap(&bitmap, Some(&dest), 1.0, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None);
-            }
-            Ok(())
-        })();
+        unsafe {
+            dc.SetDpi(96.0, 96.0);
+            dc.Clear(None);
+        }
+        let drawn = paint(&dc, offset.x as f32, offset.y as f32);
         unsafe { interop.EndDraw()? };
         drawn?;
         let brush = self.compositor.CreateSurfaceBrushWithSurface(&surface)?;
-        brush.SetStretch(CompositionStretch::Uniform)?;
         brush.SetBitmapInterpolationMode(CompositionBitmapInterpolationMode::Linear)?;
+        Ok(brush)
+    }
+
+    /// Creates a brush from premultiplied BGRA pixels, resampled to `size` x
+    /// `size` pixels with a high-quality filter.
+    pub fn image_brush(&self, width: u32, height: u32, bgra: &[u8], size: u32) -> Result<CompositionSurfaceBrush> {
+        let size = size.max(1);
+        let brush = self.draw(size, size, |dc, x, y| unsafe {
+            let props = D2D1_BITMAP_PROPERTIES1 {
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                },
+                dpiX: 96.0,
+                dpiY: 96.0,
+                bitmapOptions: D2D1_BITMAP_OPTIONS_NONE,
+                colorContext: std::mem::ManuallyDrop::new(None),
+            };
+            let bitmap =
+                dc.CreateBitmap(D2D_SIZE_U { width, height }, Some(bgra.as_ptr() as *const _), width * 4, &props)?;
+            let dest = D2D_RECT_F { left: x, top: y, right: x + size as f32, bottom: y + size as f32 };
+            dc.DrawBitmap(&bitmap, Some(&dest), 1.0, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None);
+            Ok(())
+        })?;
+        brush.SetStretch(CompositionStretch::Uniform)?;
         Ok(brush)
     }
 }

@@ -6,9 +6,12 @@
 #![cfg(windows)]
 
 pub mod appbar;
+pub mod apps;
+pub mod clipboard;
 pub mod icons;
 pub mod keyboard;
 pub mod launch;
+pub mod sysinfo;
 pub mod taskbar;
 pub mod windows_list;
 

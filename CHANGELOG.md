@@ -9,7 +9,7 @@ All notable changes to this project are documented here. The format follows
 ### Added
 
 - Workspace with `lunar-core`, `shell-win` and `ui-kit` crates and the `lunar`
-  and `lunar-dock` apps.
+  and `lunar-ui` apps.
 - Glass dock on the Windows Visual Layer: backdrop blur, tint, rounded corners
   and edge light.
 - macOS-style magnification with cursor-anchored layout, for bottom, left and
@@ -25,6 +25,17 @@ All notable changes to this project are documented here. The format follows
   crashes, and sign-in autostart.
 - Live-reloaded `config.toml`, file logging, emergency hotkey
   Ctrl + Alt + Shift + Esc.
+- Top bar: glass AppBar with date and time in the user's locale, CPU and RAM
+  usage, and buttons for Quick Settings and the notification center. Hides
+  with the dock during full-screen apps. Configured in `[topbar]`.
+- Launcher on the Windows key: fuzzy search over installed apps (classic and
+  Store), about 40 Windows settings pages, folders and files, plus a
+  calculator. Type chips and `a:`, `s:`, `p:`, `f:`, `=` prefixes, default
+  kinds and folder and extension exclusions, ranking by launch history,
+  keyboard and mouse navigation, Shift + Enter to reveal in Explorer.
+  Configured in `[launcher]`.
+- English and Portuguese (Brazil) interface, following the Windows language or
+  set with `shell.language`.
 
 ### Fixed
 
@@ -38,6 +49,10 @@ All notable changes to this project are documented here. The format follows
   now hidden again the moment Explorer shows it.
 
 ### Changed
+
+- The `lunar-dock` app is now `lunar-ui` and hosts the dock, the top bar and
+  the launcher in one process.
+- `shell.win_key` defaults to `launcher`.
 
 - The dock hides while a full-screen app (game, video, F11 browser) is in the
   foreground and comes back when it leaves. Maximized windows do not count.

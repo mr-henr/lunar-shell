@@ -121,7 +121,7 @@ fn main() {
         }
     }
     let _ = args;
-    supervise("lunar-dock");
+    supervise("lunar-ui");
 }
 
 #[cfg(test)]
