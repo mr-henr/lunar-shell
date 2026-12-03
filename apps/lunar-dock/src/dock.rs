@@ -1,0 +1,827 @@
+//! Dock state, layout and input handling.
+
+use crate::window::request_exit;
+use lunar_core::config::{self, Config, DockPosition, PinnedApp, WinKeyAction};
+use lunar_core::layout::{self, DockLayout, DockMetrics};
+use shell_win::appbar::{AppBar, Edge};
+use shell_win::windows_list::{self, AppWindow};
+use shell_win::{icons, keyboard, launch, taskbar};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::time::SystemTime;
+use ui_kit::glass::{Glass, GlassStyle};
+use ui_kit::{anim, argb, Ui, Vector2, Vector3};
+use windows::core::{h, Interface, Result};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    CreateRectRgn, GetMonitorInfoW, MonitorFromPoint, SetWindowRgn, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
+};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    RegisterHotKey, TrackMouseEvent, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, TME_LEAVE,
+    TRACKMOUSEEVENT, VK_ESCAPE,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, KillTimer, SetForegroundWindow, SetTimer, SetWindowPos,
+    ShowWindow, TrackPopupMenu, HWND_TOPMOST, MF_SEPARATOR, MF_STRING, SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE,
+    TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP,
+};
+use windows::UI::Composition::{CompositionBrush, ContainerVisual, ImplicitAnimationCollection, SpriteVisual, Visual};
+
+/// Posted by the keyboard hook when the Windows key is tapped alone.
+pub const WM_WINKEY: u32 = WM_APP + 1;
+/// AppBar notifications from the system.
+pub const WM_APPBAR: u32 = WM_APP + 2;
+
+const TIMER_REFRESH: usize = 1;
+const TIMER_WATCH: usize = 2;
+const REFRESH_DELAY_MS: u32 = 60;
+const WATCH_INTERVAL_MS: u32 = 2000;
+const HOTKEY_EMERGENCY: i32 = 1;
+
+const ABN_POSCHANGED: u32 = 1;
+const ABN_FULLSCREENAPP: u32 = 2;
+
+const CMD_PIN: usize = 1;
+const CMD_CLOSE: usize = 2;
+const CMD_NEW_WINDOW: usize = 3;
+const CMD_EDIT_CONFIG: usize = 10;
+const CMD_RELOAD: usize = 11;
+const CMD_QUIT: usize = 12;
+
+const DOT: f32 = 5.0;
+const DOT_ACTIVE: f32 = 14.0;
+
+struct Item {
+    key: String,
+    path: String,
+    args: Option<String>,
+    name: String,
+    pinned: bool,
+    windows: Vec<AppWindow>,
+    visual: SpriteVisual,
+    dot: SpriteVisual,
+}
+
+/// Everything needed to create the visuals of a dock item.
+struct ItemSpec {
+    key: String,
+    path: String,
+    args: Option<String>,
+    name: String,
+    pinned: bool,
+    hwnd: Option<HWND>,
+}
+
+pub struct Dock {
+    hwnd: HWND,
+    cfg: Config,
+    cfg_path: PathBuf,
+    cfg_mtime: Option<SystemTime>,
+    ui: Ui,
+    glass: Glass,
+    divider: SpriteVisual,
+    icons_layer: ContainerVisual,
+    item_anim: ImplicitAnimationCollection,
+    items: Vec<Item>,
+    icon_cache: HashMap<String, CompositionBrush>,
+    metrics: DockMetrics,
+    /// Window size in pixels: (length along the dock axis, thickness).
+    axis_len: f32,
+    thickness: f32,
+    cursor: Option<f32>,
+    tracking: bool,
+    taskbar_hidden: bool,
+    appbar: Option<AppBar>,
+    shell_msg: u32,
+    taskbar_created_msg: u32,
+}
+
+fn mtime(path: &PathBuf) -> Option<SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+fn edge_of(p: DockPosition) -> Edge {
+    match p {
+        DockPosition::Bottom => Edge::Bottom,
+        DockPosition::Left => Edge::Left,
+        DockPosition::Right => Edge::Right,
+    }
+}
+
+fn wide(s: &str) -> Vec<u16> {
+    shell_win::wide(s)
+}
+
+impl Dock {
+    pub fn new(hwnd: HWND) -> Result<Self> {
+        let cfg_path = config::config_path();
+        let cfg = Config::load_or_create(&cfg_path).unwrap_or_else(|e| {
+            log::error!("{e}; using defaults");
+            Config::default()
+        });
+        ui_kit::backdrop::enable(hwnd);
+        let ui = Ui::new(hwnd)?;
+        let (glass, divider, icons_layer, item_anim) = Self::create_layers(&ui, &cfg)?;
+        let dock = Self {
+            hwnd,
+            cfg_mtime: mtime(&cfg_path),
+            cfg,
+            cfg_path,
+            ui,
+            glass,
+            divider,
+            icons_layer,
+            item_anim,
+            items: Vec::new(),
+            icon_cache: HashMap::new(),
+            metrics: DockMetrics { icon: 48.0, spacing: 6.0, padding: 8.0, max_scale: 1.6, range: 2.5 },
+            axis_len: 0.0,
+            thickness: 0.0,
+            cursor: None,
+            tracking: false,
+            taskbar_hidden: false,
+            appbar: None,
+            shell_msg: windows_list::register_shell_hook(hwnd),
+            taskbar_created_msg: windows_list::taskbar_created_message(),
+        };
+        Ok(dock)
+    }
+
+    fn create_layers(
+        ui: &Ui,
+        cfg: &Config,
+    ) -> Result<(Glass, SpriteVisual, ContainerVisual, ImplicitAnimationCollection)> {
+        let c = &ui.compositor;
+        let d = &cfg.dock;
+        let ms = d.animation_ms;
+        let (_, r, g, b) = config::parse_color(&d.tint);
+        let style = GlassStyle {
+            corner_radius: d.corner_radius,
+            tint: argb((d.tint_opacity * 255.0) as u8, r, g, b),
+            edge_light: d.edge_light,
+        };
+        let plate_anim = anim::implicit(c, ms, &["Offset"], &["Size"])?;
+        let glass = Glass::new(c, &style, &plate_anim)?;
+
+        let divider = c.CreateSpriteVisual()?;
+        divider.SetBrush(&c.CreateColorBrushWithColor(argb(70, 255, 255, 255))?)?;
+        divider.SetImplicitAnimations(&anim::implicit(c, ms, &["Offset"], &[])?)?;
+
+        let icons_layer = c.CreateContainerVisual()?;
+        icons_layer.SetRelativeSizeAdjustment(Vector2 { x: 1.0, y: 1.0 })?;
+
+        let children = ui.root.Children()?;
+        children.RemoveAll()?;
+        children.InsertAtTop(&glass.visual)?;
+        children.InsertAtTop(&divider)?;
+        children.InsertAtTop(&icons_layer)?;
+
+        let item_anim = anim::implicit(c, ms, &["Offset", "Scale"], &["Size"])?;
+        Ok((glass, divider, icons_layer, item_anim))
+    }
+
+    // ---------------------------------------------------------------- setup
+
+    pub fn show(&mut self) {
+        if let Err(e) = self.apply_shell_settings() {
+            log::error!("shell settings: {e}");
+        }
+        self.layout_window();
+        self.sync_items();
+        self.render();
+        unsafe {
+            let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+            SetTimer(Some(self.hwnd), TIMER_WATCH, WATCH_INTERVAL_MS, None);
+            if RegisterHotKey(
+                Some(self.hwnd),
+                HOTKEY_EMERGENCY,
+                MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT,
+                VK_ESCAPE.0 as u32,
+            )
+            .is_err()
+            {
+                log::warn!("emergency hotkey Ctrl+Alt+Shift+Esc is taken by another app");
+            }
+        }
+        log::info!("dock started with {} items", self.items.len());
+    }
+
+    fn apply_shell_settings(&mut self) -> Result<()> {
+        if self.cfg.shell.hide_taskbar {
+            taskbar::hide();
+            self.taskbar_hidden = true;
+        } else if self.taskbar_hidden {
+            taskbar::restore();
+            self.taskbar_hidden = false;
+        }
+        keyboard::uninstall();
+        if self.cfg.shell.win_key != WinKeyAction::Start {
+            keyboard::install(self.hwnd, WM_WINKEY)?;
+        }
+        Ok(())
+    }
+
+    pub fn shutdown(mut self) {
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), TIMER_WATCH);
+            let _ = KillTimer(Some(self.hwnd), TIMER_REFRESH);
+            let _ = UnregisterHotKey(Some(self.hwnd), HOTKEY_EMERGENCY);
+        }
+        keyboard::uninstall();
+        if let Some(mut bar) = self.appbar.take() {
+            bar.remove();
+        }
+        if self.taskbar_hidden {
+            taskbar::restore();
+        }
+    }
+
+    // ------------------------------------------------------------- geometry
+
+    fn dpi_scale(&self) -> f32 {
+        let dpi = unsafe { GetDpiForWindow(self.hwnd) };
+        if dpi == 0 {
+            1.0
+        } else {
+            dpi as f32 / 96.0
+        }
+    }
+
+    fn monitor_rect() -> RECT {
+        let monitor = unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) };
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        unsafe {
+            let _ = GetMonitorInfoW(monitor, &mut info);
+        }
+        info.rcMonitor
+    }
+
+    fn vertical(&self) -> bool {
+        self.cfg.dock.position.is_vertical()
+    }
+
+    fn plate_thickness(&self) -> f32 {
+        self.metrics.icon + self.metrics.padding * 2.0
+    }
+
+    /// Sizes and positions the window and reserves screen space.
+    fn layout_window(&mut self) {
+        let s = self.dpi_scale();
+        let d = &self.cfg.dock;
+        self.metrics = DockMetrics {
+            icon: (d.icon_size * s).round(),
+            spacing: (d.spacing * s).round(),
+            padding: (d.padding * s).round(),
+            max_scale: d.magnification,
+            range: d.magnify_range,
+        };
+        let margin = (d.margin * s).round() as i32;
+        let thick = self.metrics.thickness().ceil() as i32;
+        let reserve = (self.plate_thickness() as i32) + margin;
+        let mon = Self::monitor_rect();
+        let edge = edge_of(d.position);
+
+        if d.reserve_space {
+            if self.appbar.is_none() {
+                self.appbar = Some(AppBar::register(self.hwnd, WM_APPBAR));
+            }
+            if let Some(bar) = &self.appbar {
+                bar.reserve(edge, mon, reserve);
+            }
+        } else if let Some(mut bar) = self.appbar.take() {
+            bar.remove();
+        }
+
+        let (x, y, w, h) = match d.position {
+            DockPosition::Bottom => (mon.left, mon.bottom - margin - thick, mon.right - mon.left, thick),
+            DockPosition::Left => (mon.left + margin, mon.top, thick, mon.bottom - mon.top),
+            DockPosition::Right => (mon.right - margin - thick, mon.top, thick, mon.bottom - mon.top),
+        };
+        self.axis_len = if self.vertical() { h as f32 } else { w as f32 };
+        self.thickness = thick as f32;
+        unsafe {
+            let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);
+        }
+    }
+
+    // ---------------------------------------------------------------- items
+
+    fn brush_for(&mut self, key: &str, path: &str, hwnd: Option<HWND>) -> Option<CompositionBrush> {
+        if let Some(b) = self.icon_cache.get(key) {
+            return Some(b.clone());
+        }
+        let pixels =
+            (!path.is_empty()).then(|| icons::for_path(path)).flatten().or_else(|| hwnd.and_then(icons::for_window));
+        let size = (self.metrics.icon * self.metrics.max_scale).ceil() as u32;
+        let brush: Option<CompositionBrush> = match pixels {
+            Some(px) => self
+                .ui
+                .graphics
+                .image_brush(px.width, px.height, &px.bgra, size)
+                .and_then(|b| b.cast())
+                .map_err(|e| log::warn!("icon for {key}: {e}"))
+                .ok(),
+            None => self.ui.compositor.CreateColorBrushWithColor(argb(160, 90, 96, 110)).and_then(|b| b.cast()).ok(),
+        };
+        if let Some(b) = &brush {
+            self.icon_cache.insert(key.to_string(), b.clone());
+        }
+        brush
+    }
+
+    fn new_item(&mut self, spec: ItemSpec) -> Result<Item> {
+        let ItemSpec { key, path, args, name, pinned, hwnd } = spec;
+        let c = &self.ui.compositor;
+        let visual = c.CreateSpriteVisual()?;
+        visual.SetSize(Vector2 { x: self.metrics.icon, y: self.metrics.icon })?;
+        visual.SetImplicitAnimations(&self.item_anim)?;
+        let dot = c.CreateSpriteVisual()?;
+        dot.SetBrush(&c.CreateColorBrushWithColor(argb(220, 255, 255, 255))?)?;
+        dot.SetSize(Vector2 { x: DOT, y: DOT })?;
+        dot.SetImplicitAnimations(&self.item_anim)?;
+        let geometry = c.CreateRoundedRectangleGeometry()?;
+        geometry.SetCornerRadius(Vector2 { x: DOT / 2.0, y: DOT / 2.0 })?;
+        let follow = c.CreateExpressionAnimationWithExpression(h!("host.Size"))?;
+        follow.SetReferenceParameter(h!("host"), &dot)?;
+        geometry.StartAnimation(h!("Size"), &follow)?;
+        dot.SetClip(&c.CreateGeometricClipWithGeometry(&geometry)?)?;
+        let layer = self.icons_layer.Children()?;
+        layer.InsertAtTop(&visual)?;
+        layer.InsertAtTop(&dot)?;
+        if let Some(brush) = self.brush_for(&key, &path, hwnd) {
+            visual.SetBrush(&brush)?;
+        }
+        Ok(Item { key, path, args, name, pinned, windows: Vec::new(), visual, dot })
+    }
+
+    fn drop_item(&self, item: &Item) {
+        if let Ok(layer) = self.icons_layer.Children() {
+            if let Ok(v) = item.visual.cast::<Visual>() {
+                let _ = layer.Remove(&v);
+            }
+            if let Ok(d) = item.dot.cast::<Visual>() {
+                let _ = layer.Remove(&d);
+            }
+        }
+    }
+
+    /// Rebuilds the item list: pinned apps first (in config order), then
+    /// running apps that are not pinned (in order of appearance).
+    fn sync_items(&mut self) {
+        let windows = windows_list::enumerate();
+        let mut groups: Vec<(String, Vec<AppWindow>)> = Vec::new();
+        for w in windows {
+            match groups.iter_mut().find(|(k, _)| *k == w.app_key) {
+                Some((_, list)) => list.push(w),
+                None => groups.push((w.app_key.clone(), vec![w])),
+            }
+        }
+
+        let mut old: Vec<Item> = std::mem::take(&mut self.items);
+        let previous_order: Vec<String> = old.iter().map(|i| i.key.clone()).collect();
+        let mut next: Vec<Item> = Vec::new();
+        let mut take_old = |key: &str| old.iter().position(|i| i.key == key).map(|i| old.remove(i));
+
+        let pinned = self.cfg.pinned.clone();
+        let mut fresh: Vec<ItemSpec> = Vec::new();
+        for p in &pinned {
+            let key = p.path.to_lowercase();
+            let name = p.name.clone().unwrap_or_else(|| file_stem(&p.path));
+            match take_old(&key) {
+                Some(mut it) => {
+                    it.pinned = true;
+                    it.args = p.args.clone();
+                    it.name = name;
+                    next.push(it);
+                }
+                None => fresh.push(ItemSpec {
+                    key,
+                    path: p.path.clone(),
+                    args: p.args.clone(),
+                    name,
+                    pinned: true,
+                    hwnd: None,
+                }),
+            }
+        }
+        // Running, not pinned: keep previous order, append new ones.
+        let pinned_keys: Vec<String> = pinned.iter().map(|p| p.path.to_lowercase()).collect();
+        let mut running: Vec<&(String, Vec<AppWindow>)> =
+            groups.iter().filter(|(k, _)| !pinned_keys.contains(k)).collect();
+        running.sort_by_key(|(k, _)| previous_order.iter().position(|o| o == k).unwrap_or(usize::MAX));
+        let running_keys: Vec<String> = running.iter().map(|(k, _)| k.clone()).collect();
+        for (key, list) in running {
+            match take_old(key) {
+                Some(mut it) => {
+                    it.pinned = false;
+                    next.push(it);
+                }
+                None => {
+                    let first = &list[0];
+                    fresh.push(ItemSpec {
+                        key: key.clone(),
+                        path: first.exe_path.clone(),
+                        args: None,
+                        name: first.title.clone(),
+                        pinned: false,
+                        hwnd: Some(first.handle()),
+                    });
+                }
+            }
+        }
+        for it in &old {
+            self.drop_item(it);
+        }
+
+        // Create the new items, keeping the intended order.
+        let order: Vec<String> = pinned_keys.iter().cloned().chain(running_keys).collect();
+        for spec in fresh {
+            match self.new_item(spec) {
+                Ok(it) => next.push(it),
+                Err(e) => log::warn!("could not create dock item: {e}"),
+            }
+        }
+        next.sort_by_key(|it| order.iter().position(|k| *k == it.key).unwrap_or(usize::MAX));
+
+        for it in &mut next {
+            it.windows = groups.iter().find(|(k, _)| *k == it.key).map(|(_, l)| l.clone()).unwrap_or_default();
+        }
+        self.items = next;
+    }
+
+    // --------------------------------------------------------------- render
+
+    fn current_layout(&self) -> DockLayout {
+        layout::compute(self.items.len(), &self.metrics, self.axis_len, self.cursor)
+    }
+
+    /// Maps (along-axis, across-axis) to window coordinates.
+    fn to_window(&self, main: f32, cross: f32) -> (f32, f32) {
+        if self.vertical() {
+            (cross, main)
+        } else {
+            (main, cross)
+        }
+    }
+
+    fn render(&mut self) {
+        if let Err(e) = self.try_render() {
+            log::warn!("render: {e}");
+        }
+    }
+
+    fn try_render(&mut self) -> Result<()> {
+        let m = self.metrics;
+        let l = self.current_layout();
+        let pt = self.plate_thickness();
+        let t = self.thickness;
+        let pos = self.cfg.dock.position;
+        let fg = windows_list::foreground();
+
+        // Across-axis position of the plate, the icons and the running dots.
+        let (plate_cross, icon_cross, dot_cross) = match pos {
+            DockPosition::Bottom => (t - pt, t - m.padding - m.icon, t - m.padding / 2.0 - DOT / 2.0),
+            DockPosition::Left => (0.0, m.padding, m.padding / 2.0 - DOT / 2.0),
+            DockPosition::Right => (t - pt, t - m.padding - m.icon, t - m.padding / 2.0 - DOT / 2.0),
+        };
+        // Icons grow away from the screen edge.
+        let center = match pos {
+            DockPosition::Bottom => Vector3 { x: m.icon / 2.0, y: m.icon, z: 0.0 },
+            DockPosition::Left => Vector3 { x: 0.0, y: m.icon / 2.0, z: 0.0 },
+            DockPosition::Right => Vector3 { x: m.icon, y: m.icon / 2.0, z: 0.0 },
+        };
+
+        let (px, py) = self.to_window(l.plate_start, plate_cross);
+        let (pw, ph) = self.to_window(l.plate_length, pt);
+        self.glass.set_bounds(px, py, pw, ph)?;
+
+        for (it, lay) in self.items.iter().zip(&l.items) {
+            let (x, y) = self.to_window(lay.center - m.icon / 2.0, icon_cross);
+            it.visual.SetSize(Vector2 { x: m.icon, y: m.icon })?;
+            it.visual.SetCenterPoint(center)?;
+            it.visual.SetOffset(Vector3 { x, y, z: 0.0 })?;
+            it.visual.SetScale(Vector3 { x: lay.scale, y: lay.scale, z: 1.0 })?;
+
+            let active = it.windows.iter().any(|w| w.hwnd == fg);
+            let len = if active { DOT_ACTIVE } else { DOT };
+            let (dw, dh) = self.to_window(len, DOT);
+            let (dx, dy) = self.to_window(lay.center - len / 2.0, dot_cross);
+            it.dot.SetSize(Vector2 { x: dw, y: dh })?;
+            it.dot.SetOffset(Vector3 { x: dx, y: dy, z: 0.0 })?;
+            it.dot.SetOpacity(if it.windows.is_empty() { 0.0 } else { 1.0 })?;
+        }
+
+        // Thin divider between pinned and running-only apps.
+        let split = self.items.iter().position(|i| !i.pinned);
+        match split {
+            Some(k) if k > 0 => {
+                let a = &l.items[k - 1];
+                let b = &l.items[k];
+                let mid = (a.center + m.icon * a.scale / 2.0 + b.center - m.icon * b.scale / 2.0) / 2.0;
+                let len = m.icon * 0.6;
+                let cross = plate_cross + (pt - len) / 2.0;
+                let (x, y) = self.to_window(mid - 0.5, cross);
+                let (w, h) = self.to_window(1.0, len);
+                self.divider.SetOffset(Vector3 { x, y, z: 0.0 })?;
+                self.divider.SetSize(Vector2 { x: w, y: h })?;
+                self.divider.SetOpacity(1.0)?;
+            }
+            _ => self.divider.SetOpacity(0.0)?,
+        }
+
+        self.update_region(&l);
+        Ok(())
+    }
+
+    /// Only the plate (or, while hovered, the whole magnified strip) takes
+    /// mouse input; the rest of the window lets clicks through.
+    fn update_region(&self, l: &DockLayout) {
+        let start = l.plate_start.floor() as i32;
+        let end = (l.plate_start + l.plate_length).ceil() as i32;
+        let t = self.thickness as i32;
+        let pt = self.plate_thickness() as i32;
+        let (c0, c1) = if self.cursor.is_some() {
+            (0, t)
+        } else {
+            match self.cfg.dock.position {
+                DockPosition::Left => (0, pt),
+                _ => (t - pt, t),
+            }
+        };
+        let (l0, t0, r0, b0) = if self.vertical() { (c0, start, c1, end) } else { (start, c0, end, c1) };
+        unsafe {
+            let rgn = CreateRectRgn(l0, t0, r0, b0);
+            SetWindowRgn(self.hwnd, Some(rgn), true);
+        }
+    }
+
+    // ---------------------------------------------------------------- input
+
+    fn main_axis(&self, (x, y): (i32, i32)) -> f32 {
+        if self.vertical() {
+            y as f32
+        } else {
+            x as f32
+        }
+    }
+
+    pub fn on_mouse_move(&mut self, pt: (i32, i32)) {
+        let pos = self.main_axis(pt);
+        let l = self.current_layout();
+        if pos < l.plate_start || pos > l.plate_start + l.plate_length {
+            self.on_mouse_leave();
+            return;
+        }
+        if !self.tracking {
+            let mut tme = TRACKMOUSEEVENT {
+                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: self.hwnd,
+                dwHoverTime: 0,
+            };
+            unsafe {
+                let _ = TrackMouseEvent(&mut tme);
+            }
+            self.tracking = true;
+        }
+        self.cursor = Some(pos);
+        self.render();
+    }
+
+    pub fn on_mouse_leave(&mut self) {
+        self.tracking = false;
+        if self.cursor.take().is_some() {
+            self.render();
+        }
+    }
+
+    fn hit(&self, pt: (i32, i32)) -> Option<usize> {
+        self.current_layout().hit(self.main_axis(pt), &self.metrics)
+    }
+
+    pub fn on_click(&mut self, pt: (i32, i32), middle: bool) {
+        let Some(i) = self.hit(pt) else { return };
+        let it = &self.items[i];
+        if middle || it.windows.is_empty() {
+            if !it.path.is_empty() {
+                launch::open(&it.path, it.args.as_deref());
+            }
+            return;
+        }
+        let fg = windows_list::foreground();
+        match it.windows.iter().position(|w| w.hwnd == fg) {
+            // Focused app with one window: minimize. Several windows: bring the
+            // one at the bottom of the stack forward, which cycles through all.
+            Some(_) if it.windows.len() == 1 => windows_list::minimize(it.windows[0].handle()),
+            Some(_) => windows_list::activate(it.windows[it.windows.len() - 1].handle()),
+            None => windows_list::activate(it.windows[0].handle()),
+        }
+        self.schedule_refresh();
+    }
+
+    pub fn on_context_menu(&mut self, pt: (i32, i32)) {
+        let target = self.hit(pt);
+        let Ok(menu) = (unsafe { CreatePopupMenu() }) else {
+            return;
+        };
+        let add = |id: usize, text: &str| {
+            let t = wide(text);
+            unsafe {
+                let _ = AppendMenuW(menu, MF_STRING, id, windows::core::PCWSTR(t.as_ptr()));
+            }
+        };
+        if let Some(i) = target {
+            let it = &self.items[i];
+            add(CMD_PIN, if it.pinned { "Unpin from dock" } else { "Pin to dock" });
+            if !it.path.is_empty() {
+                add(CMD_NEW_WINDOW, "New window");
+            }
+            if !it.windows.is_empty() {
+                add(CMD_CLOSE, if it.windows.len() > 1 { "Close all windows" } else { "Close window" });
+            }
+            unsafe {
+                let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+            }
+        }
+        add(CMD_EDIT_CONFIG, "Edit settings (config.toml)");
+        add(CMD_RELOAD, "Reload settings");
+        add(CMD_QUIT, "Quit Lunar");
+
+        let mut cursor = POINT::default();
+        let cmd = unsafe {
+            let _ = GetCursorPos(&mut cursor);
+            let _ = SetForegroundWindow(self.hwnd);
+            let r = TrackPopupMenu(
+                menu,
+                TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN,
+                cursor.x,
+                cursor.y,
+                None,
+                self.hwnd,
+                None,
+            );
+            let _ = DestroyMenu(menu);
+            r.0 as usize
+        };
+        self.run_command(cmd, target);
+    }
+
+    fn run_command(&mut self, cmd: usize, target: Option<usize>) {
+        match (cmd, target) {
+            (CMD_PIN, Some(i)) => self.toggle_pin(i),
+            (CMD_NEW_WINDOW, Some(i)) => {
+                launch::open(&self.items[i].path, self.items[i].args.as_deref());
+            }
+            (CMD_CLOSE, Some(i)) => {
+                for w in &self.items[i].windows {
+                    windows_list::close(w.handle());
+                }
+                self.schedule_refresh();
+            }
+            (CMD_EDIT_CONFIG, _) => {
+                launch::open(&self.cfg_path.to_string_lossy(), None);
+            }
+            (CMD_RELOAD, _) => self.reload_config(),
+            (CMD_QUIT, _) => request_exit(self.hwnd, 0),
+            _ => {}
+        }
+    }
+
+    fn toggle_pin(&mut self, i: usize) {
+        let it = &self.items[i];
+        if it.pinned {
+            let key = it.key.clone();
+            self.cfg.pinned.retain(|p| p.path.to_lowercase() != key);
+        } else if !it.path.is_empty() {
+            self.cfg.pinned.push(PinnedApp { path: it.path.clone(), args: None, name: Some(it.name.clone()) });
+        }
+        if let Err(e) = self.cfg.save(&self.cfg_path) {
+            log::error!("could not save settings: {e}");
+        }
+        self.cfg_mtime = mtime(&self.cfg_path);
+        self.sync_items();
+        self.render();
+    }
+
+    // ------------------------------------------------------- system events
+
+    fn schedule_refresh(&self) {
+        unsafe {
+            SetTimer(Some(self.hwnd), TIMER_REFRESH, REFRESH_DELAY_MS, None);
+        }
+    }
+
+    pub fn on_timer(&mut self, id: usize) {
+        match id {
+            TIMER_REFRESH => {
+                unsafe {
+                    let _ = KillTimer(Some(self.hwnd), TIMER_REFRESH);
+                }
+                self.sync_items();
+                self.render();
+            }
+            TIMER_WATCH => {
+                // Explorer sometimes brings its taskbar back (updates, restarts).
+                if self.taskbar_hidden && taskbar::any_visible() {
+                    taskbar::hide();
+                }
+                if mtime(&self.cfg_path) != self.cfg_mtime {
+                    self.reload_config();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn on_hotkey(&mut self, id: i32) {
+        if id == HOTKEY_EMERGENCY {
+            log::warn!("emergency hotkey: restoring the native taskbar and quitting");
+            request_exit(self.hwnd, 0);
+        }
+    }
+
+    pub fn on_win_key(&mut self) {
+        match self.cfg.shell.win_key {
+            // Until the Lunar launcher exists (phase 2), open the "All apps" folder.
+            WinKeyAction::Launcher => {
+                launch::open("shell:AppsFolder", None);
+            }
+            WinKeyAction::None | WinKeyAction::Start => {}
+        }
+    }
+
+    pub fn on_appbar_notify(&mut self, code: u32, lparam: LPARAM) {
+        match code {
+            ABN_POSCHANGED => {
+                self.layout_window();
+                self.render();
+            }
+            ABN_FULLSCREENAPP => unsafe {
+                let _ = ShowWindow(self.hwnd, if lparam.0 != 0 { SW_HIDE } else { SW_SHOWNOACTIVATE });
+            },
+            _ => {}
+        }
+    }
+
+    pub fn on_display_change(&mut self) {
+        self.layout_window();
+        self.render();
+    }
+
+    /// Messages whose ids are assigned at runtime (shell hook, TaskbarCreated).
+    pub fn on_registered_message(&mut self, msg: u32, _wparam: WPARAM) -> Option<()> {
+        if msg == self.shell_msg && msg != 0 {
+            self.schedule_refresh();
+            return Some(());
+        }
+        if msg == self.taskbar_created_msg && msg != 0 {
+            log::info!("Explorer restarted; re-applying shell settings");
+            self.appbar = None;
+            if let Err(e) = self.apply_shell_settings() {
+                log::error!("shell settings: {e}");
+            }
+            self.layout_window();
+            self.render();
+            return Some(());
+        }
+        None
+    }
+
+    fn reload_config(&mut self) {
+        self.cfg_mtime = mtime(&self.cfg_path);
+        let cfg = match std::fs::read_to_string(&self.cfg_path)
+            .map_err(|e| e.to_string())
+            .and_then(|t| Config::from_toml(&t).map_err(|e| e.to_string()))
+        {
+            Ok(c) => c,
+            Err(e) => {
+                log::error!("settings not reloaded: {e}");
+                return;
+            }
+        };
+        log::info!("settings reloaded");
+        self.cfg = cfg;
+        match Self::create_layers(&self.ui, &self.cfg) {
+            Ok((glass, divider, layer, anim)) => {
+                self.glass = glass;
+                self.divider = divider;
+                self.icons_layer = layer;
+                self.item_anim = anim;
+            }
+            Err(e) => log::error!("could not rebuild visuals: {e}"),
+        }
+        self.items.clear();
+        self.icon_cache.clear();
+        if let Err(e) = self.apply_shell_settings() {
+            log::error!("shell settings: {e}");
+        }
+        self.layout_window();
+        self.sync_items();
+        self.render();
+    }
+}
+
+fn file_stem(path: &str) -> String {
+    std::path::Path::new(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string())
+}

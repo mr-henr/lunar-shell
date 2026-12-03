@@ -1,0 +1,31 @@
+[package]
+name = "lunar-dock"
+description = "Lunar macOS-style dock"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+log.workspace = true
+lunar-core.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+shell-win.workspace = true
+ui-kit.workspace = true
+windows-core.workspace = true
+windows-numerics.workspace = true
+windows = { workspace = true, features = [
+    "Foundation",
+    "UI",
+    "UI_Composition",
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }

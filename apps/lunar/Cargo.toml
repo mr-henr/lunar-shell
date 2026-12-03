@@ -1,0 +1,16 @@
+[package]
+name = "lunar"
+description = "Lunar supervisor: starts every shell module and keeps it alive"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+log.workspace = true
+lunar-core.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-core.workspace = true
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_System_Registry"] }
