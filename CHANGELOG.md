@@ -56,6 +56,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- A notification arriving while Lunar was still starting could be skipped;
+  only notifications created before Lunar started are now ignored.
 - Notifications whose sender has no listener logo now show the app's shell
   icon instead of an empty square.
 - At rest, the dock's input area now matches the glass plate exactly, so

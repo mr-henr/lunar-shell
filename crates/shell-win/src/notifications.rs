@@ -69,8 +69,9 @@ impl NotificationService {
     pub fn start(hwnd: HWND, msg: u32) -> Self {
         let (tx, rx) = channel();
         let target = hwnd.0 as isize;
+        let started = now_ticks();
         let spawned =
-            std::thread::Builder::new().name("lunar-notifications".into()).spawn(move || run(rx, target, msg));
+            std::thread::Builder::new().name("lunar-notifications".into()).spawn(move || run(rx, target, msg, started));
         if let Err(e) = spawned {
             log::warn!("notification service not started: {e}");
         }
@@ -89,7 +90,7 @@ impl Drop for NotificationService {
     }
 }
 
-fn run(rx: Receiver<Command>, hwnd: isize, msg: u32) {
+fn run(rx: Receiver<Command>, hwnd: isize, msg: u32, started: i64) {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     }
@@ -115,8 +116,14 @@ fn run(rx: Receiver<Command>, hwnd: isize, msg: u32) {
         return;
     }
 
-    // Notifications already present at start are not announced.
-    let mut known: HashSet<u32> = list(&listener).iter().filter_map(|n| n.Id().ok()).collect();
+    // Notifications created before Lunar started are not announced. The
+    // cut-off is the start time, not the first listing: asking for access
+    // can take seconds, and a toast arriving meanwhile must still show.
+    let mut known: HashSet<u32> = list(&listener)
+        .iter()
+        .filter(|n| n.CreationTime().is_ok_and(|t| t.universal_time < started))
+        .filter_map(|n| n.Id().ok())
+        .collect();
     loop {
         match rx.recv_timeout(POLL) {
             Ok(Command::Quit) | Err(RecvTimeoutError::Disconnected) => return,
@@ -141,6 +148,13 @@ fn run(rx: Receiver<Command>, hwnd: isize, msg: u32) {
         }
         known = ids;
     }
+}
+
+/// Current time as a Windows `DateTime` (100 ns ticks since 1601).
+fn now_ticks() -> i64 {
+    const UNIX_TO_1601: i64 = 116_444_736_000_000_000;
+    let since_unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    UNIX_TO_1601 + (since_unix.as_nanos() / 100) as i64
 }
 
 fn list(listener: &UserNotificationListener) -> Vec<UserNotification> {
