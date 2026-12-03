@@ -45,14 +45,16 @@ Ctrl + Alt + Shift + Esc while Lunar is running.
 
 ## Package identity (notifications)
 
-Windows lets an app read other apps' notifications only when it has a
-package identity. Lunar stays a plain set of executables and gets identity
-from a **sparse package** (`packaging/AppxManifest.xml`) whose name and
+Recent Windows 11 builds let Lunar read other apps' notifications as a plain
+executable (validated on hardware). Older builds require package identity:
+there Lunar stays a plain set of executables and gets identity from a
+**sparse package** (`packaging/AppxManifest.xml`) whose name and
 publisher match the manifest embedded in `lunar-ui.exe`
 (`apps/lunar-ui/res`). Without it, everything works except notifications in
-the island.
+the island. `ui.log` says which case applies at startup
+("notification access granted" or "notifications unavailable").
 
-To register it on a development machine (elevated PowerShell, Windows SDK
+When needed, to register it on a development machine (elevated PowerShell, Windows SDK
 installed):
 
 ```powershell

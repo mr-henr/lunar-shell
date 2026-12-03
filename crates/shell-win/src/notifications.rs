@@ -1,8 +1,9 @@
 //! Toast notifications from every app, read with `UserNotificationListener`.
 //!
-//! Windows only grants this to apps with package identity, so Lunar must be
-//! registered as a sparse package (see `packaging/`). Without identity the
-//! service reports [`Access::Unavailable`] once and stops.
+//! Current Windows 11 builds grant access to unpackaged desktop apps after
+//! the user's consent. Where they do not, Lunar can get package identity from
+//! a sparse package (see `packaging/`); without either, the service reports
+//! [`Access::Unavailable`] once and stops.
 //!
 //! The listener's change event is not delivered to every desktop process,
 //! so the service polls the notification list while access is granted; a

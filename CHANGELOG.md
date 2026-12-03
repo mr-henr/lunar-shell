@@ -42,8 +42,9 @@ All notable changes to this project are documented here. The format follows
   to the front when its artwork is clicked. Configured in `[island]`.
 - Notifications in the dynamic island: new toasts from any app appear with
   the app's icon, title and text; click opens the app, right click dismisses,
-  hovering keeps them. Requires package identity through a sparse package
-  (`packaging/`, `scripts/register-identity.ps1`); `lunar-ui.exe` now embeds
+  hovering keeps them. Works unpackaged on current Windows 11; older builds
+  can get package identity from a sparse package (`packaging/`,
+  `scripts/register-identity.ps1`); `lunar-ui.exe` now embeds
   an application manifest (identity, per-monitor DPI, common controls v6).
 - Control center, opened from the Wi-Fi and volume icons in the top bar:
   Wi-Fi and Bluetooth toggles with the connected network's name, volume
@@ -55,6 +56,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Notifications whose sender has no listener logo now show the app's shell
+  icon instead of an empty square.
 - At rest, the dock's input area now matches the glass plate exactly, so
   clicks just beside the dock reach the windows below; it still grows with
   the plate while hovered.

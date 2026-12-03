@@ -106,8 +106,8 @@ pub struct IslandConfig {
     pub show_media: bool,
     /// Show the volume level when it changes.
     pub show_volume: bool,
-    /// Show new notifications from other apps (needs Lunar registered as an
-    /// app; see the development guide).
+    /// Show new notifications from other apps. Older Windows builds need
+    /// Lunar registered as an app (see the development guide).
     pub show_notifications: bool,
     /// How long a notification stays in the island, in seconds.
     pub notification_seconds: f32,

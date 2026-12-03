@@ -874,9 +874,18 @@ impl Island {
         let m = 14.0 * s;
         let icon = 40.0 * s;
         let n = &self.notify_layer;
-        match &t.icon {
-            Some(a) => {
-                let brush = self.comp.graphics.image_brush(a.size, a.size, &a.bgra, icon as u32)?;
+        // The listener's logo is missing for many desktop apps: fall back to
+        // the icon the shell shows for the sender's app id.
+        let fallback = || {
+            (!t.app_id.is_empty())
+                .then(|| shell_win::icons::for_shell_item(&format!("shell:AppsFolder\\{}", t.app_id), 64))
+                .flatten()
+                .map(|p| (p.width, p.height, p.bgra))
+        };
+        let pixels = t.icon.as_ref().map(|a| (a.size, a.size, a.bgra.clone())).or_else(fallback);
+        match pixels {
+            Some((pw, ph, bgra)) => {
+                let brush = self.comp.graphics.image_brush(pw, ph, &bgra, icon as u32)?;
                 n.icon.visual.SetBrush(&brush)?;
             }
             None => {
