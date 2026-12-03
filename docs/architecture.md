@@ -1,0 +1,101 @@
+# Architecture
+
+Lunar is a set of small native processes that replace the visible parts of the
+Windows shell while Explorer keeps running underneath as the system host.
+
+## Shell mode: headless Explorer
+
+Fully replacing `explorer.exe` (the `Winlogon\Shell` registry value) breaks
+Store/UWP apps, toast notifications and the Wi-Fi and volume tray icons on Home
+and Pro editions. Lunar therefore runs in **headless Explorer** mode by default:
+
+1. The native taskbar windows (`Shell_TrayWnd`, `Shell_SecondaryTrayWnd`) are
+   switched to auto-hide and hidden. The original state is saved to
+   `%LOCALAPPDATA%\Lunar\taskbar_state` so it can be restored after a crash.
+2. The dock registers itself as an AppBar, so maximized windows respect it.
+3. A low-level keyboard hook can take over the Windows key (see below).
+4. When Explorer restarts it broadcasts `TaskbarCreated`; Lunar re-applies all
+   of the above. A 2-second watchdog also re-hides the taskbar if an update
+   brings it back.
+
+A full shell-replacement mode is planned for phase 6.
+
+## Processes
+
+```text
+lunar.exe (supervisor)
+ └── lunar-dock.exe   dock (phase 1)
+     ...              top bar, island, launcher (later phases, same pattern)
+```
+
+- **Supervisor** (`apps/lunar`). Deliberately tiny and rarely changed. Starts
+  each module, restarts it with back-off when it crashes, and after 3 crashes
+  within 60 seconds restores the native taskbar and stops. A clean exit (code
+  0) means the user quit, so the supervisor exits too.
+- **Dock** (`apps/lunar-dock`). Single-instance per user session. Installs a
+  panic hook that restores the native taskbar before the process dies.
+
+## Crates
+
+| Crate | Responsibility | Platform |
+| --- | --- | --- |
+| `lunar-core` | Settings model and TOML I/O, dock layout math, logging | Any (unit tested) |
+| `shell-win` | Taskbar hide/restore, AppBar, window enumeration, shell hook, Windows key hook, icon extraction, launching | Windows |
+| `ui-kit` | Visual Layer setup, glass plate, Direct2D drawing surfaces, implicit animations, backdrop | Windows |
+
+Platform-independent logic lives in `lunar-core` on purpose: it runs in CI on
+any OS and keeps the Windows-specific crates thin.
+
+## Rendering
+
+```text
+Win32 popup window (WS_EX_NOREDIRECTIONBITMAP)
+ └── DesktopWindowTarget
+      └── root ContainerVisual
+           ├── Glass plate (ContainerVisual, rounded geometric clip)
+           │    ├── HostBackdropBrush sprite   blurred content behind the window
+           │    ├── tint sprite                configurable color and opacity
+           │    └── ShapeVisual                1 px edge light, vertical gradient
+           ├── divider sprite                  between pinned and running apps
+           └── icons layer
+                ├── icon sprite + running dot  one pair per app
+                └── ...
+```
+
+- Icons are extracted at up to 256 px (`SHIL_JUMBO`, falling back to 48 px for
+  legacy icons) and resampled once with Direct2D high-quality cubic filtering
+  to the largest size they can be shown at.
+- Magnification sets each icon's `Offset` and `Scale`. Implicit animations make
+  the compositor interpolate, so the dock thread only does work while the mouse
+  moves over it.
+- The window spans the monitor edge, but a window region limits input to the
+  plate (or to the magnified strip while hovered), so clicks pass through the
+  transparent area.
+
+## Magnification math
+
+`lunar_core::layout::compute` places `n` icons along one axis. Each icon's
+scale follows a raised-cosine curve of its distance to the cursor, measured in
+icon slots:
+
+```text
+scale(d) = 1 + (max_scale - 1) * (cos(pi * d / range) + 1) / 2   for d < range
+```
+
+Icons are then laid out one after another and the strip is shifted so that the
+point under the cursor does not move, which is what makes the dock feel stable.
+The unit tests cover centering, the anchor point, no overlap and window bounds.
+
+## Windows key
+
+The hook watches `LWin`/`RWin`. If the key is released with no other key
+pressed in between, it injects an unassigned virtual key (`0xE8`) before the
+release. Explorer then sees a shortcut instead of a tap and does not open
+Start, while every `Win + <key>` shortcut keeps working. The tap is forwarded
+to the dock as `WM_APP + 1`.
+
+## Threading
+
+Each UI module is single-threaded: one Win32 message loop that also drives the
+`DispatcherQueue` required by the Visual Layer. The keyboard hook runs on the
+same thread, so the thread must never block.

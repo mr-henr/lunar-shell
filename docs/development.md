@@ -1,0 +1,59 @@
+# Development
+
+## Prerequisites
+
+- Windows 10 1903+ or Windows 11
+- Rust stable via [rustup](https://rustup.rs) with the MSVC toolchain
+  (`rust-toolchain.toml` pins the channel and components)
+- Visual Studio Build Tools with the "Desktop development with C++" workload
+
+## Everyday commands
+
+```powershell
+cargo build                     # debug build
+cargo run -p lunar-dock         # run the dock directly (no supervisor)
+cargo test --workspace          # unit tests
+cargo fmt --all                 # format
+cargo clippy --workspace --all-targets -- -D warnings
+cargo build --release           # optimized build (LTO, stripped)
+```
+
+Debug builds also print log lines to stderr. Logs always go to
+`%LOCALAPPDATA%\Lunar\logs`.
+
+## Cross-checking from Linux or macOS
+
+The platform-independent crate builds and tests anywhere:
+
+```bash
+cargo test -p lunar-core
+```
+
+The Windows crates can be type-checked and linked with the GNU target:
+
+```bash
+rustup target add x86_64-pc-windows-gnu
+cargo clippy --workspace --target x86_64-pc-windows-gnu -- -D warnings
+cargo build --release --target x86_64-pc-windows-gnu   # needs mingw-w64
+```
+
+## Recovering during development
+
+If you stop the dock with a debugger, the native taskbar stays hidden. Run
+`cargo run -p lunar-dock -- --restore-taskbar` or press
+Ctrl + Alt + Shift + Esc while the dock is running.
+
+## Coding standards
+
+- Rust 2021, `rustfmt.toml` formatting, clippy clean with `-D warnings`.
+- Keep platform-independent logic in `lunar-core`, with unit tests.
+- Every `unsafe` block wraps a single Win32/WinRT call or a clearly bounded
+  sequence; document invariants that are not obvious.
+- The UI thread never blocks: no file or network I/O on hot paths.
+- Public items have doc comments.
+
+## Releasing
+
+1. Update `CHANGELOG.md` (move items from *Unreleased* to the new version).
+2. Bump `version` in the root `Cargo.toml`.
+3. Tag `vX.Y.Z` on `main`; CI builds the release artifacts.
