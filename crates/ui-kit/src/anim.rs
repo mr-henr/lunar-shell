@@ -41,3 +41,20 @@ pub fn implicit(c: &Compositor, ms: u32, vec3: &[&str], vec2: &[&str]) -> Result
     }
     Ok(collection)
 }
+
+/// Animates scalar properties such as `Opacity` over `ms`.
+pub fn implicit_scalar(c: &Compositor, ms: u32, props: &[&str]) -> Result<ImplicitAnimationCollection> {
+    let collection = c.CreateImplicitAnimationCollection()?;
+    if ms == 0 {
+        return Ok(collection);
+    }
+    let easing = ease(c)?;
+    for prop in props {
+        let a = c.CreateScalarKeyFrameAnimation()?;
+        a.InsertExpressionKeyFrameWithEasingFunction(1.0, h!("this.FinalValue"), &easing)?;
+        a.SetDuration(duration(ms))?;
+        a.SetTarget(&HSTRING::from(*prop))?;
+        collection.Insert(&HSTRING::from(*prop), &a)?;
+    }
+    Ok(collection)
+}

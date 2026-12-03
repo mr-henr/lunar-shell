@@ -48,7 +48,8 @@ and phase 2 (top bar and launcher) is in progress; see the
 | Live-reloaded `config.toml`, English and Portuguese (Brazil) interface | Implemented |
 | Top bar: clock, date, CPU and RAM, Quick Settings and notifications | Implemented |
 | Launcher on the Windows key: apps, settings, folders, files, calculator, type filters and exclusions | Implemented |
-| Own tray icons, dynamic island, clipboard history, widgets, wallpapers | Planned |
+| Dynamic island: now playing from any app, media controls, volume | Implemented |
+| Control center, notifications in the island, own tray icons, clipboard history, widgets, wallpapers | Planned |
 
 ## Getting started
 

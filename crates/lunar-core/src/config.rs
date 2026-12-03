@@ -100,6 +100,36 @@ impl Default for ShellConfig {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct IslandConfig {
+    pub enabled: bool,
+    /// Show what is playing (any app that reports to Windows media controls).
+    pub show_media: bool,
+    /// Show the volume level when it changes.
+    pub show_volume: bool,
+    pub tint: String,
+    pub tint_opacity: f32,
+    /// Width of the expanded island in logical pixels.
+    pub expanded_width: f32,
+    /// Volume change per mouse-wheel notch over the island, 0 to 1.
+    pub volume_step: f32,
+}
+
+impl Default for IslandConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            show_media: true,
+            show_volume: true,
+            tint: "#000000".into(),
+            tint_opacity: 0.86,
+            expanded_width: 380.0,
+            volume_step: 0.02,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct TopBarConfig {
     pub enabled: bool,
     /// Bar height in logical pixels.
@@ -203,6 +233,7 @@ pub struct Config {
     pub shell: ShellConfig,
     pub dock: DockConfig,
     pub topbar: TopBarConfig,
+    pub island: IslandConfig,
     pub launcher: LauncherConfig,
     pub pinned: Vec<PinnedApp>,
 }
@@ -214,6 +245,7 @@ impl Default for Config {
             shell: ShellConfig::default(),
             dock: DockConfig::default(),
             topbar: TopBarConfig::default(),
+            island: IslandConfig::default(),
             launcher: LauncherConfig::default(),
             pinned: vec![
                 PinnedApp { path: r"C:\Windows\explorer.exe".into(), args: None, name: Some("File Explorer".into()) },
@@ -315,6 +347,10 @@ impl Config {
         d.tint_opacity = d.tint_opacity.clamp(0.0, 1.0);
         d.edge_light = d.edge_light.clamp(0.0, 1.0);
         d.animation_ms = d.animation_ms.clamp(0, 1000);
+        let i = &mut self.island;
+        i.tint_opacity = i.tint_opacity.clamp(0.0, 1.0);
+        i.expanded_width = i.expanded_width.clamp(300.0, 640.0);
+        i.volume_step = i.volume_step.clamp(0.005, 0.2);
         let t = &mut self.topbar;
         t.height = t.height.clamp(20.0, 64.0);
         t.tint_opacity = t.tint_opacity.clamp(0.0, 1.0);

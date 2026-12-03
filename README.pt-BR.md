@@ -48,7 +48,8 @@ implementadas e a Fase 2 (barra superior e launcher) está em andamento; veja o
 | `config.toml` com recarga ao vivo, interface em inglês e português (Brasil) | Pronto |
 | Barra superior: relógio, data, CPU e RAM, Configurações rápidas e notificações | Pronto |
 | Launcher na tecla Windows: apps, configurações, pastas, arquivos, calculadora, filtros por tipo e exclusões | Pronto |
-| Ícones próprios da bandeja, ilha dinâmica, histórico da área de transferência, widgets, wallpapers | Planejado |
+| Ilha dinâmica: o que está tocando em qualquer app, controles de mídia, volume | Pronto |
+| Central de controle, notificações na ilha, ícones próprios da bandeja, histórico da área de transferência, widgets, wallpapers | Planejado |
 
 ## Primeiros passos
 

@@ -1,5 +1,5 @@
-//! Top bar: system stats on the left, date and time in the center, quick
-//! settings and notifications on the right.
+//! Top bar: system stats on the left, the dynamic island in the center (its
+//! own window), date and time, quick settings and notifications on the right.
 
 use crate::dock::Dock;
 use lunar_core::config::{self, TopBarConfig};
@@ -188,14 +188,9 @@ impl TopBar {
             self.zones.push((pad, pad + w, Zone::Stats));
         }
 
-        // Center: date and time in the user's locale.
-        let clock = format!("{}   {}", sysinfo::date_text(), sysinfo::time_text(self.cfg.show_seconds));
-        let (w, h) = self.put_text(&self.clock, &clock, TEXT_FONT, 12.5, Weight::SemiBold, 240)?;
-        let x = (self.width - w) / 2.0;
-        self.place(&self.clock, x, h)?;
-        self.zones.push((x, x + w, Zone::Clock));
-
-        // Right: notifications bell, then Quick Settings (Wi-Fi and volume).
+        // Right, from the edge inwards: notifications bell, Quick Settings
+        // (Wi-Fi and volume), then date and time. The center is left free for
+        // the dynamic island.
         let (bw, bh) = self.put_text(&self.bell, &GLYPH_BELL.to_string(), ICON_FONT, 13.0, Weight::Regular, 230)?;
         let bx = self.width - pad - bw;
         self.place(&self.bell, bx, bh)?;
@@ -206,6 +201,12 @@ impl TopBar {
         let qx = bx - 18.0 * s - qw;
         self.place(&self.quick, qx, qh)?;
         self.zones.push((qx - 6.0 * s, bx - 6.0 * s, Zone::QuickSettings));
+
+        let clock = format!("{}   {}", sysinfo::date_text(), sysinfo::time_text(self.cfg.show_seconds));
+        let (cw, ch) = self.put_text(&self.clock, &clock, TEXT_FONT, 12.5, Weight::SemiBold, 240)?;
+        let cx = qx - 20.0 * s - cw;
+        self.place(&self.clock, cx, ch)?;
+        self.zones.push((cx - 6.0 * s, qx - 6.0 * s, Zone::Clock));
         Ok(())
     }
 

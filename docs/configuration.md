@@ -49,9 +49,30 @@ version 1 files get `dock.reserve_space = false` and `shell.win_key =
 | `show_seconds` | bool | `false` | | Seconds in the clock |
 | `reserve_space` | bool | `true` | | Keep maximized windows below the bar |
 
-Clicking the stats opens Task Manager. Clicking the clock or the bell opens the
+The date and time sit on the right, next to the Wi-Fi and volume icons, so
+the center stays free for the dynamic island. Clicking the stats opens Task
+Manager. Clicking the clock or the bell opens the
 notification center (`Win + N`); clicking the Wi-Fi and volume icons opens
 Quick Settings (`Win + A`).
+
+## `[island]`
+
+The dynamic island sits at the top center (inside the top bar when it is on).
+It shows what any app that reports to Windows media controls is playing
+(Spotify, browsers, media players), grows into a media card with artwork and
+previous, play/pause and next buttons on hover, and briefly shows the volume
+when it changes. Scrolling over it changes the volume. Clicking the artwork
+brings the playing app to the front.
+
+| Key | Type | Default | Range | Description |
+| --- | --- | --- | --- | --- |
+| `enabled` | bool | `true` | | Show the island |
+| `show_media` | bool | `true` | | Follow the current media session |
+| `show_volume` | bool | `true` | | Show the volume level when it changes |
+| `tint` | string | `"#000000"` | `#RRGGBB` | Plate color |
+| `tint_opacity` | number | `0.86` | 0 to 1 | Plate opacity over the blur |
+| `expanded_width` | number | `380` | 300 to 640 | Width of the media card |
+| `volume_step` | number | `0.02` | 0.005 to 0.2 | Volume change per wheel notch |
 
 ## `[launcher]`
 

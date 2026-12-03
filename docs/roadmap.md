@@ -6,8 +6,8 @@ Each phase starts only after the previous one meets its exit criteria.
 | --- | --- | --- | --- |
 | 0. Foundation | Workspace, Visual Layer window with glass, hide native taskbar, Windows key capture, supervisor | Empty glass dock at full refresh rate, 0% CPU idle, native taskbar hides and comes back on quit | Implemented, pending validation on hardware |
 | 1. Dock | Pinned and running apps, magnification, positions, divider, context menu, TOML settings | One week of daily use without freezes or memory growth | Implemented, pending validation on hardware |
-| 2. Top bar and launcher (MVP) | Clock, tray, CPU/RAM, launcher for apps and settings with type filters and exclusions | Daily use without the native taskbar and Start | In progress: top bar and launcher implemented, pending validation on hardware |
-| 3. Dynamic island and control center | Media, notifications (listener with sparse package), Wi-Fi, Bluetooth, volume, brightness | | Planned |
+| 2. Top bar and launcher (MVP) | Clock, tray, CPU/RAM, launcher for apps and settings with type filters and exclusions | Daily use without the native taskbar and Start | Implemented and validated on hardware (own tray icons moved to phase 6) |
+| 3. Dynamic island and control center | Media, notifications (listener with sparse package), Wi-Fi, Bluetooth, volume, brightness | | In progress: island with media and volume implemented |
 | 4. Productivity | Clipboard history, radial file converter (Ctrl + drag), widgets (tasks, notes, kanban, weather, pomodoro), NTFS MFT/USN file index | | Planned |
 | 5. Wallpaper and themes | `.lwp` light wallpaper format and converter, hardware video playback, shader wallpapers, theme editor, settings app | | Planned |
 | 6. Full shell mode and distribution | Own system tray host (`Shell_TrayWnd`), installer, auto-update, signed builds | | Planned |

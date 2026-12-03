@@ -1,4 +1,5 @@
-//! Lunar UI: the dock, the top bar and the launcher, in one process.
+//! Lunar UI: the dock, the top bar, the dynamic island and the launcher, in
+//! one process.
 //!
 //! Usage:
 //!   lunar-ui                   start the shell surfaces
@@ -7,6 +8,8 @@
 
 #[cfg(windows)]
 mod dock;
+#[cfg(windows)]
+mod island;
 #[cfg(windows)]
 mod launcher;
 #[cfg(windows)]

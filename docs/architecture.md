@@ -107,6 +107,25 @@ The right side opens the native Quick Settings (`Win + A`) and notification
 center (`Win + N`). Hosting tray icons directly needs Lunar to own a
 `Shell_TrayWnd` window, which is planned for phase 6.
 
+## Dynamic island
+
+A third topmost, never-focused window centered at the top, above the top bar.
+Its glass plate morphs between a compact pill (artwork, title, equalizer), a
+media card and a volume pill; size, position and corner radius are animated by
+the compositor and the content layers inside the plate cross-fade, so the
+rounded clip masks content during the morph. The equalizer bars are
+compositor key-frame animations, so a playing track costs no CPU in Lunar.
+
+- **Media** (`shell_win::media`). A background thread owns the
+  `GlobalSystemMediaTransportControlsSessionManager`, subscribes to session,
+  property and playback events, coalesces bursts, decodes the artwork with
+  `BitmapDecoder` into a 192 px square and posts the result to the UI thread
+  only when something visible changed. Play/pause, next and previous go back
+  through a channel.
+- **Volume** (`shell_win::audio`). `IAudioEndpointVolume` on the default
+  playback device, with an `IAudioEndpointVolumeCallback` that posts every
+  change (from any app or the keyboard) to the island.
+
 ## Launcher
 
 ```text

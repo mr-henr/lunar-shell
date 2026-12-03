@@ -1,11 +1,12 @@
 //! Win32 plumbing shared by every Lunar surface: window classes, the message
-//! loop, and the [`App`] that owns the dock, the top bar and the launcher and
-//! routes each window message to the right one.
+//! loop, and the [`App`] that owns the dock, the top bar, the dynamic island
+//! and the launcher and routes each window message to the right one.
 //!
 //! All surfaces live on one UI thread and share one compositor, so the
 //! process stays small and idle when nothing moves.
 
 use crate::dock::{Dock, TIMER_WATCH, WM_APPBAR, WM_WINKEY};
+use crate::island::Island;
 use crate::launcher::Launcher;
 use crate::topbar::TopBar;
 use lunar_core::config::{self, Config, WinKeyAction};
@@ -35,6 +36,7 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 const CLASS_DOCK: PCWSTR = w!("LunarShell.Dock");
 const CLASS_TOPBAR: PCWSTR = w!("LunarShell.TopBar");
 const CLASS_LAUNCHER: PCWSTR = w!("LunarShell.Launcher");
+const CLASS_ISLAND: PCWSTR = w!("LunarShell.Island");
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
@@ -96,6 +98,34 @@ fn create_topbar(comp: &Rc<Composition>, cfg: &Config) -> Option<TopBar> {
     }
 }
 
+fn bar_height(cfg: &Config) -> f32 {
+    if cfg.topbar.enabled {
+        cfg.topbar.height
+    } else {
+        0.0
+    }
+}
+
+fn create_island(comp: &Rc<Composition>, cfg: &Config) -> Option<Island> {
+    let hwnd = match create_window(CLASS_ISLAND, w!("Lunar Island"), surface_style()) {
+        Ok(h) => h,
+        Err(e) => {
+            log::error!("island window: {e}");
+            return None;
+        }
+    };
+    match Island::new(hwnd, comp.clone(), cfg.island.clone(), bar_height(cfg)) {
+        Ok(island) => Some(island),
+        Err(e) => {
+            log::error!("island: {e}");
+            unsafe {
+                let _ = DestroyWindow(hwnd);
+            }
+            None
+        }
+    }
+}
+
 /// Every surface of the shell plus the settings they share.
 struct App {
     comp: Rc<Composition>,
@@ -103,6 +133,7 @@ struct App {
     cfg_mtime: Option<SystemTime>,
     dock: Dock,
     topbar: Option<TopBar>,
+    island: Option<Island>,
     launcher: Launcher,
 }
 
@@ -126,6 +157,11 @@ impl App {
                 bar.on_display_change();
             }
             bar.handle(msg, wparam, lparam)
+        } else if let Some(island) = self.island.as_mut().filter(|i| i.hwnd() == hwnd) {
+            if display {
+                island.on_display_change();
+            }
+            island.handle(msg, wparam, lparam)
         } else {
             None
         };
@@ -174,6 +210,9 @@ impl App {
         if let Some(bar) = self.topbar.as_mut() {
             bar.set_hidden(fullscreen);
         }
+        if let Some(island) = self.island.as_mut() {
+            island.set_hidden(fullscreen);
+        }
     }
 
     fn check_config_file(&mut self) {
@@ -204,6 +243,12 @@ impl App {
             (false, Some(_)) => self.close_topbar(),
             (false, None) => {}
         }
+        match (cfg.island.enabled, self.island.as_mut()) {
+            (true, Some(island)) => island.apply_config(cfg.island.clone(), bar_height(&cfg)),
+            (true, None) => self.island = create_island(&self.comp, &cfg),
+            (false, Some(_)) => self.close_island(),
+            (false, None) => {}
+        }
         self.launcher.apply_config(cfg.launcher.clone(), lang);
         self.cfg = cfg;
     }
@@ -217,8 +262,18 @@ impl App {
         }
     }
 
+    fn close_island(&mut self) {
+        if let Some(mut island) = self.island.take() {
+            island.shutdown();
+            unsafe {
+                let _ = DestroyWindow(island.hwnd());
+            }
+        }
+    }
+
     fn shutdown(mut self) {
         self.launcher.hide();
+        self.close_island();
         self.close_topbar();
         unsafe {
             let _ = DestroyWindow(self.launcher.hwnd());
@@ -289,7 +344,7 @@ pub fn run() -> Result<i32> {
     });
     let lang = resolve_lang(&cfg);
 
-    for class in [CLASS_DOCK, CLASS_TOPBAR, CLASS_LAUNCHER] {
+    for class in [CLASS_DOCK, CLASS_TOPBAR, CLASS_ISLAND, CLASS_LAUNCHER] {
         register_class(class)?;
     }
     let comp = Rc::new(Composition::new()?);
@@ -304,8 +359,10 @@ pub fn run() -> Result<i32> {
     let launcher = Launcher::new(launcher_hwnd, comp.clone(), cfg.launcher.clone(), lang)?;
 
     let topbar = if cfg.topbar.enabled { create_topbar(&comp, &cfg) } else { None };
+    // Created after the top bar so it sits above it.
+    let island = if cfg.island.enabled { create_island(&comp, &cfg) } else { None };
 
-    let app = App { comp, cfg_mtime: mtime(&cfg_path), cfg, dock, topbar, launcher };
+    let app = App { comp, cfg_mtime: mtime(&cfg_path), cfg, dock, topbar, island, launcher };
     APP.with(|a| *a.borrow_mut() = Some(app));
     with_app(|app| app.dock.show());
 

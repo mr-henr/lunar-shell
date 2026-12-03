@@ -34,6 +34,11 @@ All notable changes to this project are documented here. The format follows
   kinds and folder and extension exclusions, ranking by launch history,
   keyboard and mouse navigation, Shift + Enter to reveal in Explorer.
   Configured in `[launcher]`.
+- Dynamic island at the top center: follows the current media session of any
+  app (title, artist, artwork, animated equalizer), expands on hover into a
+  media card with previous, play/pause and next, shows the volume when it
+  changes, changes the volume with the mouse wheel, and brings the playing app
+  to the front when its artwork is clicked. Configured in `[island]`.
 - English and Portuguese (Brazil) interface, following the Windows language or
   set with `shell.language`.
 
@@ -57,6 +62,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- The top bar shows the date and time on the right, leaving the center to the
+  dynamic island.
 - The `lunar-dock` app is now `lunar-ui` and hosts the dock, the top bar and
   the launcher in one process.
 - `shell.win_key` defaults to `launcher`.

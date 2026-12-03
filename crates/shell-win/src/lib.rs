@@ -2,15 +2,17 @@
 //!
 //! A Rust take on what ManagedShell does for C#: hide and restore the native
 //! taskbar, register AppBars, list app windows, capture the Windows key and
-//! extract high-resolution icons.
+//! extract high-resolution icons, follow system media and control the volume.
 #![cfg(windows)]
 
 pub mod appbar;
 pub mod apps;
+pub mod audio;
 pub mod clipboard;
 pub mod icons;
 pub mod keyboard;
 pub mod launch;
+pub mod media;
 pub mod sysinfo;
 pub mod taskbar;
 pub mod windows_list;
