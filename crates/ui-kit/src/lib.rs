@@ -8,6 +8,7 @@
 pub mod anim;
 pub mod backdrop;
 pub mod glass;
+pub mod rounded;
 pub mod surface;
 
 use windows::core::{Interface, Result};

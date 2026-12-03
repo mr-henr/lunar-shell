@@ -40,6 +40,11 @@ All notable changes to this project are documented here. The format follows
   changes, has a volume row in the card (click to set), changes the volume
   with the mouse wheel, and brings the playing app
   to the front when its artwork is clicked. Configured in `[island]`.
+- Control center, opened from the Wi-Fi and volume icons in the top bar:
+  Wi-Fi and Bluetooth toggles with the connected network's name, volume
+  slider with mute, brightness slider (laptop panels through WMI, external
+  monitors through DDC/CI), mouse wheel on the sliders, and links to the
+  native Quick Settings and to Settings.
 - English and Portuguese (Brazil) interface, following the Windows language or
   set with `shell.language`.
 

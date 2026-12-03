@@ -52,8 +52,9 @@ version 1 files get `dock.reserve_space = false` and `shell.win_key =
 The date and time sit on the right, next to the Wi-Fi and volume icons, so
 the center stays free for the dynamic island. Clicking the stats opens Task
 Manager. Clicking the clock or the bell opens the
-notification center (`Win + N`); clicking the Wi-Fi and volume icons opens
-Quick Settings (`Win + A`).
+notification center (`Win + N`). Clicking the Wi-Fi and volume icons opens the
+Lunar control center (Wi-Fi, Bluetooth, volume, brightness); its
+**More settings** link opens the native Quick Settings (`Win + A`).
 
 ## `[island]`
 

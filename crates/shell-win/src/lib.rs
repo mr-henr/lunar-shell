@@ -8,11 +8,14 @@
 pub mod appbar;
 pub mod apps;
 pub mod audio;
+pub mod brightness;
 pub mod clipboard;
+pub mod controls;
 pub mod icons;
 pub mod keyboard;
 pub mod launch;
 pub mod media;
+pub mod radios;
 pub mod sysinfo;
 pub mod taskbar;
 pub mod windows_list;

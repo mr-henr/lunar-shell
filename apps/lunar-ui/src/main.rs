@@ -7,6 +7,8 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(windows)]
+mod control;
+#[cfg(windows)]
 mod dock;
 #[cfg(windows)]
 mod island;

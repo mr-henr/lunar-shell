@@ -58,6 +58,7 @@ pub struct TopBar {
     cpu_pct: u32,
     zones: Vec<(f32, f32, Zone)>,
     hidden: bool,
+    controls_requested: bool,
 }
 
 impl TopBar {
@@ -92,6 +93,7 @@ impl TopBar {
             cpu_pct: 0,
             zones: Vec::new(),
             hidden: false,
+            controls_requested: false,
         };
         bar.cpu.sample();
         bar.layout_window();
@@ -233,8 +235,14 @@ impl TopBar {
                 launch::open("taskmgr.exe", None);
             }
             Zone::Clock | Zone::Notifications => keyboard::send_win_combo(b'N' as u16),
-            Zone::QuickSettings => keyboard::send_win_combo(b'A' as u16),
+            Zone::QuickSettings => self.controls_requested = true,
         }
+    }
+
+    /// True once after the Wi-Fi and volume icons were clicked: the host
+    /// then opens or closes the control center.
+    pub fn take_controls_request(&mut self) -> bool {
+        std::mem::take(&mut self.controls_requested)
     }
 
     /// Hides the bar while a full-screen app is in front.

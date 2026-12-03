@@ -1,0 +1,111 @@
+//! Background service for the control center: radios, network and
+//! brightness. Their APIs block for tens of milliseconds, so they run on one
+//! worker thread; the UI sends [`Request`]s and receives a
+//! `Box<ControlsState>` in the `lparam` of a posted message.
+
+use crate::{brightness, radios};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+
+pub use crate::radios::Kind as RadioKind;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ControlsState {
+    /// `None` when the device has no such radio.
+    pub wifi: Option<bool>,
+    pub bluetooth: Option<bool>,
+    /// Name of the network used for the internet, if connected.
+    pub network: Option<String>,
+    /// True when that network is Wi-Fi.
+    pub wlan: bool,
+    /// Percent; `None` when no screen can be controlled.
+    pub brightness: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Request {
+    Refresh,
+    SetRadio(RadioKind, bool),
+    SetBrightness(u32),
+    Quit,
+}
+
+pub struct ControlsService {
+    tx: Sender<Request>,
+}
+
+impl ControlsService {
+    pub fn start(hwnd: HWND, msg: u32) -> Self {
+        let (tx, rx) = channel();
+        let target = hwnd.0 as isize;
+        let spawned = std::thread::Builder::new().name("lunar-controls".into()).spawn(move || run(rx, target, msg));
+        if let Err(e) = spawned {
+            log::warn!("controls service not started: {e}");
+        }
+        Self { tx }
+    }
+
+    pub fn send(&self, request: Request) {
+        let _ = self.tx.send(request);
+    }
+}
+
+impl Drop for ControlsService {
+    fn drop(&mut self) {
+        let _ = self.tx.send(Request::Quit);
+    }
+}
+
+fn run(rx: Receiver<Request>, hwnd: isize, msg: u32) {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    }
+    let mut state = ControlsState::default();
+    while let Ok(first) = rx.recv() {
+        // Coalesce: a slider drag sends many values; only the last matters.
+        let mut refresh = false;
+        let mut set_brightness = None;
+        let mut set_radio: Vec<(RadioKind, bool)> = Vec::new();
+        for request in std::iter::once(first).chain(rx.try_iter()) {
+            match request {
+                Request::Quit => return,
+                Request::Refresh => refresh = true,
+                Request::SetBrightness(p) => set_brightness = Some(p),
+                Request::SetRadio(kind, on) => {
+                    set_radio.retain(|(k, _)| *k != kind);
+                    set_radio.push((kind, on));
+                }
+            }
+        }
+        for (kind, on) in &set_radio {
+            radios::set(*kind, *on);
+        }
+        if let Some(p) = set_brightness {
+            if brightness::set(p) {
+                state.brightness = Some(p);
+            }
+        }
+        if refresh || !set_radio.is_empty() {
+            state.wifi = radios::state(RadioKind::WiFi);
+            state.bluetooth = radios::state(RadioKind::Bluetooth);
+            let connection = radios::connection();
+            state.wlan = connection.as_ref().is_some_and(|c| c.1);
+            state.network = connection.map(|c| c.0);
+        }
+        if refresh {
+            state.brightness = brightness::get();
+        }
+        post(hwnd, msg, state.clone());
+    }
+}
+
+fn post(hwnd: isize, msg: u32, state: ControlsState) {
+    let raw = Box::into_raw(Box::new(state));
+    let posted = unsafe { PostMessageW(Some(HWND(hwnd as *mut _)), msg, WPARAM(0), LPARAM(raw as isize)) };
+    if posted.is_err() {
+        // SAFETY: not queued, so still owned here.
+        drop(unsafe { Box::from_raw(raw) });
+    }
+}

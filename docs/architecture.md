@@ -126,6 +126,18 @@ compositor key-frame animations, so a playing track costs no CPU in Lunar.
   playback device, with an `IAudioEndpointVolumeCallback` that posts every
   change (from any app or the keyboard) to the island.
 
+## Control center
+
+A focusable popup under the top bar, closed like the launcher when another
+window takes the focus. Radios (`Windows.Devices.Radios`), the connection
+profile (`Windows.Networking.Connectivity`) and brightness are slow, blocking
+APIs, so `shell_win::controls` runs them on one worker thread that coalesces
+requests (a slider drag sends many values; only the last is applied) and
+posts the resulting state back. Brightness uses WMI
+(`WmiMonitorBrightnessMethods`) for laptop panels and DDC/CI through
+`dxva2` for external monitors; the slider is hidden when neither answers.
+Volume uses the same `IAudioEndpointVolume` as the island, on the UI thread.
+
 ## Launcher
 
 ```text

@@ -49,7 +49,8 @@ and phase 2 (top bar and launcher) is in progress; see the
 | Top bar: clock, date, CPU and RAM, Quick Settings and notifications | Implemented |
 | Launcher on the Windows key: apps, settings, folders, files, calculator, type filters and exclusions | Implemented |
 | Dynamic island: now playing from any app, media controls, volume | Implemented |
-| Control center, notifications in the island, own tray icons, clipboard history, widgets, wallpapers | Planned |
+| Control center: Wi-Fi, Bluetooth, volume and brightness | Implemented |
+| Notifications in the island, own tray icons, clipboard history, widgets, wallpapers | Planned |
 
 ## Getting started
 

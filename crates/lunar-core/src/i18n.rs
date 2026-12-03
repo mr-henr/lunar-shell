@@ -48,6 +48,12 @@ pub enum Text {
     AllKinds,
     NoResults,
     CopyResult,
+    On,
+    Off,
+    NotConnected,
+    Bluetooth,
+    MoreSettings,
+    NoRadio,
 }
 
 pub fn tr(lang: Lang, text: Text) -> &'static str {
@@ -77,6 +83,17 @@ pub fn tr(lang: Lang, text: Text) -> &'static str {
         (Lang::PtBr, NoResults) => "Nenhum resultado",
         (Lang::En, CopyResult) => "Enter copies the result",
         (Lang::PtBr, CopyResult) => "Enter copia o resultado",
+        (Lang::En, On) => "On",
+        (Lang::PtBr, On) => "Ligado",
+        (Lang::En, Off) => "Off",
+        (Lang::PtBr, Off) => "Desligado",
+        (Lang::En, NotConnected) => "Not connected",
+        (Lang::PtBr, NotConnected) => "Desconectado",
+        (_, Bluetooth) => "Bluetooth",
+        (Lang::En, MoreSettings) => "More settings",
+        (Lang::PtBr, MoreSettings) => "Mais configurações",
+        (Lang::En, NoRadio) => "Unavailable",
+        (Lang::PtBr, NoRadio) => "Indisponível",
     }
 }
 

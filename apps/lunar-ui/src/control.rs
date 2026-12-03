@@ -1,0 +1,629 @@
+//! Control center: drops down from the top bar's Wi-Fi and volume icons with
+//! Wi-Fi and Bluetooth toggles, volume and brightness sliders, and a link to
+//! the native Quick Settings for everything else (network list, cast, ...).
+
+use lunar_core::i18n::{tr, Lang, Text};
+use shell_win::audio::Volume;
+use shell_win::controls::{ControlsService, ControlsState, RadioKind, Request};
+use shell_win::{keyboard, launch, windows_list};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+use ui_kit::glass::{Glass, GlassStyle};
+use ui_kit::rounded::Rounded;
+use ui_kit::surface::{TextStyle, Weight};
+use ui_kit::{anim, argb, Color, Composition, Vector2, Vector3, WindowRoot};
+use windows::core::Result;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    CreateRoundRectRgn, GetMonitorInfoW, MonitorFromPoint, SetWindowRgn, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
+};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_ESCAPE};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetForegroundWindow, KillTimer, SetTimer, SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SW_HIDE, SW_SHOW,
+    WM_ACTIVATEAPP, WM_APP, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_TIMER,
+};
+use windows::UI::Composition::{ContainerVisual, SpriteVisual};
+
+/// New radio, network and brightness state (`lparam`: `Box<ControlsState>`).
+pub const WM_CONTROLS_STATE: u32 = WM_APP + 30;
+/// Volume changed (`wparam`: thousandths, `lparam`: 1 if muted).
+pub const WM_CONTROLS_VOLUME: u32 = WM_APP + 31;
+
+const TIMER_FOCUS: usize = 40;
+const FOCUS_POLL_MS: u32 = 150;
+const FOCUS_GRACE: Duration = Duration::from_millis(1000);
+
+const TEXT_FONT: &str = "Segoe UI Variable Text";
+const ICON_FONT: &str = "Segoe MDL2 Assets";
+const GLYPH_WIFI: char = '\u{E701}';
+const GLYPH_BLUETOOTH: char = '\u{E702}';
+const GLYPH_BRIGHTNESS: char = '\u{E706}';
+const GLYPH_MUTE: char = '\u{E74F}';
+const GLYPH_VOLUME: [char; 4] = ['\u{E992}', '\u{E993}', '\u{E994}', '\u{E995}'];
+const GLYPH_SETTINGS: char = '\u{E713}';
+
+// Layout in logical pixels.
+const WIDTH: f32 = 340.0;
+const PAD: f32 = 16.0;
+const TILE_H: f32 = 64.0;
+const SLIDER_H: f32 = 36.0;
+const FOOTER_H: f32 = 30.0;
+
+fn accent() -> Color {
+    argb(235, 76, 141, 255)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Hit {
+    WiFi,
+    Bluetooth,
+    Mute,
+    VolumeBar,
+    BrightnessBar,
+    More,
+    Settings,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Drag {
+    Volume,
+    Brightness,
+}
+
+struct Tile {
+    bg: Rounded,
+    icon: SpriteVisual,
+    label: SpriteVisual,
+    sub: SpriteVisual,
+}
+
+struct Slider {
+    icon: SpriteVisual,
+    track: Rounded,
+    fill: Rounded,
+    value: SpriteVisual,
+}
+
+/// Font, size in logical pixels, weight and alpha of a text run.
+#[derive(Clone, Copy)]
+struct Style(&'static str, f32, Weight, u8);
+
+pub struct ControlCenter {
+    hwnd: HWND,
+    comp: Rc<Composition>,
+    _win: WindowRoot,
+    lang: Lang,
+    glass: Glass,
+    wifi: Tile,
+    bluetooth: Tile,
+    volume_row: Slider,
+    brightness_row: Slider,
+    more: SpriteVisual,
+    settings: SpriteVisual,
+    service: ControlsService,
+    volume: Option<Volume>,
+    level: f32,
+    muted: bool,
+    state: ControlsState,
+    /// Brightness shown while dragging, before the service confirms it.
+    brightness: Option<u32>,
+    scale: f32,
+    width: f32,
+    visible: bool,
+    shown_at: Instant,
+    had_focus: bool,
+    hits: Vec<(f32, f32, f32, f32, Hit)>,
+    bars: [(f32, f32); 2],
+    drag: Option<Drag>,
+}
+
+impl ControlCenter {
+    pub fn new(hwnd: HWND, comp: Rc<Composition>, lang: Lang) -> Result<Self> {
+        ui_kit::backdrop::enable(hwnd);
+        let win = comp.attach(hwnd)?;
+        let c = &comp.compositor;
+        let style = GlassStyle { corner_radius: 18.0, tint: argb(170, 20, 22, 27), edge_light: 0.3 };
+        let glass = Glass::new(c, &style, &c.CreateImplicitAnimationCollection()?)?;
+        win.root.Children()?.InsertAtTop(&glass.visual)?;
+        let layer: ContainerVisual = c.CreateContainerVisual()?;
+        layer.SetRelativeSizeAdjustment(Vector2 { x: 1.0, y: 1.0 })?;
+        win.root.Children()?.InsertAtTop(&layer)?;
+        let sprite = || -> Result<SpriteVisual> {
+            let v = c.CreateSpriteVisual()?;
+            layer.Children()?.InsertAtTop(&v)?;
+            Ok(v)
+        };
+        let tile = || -> Result<Tile> {
+            let bg = Rounded::filled(c, &layer, argb(22, 255, 255, 255))?;
+            bg.visual.SetImplicitAnimations(&anim::implicit_scalar(c, 150, &["Opacity"])?)?;
+            Ok(Tile { bg, icon: sprite()?, label: sprite()?, sub: sprite()? })
+        };
+        let slider = || -> Result<Slider> {
+            let icon = sprite()?;
+            let track = Rounded::filled(c, &layer, argb(50, 255, 255, 255))?;
+            let fill = Rounded::filled(c, &layer, argb(245, 255, 255, 255))?;
+            Ok(Slider { icon, track, fill, value: sprite()? })
+        };
+        let (wifi, bluetooth) = (tile()?, tile()?);
+        let (volume_row, brightness_row) = (slider()?, slider()?);
+        let (more, settings) = (sprite()?, sprite()?);
+
+        let mut volume = Volume::open().ok();
+        let (level, muted) = volume.as_ref().map_or((0.0, false), |v| (v.level(), v.muted()));
+        if let Some(v) = volume.as_mut() {
+            v.watch(hwnd, WM_CONTROLS_VOLUME);
+        }
+        Ok(Self {
+            hwnd,
+            comp: comp.clone(),
+            _win: win,
+            lang,
+            glass,
+            wifi,
+            bluetooth,
+            volume_row,
+            brightness_row,
+            more,
+            settings,
+            service: ControlsService::start(hwnd, WM_CONTROLS_STATE),
+            volume,
+            level,
+            muted,
+            state: ControlsState::default(),
+            brightness: None,
+            scale: 1.0,
+            width: 0.0,
+            visible: false,
+            shown_at: Instant::now(),
+            had_focus: false,
+            hits: Vec::new(),
+            bars: [(0.0, 0.0); 2],
+            drag: None,
+        })
+    }
+
+    pub fn hwnd(&self) -> HWND {
+        self.hwnd
+    }
+
+    pub fn set_lang(&mut self, lang: Lang) {
+        self.lang = lang;
+        if self.visible {
+            self.render();
+        }
+    }
+
+    // ------------------------------------------------------------ show/hide
+
+    pub fn toggle(&mut self) {
+        if self.visible {
+            self.hide();
+        } else {
+            self.show();
+        }
+    }
+
+    pub fn show(&mut self) {
+        self.service.send(Request::Refresh);
+        if let Some(v) = &self.volume {
+            self.level = v.level();
+            self.muted = v.muted();
+        }
+        self.place();
+        self.render();
+        self.visible = true;
+        self.shown_at = Instant::now();
+        self.had_focus = false;
+        unsafe {
+            let _ = ShowWindow(self.hwnd, SW_SHOW);
+        }
+        windows_list::force_foreground(self.hwnd);
+        unsafe {
+            SetTimer(Some(self.hwnd), TIMER_FOCUS, FOCUS_POLL_MS, None);
+        }
+    }
+
+    pub fn hide(&mut self) {
+        if !self.visible {
+            return;
+        }
+        self.visible = false;
+        self.end_drag();
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), TIMER_FOCUS);
+            let _ = ShowWindow(self.hwnd, SW_HIDE);
+        }
+    }
+
+    fn check_focus(&mut self) {
+        if self.drag.is_some() {
+            return;
+        }
+        let fg = unsafe { GetForegroundWindow() };
+        if fg == self.hwnd {
+            self.had_focus = true;
+        } else if self.had_focus || self.shown_at.elapsed() > FOCUS_GRACE {
+            self.hide();
+        }
+    }
+
+    fn height(&self) -> f32 {
+        let sliders = if self.shows_brightness() { 2.0 } else { 1.0 };
+        PAD + TILE_H + 14.0 + sliders * SLIDER_H + 10.0 + FOOTER_H + 10.0
+    }
+
+    fn shows_brightness(&self) -> bool {
+        self.brightness.or(self.state.brightness).is_some()
+    }
+
+    fn place(&mut self) {
+        let dpi = unsafe { GetDpiForWindow(self.hwnd) };
+        self.scale = if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 };
+        let s = self.scale;
+        // Under the top bar, at the right edge of the work area.
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        unsafe {
+            let _ = GetMonitorInfoW(MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY), &mut info);
+        }
+        let work = info.rcWork;
+        let w = (WIDTH * s).round() as i32;
+        let h = ((PAD + TILE_H + 14.0 + 2.0 * SLIDER_H + 10.0 + FOOTER_H + 10.0) * s).ceil() as i32;
+        let margin = (10.0 * s) as i32;
+        self.width = w as f32;
+        unsafe {
+            let _ = SetWindowPos(
+                self.hwnd,
+                Some(HWND_TOPMOST),
+                work.right - w - margin,
+                work.top + (8.0 * s) as i32,
+                w,
+                h,
+                SWP_NOACTIVATE,
+            );
+        }
+    }
+
+    // -------------------------------------------------------------- render
+
+    fn render(&mut self) {
+        if let Err(e) = self.try_render() {
+            log::warn!("control center: {e}");
+        }
+    }
+
+    fn text(&self, sprite: &SpriteVisual, text: &str, style: Style, max: f32) -> Result<(f32, f32)> {
+        let Style(font, size, weight, alpha) = style;
+        let img = self.comp.graphics.text(
+            text,
+            &TextStyle {
+                font,
+                size: size * self.scale,
+                weight,
+                color: argb(alpha, 255, 255, 255),
+                max_width: max.max(1.0),
+            },
+        )?;
+        sprite.SetBrush(&img.brush)?;
+        sprite.SetSize(Vector2 { x: img.width, y: img.height })?;
+        Ok((img.width, img.height))
+    }
+
+    fn at(sprite: &SpriteVisual, x: f32, y: f32) -> Result<()> {
+        sprite.SetOffset(Vector3 { x: x.round(), y: y.round(), z: 0.0 })
+    }
+
+    fn try_render(&mut self) -> Result<()> {
+        let s = self.scale;
+        let w = self.width;
+        let pad = PAD * s;
+        let h = self.height() * s;
+        self.hits.clear();
+        self.glass.set_bounds(0.0, 0.0, w, h)?;
+        unsafe {
+            let r = (36.0 * s) as i32;
+            let rgn = CreateRoundRectRgn(0, 0, w as i32 + 1, h as i32 + 1, r, r);
+            SetWindowRgn(self.hwnd, Some(rgn), true);
+        }
+
+        // Toggle tiles.
+        let tile_w = (w - 2.0 * pad - 10.0 * s) / 2.0;
+        let tile_h = TILE_H * s;
+        let wifi_sub = match (self.state.wifi, &self.state.network) {
+            (None, _) => tr(self.lang, Text::NoRadio).to_string(),
+            (Some(false), _) => tr(self.lang, Text::Off).to_string(),
+            (Some(true), Some(name)) if self.state.wlan => name.clone(),
+            (Some(true), _) => tr(self.lang, Text::NotConnected).to_string(),
+        };
+        let bt_sub = match self.state.bluetooth {
+            None => tr(self.lang, Text::NoRadio),
+            Some(true) => tr(self.lang, Text::On),
+            Some(false) => tr(self.lang, Text::Off),
+        };
+        let tiles = [
+            (0, GLYPH_WIFI, "Wi-Fi", wifi_sub, self.state.wifi, Hit::WiFi),
+            (
+                1,
+                GLYPH_BLUETOOTH,
+                tr(self.lang, Text::Bluetooth),
+                bt_sub.to_string(),
+                self.state.bluetooth,
+                Hit::Bluetooth,
+            ),
+        ];
+        for (i, glyph, label, sub, on, hit) in tiles {
+            let tile = if i == 0 { &self.wifi } else { &self.bluetooth };
+            let x = pad + i as f32 * (tile_w + 10.0 * s);
+            let color = match on {
+                Some(true) => accent(),
+                Some(false) => argb(26, 255, 255, 255),
+                None => argb(12, 255, 255, 255),
+            };
+            tile.bg.set_color(&self.comp.compositor, color)?;
+            tile.bg.set_rect(x, pad, tile_w, tile_h, 14.0 * s)?;
+            let alpha = if on.is_some() { 245 } else { 110 };
+            let (_, ih) =
+                self.text(&tile.icon, &glyph.to_string(), Style(ICON_FONT, 16.0, Weight::Regular, alpha), 30.0 * s)?;
+            Self::at(&tile.icon, x + 14.0 * s, pad + (tile_h - ih) / 2.0)?;
+            let tx = x + 42.0 * s;
+            let max = tile_w - 42.0 * s - 10.0 * s;
+            let (_, lh) = self.text(&tile.label, label, Style(TEXT_FONT, 13.0, Weight::SemiBold, alpha), max)?;
+            let (_, sh) = self.text(&tile.sub, &sub, Style(TEXT_FONT, 11.5, Weight::Regular, alpha.min(190)), max)?;
+            let top = pad + (tile_h - lh - sh) / 2.0;
+            Self::at(&tile.label, tx, top)?;
+            Self::at(&tile.sub, tx, top + lh)?;
+            if on.is_some() {
+                self.hits.push((x, pad, x + tile_w, pad + tile_h, hit));
+            }
+        }
+
+        // Sliders.
+        let mut y = pad + tile_h + 14.0 * s;
+        let vol_glyph = if self.muted || self.level <= 0.0 {
+            GLYPH_MUTE
+        } else {
+            GLYPH_VOLUME[((self.level * 3.0).ceil() as usize).min(3)]
+        };
+        let vol = if self.muted { 0 } else { (self.level * 100.0).round() as u32 };
+        self.bars[0] = self.slider(0, y, vol_glyph, vol)?;
+        self.hits.push((pad, y, pad + 30.0 * s, y + SLIDER_H * s, Hit::Mute));
+        let (x0, x1) = self.bars[0];
+        self.hits.push((x0 - 8.0 * s, y, x1 + 8.0 * s, y + SLIDER_H * s, Hit::VolumeBar));
+        y += SLIDER_H * s;
+
+        let brightness = self.brightness.or(self.state.brightness);
+        let row = &self.brightness_row;
+        for v in [&row.icon, &row.value, &row.track.visual, &row.fill.visual] {
+            v.SetIsVisible(brightness.is_some())?;
+        }
+        if let Some(b) = brightness {
+            self.bars[1] = self.slider(1, y, GLYPH_BRIGHTNESS, b)?;
+            let (x0, x1) = self.bars[1];
+            self.hits.push((x0 - 8.0 * s, y, x1 + 8.0 * s, y + SLIDER_H * s, Hit::BrightnessBar));
+            y += SLIDER_H * s;
+        }
+
+        // Footer.
+        y += 10.0 * s;
+        let fh = FOOTER_H * s;
+        let (mw, mh) = self.text(
+            &self.more,
+            tr(self.lang, Text::MoreSettings),
+            Style(TEXT_FONT, 12.0, Weight::Regular, 190),
+            w / 2.0,
+        )?;
+        Self::at(&self.more, pad, y + (fh - mh) / 2.0)?;
+        self.hits.push((pad - 4.0 * s, y, pad + mw + 4.0 * s, y + fh, Hit::More));
+        let (gw, gh) = self.text(
+            &self.settings,
+            &GLYPH_SETTINGS.to_string(),
+            Style(ICON_FONT, 14.0, Weight::Regular, 200),
+            30.0 * s,
+        )?;
+        let gx = w - pad - gw;
+        Self::at(&self.settings, gx, y + (fh - gh) / 2.0)?;
+        self.hits.push((gx - 8.0 * s, y, w - pad + 4.0 * s, y + fh, Hit::Settings));
+        Ok(())
+    }
+
+    /// Lays out slider `index` at `y`; returns the bar's horizontal extent.
+    fn slider(&self, index: usize, y: f32, glyph: char, value: u32) -> Result<(f32, f32)> {
+        let s = self.scale;
+        let row = if index == 0 { &self.volume_row } else { &self.brightness_row };
+        let (w, pad, h) = (self.width, PAD * s, SLIDER_H * s);
+        let cy = y + h / 2.0;
+        let (_, ih) =
+            self.text(&row.icon, &glyph.to_string(), Style(ICON_FONT, 15.0, Weight::Regular, 235), 30.0 * s)?;
+        Self::at(&row.icon, pad + 2.0 * s, cy - ih / 2.0)?;
+        let (vw, vh) =
+            self.text(&row.value, &value.to_string(), Style(TEXT_FONT, 12.0, Weight::SemiBold, 220), 40.0 * s)?;
+        Self::at(&row.value, w - pad - vw, cy - vh / 2.0)?;
+        let x0 = pad + 36.0 * s;
+        let x1 = w - pad - 36.0 * s;
+        let th = 6.0 * s;
+        row.track.set_rect(x0, (cy - th / 2.0).round(), x1 - x0, th, th / 2.0)?;
+        row.fill.set_rect(x0, (cy - th / 2.0).round(), ((x1 - x0) * value as f32 / 100.0).max(th), th, th / 2.0)?;
+        Ok((x0, x1))
+    }
+
+    // --------------------------------------------------------------- input
+
+    fn hit(&self, x: f32, y: f32) -> Option<Hit> {
+        self.hits.iter().find(|(x0, y0, x1, y1, _)| x >= *x0 && x <= *x1 && y >= *y0 && y <= *y1).map(|h| h.4)
+    }
+
+    fn fraction(&self, bar: usize, x: f32) -> f32 {
+        let (x0, x1) = self.bars[bar];
+        ((x - x0) / (x1 - x0).max(1.0)).clamp(0.0, 1.0)
+    }
+
+    fn set_from_x(&mut self, drag: Drag, x: f32) {
+        match drag {
+            Drag::Volume => {
+                let level = self.fraction(0, x);
+                if let Some(v) = &self.volume {
+                    v.set_level(level);
+                }
+                self.level = level;
+                self.muted = false;
+            }
+            Drag::Brightness => {
+                let pct = (self.fraction(1, x) * 100.0).round() as u32;
+                self.brightness = Some(pct);
+                self.service.send(Request::SetBrightness(pct));
+            }
+        }
+        self.render();
+    }
+
+    fn end_drag(&mut self) {
+        if self.drag.take().is_some() {
+            unsafe {
+                let _ = ReleaseCapture();
+            }
+        }
+    }
+
+    fn on_down(&mut self, x: f32, y: f32) {
+        let drag = match self.hit(x, y) {
+            Some(Hit::VolumeBar) => Drag::Volume,
+            Some(Hit::BrightnessBar) => Drag::Brightness,
+            _ => return,
+        };
+        self.drag = Some(drag);
+        unsafe {
+            SetCapture(self.hwnd);
+        }
+        self.set_from_x(drag, x);
+    }
+
+    fn on_up(&mut self, x: f32, y: f32) {
+        if self.drag.is_some() {
+            self.end_drag();
+            return;
+        }
+        match self.hit(x, y) {
+            Some(Hit::WiFi) => {
+                if let Some(on) = self.state.wifi {
+                    self.state.wifi = Some(!on);
+                    self.service.send(Request::SetRadio(RadioKind::WiFi, !on));
+                    self.render();
+                }
+            }
+            Some(Hit::Bluetooth) => {
+                if let Some(on) = self.state.bluetooth {
+                    self.state.bluetooth = Some(!on);
+                    self.service.send(Request::SetRadio(RadioKind::Bluetooth, !on));
+                    self.render();
+                }
+            }
+            Some(Hit::Mute) => {
+                if let Some(v) = &self.volume {
+                    v.set_muted(!self.muted);
+                }
+            }
+            Some(Hit::More) => {
+                self.hide();
+                keyboard::send_win_combo(b'A' as u16);
+            }
+            Some(Hit::Settings) => {
+                self.hide();
+                launch::open("ms-settings:", None);
+            }
+            _ => {}
+        }
+    }
+
+    fn on_wheel(&mut self, x: f32, y: f32, delta: i16) {
+        let step = delta as f32 / 120.0 * 0.02;
+        match self.hit(x, y) {
+            Some(Hit::BrightnessBar) => {
+                let current = self.brightness.or(self.state.brightness).unwrap_or(50) as f32 / 100.0;
+                let pct = ((current + step).clamp(0.0, 1.0) * 100.0).round() as u32;
+                self.brightness = Some(pct);
+                self.service.send(Request::SetBrightness(pct));
+                self.render();
+            }
+            _ => {
+                if let Some(v) = &self.volume {
+                    v.set_level(v.level() + step);
+                }
+            }
+        }
+    }
+
+    pub fn on_display_change(&mut self) {
+        if self.visible {
+            self.place();
+            self.render();
+        }
+    }
+
+    pub fn handle(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
+        let point = || ((lparam.0 & 0xFFFF) as u16 as i16 as f32, ((lparam.0 >> 16) & 0xFFFF) as u16 as i16 as f32);
+        match msg {
+            WM_CONTROLS_STATE => {
+                // SAFETY: posted by the controls thread with a leaked box.
+                let state = *unsafe { Box::from_raw(lparam.0 as *mut ControlsState) };
+                if self.drag != Some(Drag::Brightness) {
+                    self.brightness = None;
+                }
+                let resize = state.brightness.is_some() != self.state.brightness.is_some();
+                self.state = state;
+                if self.visible {
+                    if resize {
+                        self.place();
+                    }
+                    self.render();
+                }
+            }
+            WM_CONTROLS_VOLUME => {
+                self.level = wparam.0 as f32 / 1000.0;
+                self.muted = lparam.0 != 0;
+                if self.visible && self.drag != Some(Drag::Volume) {
+                    self.render();
+                }
+            }
+            WM_LBUTTONDOWN => {
+                let (x, y) = point();
+                self.on_down(x, y);
+            }
+            WM_MOUSEMOVE => {
+                if let Some(drag) = self.drag {
+                    self.set_from_x(drag, point().0);
+                }
+            }
+            WM_LBUTTONUP => {
+                let (x, y) = point();
+                self.on_up(x, y);
+            }
+            WM_MOUSEWHEEL => {
+                // Wheel coordinates are on the screen; the panel is the only
+                // target, so the slider under the cursor is found by row.
+                let mut pt = POINT { x: point().0 as i32, y: point().1 as i32 };
+                let mut rc = windows::Win32::Foundation::RECT::default();
+                unsafe {
+                    let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(self.hwnd, &mut rc);
+                }
+                pt.x -= rc.left;
+                pt.y -= rc.top;
+                self.on_wheel(pt.x as f32, pt.y as f32, ((wparam.0 >> 16) & 0xFFFF) as u16 as i16);
+            }
+            WM_KEYDOWN if wparam.0 as u16 == VK_ESCAPE.0 => self.hide(),
+            WM_ACTIVATEAPP if wparam.0 == 0 => {
+                if self.drag.is_none() {
+                    self.hide();
+                }
+                return None;
+            }
+            WM_TIMER if wparam.0 == TIMER_FOCUS => self.check_focus(),
+            _ => return None,
+        }
+        Some(LRESULT(0))
+    }
+
+    pub fn shutdown(&mut self) {
+        self.hide();
+        self.volume = None;
+    }
+}

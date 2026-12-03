@@ -13,6 +13,7 @@ use shell_win::{launch, windows_list};
 use std::rc::Rc;
 use std::time::Instant;
 use ui_kit::glass::{Glass, GlassStyle};
+use ui_kit::rounded::Rounded;
 use ui_kit::surface::{TextStyle, Weight};
 use ui_kit::{anim, argb, Composition, Vector2, Vector3, WindowRoot};
 use windows::core::{h, Result};
@@ -25,8 +26,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, WM_APP, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_TIMER,
 };
 use windows::UI::Composition::{
-    AnimationIterationBehavior, CompositionRoundedRectangleGeometry, CompositionSurfaceBrush, Compositor,
-    ContainerVisual, SpriteVisual,
+    AnimationIterationBehavior, CompositionSurfaceBrush, Compositor, ContainerVisual, SpriteVisual,
 };
 
 /// New media state from the media thread (`lparam`: `Box<Option<MediaInfo>>`).
@@ -78,29 +78,6 @@ enum Button {
     Next,
     Source,
     VolumeTrack,
-}
-
-/// A sprite clipped to a rounded rectangle.
-struct Rounded {
-    visual: SpriteVisual,
-    geometry: CompositionRoundedRectangleGeometry,
-}
-
-impl Rounded {
-    fn new(c: &Compositor, parent: &ContainerVisual) -> Result<Self> {
-        let visual = c.CreateSpriteVisual()?;
-        let geometry = c.CreateRoundedRectangleGeometry()?;
-        visual.SetClip(&c.CreateGeometricClipWithGeometry(&geometry)?)?;
-        parent.Children()?.InsertAtTop(&visual)?;
-        Ok(Self { visual, geometry })
-    }
-
-    fn set_rect(&self, x: f32, y: f32, w: f32, h: f32, r: f32) -> Result<()> {
-        self.visual.SetOffset(Vector3 { x, y, z: 0.0 })?;
-        self.visual.SetSize(Vector2 { x: w, y: h })?;
-        self.geometry.SetSize(Vector2 { x: w, y: h })?;
-        self.geometry.SetCornerRadius(Vector2 { x: r, y: r })
-    }
 }
 
 struct CompactLayer {

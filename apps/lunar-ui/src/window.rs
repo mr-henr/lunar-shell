@@ -5,6 +5,7 @@
 //! All surfaces live on one UI thread and share one compositor, so the
 //! process stays small and idle when nothing moves.
 
+use crate::control::ControlCenter;
 use crate::dock::{Dock, TIMER_WATCH, WM_APPBAR, WM_WINKEY};
 use crate::island::Island;
 use crate::launcher::Launcher;
@@ -37,6 +38,7 @@ const CLASS_DOCK: PCWSTR = w!("LunarShell.Dock");
 const CLASS_TOPBAR: PCWSTR = w!("LunarShell.TopBar");
 const CLASS_LAUNCHER: PCWSTR = w!("LunarShell.Launcher");
 const CLASS_ISLAND: PCWSTR = w!("LunarShell.Island");
+const CLASS_CONTROLS: PCWSTR = w!("LunarShell.Controls");
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
@@ -44,6 +46,7 @@ thread_local! {
     /// Raw handles, readable while the app is borrowed (e.g. during WM_DESTROY).
     static DOCK_HWND: Cell<isize> = const { Cell::new(0) };
     static LAUNCHER_HWND: Cell<isize> = const { Cell::new(0) };
+    static CONTROLS_HWND: Cell<isize> = const { Cell::new(0) };
 }
 
 /// Closes every Lunar window; the process then exits with `code`.
@@ -135,6 +138,7 @@ struct App {
     topbar: Option<TopBar>,
     island: Option<Island>,
     launcher: Launcher,
+    controls: ControlCenter,
 }
 
 impl App {
@@ -142,8 +146,15 @@ impl App {
         let display = matches!(msg, WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SETTINGCHANGE);
         // The dock and the bar never take focus, so clicking them does not
         // deactivate the launcher: close it explicitly.
-        if matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN) && hwnd != self.launcher.hwnd() {
-            self.launcher.hide();
+        if matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN) {
+            if hwnd != self.launcher.hwnd() {
+                self.launcher.hide();
+            }
+            // The top bar toggles the control center itself.
+            let topbar = self.topbar.as_ref().is_some_and(|b| b.hwnd() == hwnd);
+            if hwnd != self.controls.hwnd() && !topbar {
+                self.controls.hide();
+            }
         }
         let result = if hwnd == self.dock.hwnd() {
             self.dock_message(msg, wparam, lparam)
@@ -152,6 +163,11 @@ impl App {
                 self.launcher.on_display_change();
             }
             self.launcher.handle(msg, wparam, lparam)
+        } else if hwnd == self.controls.hwnd() {
+            if display {
+                self.controls.on_display_change();
+            }
+            self.controls.handle(msg, wparam, lparam)
         } else if let Some(bar) = self.topbar.as_mut().filter(|b| b.hwnd() == hwnd) {
             if display {
                 bar.on_display_change();
@@ -209,6 +225,10 @@ impl App {
         let fullscreen = self.dock.is_fullscreen();
         if let Some(bar) = self.topbar.as_mut() {
             bar.set_hidden(fullscreen);
+            if bar.take_controls_request() {
+                self.launcher.hide();
+                self.controls.toggle();
+            }
         }
         if let Some(island) = self.island.as_mut() {
             island.set_hidden(fullscreen);
@@ -250,6 +270,7 @@ impl App {
             (false, None) => {}
         }
         self.launcher.apply_config(cfg.launcher.clone(), lang);
+        self.controls.set_lang(lang);
         self.cfg = cfg;
     }
 
@@ -273,6 +294,10 @@ impl App {
 
     fn shutdown(mut self) {
         self.launcher.hide();
+        self.controls.shutdown();
+        unsafe {
+            let _ = DestroyWindow(self.controls.hwnd());
+        }
         self.close_island();
         self.close_topbar();
         unsafe {
@@ -290,7 +315,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     match msg {
         WM_MOUSEACTIVATE => {
             // Only the launcher takes focus; the dock and bar never steal it.
-            let launcher = LAUNCHER_HWND.with(|h| h.get()) == hwnd.0 as isize;
+            let raw = hwnd.0 as isize;
+            let launcher = LAUNCHER_HWND.with(|h| h.get()) == raw || CONTROLS_HWND.with(|h| h.get()) == raw;
             return LRESULT(if launcher { MA_ACTIVATE } else { MA_NOACTIVATE } as isize);
         }
         WM_DESTROY if DOCK_HWND.with(|h| h.get()) == hwnd.0 as isize => {
@@ -344,7 +370,7 @@ pub fn run() -> Result<i32> {
     });
     let lang = resolve_lang(&cfg);
 
-    for class in [CLASS_DOCK, CLASS_TOPBAR, CLASS_ISLAND, CLASS_LAUNCHER] {
+    for class in [CLASS_DOCK, CLASS_TOPBAR, CLASS_ISLAND, CLASS_LAUNCHER, CLASS_CONTROLS] {
         register_class(class)?;
     }
     let comp = Rc::new(Composition::new()?);
@@ -358,11 +384,15 @@ pub fn run() -> Result<i32> {
     LAUNCHER_HWND.with(|h| h.set(launcher_hwnd.0 as isize));
     let launcher = Launcher::new(launcher_hwnd, comp.clone(), cfg.launcher.clone(), lang)?;
 
+    let controls_hwnd = create_window(CLASS_CONTROLS, w!("Lunar Control Center"), launcher_ex)?;
+    CONTROLS_HWND.with(|h| h.set(controls_hwnd.0 as isize));
+    let controls = ControlCenter::new(controls_hwnd, comp.clone(), lang)?;
+
     let topbar = if cfg.topbar.enabled { create_topbar(&comp, &cfg) } else { None };
     // Created after the top bar so it sits above it.
     let island = if cfg.island.enabled { create_island(&comp, &cfg) } else { None };
 
-    let app = App { comp, cfg_mtime: mtime(&cfg_path), cfg, dock, topbar, island, launcher };
+    let app = App { comp, cfg_mtime: mtime(&cfg_path), cfg, dock, topbar, island, launcher, controls };
     APP.with(|a| *a.borrow_mut() = Some(app));
     with_app(|app| app.dock.show());
 
