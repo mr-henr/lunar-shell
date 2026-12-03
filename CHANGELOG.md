@@ -25,3 +25,19 @@ All notable changes to this project are documented here. The format follows
   crashes, and sign-in autostart.
 - Live-reloaded `config.toml`, file logging, emergency hotkey
   Ctrl + Alt + Shift + Esc.
+
+### Fixed
+
+- Icons could stay magnified after the mouse left the dock; the cursor is now
+  also checked while the dock is hovered.
+- The ends of the glass plate could be cut off while moving across icons; the
+  input region now always covers the largest size the plate can reach.
+- The dock could end up behind other windows; it re-asserts its topmost
+  position whenever the foreground window changes.
+- The native taskbar could pop up when the mouse touched the screen edge; it is
+  now hidden again the moment Explorer shows it.
+
+### Changed
+
+- The dock hides while a full-screen app (game, video, F11 browser) is in the
+  foreground and comes back when it leaves. Maximized windows do not count.

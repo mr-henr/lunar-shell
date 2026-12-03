@@ -5,13 +5,16 @@
 //! it even after a crash.
 
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use windows::core::{w, BOOL};
 use windows::Win32::Foundation::{HWND, LPARAM};
+use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Shell::{
     SHAppBarMessage, ABM_GETSTATE, ABM_SETSTATE, ABS_ALWAYSONTOP, ABS_AUTOHIDE, APPBARDATA,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, FindWindowW, GetClassNameW, IsWindowVisible, ShowWindow, SW_HIDE, SW_SHOWNA,
+    EnumWindows, FindWindowW, GetClassNameW, GetWindowThreadProcessId, IsWindowVisible, ShowWindow, EVENT_OBJECT_SHOW,
+    OBJID_WINDOW, SW_HIDE, SW_SHOWNA, WINEVENT_OUTOFCONTEXT,
 };
 
 fn state_file() -> PathBuf {
@@ -91,6 +94,7 @@ pub fn hide() {
 
 /// Puts the native taskbar back the way it was before Lunar.
 pub fn restore() {
+    stop_guard();
     let file = state_file();
     let state =
         std::fs::read_to_string(&file).ok().and_then(|s| s.trim().parse::<u32>().ok()).unwrap_or(ABS_ALWAYSONTOP);
@@ -109,4 +113,58 @@ pub fn restore() {
 /// True if any part of the native taskbar is visible again.
 pub fn any_visible() -> bool {
     all().into_iter().any(|h| unsafe { IsWindowVisible(h) }.as_bool())
+}
+
+static GUARD: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+fn is_tray_class(hwnd: HWND) -> bool {
+    let mut buf = [0u16; 64];
+    let n = unsafe { GetClassNameW(hwnd, &mut buf) } as usize;
+    matches!(String::from_utf16_lossy(&buf[..n]).as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
+}
+
+unsafe extern "system" fn on_show(
+    _hook: HWINEVENTHOOK,
+    _event: u32,
+    hwnd: HWND,
+    id_object: i32,
+    _id_child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    if id_object == OBJID_WINDOW.0 && !hwnd.is_invalid() && is_tray_class(hwnd) {
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+        }
+    }
+}
+
+/// Re-hides the native taskbar the moment Explorer shows it again (for
+/// example when the mouse touches the screen edge). Event driven: costs
+/// nothing while nothing happens. The calling thread must pump messages.
+pub fn start_guard() {
+    if GUARD.load(Ordering::Relaxed) != 0 {
+        return;
+    }
+    let Some(tray) = primary() else { return };
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(tray, Some(&mut pid)) };
+    let hook = unsafe {
+        SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, None, Some(on_show), pid, 0, WINEVENT_OUTOFCONTEXT)
+    };
+    if hook.is_invalid() {
+        log::warn!("could not watch the native taskbar");
+        return;
+    }
+    GUARD.store(hook.0 as isize, Ordering::Relaxed);
+}
+
+/// Stops re-hiding the native taskbar.
+pub fn stop_guard() {
+    let h = GUARD.swap(0, Ordering::Relaxed);
+    if h != 0 {
+        unsafe {
+            let _ = UnhookWinEvent(HWINEVENTHOOK(h as *mut _));
+        }
+    }
 }

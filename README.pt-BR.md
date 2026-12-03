@@ -41,6 +41,7 @@ implementadas; veja o [roadmap](docs/roadmap.md).
 | Dock de vidro com ampliação estilo macOS (embaixo, à esquerda ou à direita) | Pronto |
 | Apps fixados, apps abertos, alternância de janelas, indicadores | Pronto |
 | Esconder a barra nativa, reservar espaço na tela, sobreviver ao reinício do Explorer | Pronto |
+| Ficar acima das janelas e se esconder em apps de tela cheia | Pronto |
 | Captura da tecla Windows (Iniciar, nada ou launcher do Lunar) | Pronto |
 | Supervisor com recuperação de falhas e início automático | Pronto |
 | `config.toml` com recarga ao vivo | Pronto |

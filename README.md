@@ -41,6 +41,7 @@ implemented; see the [roadmap](docs/roadmap.md).
 | Glass dock with macOS-style magnification (bottom, left or right) | Implemented |
 | Pinned apps, running apps, window cycling, running indicators | Implemented |
 | Hide native taskbar, reserve screen space, survive Explorer restarts | Implemented |
+| Stay above windows, hide during full-screen apps | Implemented |
 | Windows key capture (Start, nothing, or Lunar launcher) | Implemented |
 | Supervisor with crash recovery and autostart | Implemented |
 | Live-reloaded `config.toml` | Implemented |

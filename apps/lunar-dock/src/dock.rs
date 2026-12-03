@@ -22,8 +22,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     TRACKMOUSEEVENT, VK_ESCAPE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, KillTimer, SetForegroundWindow, SetTimer, SetWindowPos,
-    ShowWindow, TrackPopupMenu, HWND_TOPMOST, MF_SEPARATOR, MF_STRING, SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowRect,
+    IsZoomed, KillTimer, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TrackPopupMenu, HWND_TOPMOST,
+    MF_SEPARATOR, MF_STRING, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE,
     TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP,
 };
 use windows::UI::Composition::{CompositionBrush, ContainerVisual, ImplicitAnimationCollection, SpriteVisual, Visual};
@@ -35,6 +36,11 @@ pub const WM_APPBAR: u32 = WM_APP + 2;
 
 const TIMER_REFRESH: usize = 1;
 const TIMER_WATCH: usize = 2;
+/// Runs only while the mouse is over the dock: a safety net for missed leave events.
+const TIMER_HOVER: usize = 3;
+/// Shrinks the input region once the un-magnify animation has finished.
+const TIMER_SHRINK: usize = 4;
+const HOVER_POLL_MS: u32 = 40;
 const REFRESH_DELAY_MS: u32 = 60;
 const WATCH_INTERVAL_MS: u32 = 2000;
 const HOTKEY_EMERGENCY: i32 = 1;
@@ -92,6 +98,11 @@ pub struct Dock {
     cursor: Option<f32>,
     tracking: bool,
     taskbar_hidden: bool,
+    /// Input region spans the whole window thickness (while magnified).
+    expanded: bool,
+    /// A full-screen app is in the foreground; the dock is hidden.
+    fullscreen: bool,
+    last_region: (i32, i32, i32, i32),
     appbar: Option<AppBar>,
     shell_msg: u32,
     taskbar_created_msg: u32,
@@ -141,6 +152,9 @@ impl Dock {
             cursor: None,
             tracking: false,
             taskbar_hidden: false,
+            expanded: false,
+            fullscreen: false,
+            last_region: (0, 0, 0, 0),
             appbar: None,
             shell_msg: windows_list::register_shell_hook(hwnd),
             taskbar_created_msg: windows_list::taskbar_created_message(),
@@ -210,6 +224,7 @@ impl Dock {
     fn apply_shell_settings(&mut self) -> Result<()> {
         if self.cfg.shell.hide_taskbar {
             taskbar::hide();
+            taskbar::start_guard();
             self.taskbar_hidden = true;
         } else if self.taskbar_hidden {
             taskbar::restore();
@@ -226,6 +241,8 @@ impl Dock {
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_WATCH);
             let _ = KillTimer(Some(self.hwnd), TIMER_REFRESH);
+            let _ = KillTimer(Some(self.hwnd), TIMER_HOVER);
+            let _ = KillTimer(Some(self.hwnd), TIMER_SHRINK);
             let _ = UnregisterHotKey(Some(self.hwnd), HOTKEY_EMERGENCY);
         }
         keyboard::uninstall();
@@ -530,18 +547,23 @@ impl Dock {
             _ => self.divider.SetOpacity(0.0)?,
         }
 
-        self.update_region(&l);
+        self.update_region();
         Ok(())
     }
 
-    /// Only the plate (or, while hovered, the whole magnified strip) takes
-    /// mouse input; the rest of the window lets clicks through.
-    fn update_region(&self, l: &DockLayout) {
-        let start = l.plate_start.floor() as i32;
-        let end = (l.plate_start + l.plate_length).ceil() as i32;
+    /// Limits mouse input to the dock so clicks elsewhere reach the windows
+    /// behind it. Along the dock axis the region covers the largest size the
+    /// plate can reach, so the window region never clips the animated plate.
+    /// Across the axis it covers the plate at rest and the full window
+    /// thickness while icons are magnified.
+    fn update_region(&mut self) {
+        let rest = layout::compute(self.items.len(), &self.metrics, self.axis_len, None);
+        let grow = self.metrics.max_growth();
+        let start = (rest.plate_start - grow).max(0.0).floor() as i32;
+        let end = (rest.plate_start + rest.plate_length + grow).min(self.axis_len).ceil() as i32;
         let t = self.thickness as i32;
-        let pt = self.plate_thickness() as i32;
-        let (c0, c1) = if self.cursor.is_some() {
+        let pt = self.plate_thickness().ceil() as i32;
+        let (c0, c1) = if self.expanded {
             (0, t)
         } else {
             match self.cfg.dock.position {
@@ -549,9 +571,13 @@ impl Dock {
                 _ => (t - pt, t),
             }
         };
-        let (l0, t0, r0, b0) = if self.vertical() { (c0, start, c1, end) } else { (start, c0, end, c1) };
+        let region = if self.vertical() { (c0, start, c1, end) } else { (start, c0, end, c1) };
+        if region == self.last_region {
+            return;
+        }
+        self.last_region = region;
         unsafe {
-            let rgn = CreateRectRgn(l0, t0, r0, b0);
+            let rgn = CreateRectRgn(region.0, region.1, region.2, region.3);
             SetWindowRgn(self.hwnd, Some(rgn), true);
         }
     }
@@ -582,17 +608,43 @@ impl Dock {
             };
             unsafe {
                 let _ = TrackMouseEvent(&mut tme);
+                let _ = KillTimer(Some(self.hwnd), TIMER_SHRINK);
+                SetTimer(Some(self.hwnd), TIMER_HOVER, HOVER_POLL_MS, None);
             }
             self.tracking = true;
         }
+        self.expanded = true;
         self.cursor = Some(pos);
         self.render();
     }
 
     pub fn on_mouse_leave(&mut self) {
+        if !self.tracking && self.cursor.is_none() {
+            return;
+        }
         self.tracking = false;
-        if self.cursor.take().is_some() {
-            self.render();
+        self.cursor = None;
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), TIMER_HOVER);
+            SetTimer(Some(self.hwnd), TIMER_SHRINK, self.cfg.dock.animation_ms + 80, None);
+        }
+        self.render();
+    }
+
+    /// Checks the real cursor position while hovered. Leave notifications can
+    /// be lost when the window region changes, which left icons magnified.
+    fn poll_hover(&mut self) {
+        let mut p = POINT::default();
+        let mut rc = RECT::default();
+        unsafe {
+            let _ = GetCursorPos(&mut p);
+            let _ = GetWindowRect(self.hwnd, &mut rc);
+        }
+        let inside = p.x >= rc.left && p.x < rc.right && p.y >= rc.top && p.y < rc.bottom;
+        if inside {
+            self.on_mouse_move((p.x - rc.left, p.y - rc.top));
+        } else {
+            self.on_mouse_leave();
         }
     }
 
@@ -721,7 +773,18 @@ impl Dock {
                 self.sync_items();
                 self.render();
             }
+            TIMER_HOVER => self.poll_hover(),
+            TIMER_SHRINK => {
+                unsafe {
+                    let _ = KillTimer(Some(self.hwnd), TIMER_SHRINK);
+                }
+                if self.cursor.is_none() {
+                    self.expanded = false;
+                    self.update_region();
+                }
+            }
             TIMER_WATCH => {
+                self.update_fullscreen();
                 // Explorer sometimes brings its taskbar back (updates, restarts).
                 if self.taskbar_hidden && taskbar::any_visible() {
                     taskbar::hide();
@@ -757,10 +820,42 @@ impl Dock {
                 self.layout_window();
                 self.render();
             }
-            ABN_FULLSCREENAPP => unsafe {
-                let _ = ShowWindow(self.hwnd, if lparam.0 != 0 { SW_HIDE } else { SW_SHOWNOACTIVATE });
-            },
+            ABN_FULLSCREENAPP => {
+                log::debug!("system full-screen notification: {}", lparam.0 != 0);
+                self.update_fullscreen();
+            }
             _ => {}
+        }
+    }
+
+    /// Hides the dock while a full-screen app (game, video, F11 browser) is in
+    /// the foreground, like the macOS dock, and keeps it above every other
+    /// window the rest of the time.
+    fn update_fullscreen(&mut self) {
+        let fg = unsafe { GetForegroundWindow() };
+        if fg == self.hwnd {
+            return;
+        }
+        let now = !fg.is_invalid() && covers_monitor(fg, Self::monitor_rect());
+        if now != self.fullscreen {
+            self.fullscreen = now;
+            log::info!("full-screen app {}", if now { "entered: hiding dock" } else { "left: showing dock" });
+            unsafe {
+                let _ = ShowWindow(self.hwnd, if now { SW_HIDE } else { SW_SHOWNOACTIVATE });
+            }
+        }
+        if !self.fullscreen {
+            unsafe {
+                let _ = SetWindowPos(
+                    self.hwnd,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                );
+            }
         }
     }
 
@@ -772,6 +867,7 @@ impl Dock {
     /// Messages whose ids are assigned at runtime (shell hook, TaskbarCreated).
     pub fn on_registered_message(&mut self, msg: u32, _wparam: WPARAM) -> Option<()> {
         if msg == self.shell_msg && msg != 0 {
+            self.update_fullscreen();
             self.schedule_refresh();
             return Some(());
         }
@@ -820,6 +916,25 @@ impl Dock {
         self.sync_items();
         self.render();
     }
+}
+
+/// True when `hwnd` is a full-screen app: it covers the whole monitor and is
+/// not merely maximized, and it is not the desktop itself.
+fn covers_monitor(hwnd: HWND, mon: RECT) -> bool {
+    let mut buf = [0u16; 32];
+    let n = unsafe { GetClassNameW(hwnd, &mut buf) } as usize;
+    let class = String::from_utf16_lossy(&buf[..n]);
+    if matches!(class.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
+        return false;
+    }
+    if unsafe { IsZoomed(hwnd) }.as_bool() {
+        return false;
+    }
+    let mut rc = RECT::default();
+    if unsafe { GetWindowRect(hwnd, &mut rc) }.is_err() {
+        return false;
+    }
+    rc.left <= mon.left && rc.top <= mon.top && rc.right >= mon.right && rc.bottom >= mon.bottom
 }
 
 fn file_stem(path: &str) -> String {

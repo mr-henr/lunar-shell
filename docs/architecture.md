@@ -14,9 +14,18 @@ and Pro editions. Lunar therefore runs in **headless Explorer** mode by default:
    `%LOCALAPPDATA%\Lunar\taskbar_state` so it can be restored after a crash.
 2. The dock registers itself as an AppBar, so maximized windows respect it.
 3. A low-level keyboard hook can take over the Windows key (see below).
-4. When Explorer restarts it broadcasts `TaskbarCreated`; Lunar re-applies all
-   of the above. A 2-second watchdog also re-hides the taskbar if an update
-   brings it back.
+4. A WinEvent hook (`EVENT_OBJECT_SHOW`, out of context, scoped to the
+   Explorer process) hides the taskbar again the moment Explorer shows it, for
+   example when the mouse touches the screen edge with auto-hide on.
+5. When Explorer restarts it broadcasts `TaskbarCreated`; Lunar re-applies all
+   of the above. A 2-second watchdog is the last line of defense.
+
+## Z-order and full-screen apps
+
+The dock is a topmost tool window that never takes focus. Whenever the
+foreground window changes (shell hook) and every 2 seconds, it re-asserts its
+topmost position. If the foreground window covers the whole monitor and is not
+maximized (games, videos, F11 browsers), the dock hides until it leaves.
 
 A full shell-replacement mode is planned for phase 6.
 
@@ -68,9 +77,14 @@ Win32 popup window (WS_EX_NOREDIRECTIONBITMAP)
 - Magnification sets each icon's `Offset` and `Scale`. Implicit animations make
   the compositor interpolate, so the dock thread only does work while the mouse
   moves over it.
-- The window spans the monitor edge, but a window region limits input to the
-  plate (or to the magnified strip while hovered), so clicks pass through the
-  transparent area.
+- The window spans the monitor edge, but a window region limits input so
+  clicks pass through the transparent area. Along the dock axis the region
+  covers the largest size the plate can reach, so it never clips the animated
+  plate. Across the axis it covers the plate at rest, and the full thickness
+  while hovered and until the un-magnify animation ends.
+- While hovered, a 40 ms timer double-checks the cursor position, because leave
+  notifications can be lost when the window region changes. The timer stops as
+  soon as the mouse leaves, so it costs nothing at rest.
 
 ## Magnification math
 
