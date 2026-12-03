@@ -9,6 +9,7 @@
 use lunar_core::config::{self, IslandConfig};
 use shell_win::audio::Volume;
 use shell_win::media::{Command, MediaInfo, MediaService};
+use shell_win::notifications::{Access, Event, NotificationService, Toast};
 use shell_win::{launch, windows_list};
 use std::rc::Rc;
 use std::time::Instant;
@@ -23,7 +24,8 @@ use windows::Win32::Graphics::Gdi::{CreateRectRgn, CreateRoundRectRgn, SetWindow
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetWindowRect, KillTimer, SetTimer, SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, WM_APP, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_TIMER,
+    SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, WM_APP, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_RBUTTONUP, WM_TIMER,
 };
 use windows::UI::Composition::{
     AnimationIterationBehavior, CompositionSurfaceBrush, Compositor, ContainerVisual, SpriteVisual,
@@ -33,11 +35,14 @@ use windows::UI::Composition::{
 pub const WM_ISLAND_MEDIA: u32 = WM_APP + 20;
 /// Volume changed (`wparam`: level in thousandths, `lparam`: 1 if muted).
 pub const WM_ISLAND_VOLUME: u32 = WM_APP + 21;
+/// Notification event (`lparam`: `Box<Event>`).
+pub const WM_ISLAND_NOTIFY: u32 = WM_APP + 22;
 
 const TIMER_POLL: usize = 30;
 const TIMER_EXPAND: usize = 31;
 const TIMER_SETTLE: usize = 32;
 const TIMER_VOLUME: usize = 33;
+const TIMER_NOTIFY: usize = 34;
 const POLL_MS: u32 = 50;
 const EXPAND_DELAY_MS: u32 = 140;
 const MORPH_MS: u32 = 300;
@@ -58,6 +63,7 @@ const EXPANDED_H: f32 = 164.0;
 const ART: f32 = 96.0;
 const VOLUME_W: f32 = 236.0;
 const COMPACT_TITLE_MAX: f32 = 200.0;
+const NOTIFY_H: f32 = 72.0;
 
 /// Font, size in logical pixels, weight and alpha of a text run.
 #[derive(Clone, Copy)]
@@ -69,6 +75,7 @@ enum Mode {
     Compact,
     Expanded,
     Volume,
+    Notification,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,6 +85,14 @@ enum Button {
     Next,
     Source,
     VolumeTrack,
+}
+
+struct NotifyLayer {
+    root: ContainerVisual,
+    icon: Rounded,
+    app: SpriteVisual,
+    title: SpriteVisual,
+    body: SpriteVisual,
 }
 
 struct CompactLayer {
@@ -121,6 +136,10 @@ pub struct Island {
     compact: CompactLayer,
     expanded: ExpandedLayer,
     volume_layer: VolumeLayer,
+    notify_layer: NotifyLayer,
+    notifications: Option<NotificationService>,
+    /// Notifications waiting to be shown; the first one is on screen.
+    toasts: std::collections::VecDeque<Toast>,
     media_service: Option<MediaService>,
     volume: Option<Volume>,
     media: Option<MediaInfo>,
@@ -204,6 +223,15 @@ impl Island {
         let percent = sprite(&root)?;
         let volume_layer = VolumeLayer { root, icon, track, fill, percent };
 
+        let root = layer(&glass.visual)?;
+        let notify_layer = NotifyLayer {
+            icon: Rounded::new(c, &root)?,
+            app: sprite(&root)?,
+            title: sprite(&root)?,
+            body: sprite(&root)?,
+            root,
+        };
+
         let mut island = Self {
             hwnd,
             comp: comp.clone(),
@@ -214,6 +242,9 @@ impl Island {
             compact,
             expanded,
             volume_layer,
+            notify_layer,
+            notifications: None,
+            toasts: std::collections::VecDeque::new(),
             media_service: None,
             volume: None,
             media: None,
@@ -251,6 +282,12 @@ impl Island {
         } else if !self.cfg.show_media {
             self.media_service = None;
             self.media = None;
+        }
+        if self.cfg.show_notifications && self.notifications.is_none() {
+            self.notifications = Some(NotificationService::start(self.hwnd, WM_ISLAND_NOTIFY));
+        } else if !self.cfg.show_notifications {
+            self.notifications = None;
+            self.toasts.clear();
         }
         if self.volume.is_none() {
             match Volume::open() {
@@ -314,6 +351,8 @@ impl Island {
         let has_media = self.media.is_some();
         if self.want_expanded && has_media {
             Mode::Expanded
+        } else if !self.toasts.is_empty() {
+            Mode::Notification
         } else if self.volume_flash {
             Mode::Volume
         } else if has_media {
@@ -330,6 +369,7 @@ impl Island {
             Mode::Hidden => (self.compact_height() * s, self.compact_height() * s),
             Mode::Compact => (self.compact_w, self.compact_height() * s),
             Mode::Volume => (VOLUME_W * s, self.compact_height() * s),
+            Mode::Notification => (self.cfg.expanded_width * s, NOTIFY_H * s),
             Mode::Expanded => (self.cfg.expanded_width * s, EXPANDED_H * s),
         }
     }
@@ -352,12 +392,17 @@ impl Island {
         let x = ((self.win_w - w) / 2.0).round();
         let y = (self.top() * s).round();
         self.plate = (x, y, w, h);
-        let radius = if self.mode == Mode::Expanded { 28.0 * s } else { h / 2.0 };
+        let radius = match self.mode {
+            Mode::Expanded => 28.0 * s,
+            Mode::Notification => 22.0 * s,
+            _ => h / 2.0,
+        };
         self.glass.set_corner_radius(radius)?;
         self.glass.set_bounds(x, y, w, h)?;
         self.compact.root.SetOpacity(if self.mode == Mode::Compact { 1.0 } else { 0.0 })?;
         self.expanded.root.SetOpacity(if self.mode == Mode::Expanded { 1.0 } else { 0.0 })?;
         self.volume_layer.root.SetOpacity(if self.mode == Mode::Volume { 1.0 } else { 0.0 })?;
+        self.notify_layer.root.SetOpacity(if self.mode == Mode::Notification { 1.0 } else { 0.0 })?;
         self.set_bars_playing(self.mode == Mode::Compact && self.media.as_ref().is_some_and(|m| m.playing))?;
 
         if self.mode == Mode::Hidden {
@@ -388,7 +433,11 @@ impl Island {
 
     fn settle_region(&self) {
         let (x, y, w, h) = self.plate;
-        let r = if self.mode == Mode::Expanded { 56.0 * self.scale } else { h };
+        let r = match self.mode {
+            Mode::Expanded => 56.0 * self.scale,
+            Mode::Notification => 44.0 * self.scale,
+            _ => h,
+        };
         unsafe {
             let rgn =
                 CreateRoundRectRgn(x as i32, y as i32, (x + w) as i32 + 1, (y + h) as i32 + 1, r as i32, r as i32);
@@ -682,6 +731,19 @@ impl Island {
     }
 
     fn on_click(&mut self, x: f32, y: f32) {
+        if self.mode == Mode::Notification {
+            // Open the sender and clear the notification.
+            if let Some(t) = self.toasts.pop_front() {
+                if !t.app_id.is_empty() {
+                    launch::open(&format!("shell:AppsFolder\\{}", t.app_id), None);
+                }
+                if let Some(n) = &self.notifications {
+                    n.dismiss(t.id);
+                }
+            }
+            self.next_toast();
+            return;
+        }
         if self.mode != Mode::Expanded {
             if self.media.is_some() {
                 self.want_expanded = true;
@@ -764,6 +826,79 @@ impl Island {
         self.apply_mode(false);
     }
 
+    fn on_notification(&mut self, event: Event) {
+        match event {
+            Event::Access(Access::Allowed) => log::info!("island: notification access granted"),
+            Event::Access(other) => {
+                log::info!("island: notifications off ({other:?})");
+                self.notifications = None;
+            }
+            Event::Arrived(toast) => {
+                self.toasts.push_back(toast);
+                if self.toasts.len() == 1 {
+                    self.next_toast();
+                }
+            }
+            Event::Removed(ids) => {
+                let showing = self.toasts.front().map(|t| t.id);
+                self.toasts.retain(|t| !ids.contains(&t.id));
+                if showing != self.toasts.front().map(|t| t.id) {
+                    self.next_toast();
+                }
+            }
+        }
+    }
+
+    /// Shows the first queued notification, or returns to the usual mode.
+    fn next_toast(&mut self) {
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), TIMER_NOTIFY);
+        }
+        if !self.toasts.is_empty() {
+            if let Err(e) = self.render_toast() {
+                log::warn!("island notification: {e}");
+            }
+            let ms = (self.cfg.notification_seconds * 1000.0) as u32;
+            unsafe {
+                SetTimer(Some(self.hwnd), TIMER_NOTIFY, ms, None);
+            }
+        }
+        self.apply_mode(true);
+    }
+
+    fn render_toast(&mut self) -> Result<()> {
+        let Some(t) = self.toasts.front().cloned() else { return Ok(()) };
+        let s = self.scale;
+        let w = self.cfg.expanded_width * s;
+        let h = NOTIFY_H * s;
+        let m = 14.0 * s;
+        let icon = 40.0 * s;
+        let n = &self.notify_layer;
+        match &t.icon {
+            Some(a) => {
+                let brush = self.comp.graphics.image_brush(a.size, a.size, &a.bgra, icon as u32)?;
+                n.icon.visual.SetBrush(&brush)?;
+            }
+            None => {
+                n.icon.visual.SetBrush(&self.comp.compositor.CreateColorBrushWithColor(argb(50, 255, 255, 255))?)?
+            }
+        }
+        n.icon.set_rect(m, (h - icon) / 2.0, icon, icon, 10.0 * s)?;
+        let x = m + icon + 12.0 * s;
+        let max = w - x - m;
+        let (_, ah) = self.text(&n.app, &t.app_name, Style(TEXT_FONT, 11.0, Weight::Regular, 150), max)?;
+        let (_, th) = self.text(&n.title, &t.title, Style(TEXT_FONT, 13.0, Weight::SemiBold, 245), max)?;
+        let body = t.body.replace('\n', "  ·  ");
+        let (_, bh) = self.text(&n.body, &body, Style(TEXT_FONT, 12.0, Weight::Regular, 185), max)?;
+        n.body.SetIsVisible(!body.is_empty())?;
+        let total = ah + th + if body.is_empty() { 0.0 } else { bh };
+        let top = ((h - total) / 2.0).round();
+        n.app.SetOffset(Vector3 { x, y: top, z: 0.0 })?;
+        n.title.SetOffset(Vector3 { x, y: top + ah, z: 0.0 })?;
+        n.body.SetOffset(Vector3 { x, y: top + ah + th, z: 0.0 })?;
+        Ok(())
+    }
+
     fn on_media(&mut self, media: Option<MediaInfo>) {
         let had = self.media.is_some();
         self.media = media;
@@ -795,7 +930,8 @@ impl Island {
                     let _ = children.Remove(&self.glass.visual);
                     let _ = children.InsertAtBottom(&glass.visual);
                 }
-                for layer in [&self.compact.root, &self.expanded.root, &self.volume_layer.root] {
+                for layer in [&self.compact.root, &self.expanded.root, &self.volume_layer.root, &self.notify_layer.root]
+                {
                     let _ = self.glass.visual.Children().and_then(|c| c.Remove(layer));
                     let _ = glass.visual.Children().and_then(|c| c.InsertAtTop(layer));
                 }
@@ -822,6 +958,20 @@ impl Island {
                 let media = *unsafe { Box::from_raw(lparam.0 as *mut Option<MediaInfo>) };
                 self.on_media(media);
             }
+            WM_ISLAND_NOTIFY => {
+                // SAFETY: posted by the notification thread with a leaked box.
+                let event = *unsafe { Box::from_raw(lparam.0 as *mut Event) };
+                self.on_notification(event);
+            }
+            WM_RBUTTONUP if self.mode == Mode::Notification => {
+                // Right click: dismiss without opening.
+                if let Some(t) = self.toasts.pop_front() {
+                    if let Some(n) = &self.notifications {
+                        n.dismiss(t.id);
+                    }
+                }
+                self.next_toast();
+            }
             WM_ISLAND_VOLUME => self.on_volume(wparam.0 as f32 / 1000.0, lparam.0 != 0),
             WM_MOUSEMOVE => self.on_mouse_move(),
             WM_LBUTTONUP => {
@@ -847,6 +997,14 @@ impl Island {
                     }
                     self.settle_region();
                 }
+                TIMER_NOTIFY => {
+                    if self.cursor_inside() {
+                        // Keep it while the user reads it.
+                        return Some(LRESULT(0));
+                    }
+                    self.toasts.pop_front();
+                    self.next_toast();
+                }
                 TIMER_VOLUME => {
                     unsafe {
                         let _ = KillTimer(Some(self.hwnd), TIMER_VOLUME);
@@ -863,11 +1021,12 @@ impl Island {
 
     pub fn shutdown(&mut self) {
         unsafe {
-            for t in [TIMER_POLL, TIMER_EXPAND, TIMER_SETTLE, TIMER_VOLUME] {
+            for t in [TIMER_POLL, TIMER_EXPAND, TIMER_SETTLE, TIMER_VOLUME, TIMER_NOTIFY] {
                 let _ = KillTimer(Some(self.hwnd), t);
             }
         }
         self.media_service = None;
+        self.notifications = None;
         self.volume = None;
     }
 }

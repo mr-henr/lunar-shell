@@ -43,6 +43,30 @@ If you stop `lunar-ui` with a debugger, the native taskbar stays hidden. Run
 `cargo run -p lunar-ui -- --restore-taskbar` or press
 Ctrl + Alt + Shift + Esc while Lunar is running.
 
+## Package identity (notifications)
+
+Windows lets an app read other apps' notifications only when it has a
+package identity. Lunar stays a plain set of executables and gets identity
+from a **sparse package** (`packaging/AppxManifest.xml`) whose name and
+publisher match the manifest embedded in `lunar-ui.exe`
+(`apps/lunar-ui/res`). Without it, everything works except notifications in
+the island.
+
+To register it on a development machine (elevated PowerShell, Windows SDK
+installed):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\register-identity.ps1 -ExeDir .\target\release
+# undo:
+powershell -ExecutionPolicy Bypass -File scripts\register-identity.ps1 -Unregister
+```
+
+The script creates a local self-signed certificate (`CN=Lunar Shell Dev`),
+trusts it in `LocalMachine\TrustedPeople`, packs and signs the package and
+registers it with the executables' folder as its external location. On the
+next start Windows asks once to allow notification access. Release builds
+will use a real code-signing certificate.
+
 ## Coding standards
 
 - Rust 2021, `rustfmt.toml` formatting, clippy clean with `-D warnings`.

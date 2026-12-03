@@ -106,6 +106,11 @@ pub struct IslandConfig {
     pub show_media: bool,
     /// Show the volume level when it changes.
     pub show_volume: bool,
+    /// Show new notifications from other apps (needs Lunar registered as an
+    /// app; see the development guide).
+    pub show_notifications: bool,
+    /// How long a notification stays in the island, in seconds.
+    pub notification_seconds: f32,
     pub tint: String,
     pub tint_opacity: f32,
     /// Width of the expanded island in logical pixels.
@@ -120,6 +125,8 @@ impl Default for IslandConfig {
             enabled: true,
             show_media: true,
             show_volume: true,
+            show_notifications: true,
+            notification_seconds: 5.0,
             tint: "#000000".into(),
             tint_opacity: 0.86,
             expanded_width: 380.0,
@@ -351,6 +358,7 @@ impl Config {
         i.tint_opacity = i.tint_opacity.clamp(0.0, 1.0);
         i.expanded_width = i.expanded_width.clamp(300.0, 640.0);
         i.volume_step = i.volume_step.clamp(0.005, 0.2);
+        i.notification_seconds = i.notification_seconds.clamp(1.0, 30.0);
         let t = &mut self.topbar;
         t.height = t.height.clamp(20.0, 64.0);
         t.tint_opacity = t.tint_opacity.clamp(0.0, 1.0);

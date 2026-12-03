@@ -13,6 +13,7 @@ log.workspace = true
 [target.'cfg(windows)'.dependencies]
 windows-core.workspace = true
 windows = { workspace = true, features = [
+    "ApplicationModel",
     "Devices",
     "Devices_Radios",
     "Foundation",
@@ -23,6 +24,9 @@ windows = { workspace = true, features = [
     "Networking",
     "Networking_Connectivity",
     "Storage_Streams",
+    "UI",
+    "UI_Notifications",
+    "UI_Notifications_Management",
     "Win32_Devices",
     "Win32_Devices_Display",
     "Win32_Foundation",

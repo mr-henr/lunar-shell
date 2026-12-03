@@ -245,7 +245,7 @@ fn read(session: &Session, previous: Option<&MediaInfo>) -> Option<MediaInfo> {
 }
 
 /// Decodes the thumbnail and crops it to a centered square of `size` pixels.
-fn decode(reference: &IRandomAccessStreamReference, size: u32, key: u64) -> Option<Artwork> {
+pub(crate) fn decode(reference: &IRandomAccessStreamReference, size: u32, key: u64) -> Option<Artwork> {
     let stream = reference.OpenReadAsync().ok()?.join().ok()?;
     let decoder = BitmapDecoder::CreateAsync(&stream).ok()?.join().ok()?;
     let (w, h) = (decoder.OrientedPixelWidth().ok()?, decoder.OrientedPixelHeight().ok()?);

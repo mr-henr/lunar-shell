@@ -40,6 +40,11 @@ All notable changes to this project are documented here. The format follows
   changes, has a volume row in the card (click to set), changes the volume
   with the mouse wheel, and brings the playing app
   to the front when its artwork is clicked. Configured in `[island]`.
+- Notifications in the dynamic island: new toasts from any app appear with
+  the app's icon, title and text; click opens the app, right click dismisses,
+  hovering keeps them. Requires package identity through a sparse package
+  (`packaging/`, `scripts/register-identity.ps1`); `lunar-ui.exe` now embeds
+  an application manifest (identity, per-monitor DPI, common controls v6).
 - Control center, opened from the Wi-Fi and volume icons in the top bar:
   Wi-Fi and Bluetooth toggles with the connected network's name, volume
   slider with mute, brightness slider (laptop panels through WMI, external

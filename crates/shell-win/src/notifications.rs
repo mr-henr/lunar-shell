@@ -1,0 +1,182 @@
+//! Toast notifications from every app, read with `UserNotificationListener`.
+//!
+//! Windows only grants this to apps with package identity, so Lunar must be
+//! registered as a sparse package (see `packaging/`). Without identity the
+//! service reports [`Access::Unavailable`] once and stops.
+//!
+//! The listener's change event is not delivered to every desktop process,
+//! so the service polls the notification list while access is granted; a
+//! poll is a cheap in-process call.
+
+use crate::media::{decode, Artwork};
+use std::collections::HashSet;
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::time::Duration;
+use windows::core::{h, Interface};
+use windows::Foundation::Size;
+use windows::Storage::Streams::IRandomAccessStreamReference;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+use windows::UI::Notifications::Management::{UserNotificationListener, UserNotificationListenerAccessStatus};
+use windows::UI::Notifications::{NotificationKinds, UserNotification};
+
+const POLL: Duration = Duration::from_millis(1500);
+const ICON_PX: u32 = 64;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    Allowed,
+    /// The user turned notification access off for Lunar.
+    Denied,
+    /// Lunar runs without package identity.
+    Unavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Toast {
+    pub id: u32,
+    pub app_name: String,
+    /// AppUserModelID of the sender, to open it.
+    pub app_id: String,
+    pub title: String,
+    pub body: String,
+    pub icon: Option<Artwork>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Event {
+    Access(Access),
+    Arrived(Toast),
+    /// Ids of notifications that are no longer in the action center.
+    Removed(Vec<u32>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Command {
+    Dismiss(u32),
+    Quit,
+}
+
+pub struct NotificationService {
+    tx: Sender<Command>,
+}
+
+impl NotificationService {
+    /// Starts listening. Each [`Event`] is posted to `hwnd` as `msg` with a
+    /// `Box<Event>` in `lparam`.
+    pub fn start(hwnd: HWND, msg: u32) -> Self {
+        let (tx, rx) = channel();
+        let target = hwnd.0 as isize;
+        let spawned =
+            std::thread::Builder::new().name("lunar-notifications".into()).spawn(move || run(rx, target, msg));
+        if let Err(e) = spawned {
+            log::warn!("notification service not started: {e}");
+        }
+        Self { tx }
+    }
+
+    /// Removes a notification from the action center.
+    pub fn dismiss(&self, id: u32) {
+        let _ = self.tx.send(Command::Dismiss(id));
+    }
+}
+
+impl Drop for NotificationService {
+    fn drop(&mut self) {
+        let _ = self.tx.send(Command::Quit);
+    }
+}
+
+fn run(rx: Receiver<Command>, hwnd: isize, msg: u32) {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    }
+    let listener = match UserNotificationListener::Current() {
+        Ok(l) => l,
+        Err(e) => {
+            log::info!("notifications unavailable (no package identity?): {e}");
+            post(hwnd, msg, Event::Access(Access::Unavailable));
+            return;
+        }
+    };
+    let status = listener.RequestAccessAsync().and_then(|op| op.join());
+    let access = match status {
+        Ok(UserNotificationListenerAccessStatus::Allowed) => Access::Allowed,
+        Ok(_) => Access::Denied,
+        Err(e) => {
+            log::info!("notification access failed: {e}");
+            Access::Unavailable
+        }
+    };
+    post(hwnd, msg, Event::Access(access));
+    if access != Access::Allowed {
+        return;
+    }
+
+    // Notifications already present at start are not announced.
+    let mut known: HashSet<u32> = list(&listener).iter().filter_map(|n| n.Id().ok()).collect();
+    loop {
+        match rx.recv_timeout(POLL) {
+            Ok(Command::Quit) | Err(RecvTimeoutError::Disconnected) => return,
+            Ok(Command::Dismiss(id)) => {
+                let _ = listener.RemoveNotification(id);
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        let current = list(&listener);
+        let ids: HashSet<u32> = current.iter().filter_map(|n| n.Id().ok()).collect();
+        for n in &current {
+            let Ok(id) = n.Id() else { continue };
+            if !known.contains(&id) {
+                if let Some(toast) = read(n, id) {
+                    post(hwnd, msg, Event::Arrived(toast));
+                }
+            }
+        }
+        let removed: Vec<u32> = known.difference(&ids).copied().collect();
+        if !removed.is_empty() {
+            post(hwnd, msg, Event::Removed(removed));
+        }
+        known = ids;
+    }
+}
+
+fn list(listener: &UserNotificationListener) -> Vec<UserNotification> {
+    listener
+        .GetNotificationsAsync(NotificationKinds::Toast)
+        .and_then(|op| op.join())
+        .map(|v| v.into_iter().collect())
+        .unwrap_or_default()
+}
+
+fn read(n: &UserNotification, id: u32) -> Option<Toast> {
+    let info = n.AppInfo().ok()?;
+    let display = info.DisplayInfo().ok();
+    let app_name = display.as_ref().and_then(|d| d.DisplayName().ok()).map(|s| s.to_string_lossy()).unwrap_or_default();
+    let app_id = info.AppUserModelId().map(|s| s.to_string_lossy()).unwrap_or_default();
+    let binding = n.Notification().ok()?.Visual().ok()?.GetBinding(h!("ToastGeneric")).ok()?;
+    let texts: Vec<String> = binding
+        .GetTextElements()
+        .ok()?
+        .into_iter()
+        .filter_map(|t| t.Text().ok().map(|s| s.to_string_lossy()))
+        .filter(|s| !s.trim().is_empty())
+        .collect();
+    let title = texts.first().cloned().unwrap_or_else(|| app_name.clone());
+    let body = texts.iter().skip(1).cloned().collect::<Vec<_>>().join("\n");
+    let icon = display
+        .and_then(|d| d.GetLogo(Size { Width: 64.0, Height: 64.0 }).ok())
+        .and_then(|r| r.cast::<IRandomAccessStreamReference>().ok())
+        .and_then(|r| decode(&r, ICON_PX, u64::from(id)));
+    Some(Toast { id, app_name, app_id, title, body, icon })
+}
+
+fn post(hwnd: isize, msg: u32, event: Event) {
+    let raw = Box::into_raw(Box::new(event));
+    let posted = unsafe { PostMessageW(Some(HWND(hwnd as *mut _)), msg, WPARAM(0), LPARAM(raw as isize)) };
+    if posted.is_err() {
+        // SAFETY: not queued, so still owned here.
+        drop(unsafe { Box::from_raw(raw) });
+    }
+}

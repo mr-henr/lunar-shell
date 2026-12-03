@@ -15,6 +15,7 @@ pub mod icons;
 pub mod keyboard;
 pub mod launch;
 pub mod media;
+pub mod notifications;
 pub mod radios;
 pub mod sysinfo;
 pub mod taskbar;

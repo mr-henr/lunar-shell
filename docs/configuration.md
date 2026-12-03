@@ -74,6 +74,8 @@ brings the playing app to the front.
 | `tint_opacity` | number | `0.86` | 0 to 1 | Plate opacity over the blur |
 | `expanded_width` | number | `380` | 300 to 640 | Width of the media card |
 | `volume_step` | number | `0.02` | 0.005 to 0.2 | Volume change per wheel notch |
+| `show_notifications` | bool | `true` | | Show new notifications from other apps. Needs Lunar registered as an app (see the development guide) |
+| `notification_seconds` | number | `5` | 1 to 30 | How long a notification stays; hovering keeps it |
 
 ## `[launcher]`
 
