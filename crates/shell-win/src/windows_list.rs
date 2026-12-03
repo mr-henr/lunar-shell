@@ -1,0 +1,159 @@
+//! The windows that appear on the dock, grouped by application.
+
+use windows::core::{w, BOOL, PWSTR};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+use windows::Win32::System::Threading::{
+    GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW,
+    GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, PostMessageW, RegisterShellHookWindow,
+    RegisterWindowMessageW, SetForegroundWindow, ShowWindow, GWL_EXSTYLE, GW_OWNER, SW_MINIMIZE, SW_RESTORE, WM_CLOSE,
+    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppWindow {
+    pub hwnd: isize,
+    /// Grouping key: lowercase executable path.
+    pub app_key: String,
+    pub exe_path: String,
+    pub title: String,
+    pub minimized: bool,
+}
+
+impl AppWindow {
+    pub fn handle(&self) -> HWND {
+        HWND(self.hwnd as *mut _)
+    }
+}
+
+/// Path of the executable that owns the window.
+pub fn exe_path_of(hwnd: HWND) -> Option<String> {
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    if pid == 0 {
+        return None;
+    }
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+    let mut buf = [0u16; 1024];
+    let mut len = buf.len() as u32;
+    let ok = unsafe { QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len) };
+    unsafe {
+        let _ = CloseHandle(process);
+    }
+    ok.ok()?;
+    Some(String::from_utf16_lossy(&buf[..len as usize]))
+}
+
+fn title_of(hwnd: HWND) -> String {
+    let len = unsafe { GetWindowTextLengthW(hwnd) };
+    if len <= 0 {
+        return String::new();
+    }
+    let mut buf = vec![0u16; len as usize + 1];
+    let n = unsafe { GetWindowTextW(hwnd, &mut buf) } as usize;
+    String::from_utf16_lossy(&buf[..n])
+}
+
+fn is_cloaked(hwnd: HWND) -> bool {
+    let mut cloaked = 0u32;
+    let hr = unsafe {
+        DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, size_of::<u32>() as u32)
+    };
+    hr.is_ok() && cloaked != 0
+}
+
+/// Same rules the Windows taskbar uses to decide whether a window gets a button.
+fn belongs_on_dock(hwnd: HWND) -> bool {
+    unsafe {
+        if !IsWindowVisible(hwnd).as_bool() {
+            return false;
+        }
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+        let has_owner = GetWindow(hwnd, GW_OWNER).map(|h| !h.is_invalid()).unwrap_or(false);
+        if ex & WS_EX_APPWINDOW.0 == 0 && (has_owner || ex & WS_EX_TOOLWINDOW.0 != 0) {
+            return false;
+        }
+    }
+    !is_cloaked(hwnd) && !title_of(hwnd).is_empty()
+}
+
+/// App windows, from the most recent (top of the z-order) to the oldest.
+pub fn enumerate() -> Vec<AppWindow> {
+    unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let out = unsafe { &mut *(lparam.0 as *mut Vec<HWND>) };
+        out.push(hwnd);
+        BOOL(1)
+    }
+    let mut handles: Vec<HWND> = Vec::new();
+    unsafe {
+        let _ = EnumWindows(Some(cb), LPARAM(&mut handles as *mut _ as isize));
+    }
+    let me = unsafe { GetCurrentProcessId() };
+    handles
+        .into_iter()
+        .filter(|&h| belongs_on_dock(h))
+        .filter_map(|h| {
+            let mut pid = 0u32;
+            unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+            if pid == me {
+                return None;
+            }
+            let exe = exe_path_of(h).unwrap_or_default();
+            let title = title_of(h);
+            let lower = exe.to_lowercase();
+            // UWP apps all run inside ApplicationFrameHost; tell them apart by title.
+            let app_key = if lower.ends_with("applicationframehost.exe") { format!("uwp:{title}") } else { lower };
+            Some(AppWindow {
+                hwnd: h.0 as isize,
+                app_key,
+                exe_path: exe,
+                title,
+                minimized: unsafe { IsIconic(h) }.as_bool(),
+            })
+        })
+        .collect()
+}
+
+pub fn foreground() -> isize {
+    unsafe { GetForegroundWindow() }.0 as isize
+}
+
+pub fn activate(hwnd: HWND) {
+    unsafe {
+        if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        }
+        let _ = SetForegroundWindow(hwnd);
+    }
+}
+
+pub fn minimize(hwnd: HWND) {
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_MINIMIZE);
+    }
+}
+
+pub fn close(hwnd: HWND) {
+    unsafe {
+        if IsWindow(Some(hwnd)).as_bool() {
+            let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+/// Subscribes `hwnd` to window created, destroyed and activated events.
+/// Returns the id of the message that will carry them.
+pub fn register_shell_hook(hwnd: HWND) -> u32 {
+    unsafe {
+        let _ = RegisterShellHookWindow(hwnd);
+        RegisterWindowMessageW(w!("SHELLHOOK"))
+    }
+}
+
+/// Message Explorer broadcasts when it recreates its taskbar (Explorer restarted).
+pub fn taskbar_created_message() -> u32 {
+    unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) }
+}

@@ -1,0 +1,18 @@
+//! Lunar shell library.
+//!
+//! A Rust take on what ManagedShell does for C#: hide and restore the native
+//! taskbar, register AppBars, list app windows, capture the Windows key and
+//! extract high-resolution icons.
+#![cfg(windows)]
+
+pub mod appbar;
+pub mod icons;
+pub mod keyboard;
+pub mod launch;
+pub mod taskbar;
+pub mod windows_list;
+
+/// Converts a Rust string to null-terminated UTF-16.
+pub fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
