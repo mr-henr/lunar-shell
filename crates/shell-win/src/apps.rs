@@ -1,11 +1,11 @@
 //! Installed apps, as listed by the shell's "All apps" folder
 //! (`shell:AppsFolder`). Covers classic programs and Store apps alike.
 
-use windows::core::PWSTR;
+use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, COINIT_MULTITHREADED};
 use windows::Win32::UI::Shell::{
-    BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, SHGetKnownFolderItem, KF_FLAG_DEFAULT,
-    SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
+    BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, SHCreateItemFromParsingName,
+    SHGetKnownFolderItem, KF_FLAG_DEFAULT, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,6 +23,15 @@ fn take_string(p: PWSTR) -> String {
 
 fn display(item: &IShellItem, kind: windows::Win32::UI::Shell::SIGDN) -> Option<String> {
     unsafe { item.GetDisplayName(kind) }.ok().map(take_string)
+}
+
+/// Display name of the app with this AppUserModelID or app id, as shown in
+/// the Start menu (localized), e.g. `Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic`
+/// gives "Reprodutor Multimídia" on a Portuguese system. Needs COM.
+pub fn display_name(app_id: &str) -> Option<String> {
+    let path = crate::wide(&format!("shell:AppsFolder\\{app_id}"));
+    let item: IShellItem = unsafe { SHCreateItemFromParsingName(PCWSTR(path.as_ptr()), None) }.ok()?;
+    display(&item, SIGDN_NORMALDISPLAY).filter(|n| !n.is_empty() && !n.eq_ignore_ascii_case(app_id))
 }
 
 /// Lists every app in the Start menu's "All apps". Safe to call from a

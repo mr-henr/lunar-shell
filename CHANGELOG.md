@@ -37,13 +37,18 @@ All notable changes to this project are documented here. The format follows
 - Dynamic island at the top center: follows the current media session of any
   app (title, artist, artwork, animated equalizer), expands on hover into a
   media card with previous, play/pause and next, shows the volume when it
-  changes, changes the volume with the mouse wheel, and brings the playing app
+  changes, has a volume row in the card (click to set), changes the volume
+  with the mouse wheel, and brings the playing app
   to the front when its artwork is clicked. Configured in `[island]`.
 - English and Portuguese (Brazil) interface, following the Windows language or
   set with `shell.language`.
 
 ### Fixed
 
+- Clicking the island artwork now restores and focuses a minimized player,
+  including Store apps such as Media Player.
+- The island card shows the app's localized name (for example "Reprodutor
+  Multimídia") instead of its internal id.
 - The launcher could stay open after a click outside it; it now closes when
   another window takes the focus or when the dock or top bar is clicked.
 - Launcher ranking: exact and word-start matches now beat scattered fuzzy

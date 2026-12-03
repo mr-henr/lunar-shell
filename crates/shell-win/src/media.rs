@@ -39,6 +39,9 @@ pub struct MediaInfo {
     pub album: String,
     /// App that plays, e.g. `Spotify.exe`, `Chrome` or a Store app id.
     pub app_id: String,
+    /// Localized name of that app when Windows knows it ("Spotify",
+    /// "Reprodutor Multimídia"); empty otherwise.
+    pub app_display: String,
     pub playing: bool,
     pub can_play_pause: bool,
     pub can_previous: bool,
@@ -49,6 +52,9 @@ pub struct MediaInfo {
 impl MediaInfo {
     /// Readable name of the playing app.
     pub fn app_name(&self) -> String {
+        if !self.app_display.is_empty() {
+            return self.app_display.clone();
+        }
         let id = self.app_id.rsplit(['\\', '!']).next().unwrap_or(&self.app_id);
         let id = id.split('_').next().unwrap_or(id);
         let id = id.strip_suffix(".exe").unwrap_or(id);
@@ -125,6 +131,7 @@ fn run(rx: Receiver<Command>, tx: Sender<Command>, hwnd: isize, msg: u32) -> win
         Ok(())
     }))?;
 
+    let mut names: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     let mut watched: Option<Watched> = None;
     let mut last: Option<MediaInfo> = None;
     let mut queue: VecDeque<Command> = VecDeque::from([Command::Refresh]);
@@ -158,7 +165,13 @@ fn run(rx: Receiver<Command>, tx: Sender<Command>, hwnd: isize, msg: u32) -> win
                         watched = watch(session, app_id, &tx);
                     }
                 }
-                let info = current.as_ref().and_then(|s| read(s, last.as_ref()));
+                let mut info = current.as_ref().and_then(|s| read(s, last.as_ref()));
+                if let Some(i) = info.as_mut() {
+                    i.app_display = names
+                        .entry(i.app_id.clone())
+                        .or_insert_with(|| crate::apps::display_name(&i.app_id).unwrap_or_default())
+                        .clone();
+                }
                 if info != last {
                     last = info.clone();
                     post(hwnd, msg, info);
@@ -211,6 +224,7 @@ fn read(session: &Session, previous: Option<&MediaInfo>) -> Option<MediaInfo> {
         artist: props.Artist().map(|s| s.to_string_lossy()).unwrap_or_default(),
         album: props.AlbumTitle().map(|s| s.to_string_lossy()).unwrap_or_default(),
         app_id: session.SourceAppUserModelId().map(|s| s.to_string_lossy()).unwrap_or_default(),
+        app_display: String::new(),
         playing: playback.PlaybackStatus().ok() == Some(Status::Playing),
         can_play_pause: controls.IsPlayPauseToggleEnabled().unwrap_or(false),
         can_previous: controls.IsPreviousEnabled().unwrap_or(false),

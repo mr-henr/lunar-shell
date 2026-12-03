@@ -9,7 +9,7 @@
 use lunar_core::config::{self, IslandConfig};
 use shell_win::audio::Volume;
 use shell_win::media::{Command, MediaInfo, MediaService};
-use shell_win::windows_list;
+use shell_win::{launch, windows_list};
 use std::rc::Rc;
 use std::time::Instant;
 use ui_kit::glass::{Glass, GlassStyle};
@@ -54,7 +54,8 @@ const GLYPH_MUTE: char = '\u{E74F}';
 const GLYPH_VOLUME: [char; 4] = ['\u{E992}', '\u{E993}', '\u{E994}', '\u{E995}'];
 
 // Sizes in logical pixels.
-const EXPANDED_H: f32 = 132.0;
+const EXPANDED_H: f32 = 164.0;
+const ART: f32 = 96.0;
 const VOLUME_W: f32 = 236.0;
 const COMPACT_TITLE_MAX: f32 = 200.0;
 
@@ -76,6 +77,7 @@ enum Button {
     PlayPause,
     Next,
     Source,
+    VolumeTrack,
 }
 
 /// A sprite clipped to a rounded rectangle.
@@ -117,6 +119,10 @@ struct ExpandedLayer {
     prev: SpriteVisual,
     play: SpriteVisual,
     next: SpriteVisual,
+    vol_icon: SpriteVisual,
+    vol_track: Rounded,
+    vol_fill: Rounded,
+    vol_pct: SpriteVisual,
 }
 
 struct VolumeLayer {
@@ -201,8 +207,15 @@ impl Island {
             prev: sprite(&root)?,
             play: sprite(&root)?,
             next: sprite(&root)?,
+            vol_icon: sprite(&root)?,
+            vol_track: Rounded::new(c, &root)?,
+            vol_fill: Rounded::new(c, &root)?,
+            vol_pct: sprite(&root)?,
             root,
         };
+        expanded.vol_track.visual.SetBrush(&c.CreateColorBrushWithColor(argb(60, 255, 255, 255))?)?;
+        expanded.vol_fill.visual.SetBrush(&c.CreateColorBrushWithColor(argb(240, 255, 255, 255))?)?;
+        expanded.vol_fill.visual.SetImplicitAnimations(&anim::implicit(c, 120, &[], &["Size"])?)?;
 
         let root = layer(&glass.visual)?;
         let icon = sprite(&root)?;
@@ -484,7 +497,7 @@ impl Island {
         // Expanded: big art left, text and controls right.
         let ew = self.cfg.expanded_width * s;
         let m = 18.0 * s;
-        let big = EXPANDED_H * s - 2.0 * m;
+        let big = ART * s;
         self.expanded.art.set_rect(m, m, big, big, 14.0 * s)?;
         let col = m + big + 16.0 * s;
         let col_w = ew - col - m;
@@ -501,7 +514,7 @@ impl Island {
         self.text(&self.expanded.app, &media.app_name(), Style(TEXT_FONT, 11.0, Weight::Regular, 120), col_w)?;
         self.expanded.app.SetOffset(Vector3 { x: col, y: m + 4.0 * s + t1 + t2, z: 0.0 })?;
 
-        self.buttons.clear();
+        self.buttons.retain(|b| b.4 == Button::VolumeTrack);
         self.buttons.push((m, m, m + big, m + big, Button::Source));
         let glyphs = [
             (&self.expanded.prev, GLYPH_PREV, media.can_previous, Button::Previous, 16.0),
@@ -557,6 +570,44 @@ impl Island {
         Ok(())
     }
 
+    fn volume_glyph(&self) -> char {
+        if self.muted || self.level <= 0.0 {
+            GLYPH_MUTE
+        } else {
+            GLYPH_VOLUME[((self.level * 3.0).ceil() as usize).min(3)]
+        }
+    }
+
+    /// Volume row at the bottom of the media card; click the bar to set it.
+    fn render_card_volume(&mut self) -> Result<()> {
+        let s = self.scale;
+        let ew = self.cfg.expanded_width * s;
+        let m = 18.0 * s;
+        let row = m + ART * s + 12.0 * s;
+        let row_h = (EXPANDED_H * s - m) - row;
+        let cy = row + row_h / 2.0;
+        let e = &self.expanded;
+        let (gw, gh) = self.text(
+            &e.vol_icon,
+            &self.volume_glyph().to_string(),
+            Style(ICON_FONT, 13.0, Weight::Regular, 220),
+            40.0 * s,
+        )?;
+        e.vol_icon.SetOffset(Vector3 { x: m, y: (cy - gh / 2.0).round(), z: 0.0 })?;
+        let pct = if self.muted { 0 } else { (self.level * 100.0).round() as u32 };
+        let (pw, ph) =
+            self.text(&e.vol_pct, &pct.to_string(), Style(TEXT_FONT, 11.5, Weight::SemiBold, 200), 40.0 * s)?;
+        e.vol_pct.SetOffset(Vector3 { x: (ew - m - pw).round(), y: (cy - ph / 2.0).round(), z: 0.0 })?;
+        let tx = m + gw.max(16.0 * s) + 10.0 * s;
+        let tw = ew - m - 30.0 * s - tx;
+        let th = 4.0 * s;
+        e.vol_track.set_rect(tx, (cy - th / 2.0).round(), tw, th, th / 2.0)?;
+        e.vol_fill.set_rect(tx, (cy - th / 2.0).round(), (tw * pct as f32 / 100.0).max(th), th, th / 2.0)?;
+        self.buttons.retain(|b| b.4 != Button::VolumeTrack);
+        self.buttons.push((tx - 6.0 * s, cy - 10.0 * s, tx + tw + 6.0 * s, cy + 10.0 * s, Button::VolumeTrack));
+        Ok(())
+    }
+
     fn render_volume(&mut self) {
         if let Err(e) = self.try_render_volume() {
             log::warn!("island volume: {e}");
@@ -564,13 +615,10 @@ impl Island {
     }
 
     fn try_render_volume(&mut self) -> Result<()> {
+        self.render_card_volume()?;
         let s = self.scale;
         let h = self.compact_height() * s;
-        let glyph = if self.muted || self.level <= 0.0 {
-            GLYPH_MUTE
-        } else {
-            GLYPH_VOLUME[((self.level * 3.0).ceil() as usize).min(3)]
-        };
+        let glyph = self.volume_glyph();
         let (gw, gh) = self.text(
             &self.volume_layer.icon,
             &glyph.to_string(),
@@ -665,7 +713,7 @@ impl Island {
             return;
         }
         let (px, py) = (x - self.plate.0, y - self.plate.1);
-        let Some(&(.., button)) =
+        let Some(&(x0, _, x1, _, button)) =
             self.buttons.iter().find(|(x0, y0, x1, y1, _)| px >= *x0 && px <= *x1 && py >= *y0 && py <= *y1)
         else {
             return;
@@ -680,22 +728,38 @@ impl Island {
             Button::PlayPause => send(Command::PlayPause),
             Button::Next => send(Command::Next),
             Button::Source => self.activate_source(),
+            Button::VolumeTrack => {
+                let track = (x1 - x0 - 12.0 * self.scale).max(1.0);
+                let level = ((px - x0 - 6.0 * self.scale) / track).clamp(0.0, 1.0);
+                if let Some(v) = &self.volume {
+                    v.set_level(level);
+                }
+            }
         }
     }
 
-    /// Brings the playing app's window to the front.
+    /// Brings the playing app to the front, restoring it if minimized.
     fn activate_source(&self) {
         let Some(media) = &self.media else { return };
-        let wanted = media.app_name().to_lowercase();
+        let id = media.app_id.to_lowercase();
+        let stem = id.strip_suffix(".exe").unwrap_or(&id).to_string();
         let found = windows_list::enumerate().into_iter().find(|w| {
             let exe = std::path::Path::new(&w.exe_path)
                 .file_stem()
                 .map(|s| s.to_string_lossy().to_lowercase())
                 .unwrap_or_default();
-            !exe.is_empty() && (exe == wanted || media.app_id.to_lowercase().contains(&exe))
+            !exe.is_empty() && exe != "applicationframehost" && (exe == stem || id.contains(&exe))
         });
-        if let Some(w) = found {
-            windows_list::activate(w.handle());
+        match found {
+            Some(w) => {
+                windows_list::activate(w.handle());
+                windows_list::force_foreground(w.handle());
+            }
+            // Store apps (and anything else Windows knows by app id): asking
+            // the shell to open the app activates and restores its window.
+            None => {
+                launch::open(&format!("shell:AppsFolder\\{}", media.app_id), None);
+            }
         }
     }
 
@@ -711,10 +775,11 @@ impl Island {
         }
         self.level = level;
         self.muted = muted;
-        if !self.cfg.show_volume {
+        self.render_volume();
+        if !self.cfg.show_volume || self.mode == Mode::Expanded {
+            // The open card shows the level in its own row.
             return;
         }
-        self.render_volume();
         self.volume_flash = true;
         unsafe {
             SetTimer(Some(self.hwnd), TIMER_VOLUME, VOLUME_SHOW_MS, None);
