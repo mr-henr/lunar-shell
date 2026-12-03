@@ -33,9 +33,9 @@ menu Iniciar nativos, em vez de substituí-los. O Lunar segue outro caminho:
 
 ## Situação
 
-O Lunar está em **pré-alfa**. As Fases 0 (fundação) e 1 (dock) estão
-implementadas e a Fase 2 (barra superior e launcher) está em andamento; veja o
-[roadmap](docs/roadmap.md).
+O Lunar está em **pré-alfa**. As Fases 0 a 3 (fundação, dock, barra superior e
+launcher, ilha dinâmica e central de controle) estão implementadas e a Fase 4
+(produtividade) está em andamento; veja o [roadmap](docs/roadmap.md).
 
 | Recurso | Situação |
 | --- | --- |
@@ -50,7 +50,9 @@ implementadas e a Fase 2 (barra superior e launcher) está em andamento; veja o
 | Launcher na tecla Windows: apps, configurações, pastas, arquivos, calculadora, filtros por tipo e exclusões | Pronto |
 | Ilha dinâmica: o que está tocando em qualquer app, controles de mídia, volume | Pronto |
 | Central de controle: Wi-Fi, Bluetooth, volume e brilho | Pronto |
-| Notificações na ilha, ícones próprios da bandeja, histórico da área de transferência, widgets, wallpapers | Planejado |
+| Notificações na ilha dinâmica | Implementado |
+| Histórico da área de transferência no Win + V: textos, imagens e arquivos, busca, fixar e colar | Implementado |
+| Conversor radial de arquivos, widgets, ícones próprios da bandeja, wallpapers | Planejado |
 
 ## Primeiros passos
 

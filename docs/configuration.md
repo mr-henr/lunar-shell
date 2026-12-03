@@ -92,8 +92,8 @@ brings the playing app to the front.
 | `tint_opacity` | number | `0.62` | Tint opacity over the blur |
 | `corner_radius` | number | `16` | Panel corner radius |
 
-Query prefixes: `a:` apps, `s:` settings, `p:` folders, `f:` files, `=`
-calculator. Example that keeps files out of normal searches and indexes a
+Query prefixes: `a:` apps, `s:` settings, `p:` folders, `f:` files, `v:`
+clipboard history, `=` calculator. Example that keeps files out of normal searches and indexes a
 projects folder:
 
 ```toml
@@ -105,6 +105,24 @@ exclude_dirs = ["node_modules", ".git", "target", "bin", "obj"]
 
 The launch history used for ranking is stored in
 `%APPDATA%\Lunar\launcher_history.toml`.
+
+## `[clipboard]`
+
+Lunar keeps a history of what is copied in any app and shows it in the
+launcher. `Win + V` opens it in place of the Windows clipboard history (also
+reachable with the Clipboard chip or the `v:` prefix). Enter pastes the
+selected item into the app that was in front, Shift + Enter only copies it,
+Ctrl + P pins or unpins it and Delete removes it. Pinned items stay at the top
+and are never dropped for space. Content that password managers and other apps
+mark as private is not recorded.
+
+| Key | Type | Default | Range | Description |
+| --- | --- | --- | --- | --- |
+| `enabled` | bool | `true` | | Record the clipboard history |
+| `win_v` | bool | `true` | | Open Lunar's history with `Win + V` instead of the Windows one |
+| `max_items` | integer | `200` | 10 to 5000 | Items kept, pinned ones not counted |
+| `images` | bool | `true` | | Record copied images (the 12 newest, in memory only) |
+| `persist` | bool | `false` | | Keep text and files across restarts in `%LOCALAPPDATA%\Lunar\clipboard.toml`. Pinned items are always kept |
 
 ## `[[pinned]]`
 

@@ -33,9 +33,9 @@ replacing them. Lunar takes a different path:
 
 ## Status
 
-Lunar is in **pre-alpha**. Phases 0 (foundation) and 1 (dock) are implemented
-and phase 2 (top bar and launcher) is in progress; see the
-[roadmap](docs/roadmap.md).
+Lunar is in **pre-alpha**. Phases 0 to 3 (foundation, dock, top bar and
+launcher, dynamic island and control center) are implemented and phase 4
+(productivity) is in progress; see the [roadmap](docs/roadmap.md).
 
 | Feature | State |
 | --- | --- |
@@ -50,7 +50,9 @@ and phase 2 (top bar and launcher) is in progress; see the
 | Launcher on the Windows key: apps, settings, folders, files, calculator, type filters and exclusions | Implemented |
 | Dynamic island: now playing from any app, media controls, volume | Implemented |
 | Control center: Wi-Fi, Bluetooth, volume and brightness | Implemented |
-| Notifications in the island, own tray icons, clipboard history, widgets, wallpapers | Planned |
+| Notifications in the dynamic island | Implemented |
+| Clipboard history on Win + V: text, images and files, search, pin, paste | Implemented |
+| Radial file converter, widgets, own tray icons, wallpapers | Planned |
 
 ## Getting started
 

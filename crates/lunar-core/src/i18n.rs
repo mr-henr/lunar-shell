@@ -54,6 +54,11 @@ pub enum Text {
     Bluetooth,
     MoreSettings,
     NoRadio,
+    ClipText,
+    ClipImage,
+    ClipFiles,
+    Pinned,
+    ClipboardPlaceholder,
 }
 
 pub fn tr(lang: Lang, text: Text) -> &'static str {
@@ -94,6 +99,16 @@ pub fn tr(lang: Lang, text: Text) -> &'static str {
         (Lang::PtBr, MoreSettings) => "Mais configurações",
         (Lang::En, NoRadio) => "Unavailable",
         (Lang::PtBr, NoRadio) => "Indisponível",
+        (Lang::En, ClipText) => "Text",
+        (Lang::PtBr, ClipText) => "Texto",
+        (Lang::En, ClipImage) => "Image",
+        (Lang::PtBr, ClipImage) => "Imagem",
+        (Lang::En, ClipFiles) => "Files",
+        (Lang::PtBr, ClipFiles) => "Arquivos",
+        (Lang::En, Pinned) => "Pinned",
+        (Lang::PtBr, Pinned) => "Fixado",
+        (Lang::En, ClipboardPlaceholder) => "Search copied items · Enter pastes · Ctrl+P pins · Del removes",
+        (Lang::PtBr, ClipboardPlaceholder) => "Buscar no que foi copiado · Enter cola · Ctrl+P fixa · Del apaga",
     }
 }
 

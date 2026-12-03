@@ -18,10 +18,16 @@ pub enum Kind {
     Folders,
     Files,
     Calculator,
+    /// Clipboard history. Only searched with its prefix, its chip or Win+V.
+    Clipboard,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 5] = [Kind::Apps, Kind::Settings, Kind::Folders, Kind::Files, Kind::Calculator];
+    pub const ALL: [Kind; 6] =
+        [Kind::Apps, Kind::Settings, Kind::Folders, Kind::Files, Kind::Calculator, Kind::Clipboard];
+
+    /// Kinds searched by default: everything but the clipboard history.
+    pub const SEARCH: [Kind; 5] = [Kind::Apps, Kind::Settings, Kind::Folders, Kind::Files, Kind::Calculator];
 
     /// Ranking bonus: apps first, then settings, folders, files.
     fn weight(self) -> u32 {
@@ -30,7 +36,7 @@ impl Kind {
             Kind::Apps => 120,
             Kind::Settings => 60,
             Kind::Folders => 30,
-            Kind::Files => 0,
+            Kind::Files | Kind::Clipboard => 0,
         }
     }
 
@@ -46,6 +52,8 @@ impl Kind {
             (Kind::Files, Lang::PtBr) => "Arquivos",
             (Kind::Calculator, Lang::En) => "Calculator",
             (Kind::Calculator, Lang::PtBr) => "Calculadora",
+            (Kind::Clipboard, Lang::En) => "Clipboard",
+            (Kind::Clipboard, Lang::PtBr) => "Área de transferência",
         }
     }
 
@@ -57,6 +65,7 @@ impl Kind {
             Kind::Folders => "p:",
             Kind::Files => "f:",
             Kind::Calculator => "=",
+            Kind::Clipboard => "v:",
         }
     }
 }
@@ -209,7 +218,7 @@ impl Folded {
     }
 }
 
-fn fold(text: &str) -> String {
+pub(crate) fn fold(text: &str) -> String {
     text.chars()
         .flat_map(char::to_lowercase)
         .map(|c| match c {

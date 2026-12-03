@@ -5,10 +5,12 @@
 //! handed back to the UI thread with a posted message, so typing never waits
 //! for the disk.
 
-use lunar_core::config::{self, LauncherConfig};
+use lunar_core::clipboard::{age, ClipContent, ClipHistory};
+use lunar_core::config::{self, ClipboardConfig, LauncherConfig};
 use lunar_core::i18n::{tr, Lang, Text};
 use lunar_core::launcher::{app_keywords, parse_query, search, settings_entries, Entry, History, Kind};
 use lunar_core::{calc, files};
+use shell_win::clipboard::{Captured, WM_CLIPBOARDUPDATE};
 use shell_win::{apps, clipboard, icons, launch, windows_list};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -25,7 +27,8 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_NEXT, VK_PRIOR, VK_RETURN, VK_SHIFT, VK_TAB, VK_UP,
+    GetKeyState, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_NEXT, VK_PRIOR, VK_RETURN, VK_SHIFT,
+    VK_TAB, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetForegroundWindow, KillTimer, PostMessageW, SetTimer, SetWindowPos, ShowWindow, HWND_TOPMOST,
@@ -66,7 +69,15 @@ const ROW_H: f32 = 46.0;
 const ICON: f32 = 28.0;
 
 /// Chips shown under the search box. `None` is "All".
-const CHIPS: [Option<Kind>; 5] = [None, Some(Kind::Apps), Some(Kind::Settings), Some(Kind::Folders), Some(Kind::Files)];
+const CHIPS: [Option<Kind>; 6] =
+    [None, Some(Kind::Apps), Some(Kind::Settings), Some(Kind::Folders), Some(Kind::Files), Some(Kind::Clipboard)];
+const CLIPBOARD_CHIP: usize = 5;
+/// Delay between giving the focus back and pressing Ctrl+V.
+const TIMER_PASTE: usize = 21;
+const PASTE_DELAY_MS: u32 = 90;
+const GLYPH_CLIP_TEXT: char = '\u{E8C8}';
+/// Side of the square thumbnail made for copied images, in pixels.
+const THUMB_PX: u32 = 64;
 
 #[derive(Clone)]
 struct ResultItem {
@@ -74,6 +85,8 @@ struct ResultItem {
     name: String,
     subtitle: String,
     target: String,
+    /// Clipboard history item shown by this row.
+    clip: Option<u64>,
 }
 
 #[derive(Clone)]
@@ -155,10 +168,21 @@ pub struct Launcher {
     last_mouse: (i32, i32),
     shown_at: Instant,
     had_focus: bool,
+    clip: ClipHistory,
+    clip_cfg: ClipboardConfig,
+    clip_thumbs: HashMap<u64, CompositionSurfaceBrush>,
+    /// Window that had the focus before the launcher opened; pasting goes there.
+    previous: HWND,
 }
 
 impl Launcher {
-    pub fn new(hwnd: HWND, comp: Rc<Composition>, cfg: LauncherConfig, lang: Lang) -> Result<Self> {
+    pub fn new(
+        hwnd: HWND,
+        comp: Rc<Composition>,
+        cfg: LauncherConfig,
+        clip_cfg: ClipboardConfig,
+        lang: Lang,
+    ) -> Result<Self> {
         ui_kit::backdrop::enable(hwnd);
         let win = comp.attach(hwnd)?;
         let v = Self::create_visuals(&comp, &win, &cfg)?;
@@ -191,7 +215,12 @@ impl Launcher {
             last_mouse: (i32::MIN, i32::MIN),
             shown_at: Instant::now(),
             had_focus: false,
+            clip: ClipHistory::load(&config::clipboard_path()),
+            clip_cfg,
+            clip_thumbs: HashMap::new(),
+            previous: HWND::default(),
         };
+        launcher.watch_clipboard();
         // Warm the catalogs so the first Win press is instant.
         launcher.load_apps();
         launcher.load_files();
@@ -270,10 +299,26 @@ impl Launcher {
         }
     }
 
+    /// Opens the clipboard history (Win+V), or closes it if it is open.
+    pub fn toggle_clipboard(&mut self) {
+        if self.visible && self.chip == CLIPBOARD_CHIP {
+            self.hide();
+        } else {
+            self.show_with(CLIPBOARD_CHIP);
+        }
+    }
+
     pub fn show(&mut self) {
+        self.show_with(0);
+    }
+
+    fn show_with(&mut self, chip: usize) {
+        if !self.visible {
+            self.previous = unsafe { GetForegroundWindow() };
+        }
         self.query.clear();
         self.high_surrogate = None;
-        self.chip = 0;
+        self.chip = chip;
         self.selected = 0;
         self.load_apps();
         self.load_files();
@@ -401,6 +446,11 @@ impl Launcher {
             q.kind = CHIPS[self.chip];
         }
         let limit = self.cfg.max_results;
+        if q.kind == Some(Kind::Clipboard) {
+            self.results = self.clipboard_results(&q.text, limit);
+            self.selected = self.selected.min(self.results.len().saturating_sub(1));
+            return;
+        }
         let defaults = &self.cfg.default_kinds;
         let mut out = Vec::new();
 
@@ -416,6 +466,7 @@ impl Launcher {
                     name: format!("= {shown}"),
                     subtitle: format!("{}  ·  {}", q.text, tr(self.lang, Text::CopyResult)),
                     target: shown,
+                    clip: None,
                 });
             }
         }
@@ -436,14 +487,18 @@ impl Launcher {
         hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.len().cmp(&b.1.name.len())));
         for (_, e) in hits.into_iter().take(limit.saturating_sub(out.len())) {
             let subtitle = if e.subtitle.is_empty() { e.kind.label(self.lang).to_string() } else { e.subtitle.clone() };
-            out.push(ResultItem { kind: e.kind, name: e.name.clone(), subtitle, target: e.target.clone() });
+            out.push(ResultItem { kind: e.kind, name: e.name.clone(), subtitle, target: e.target.clone(), clip: None });
         }
         self.results = out;
         self.selected = self.selected.min(self.results.len().saturating_sub(1));
     }
 
     fn icon_for(&mut self, item: &ResultItem) -> Option<Icon> {
+        if item.kind == Kind::Clipboard {
+            return self.clip_icon(item);
+        }
         let key = match item.kind {
+            Kind::Clipboard => unreachable!(),
             Kind::Apps => item.target.clone(),
             Kind::Settings => "#settings".into(),
             Kind::Calculator => "#calc".into(),
@@ -477,6 +532,7 @@ impl Launcher {
         };
         let icon = match item.kind {
             Kind::Settings => glyph(GLYPH_SETTINGS),
+            Kind::Clipboard => None,
             Kind::Calculator => glyph(GLYPH_CALC),
             Kind::Apps => icons::for_shell_item(&item.target, 64)
                 .or_else(|| icons::for_path(&item.target))
@@ -543,8 +599,10 @@ impl Launcher {
 
         let text_x = pad + 46.0 * s;
         let max_text = w - text_x - pad - 16.0 * s;
+        let placeholder =
+            if self.chip == CLIPBOARD_CHIP { Text::ClipboardPlaceholder } else { Text::SearchPlaceholder };
         let (shown, alpha) = if self.query.is_empty() {
-            (tr(self.lang, Text::SearchPlaceholder).to_string(), 110)
+            (tr(self.lang, placeholder).to_string(), 110)
         } else {
             (self.query.clone(), 245)
         };
@@ -713,6 +771,7 @@ impl Launcher {
 
     fn on_key(&mut self, vk: u16) -> bool {
         let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
+        let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
         match vk {
             k if k == VK_ESCAPE.0 => {
                 if self.query.is_empty() {
@@ -732,6 +791,23 @@ impl Launcher {
                 self.render();
             }
             k if k == VK_TAB.0 => self.cycle_chip(if shift { -1 } else { 1 }),
+            k if k == VK_DELETE.0 && self.selected_clip().is_some() => {
+                if let Some(id) = self.selected_clip() {
+                    self.clip.remove(id);
+                    self.clip_thumbs.remove(&id);
+                    self.save_clipboard();
+                    self.update_results();
+                    self.render();
+                }
+            }
+            k if k == b'P' as u16 && ctrl && self.selected_clip().is_some() => {
+                if let Some(id) = self.selected_clip() {
+                    self.clip.toggle_pin(id);
+                    self.save_clipboard();
+                    self.update_results();
+                    self.render();
+                }
+            }
             k if k == VK_RETURN.0 => self.open(self.selected, shift),
             _ => return false,
         }
@@ -742,6 +818,12 @@ impl Launcher {
     /// Explorer instead.
     fn open(&mut self, index: usize, reveal: bool) {
         let Some(item) = self.results.get(index).cloned() else { return };
+        if let Some(id) = item.clip {
+            // Put the item back on the clipboard and paste it where the user
+            // was typing; Shift+Enter only copies.
+            self.restore_clip(id, !reveal);
+            return;
+        }
         self.hide();
         let ok = match item.kind {
             Kind::Calculator => {
@@ -800,9 +882,181 @@ impl Launcher {
         }
     }
 
+    // ------------------------------------------------------------ clipboard
+
+    fn watch_clipboard(&mut self) {
+        if self.clip_cfg.enabled && !clipboard::listen(self.hwnd) {
+            log::warn!("clipboard: could not start listening");
+        }
+    }
+
+    /// Records whatever was just copied.
+    fn capture_clipboard(&mut self) {
+        if !self.clip_cfg.enabled {
+            return;
+        }
+        let Some(captured) = clipboard::read(self.hwnd, self.clip_cfg.images) else { return };
+        let content = match captured {
+            Captured::Text(text) => ClipContent::Text { text },
+            Captured::Files(paths) => ClipContent::Files { paths },
+            Captured::Image { width, height, bgra } => {
+                let hash = hash_pixels(width, height, &bgra);
+                ClipContent::Image { width, height, bgra, hash }
+            }
+        };
+        if self.clip.push(content, unix_now(), self.clip_cfg.max_items).is_none() {
+            return;
+        }
+        // Forget thumbnails of images that fell off the history.
+        let alive: Vec<u64> = self.clip.items.iter().map(|i| i.id).collect();
+        self.clip_thumbs.retain(|id, _| alive.contains(id));
+        if self.clip_cfg.persist {
+            self.save_clipboard();
+        }
+        if self.visible && self.showing_clipboard() {
+            self.update_results();
+            self.place_window();
+            self.render();
+        }
+    }
+
+    fn showing_clipboard(&self) -> bool {
+        let q = parse_query(&self.query);
+        q.kind.or(CHIPS[self.chip]) == Some(Kind::Clipboard)
+    }
+
+    fn save_clipboard(&self) {
+        self.clip.save(&config::clipboard_path(), self.clip_cfg.persist);
+    }
+
+    fn clipboard_results(&self, text: &str, limit: usize) -> Vec<ResultItem> {
+        let now = unix_now();
+        self.clip
+            .search(text, limit)
+            .into_iter()
+            .map(|item| {
+                let kind = match item.content {
+                    ClipContent::Text { .. } => Text::ClipText,
+                    ClipContent::Image { .. } => Text::ClipImage,
+                    ClipContent::Files { .. } => Text::ClipFiles,
+                };
+                let mut subtitle = format!("{}  ·  {}", tr(self.lang, kind), age(item.time, now));
+                if item.pinned {
+                    subtitle.push_str("  ·  ");
+                    subtitle.push_str(tr(self.lang, Text::Pinned));
+                }
+                ResultItem {
+                    kind: Kind::Clipboard,
+                    name: item.content.title(),
+                    subtitle,
+                    target: String::new(),
+                    clip: Some(item.id),
+                }
+            })
+            .collect()
+    }
+
+    fn selected_clip(&self) -> Option<u64> {
+        self.results.get(self.selected).and_then(|r| r.clip)
+    }
+
+    fn clip_icon(&mut self, item: &ResultItem) -> Option<Icon> {
+        let id = item.clip?;
+        let s = self.scale;
+        let px = (ICON * s).round() as u32;
+        let g = &self.comp.graphics;
+        match &self.clip.get(id)?.content {
+            ClipContent::Text { .. } => {
+                let key = "#clip-text".to_string();
+                if let Some(icon) = self.icons.get(&key) {
+                    return icon.clone();
+                }
+                let style = TextStyle {
+                    font: ICON_FONT,
+                    size: 20.0 * s,
+                    weight: Weight::Regular,
+                    color: argb(235, 255, 255, 255),
+                    max_width: 64.0 * s,
+                };
+                let icon =
+                    g.text(&GLYPH_CLIP_TEXT.to_string(), &style).ok().map(|t| Icon::Glyph(t.brush, t.width, t.height));
+                self.icons.insert(key, icon.clone());
+                icon
+            }
+            ClipContent::Files { paths } => {
+                let first = paths.first()?.clone();
+                if let Some(icon) = self.icons.get(&first) {
+                    return icon.clone();
+                }
+                let icon = icons::for_path(&first)
+                    .and_then(|p| g.image_brush(p.width, p.height, &p.bgra, px).ok().map(Icon::Image));
+                self.icons.insert(first, icon.clone());
+                icon
+            }
+            ClipContent::Image { width, height, bgra, .. } => {
+                if let Some(brush) = self.clip_thumbs.get(&id) {
+                    return Some(Icon::Image(brush.clone()));
+                }
+                let thumb = thumbnail(*width, *height, bgra, THUMB_PX);
+                let brush = g.image_brush(THUMB_PX, THUMB_PX, &thumb, px).ok()?;
+                self.clip_thumbs.insert(id, brush.clone());
+                Some(Icon::Image(brush))
+            }
+        }
+    }
+
+    /// Puts a history item back on the clipboard, returns the focus to the
+    /// window that had it and, if asked, pastes there.
+    fn restore_clip(&mut self, id: u64, paste: bool) {
+        let Some(item) = self.clip.get(id) else { return };
+        let captured = match &item.content {
+            ClipContent::Text { text } => Captured::Text(text.clone()),
+            ClipContent::Files { paths } => Captured::Files(paths.clone()),
+            ClipContent::Image { width, height, bgra, .. } => {
+                Captured::Image { width: *width, height: *height, bgra: bgra.clone() }
+            }
+        };
+        if !clipboard::write(self.hwnd, &captured) {
+            log::warn!("clipboard: could not restore item {id}");
+            return;
+        }
+        let previous = self.previous;
+        self.hide();
+        if !previous.is_invalid() {
+            windows_list::force_foreground(previous);
+        }
+        if paste {
+            // The panel is hidden but its window still gets WM_TIMER.
+            unsafe {
+                SetTimer(Some(self.hwnd), TIMER_PASTE, PASTE_DELAY_MS, None);
+            }
+        }
+    }
+
+    /// Saves the history and stops listening; called when the shell exits.
+    pub fn shutdown(&mut self) {
+        if self.clip_cfg.enabled {
+            clipboard::stop_listening(self.hwnd);
+            self.save_clipboard();
+        }
+    }
+
     // ------------------------------------------------------------- plumbing
 
-    pub fn apply_config(&mut self, cfg: LauncherConfig, lang: Lang) {
+    pub fn apply_config(&mut self, cfg: LauncherConfig, clip_cfg: ClipboardConfig, lang: Lang) {
+        if clip_cfg.enabled != self.clip_cfg.enabled {
+            if clip_cfg.enabled {
+                clipboard::listen(self.hwnd);
+            } else {
+                clipboard::stop_listening(self.hwnd);
+            }
+        }
+        if !clip_cfg.images {
+            self.clip.items.retain(|i| !matches!(i.content, ClipContent::Image { .. }));
+            self.clip_thumbs.clear();
+        }
+        self.clip_cfg = clip_cfg;
+        self.save_clipboard();
         let reindex = cfg.file_roots != self.cfg.file_roots
             || cfg.exclude_dirs != self.cfg.exclude_dirs
             || cfg.exclude_extensions != self.cfg.exclude_extensions
@@ -856,6 +1110,13 @@ impl Launcher {
             WM_MOUSEMOVE => self.on_mouse_move(point(lparam)),
             WM_LBUTTONDOWN => {}
             WM_LBUTTONUP => self.on_click(point(lparam)),
+            WM_CLIPBOARDUPDATE => self.capture_clipboard(),
+            WM_TIMER if wparam.0 == TIMER_PASTE => {
+                unsafe {
+                    let _ = KillTimer(Some(self.hwnd), TIMER_PASTE);
+                }
+                clipboard::paste();
+            }
             WM_LAUNCHER_APPS | WM_LAUNCHER_FILES => {
                 // SAFETY: posted by `post_box` with a leaked `Box<Vec<Entry>>`.
                 let entries = *unsafe { Box::from_raw(lparam.0 as *mut Vec<Entry>) };
@@ -892,6 +1153,47 @@ fn post_box<T>(hwnd: isize, msg: u32, value: T) {
         // SAFETY: the message was not queued, so nobody else owns `raw`.
         drop(unsafe { Box::from_raw(raw) });
     }
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// FNV-1a over the size and pixels, enough to spot the same image copied twice.
+fn hash_pixels(width: u32, height: u32, bgra: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in width.to_le_bytes().iter().chain(height.to_le_bytes().iter()).chain(bgra.iter()) {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+/// Scales a straight-BGRA image to fit a `side`-pixel square, centered on a
+/// transparent background, and premultiplies it for Direct2D.
+fn thumbnail(width: u32, height: u32, bgra: &[u8], side: u32) -> Vec<u8> {
+    let mut out = vec![0u8; (side * side * 4) as usize];
+    if width == 0 || height == 0 || bgra.len() < (width * height * 4) as usize {
+        return out;
+    }
+    let scale = (side as f32 / width as f32).min(side as f32 / height as f32);
+    let w = ((width as f32 * scale).round() as u32).clamp(1, side);
+    let h = ((height as f32 * scale).round() as u32).clamp(1, side);
+    let (ox, oy) = ((side - w) / 2, (side - h) / 2);
+    for y in 0..h {
+        let sy = (y * height / h).min(height - 1);
+        for x in 0..w {
+            let sx = (x * width / w).min(width - 1);
+            let src = ((sy * width + sx) * 4) as usize;
+            let dst = (((oy + y) * side + ox + x) * 4) as usize;
+            let a = u32::from(bgra[src + 3]);
+            for c in 0..3 {
+                out[dst + c] = (u32::from(bgra[src + c]) * a / 255) as u8;
+            }
+            out[dst + 3] = a as u8;
+        }
+    }
+    out
 }
 
 /// Start menu entries that are not apps: uninstallers, readmes, web links.

@@ -51,6 +51,13 @@ All notable changes to this project are documented here. The format follows
   slider with mute, brightness slider (laptop panels through WMI, external
   monitors through DDC/CI), mouse wheel on the sliders, and links to the
   native Quick Settings and to Settings.
+- Clipboard history on Win + V (replacing the Windows one): text, files and
+  images copied in any app, newest first, with search, pinning (Ctrl + P),
+  removal (Delete), Enter to paste into the app that was in front and
+  Shift + Enter to copy only. Also reachable from the launcher's Clipboard
+  chip and the `v:` prefix. Content that password managers mark as private
+  is skipped. Text and files can be kept across restarts; images stay in
+  memory. Configured in `[clipboard]`.
 - English and Portuguese (Brazil) interface, following the Windows language or
   set with `shell.language`.
 

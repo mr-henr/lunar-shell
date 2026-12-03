@@ -100,6 +100,28 @@ impl Default for ShellConfig {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct ClipboardConfig {
+    /// Keep a history of what is copied.
+    pub enabled: bool,
+    /// Win+V opens the Lunar clipboard history instead of Windows' own.
+    pub win_v: bool,
+    /// Unpinned items kept (pinned ones are always kept).
+    pub max_items: usize,
+    /// Also keep images (in memory only, never written to disk).
+    pub images: bool,
+    /// Save unpinned text and files between sessions too. Off by default:
+    /// copied text can be private. Pinned items are always saved.
+    pub persist: bool,
+}
+
+impl Default for ClipboardConfig {
+    fn default() -> Self {
+        Self { enabled: true, win_v: true, max_items: 200, images: true, persist: false }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct IslandConfig {
     pub enabled: bool,
     /// Show what is playing (any app that reports to Windows media controls).
@@ -192,7 +214,7 @@ pub struct LauncherConfig {
 impl Default for LauncherConfig {
     fn default() -> Self {
         Self {
-            default_kinds: Kind::ALL.to_vec(),
+            default_kinds: Kind::SEARCH.to_vec(),
             file_roots: Vec::new(),
             exclude_dirs: [
                 "node_modules",
@@ -241,6 +263,7 @@ pub struct Config {
     pub dock: DockConfig,
     pub topbar: TopBarConfig,
     pub island: IslandConfig,
+    pub clipboard: ClipboardConfig,
     pub launcher: LauncherConfig,
     pub pinned: Vec<PinnedApp>,
 }
@@ -253,6 +276,7 @@ impl Default for Config {
             dock: DockConfig::default(),
             topbar: TopBarConfig::default(),
             island: IslandConfig::default(),
+            clipboard: ClipboardConfig::default(),
             launcher: LauncherConfig::default(),
             pinned: vec![
                 PinnedApp { path: r"C:\Windows\explorer.exe".into(), args: None, name: Some("File Explorer".into()) },
@@ -354,6 +378,7 @@ impl Config {
         d.tint_opacity = d.tint_opacity.clamp(0.0, 1.0);
         d.edge_light = d.edge_light.clamp(0.0, 1.0);
         d.animation_ms = d.animation_ms.clamp(0, 1000);
+        self.clipboard.max_items = self.clipboard.max_items.clamp(10, 5000);
         let i = &mut self.island;
         i.tint_opacity = i.tint_opacity.clamp(0.0, 1.0);
         i.expanded_width = i.expanded_width.clamp(300.0, 640.0);
@@ -396,6 +421,16 @@ pub fn config_path() -> PathBuf {
 /// Launcher usage history, next to the settings file.
 pub fn history_path() -> PathBuf {
     config_dir().join("launcher_history.toml")
+}
+
+/// `%LOCALAPPDATA%\Lunar\clipboard.toml`: saved clipboard items. Kept with
+/// local (not roaming) data because it can hold private text.
+pub fn clipboard_path() -> PathBuf {
+    std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("Lunar")
+        .join("clipboard.toml")
 }
 
 /// `%LOCALAPPDATA%\Lunar\logs`.

@@ -229,8 +229,12 @@ impl Dock {
             self.taskbar_hidden = false;
         }
         keyboard::uninstall();
-        if self.cfg.shell.win_key != WinKeyAction::Start {
-            keyboard::install(self.hwnd, WM_WINKEY)?;
+        let capture = keyboard::Capture {
+            win_tap: self.cfg.shell.win_key != WinKeyAction::Start,
+            win_v: self.cfg.clipboard.enabled && self.cfg.clipboard.win_v,
+        };
+        if capture != keyboard::Capture::default() {
+            keyboard::install(self.hwnd, WM_WINKEY, capture)?;
         }
         Ok(())
     }

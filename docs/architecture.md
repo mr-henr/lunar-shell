@@ -168,6 +168,25 @@ Windows key tap ─► keyboard hook ─► WM_APP+1 ─► App ─► Launcher:
 A faster file index based on the NTFS master file table and USN journal is
 planned for phase 4.
 
+## Clipboard history
+
+- **Capture.** The launcher window registers with
+  `AddClipboardFormatListener` and reads the clipboard on each
+  `WM_CLIPBOARDUPDATE`: Unicode text, file lists (`CF_HDROP`) and images
+  (`CF_DIB`, converted to straight BGRA). Content flagged with
+  `ExcludeClipboardContentFromMonitorProcessing`, `Clipboard Viewer Ignore` or
+  `CanIncludeInClipboardHistory = 0` (password managers) is skipped.
+- **Model.** `lunar_core::clipboard::ClipHistory` keeps items newest first,
+  moves a repeated copy to the top (images compared by a pixel hash), keeps
+  pinned items out of the size limit and holds at most 12 images. Only text
+  and files are written to disk, and only pinned ones unless `persist` is on.
+- **Win + V.** The keyboard hook swallows V while Windows is held and masks
+  the Windows key release, so neither the native history nor Start opens; the
+  hook posts `WIN_V` and the launcher opens on its Clipboard chip.
+- **Paste.** Choosing an item writes it back to the clipboard, hides the
+  launcher, returns the focus to the window that was in front when it opened
+  and, after a short timer, sends Ctrl + V.
+
 ## Magnification math
 
 `lunar_core::layout::compute` places `n` icons along one axis. Each icon's

@@ -201,7 +201,9 @@ impl App {
             }
             WM_HOTKEY => d.on_hotkey(wparam.0 as i32),
             WM_WINKEY => {
-                if self.cfg.shell.win_key == WinKeyAction::Launcher {
+                if wparam.0 == shell_win::keyboard::WIN_V {
+                    self.launcher.toggle_clipboard();
+                } else if self.cfg.shell.win_key == WinKeyAction::Launcher {
                     self.launcher.toggle();
                 }
             }
@@ -269,7 +271,7 @@ impl App {
             (false, Some(_)) => self.close_island(),
             (false, None) => {}
         }
-        self.launcher.apply_config(cfg.launcher.clone(), lang);
+        self.launcher.apply_config(cfg.launcher.clone(), cfg.clipboard.clone(), lang);
         self.controls.set_lang(lang);
         self.cfg = cfg;
     }
@@ -294,6 +296,7 @@ impl App {
 
     fn shutdown(mut self) {
         self.launcher.hide();
+        self.launcher.shutdown();
         self.controls.shutdown();
         unsafe {
             let _ = DestroyWindow(self.controls.hwnd());
@@ -382,7 +385,7 @@ pub fn run() -> Result<i32> {
     let launcher_ex = WINDOW_EX_STYLE(WS_EX_NOREDIRECTIONBITMAP.0 | WS_EX_TOOLWINDOW.0 | WS_EX_TOPMOST.0);
     let launcher_hwnd = create_window(CLASS_LAUNCHER, w!("Lunar Launcher"), launcher_ex)?;
     LAUNCHER_HWND.with(|h| h.set(launcher_hwnd.0 as isize));
-    let launcher = Launcher::new(launcher_hwnd, comp.clone(), cfg.launcher.clone(), lang)?;
+    let launcher = Launcher::new(launcher_hwnd, comp.clone(), cfg.launcher.clone(), cfg.clipboard.clone(), lang)?;
 
     let controls_hwnd = create_window(CLASS_CONTROLS, w!("Lunar Control Center"), launcher_ex)?;
     CONTROLS_HWND.with(|h| h.set(controls_hwnd.0 as isize));
