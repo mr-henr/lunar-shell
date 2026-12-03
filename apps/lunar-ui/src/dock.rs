@@ -556,7 +556,10 @@ impl Dock {
     /// thickness while icons are magnified.
     fn update_region(&mut self) {
         let rest = layout::compute(self.items.len(), &self.metrics, self.axis_len, None);
-        let grow = self.metrics.max_growth();
+        // While hovered (and until the shrink animation ends) the plate can
+        // grow past its resting size; the region must not clip it. At rest it
+        // matches the plate, so clicks beside the dock reach the windows below.
+        let grow = if self.expanded { self.metrics.max_growth() } else { 0.0 };
         let start = (rest.plate_start - grow).max(0.0).floor() as i32;
         let end = (rest.plate_start + rest.plate_length + grow).min(self.axis_len).ceil() as i32;
         let t = self.thickness as i32;

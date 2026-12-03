@@ -50,6 +50,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- At rest, the dock's input area now matches the glass plate exactly, so
+  clicks just beside the dock reach the windows below; it still grows with
+  the plate while hovered.
 - Clicking the island artwork now restores and focuses a minimized player,
   including Store apps such as Media Player.
 - The island card shows the app's localized name (for example "Reprodutor
