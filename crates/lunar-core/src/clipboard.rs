@@ -2,6 +2,7 @@
 //! search and persistence. Platform independent; the Windows side captures
 //! and restores clipboard content.
 
+use crate::i18n::{tr, Lang, Text};
 use crate::launcher::fold;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -200,11 +201,11 @@ impl ClipHistory {
     }
 }
 
-/// Short age for a list row: "now", "5 min", "2 h", "3 d".
-pub fn age(then: u64, now: u64) -> String {
+/// Short age for a list row: "now" ("agora"), "5 min", "2 h", "3 d".
+pub fn age(then: u64, now: u64, lang: Lang) -> String {
     let s = now.saturating_sub(then);
     match s {
-        0..=59 => "•".into(),
+        0..=59 => tr(lang, Text::JustNow).into(),
         60..=3599 => format!("{} min", s / 60),
         3600..=86_399 => format!("{} h", s / 3600),
         _ => format!("{} d", s / 86_400),
@@ -296,7 +297,8 @@ mod tests {
         assert_eq!(text("\n  first line\nsecond").title(), "first line");
         let files = ClipContent::Files { paths: vec![r"C:\a\one.txt".into(), r"C:\b\two.png".into()] };
         assert_eq!(files.title(), "one.txt, two.png");
-        assert_eq!(age(0, 30), "•");
-        assert_eq!(age(0, 300), "5 min");
+        assert_eq!(age(0, 30, Lang::PtBr), "agora");
+        assert_eq!(age(0, 30, Lang::En), "now");
+        assert_eq!(age(0, 300, Lang::En), "5 min");
     }
 }

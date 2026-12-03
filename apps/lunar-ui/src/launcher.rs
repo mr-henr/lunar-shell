@@ -805,6 +805,10 @@ impl Launcher {
                     self.clip.toggle_pin(id);
                     self.save_clipboard();
                     self.update_results();
+                    // Keep the selection on the item, which moved with its pin.
+                    if let Some(i) = self.results.iter().position(|r| r.clip == Some(id)) {
+                        self.selected = i;
+                    }
                     self.render();
                 }
             }
@@ -940,7 +944,7 @@ impl Launcher {
                     ClipContent::Image { .. } => Text::ClipImage,
                     ClipContent::Files { .. } => Text::ClipFiles,
                 };
-                let mut subtitle = format!("{}  ·  {}", tr(self.lang, kind), age(item.time, now));
+                let mut subtitle = format!("{}  ·  {}", tr(self.lang, kind), age(item.time, now, self.lang));
                 if item.pinned {
                     subtitle.push_str("  ·  ");
                     subtitle.push_str(tr(self.lang, Text::Pinned));

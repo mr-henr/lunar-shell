@@ -58,6 +58,7 @@ pub enum Text {
     ClipImage,
     ClipFiles,
     Pinned,
+    JustNow,
     ClipboardPlaceholder,
 }
 
@@ -107,6 +108,8 @@ pub fn tr(lang: Lang, text: Text) -> &'static str {
         (Lang::PtBr, ClipFiles) => "Arquivos",
         (Lang::En, Pinned) => "Pinned",
         (Lang::PtBr, Pinned) => "Fixado",
+        (Lang::En, JustNow) => "now",
+        (Lang::PtBr, JustNow) => "agora",
         (Lang::En, ClipboardPlaceholder) => "Search copied items · Enter pastes · Ctrl+P pins · Del removes",
         (Lang::PtBr, ClipboardPlaceholder) => "Buscar no que foi copiado · Enter cola · Ctrl+P fixa · Del apaga",
     }
