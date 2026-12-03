@@ -52,7 +52,8 @@ launcher, ilha dinâmica e central de controle) estão implementadas e a Fase 4
 | Central de controle: Wi-Fi, Bluetooth, volume e brilho | Pronto |
 | Notificações na ilha dinâmica | Implementado |
 | Histórico da área de transferência no Win + V: textos, imagens e arquivos, busca, fixar e colar | Implementado |
-| Conversor radial de arquivos, widgets, ícones próprios da bandeja, wallpapers | Planejado |
+| Conversor radial de arquivos no Ctrl + arrastar: imagens para PNG, JPG, PDF, ICO, BMP, TIFF; áudio e vídeo para MP3, M4A, WAV, FLAC, MP4, WMV | Implementado |
+| Widgets, ícones próprios da bandeja, wallpapers | Planejado |
 
 ## Primeiros passos
 

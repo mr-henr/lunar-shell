@@ -9,6 +9,7 @@ use crate::control::ControlCenter;
 use crate::dock::{Dock, TIMER_WATCH, WM_APPBAR, WM_WINKEY};
 use crate::island::Island;
 use crate::launcher::Launcher;
+use crate::radial::Radial;
 use crate::topbar::TopBar;
 use lunar_core::config::{self, Config, WinKeyAction};
 use lunar_core::i18n::Lang;
@@ -39,6 +40,7 @@ const CLASS_TOPBAR: PCWSTR = w!("LunarShell.TopBar");
 const CLASS_LAUNCHER: PCWSTR = w!("LunarShell.Launcher");
 const CLASS_ISLAND: PCWSTR = w!("LunarShell.Island");
 const CLASS_CONTROLS: PCWSTR = w!("LunarShell.Controls");
+const CLASS_RADIAL: PCWSTR = w!("LunarShell.Radial");
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
@@ -129,6 +131,26 @@ fn create_island(comp: &Rc<Composition>, cfg: &Config) -> Option<Island> {
     }
 }
 
+fn create_radial(comp: &Rc<Composition>, cfg: &Config, lang: Lang) -> Option<Radial> {
+    let hwnd = match create_window(CLASS_RADIAL, w!("Lunar Converter"), surface_style()) {
+        Ok(h) => h,
+        Err(e) => {
+            log::error!("converter window: {e}");
+            return None;
+        }
+    };
+    match Radial::new(hwnd, comp.clone(), cfg.converter.clone(), lang) {
+        Ok(radial) => Some(radial),
+        Err(e) => {
+            log::error!("converter: {e}");
+            unsafe {
+                let _ = DestroyWindow(hwnd);
+            }
+            None
+        }
+    }
+}
+
 /// Every surface of the shell plus the settings they share.
 struct App {
     comp: Rc<Composition>,
@@ -139,6 +161,7 @@ struct App {
     island: Option<Island>,
     launcher: Launcher,
     controls: ControlCenter,
+    radial: Option<Radial>,
 }
 
 impl App {
@@ -173,6 +196,8 @@ impl App {
                 bar.on_display_change();
             }
             bar.handle(msg, wparam, lparam)
+        } else if let Some(radial) = self.radial.as_mut().filter(|r| r.hwnd() == hwnd) {
+            radial.handle(msg, wparam, lparam)
         } else if let Some(island) = self.island.as_mut().filter(|i| i.hwnd() == hwnd) {
             if display {
                 island.on_display_change();
@@ -235,6 +260,14 @@ impl App {
         if let Some(island) = self.island.as_mut() {
             island.set_hidden(fullscreen);
         }
+        if let Some(radial) = self.radial.as_mut() {
+            for notice in radial.take_notices() {
+                match self.island.as_mut() {
+                    Some(island) => island.notify_local(notice),
+                    None => log::info!("{}: {}", notice.title, notice.body),
+                }
+            }
+        }
     }
 
     fn check_config_file(&mut self) {
@@ -273,6 +306,9 @@ impl App {
         }
         self.launcher.apply_config(cfg.launcher.clone(), cfg.clipboard.clone(), lang);
         self.controls.set_lang(lang);
+        if let Some(radial) = self.radial.as_mut() {
+            radial.apply_config(cfg.converter.clone(), lang);
+        }
         self.cfg = cfg;
     }
 
@@ -295,6 +331,12 @@ impl App {
     }
 
     fn shutdown(mut self) {
+        if let Some(mut radial) = self.radial.take() {
+            radial.shutdown();
+            unsafe {
+                let _ = DestroyWindow(radial.hwnd());
+            }
+        }
         self.launcher.hide();
         self.launcher.shutdown();
         self.controls.shutdown();
@@ -373,7 +415,7 @@ pub fn run() -> Result<i32> {
     });
     let lang = resolve_lang(&cfg);
 
-    for class in [CLASS_DOCK, CLASS_TOPBAR, CLASS_ISLAND, CLASS_LAUNCHER, CLASS_CONTROLS] {
+    for class in [CLASS_DOCK, CLASS_TOPBAR, CLASS_ISLAND, CLASS_LAUNCHER, CLASS_CONTROLS, CLASS_RADIAL] {
         register_class(class)?;
     }
     let comp = Rc::new(Composition::new()?);
@@ -395,7 +437,9 @@ pub fn run() -> Result<i32> {
     // Created after the top bar so it sits above it.
     let island = if cfg.island.enabled { create_island(&comp, &cfg) } else { None };
 
-    let app = App { comp, cfg_mtime: mtime(&cfg_path), cfg, dock, topbar, island, launcher, controls };
+    let radial = create_radial(&comp, &cfg, lang);
+
+    let app = App { comp, cfg_mtime: mtime(&cfg_path), cfg, dock, topbar, island, launcher, controls, radial };
     APP.with(|a| *a.borrow_mut() = Some(app));
     with_app(|app| app.dock.show());
 

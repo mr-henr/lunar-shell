@@ -58,6 +58,14 @@ All notable changes to this project are documented here. The format follows
   chip and the `v:` prefix. Content that password managers mark as private
   is skipped. Text and files can be kept across restarts; images stay in
   memory. Configured in `[clipboard]`.
+- Radial file converter: drag files with Ctrl held and a glass ring opens
+  under the pointer with the formats they can become. Images convert to PNG,
+  JPG, BMP, TIFF and multi-size ICO, or join into one PDF (photos are turned
+  upright from their EXIF orientation); audio converts to MP3, M4A, WAV and
+  FLAC; video converts to MP4 and WMV or has its audio extracted. Results go
+  next to the originals without overwriting anything, and the dynamic island
+  reports them (click shows the file in Explorer). Dropping in the middle or
+  leaving the ring cancels. Configured in `[converter]`.
 - English and Portuguese (Brazil) interface, following the Windows language or
   set with `shell.language`.
 

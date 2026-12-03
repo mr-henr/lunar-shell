@@ -734,11 +734,15 @@ impl Island {
         if self.mode == Mode::Notification {
             // Open the sender and clear the notification.
             if let Some(t) = self.toasts.pop_front() {
-                if !t.app_id.is_empty() {
-                    launch::open(&format!("shell:AppsFolder\\{}", t.app_id), None);
-                }
-                if let Some(n) = &self.notifications {
-                    n.dismiss(t.id);
+                if let Some(path) = &t.reveal {
+                    launch::show_in_folder(path);
+                } else {
+                    if !t.app_id.is_empty() {
+                        launch::open(&format!("shell:AppsFolder\\{}", t.app_id), None);
+                    }
+                    if let Some(n) = &self.notifications {
+                        n.dismiss(t.id);
+                    }
                 }
             }
             self.next_toast();
@@ -847,6 +851,11 @@ impl Island {
                 }
             }
         }
+    }
+
+    /// Queues a notice from Lunar itself (for example a finished conversion).
+    pub fn notify_local(&mut self, toast: Toast) {
+        self.on_notification(Event::Arrived(toast));
     }
 
     /// Shows the first queued notification, or returns to the usual mode.
@@ -975,7 +984,7 @@ impl Island {
             WM_RBUTTONUP if self.mode == Mode::Notification => {
                 // Right click: dismiss without opening.
                 if let Some(t) = self.toasts.pop_front() {
-                    if let Some(n) = &self.notifications {
+                    if let Some(n) = self.notifications.as_ref().filter(|_| t.reveal.is_none()) {
                         n.dismiss(t.id);
                     }
                 }

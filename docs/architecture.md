@@ -187,6 +187,32 @@ planned for phase 4.
   launcher, returns the focus to the window that was in front when it opened
   and, after a short timer, sends Ctrl + V.
 
+## Radial file converter
+
+- **Detection.** A low-level mouse hook on its own thread (so a busy UI
+  thread never slows the pointer) watches the left button. Once the pointer
+  has moved past twice the system drag distance with Ctrl down, it posts a
+  drag start to the converter window; it never blocks or changes input.
+- **What is dragged.** The converter window (`LunarShell.Radial`, an OLE drop
+  target) appears under the pointer with its visuals at zero opacity. If an
+  OLE drag carrying files (`CF_HDROP`) enters it within 700 ms,
+  `lunar_core::convert::targets_for` picks the formats every file can become
+  and the ring fades in; otherwise (no OLE drag, or nothing convertible) the
+  window hides and the drag continues untouched. The window region is a
+  circle, so leaving the ring hands the drag back to the windows below.
+- **Hit testing.** `lunar_core::convert::Radial` maps the pointer to a sector
+  by angle and radius; the hub cancels. Because the hook's button-release
+  notice can arrive before OLE's `Drop` call, the ring stays alive for 500 ms
+  after the release.
+- **Conversion.** Runs on a worker thread (`shell_win::convert::spawn`).
+  Images go through WIC: decode, EXIF orientation, BGRA, then the PNG, JPEG,
+  BMP or TIFF encoder; ICO files hold PNG images from 16 to 256 px; PDFs are
+  written by `lunar_core::convert::jpeg_pdf` with one JPEG page per image.
+  Audio and video use `Windows.Media.Transcoding.MediaTranscoder` with the
+  system's hardware encoders; video keeps the source frame size. The
+  outcome comes back to the UI thread and is shown as a Lunar notice in the
+  dynamic island.
+
 ## Magnification math
 
 `lunar_core::layout::compute` places `n` icons along one axis. Each icon's

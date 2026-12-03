@@ -52,7 +52,8 @@ launcher, dynamic island and control center) are implemented and phase 4
 | Control center: Wi-Fi, Bluetooth, volume and brightness | Implemented |
 | Notifications in the dynamic island | Implemented |
 | Clipboard history on Win + V: text, images and files, search, pin, paste | Implemented |
-| Radial file converter, widgets, own tray icons, wallpapers | Planned |
+| Radial file converter on Ctrl + drag: images to PNG, JPG, PDF, ICO, BMP, TIFF; audio and video to MP3, M4A, WAV, FLAC, MP4, WMV | Implemented |
+| Widgets, own tray icons, wallpapers | Planned |
 
 ## Getting started
 

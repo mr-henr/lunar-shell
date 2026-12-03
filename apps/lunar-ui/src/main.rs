@@ -15,6 +15,8 @@ mod island;
 #[cfg(windows)]
 mod launcher;
 #[cfg(windows)]
+mod radial;
+#[cfg(windows)]
 mod topbar;
 #[cfg(windows)]
 mod window;

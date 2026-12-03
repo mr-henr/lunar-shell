@@ -60,6 +60,11 @@ pub enum Text {
     Pinned,
     JustNow,
     ClipboardPlaceholder,
+    Converter,
+    Converting,
+    Converted,
+    ConvertFailed,
+    Files,
 }
 
 pub fn tr(lang: Lang, text: Text) -> &'static str {
@@ -112,6 +117,16 @@ pub fn tr(lang: Lang, text: Text) -> &'static str {
         (Lang::PtBr, JustNow) => "agora",
         (Lang::En, ClipboardPlaceholder) => "Search copied items · Enter pastes · Ctrl+P pins · Del removes",
         (Lang::PtBr, ClipboardPlaceholder) => "Buscar no que foi copiado · Enter cola · Ctrl+P fixa · Del apaga",
+        (Lang::En, Converter) => "Lunar converter",
+        (Lang::PtBr, Converter) => "Conversor do Lunar",
+        (Lang::En, Converting) => "Converting",
+        (Lang::PtBr, Converting) => "Convertendo",
+        (Lang::En, Converted) => "Converted",
+        (Lang::PtBr, Converted) => "Convertido",
+        (Lang::En, ConvertFailed) => "Could not convert",
+        (Lang::PtBr, ConvertFailed) => "Não foi possível converter",
+        (Lang::En, Files) => "files",
+        (Lang::PtBr, Files) => "arquivos",
     }
 }
 

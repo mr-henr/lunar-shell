@@ -43,6 +43,8 @@ pub struct Toast {
     pub title: String,
     pub body: String,
     pub icon: Option<Artwork>,
+    /// Lunar's own notices only: a file to show in Explorer when clicked.
+    pub reveal: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -184,7 +186,7 @@ fn read(n: &UserNotification, id: u32) -> Option<Toast> {
         .and_then(|d| d.GetLogo(Size { Width: 64.0, Height: 64.0 }).ok())
         .and_then(|r| r.cast::<IRandomAccessStreamReference>().ok())
         .and_then(|r| decode(&r, ICON_PX, u64::from(id)));
-    Some(Toast { id, app_name, app_id, title, body, icon })
+    Some(Toast { id, app_name, app_id, title, body, icon, reveal: None })
 }
 
 fn post(hwnd: isize, msg: u32, event: Event) {

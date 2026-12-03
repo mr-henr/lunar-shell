@@ -124,6 +124,29 @@ mark as private is not recorded.
 | `images` | bool | `true` | | Record copied images (the 12 newest, in memory only) |
 | `persist` | bool | `false` | | Keep text and files across restarts in `%LOCALAPPDATA%\Lunar\clipboard.toml`. Pinned items are always kept |
 
+## `[converter]`
+
+Drag one or more files with **Ctrl** held (before or during the drag) and a
+ring opens under the pointer with the formats they can become. Drop on a
+format to convert; drop in the middle, or move out of the ring, to carry on
+with a normal drag. Converted files are written next to the originals with
+the new extension, adding " (2)", " (3)"... instead of overwriting.
+
+| Files | Formats offered |
+| --- | --- |
+| Images (PNG, JPG, BMP, GIF, TIFF, ICO, WebP, HEIC, AVIF, JXR...) | PNG, JPG, PDF (all images in one file), ICO (16 to 256 px), BMP, TIFF |
+| Audio (MP3, M4A, WAV, WMA, FLAC, ...) | MP3, M4A, WAV, FLAC |
+| Video (MP4, MOV, WMV, AVI, MKV, ...) | MP4 (H.264), WMV, MP3 or M4A (audio only) |
+
+Reading WebP, HEIC and AVIF needs the matching extension from the Microsoft
+Store; reading MKV and WebM depends on the codecs installed.
+
+| Key | Type | Default | Range | Description |
+| --- | --- | --- | --- | --- |
+| `enabled` | bool | `true` | | Open the ring on Ctrl + drag |
+| `jpeg_quality` | number | `0.9` | 0.1 to 1 | Quality of JPG files and of the pages of PDF files |
+| `radius` | number | `150` | 100 to 260 | Ring radius in logical pixels |
+
 ## `[[pinned]]`
 
 One table per pinned app, in dock order.

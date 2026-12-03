@@ -122,6 +122,23 @@ impl Default for ClipboardConfig {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct ConverterConfig {
+    /// Show the radial converter when files are dragged with Ctrl held.
+    pub enabled: bool,
+    /// JPEG quality for JPG and PDF output, 0.1 to 1.
+    pub jpeg_quality: f32,
+    /// Outer radius of the radial menu, in logical pixels.
+    pub radius: f32,
+}
+
+impl Default for ConverterConfig {
+    fn default() -> Self {
+        Self { enabled: true, jpeg_quality: 0.9, radius: 150.0 }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct IslandConfig {
     pub enabled: bool,
     /// Show what is playing (any app that reports to Windows media controls).
@@ -264,6 +281,7 @@ pub struct Config {
     pub topbar: TopBarConfig,
     pub island: IslandConfig,
     pub clipboard: ClipboardConfig,
+    pub converter: ConverterConfig,
     pub launcher: LauncherConfig,
     pub pinned: Vec<PinnedApp>,
 }
@@ -277,6 +295,7 @@ impl Default for Config {
             topbar: TopBarConfig::default(),
             island: IslandConfig::default(),
             clipboard: ClipboardConfig::default(),
+            converter: ConverterConfig::default(),
             launcher: LauncherConfig::default(),
             pinned: vec![
                 PinnedApp { path: r"C:\Windows\explorer.exe".into(), args: None, name: Some("File Explorer".into()) },
@@ -379,6 +398,8 @@ impl Config {
         d.edge_light = d.edge_light.clamp(0.0, 1.0);
         d.animation_ms = d.animation_ms.clamp(0, 1000);
         self.clipboard.max_items = self.clipboard.max_items.clamp(10, 5000);
+        self.converter.jpeg_quality = self.converter.jpeg_quality.clamp(0.1, 1.0);
+        self.converter.radius = self.converter.radius.clamp(100.0, 260.0);
         let i = &mut self.island;
         i.tint_opacity = i.tint_opacity.clamp(0.0, 1.0);
         i.expanded_width = i.expanded_width.clamp(300.0, 640.0);
