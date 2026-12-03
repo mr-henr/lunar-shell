@@ -1,0 +1,28 @@
+[workspace]
+resolver = "2"
+members = ["crates/lunar-core", "crates/shell-win", "crates/ui-kit", "apps/lunar", "apps/lunar-dock"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+repository = "https://github.com/mr-henr/lunar-shell"
+publish = false
+
+[workspace.dependencies]
+lunar-core = { path = "crates/lunar-core" }
+shell-win = { path = "crates/shell-win" }
+ui-kit = { path = "crates/ui-kit" }
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+log = "0.4"
+windows-core = "0.101"
+windows-numerics = "0.101"
+windows = "0.101"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

@@ -1,0 +1,253 @@
+//! User settings, read from `%APPDATA%\Lunar\config.toml`.
+
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum DockPosition {
+    #[default]
+    Bottom,
+    Left,
+    Right,
+}
+
+impl DockPosition {
+    pub fn is_vertical(self) -> bool {
+        matches!(self, DockPosition::Left | DockPosition::Right)
+    }
+}
+
+/// What tapping the Windows key alone does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum WinKeyAction {
+    /// Let Windows open the native Start menu (default until the launcher ships).
+    #[default]
+    Start,
+    /// Swallow the key: nothing opens.
+    None,
+    /// Open the Lunar launcher (phase 2; opens "All apps" until then).
+    Launcher,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DockConfig {
+    pub position: DockPosition,
+    /// Icon size at rest, in logical pixels (96 dpi).
+    pub icon_size: f32,
+    /// Gap between icons.
+    pub spacing: f32,
+    /// Gap between the plate edge and the icons.
+    pub padding: f32,
+    /// Distance between the dock and the screen edge.
+    pub margin: f32,
+    /// Maximum scale of the icon under the cursor (1.0 turns magnification off).
+    pub magnification: f32,
+    /// How many icons on each side are affected by magnification.
+    pub magnify_range: f32,
+    pub corner_radius: f32,
+    /// Tint over the glass, as hex (#RRGGBB).
+    pub tint: String,
+    /// Tint opacity, 0.0 to 1.0.
+    pub tint_opacity: f32,
+    /// Edge light intensity, 0.0 to 1.0.
+    pub edge_light: f32,
+    /// Reserve screen space so maximized windows do not cover the dock.
+    pub reserve_space: bool,
+    /// Animation duration in milliseconds.
+    pub animation_ms: u32,
+}
+
+impl Default for DockConfig {
+    fn default() -> Self {
+        Self {
+            position: DockPosition::Bottom,
+            icon_size: 48.0,
+            spacing: 6.0,
+            padding: 8.0,
+            margin: 8.0,
+            magnification: 1.6,
+            magnify_range: 2.5,
+            corner_radius: 18.0,
+            tint: "#16181D".into(),
+            tint_opacity: 0.45,
+            edge_light: 0.35,
+            reserve_space: true,
+            animation_ms: 110,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShellConfig {
+    /// Hide the native taskbar while Lunar runs.
+    pub hide_taskbar: bool,
+    pub win_key: WinKeyAction,
+}
+
+impl Default for ShellConfig {
+    fn default() -> Self {
+        Self { hide_taskbar: true, win_key: WinKeyAction::Start }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PinnedApp {
+    /// Executable path (or any file Windows knows how to open).
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub args: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    pub shell: ShellConfig,
+    pub dock: DockConfig,
+    pub pinned: Vec<PinnedApp>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            shell: ShellConfig::default(),
+            dock: DockConfig::default(),
+            pinned: vec![
+                PinnedApp { path: r"C:\Windows\explorer.exe".into(), args: None, name: Some("File Explorer".into()) },
+                PinnedApp { path: r"C:\Windows\System32\notepad.exe".into(), args: None, name: Some("Notepad".into()) },
+            ],
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum ConfigError {
+    Io(std::io::Error),
+    Parse(toml::de::Error),
+}
+
+impl std::fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ConfigError::Io(e) => write!(f, "could not read settings: {e}"),
+            ConfigError::Parse(e) => write!(f, "invalid config.toml: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for ConfigError {}
+
+impl Config {
+    pub fn from_toml(text: &str) -> Result<Self, ConfigError> {
+        let mut cfg: Config = toml::from_str(text).map_err(ConfigError::Parse)?;
+        cfg.sanitize();
+        Ok(cfg)
+    }
+
+    pub fn to_toml(&self) -> String {
+        toml::to_string_pretty(self).expect("config sempre serializa")
+    }
+
+    /// Reads the file; creates it with defaults if it does not exist.
+    pub fn load_or_create(path: &Path) -> Result<Self, ConfigError> {
+        match std::fs::read_to_string(path) {
+            Ok(text) => Self::from_toml(&text),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let cfg = Config::default();
+                if let Some(dir) = path.parent() {
+                    std::fs::create_dir_all(dir).map_err(ConfigError::Io)?;
+                }
+                std::fs::write(path, cfg.to_toml()).map_err(ConfigError::Io)?;
+                Ok(cfg)
+            }
+            Err(e) => Err(ConfigError::Io(e)),
+        }
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(ConfigError::Io)?;
+        }
+        std::fs::write(path, self.to_toml()).map_err(ConfigError::Io)
+    }
+
+    /// Clamps values to safe ranges so the layout never breaks.
+    pub fn sanitize(&mut self) {
+        let d = &mut self.dock;
+        d.icon_size = d.icon_size.clamp(16.0, 256.0);
+        d.spacing = d.spacing.clamp(0.0, 64.0);
+        d.padding = d.padding.clamp(0.0, 64.0);
+        d.margin = d.margin.clamp(0.0, 128.0);
+        d.magnification = d.magnification.clamp(1.0, 3.0);
+        d.magnify_range = d.magnify_range.clamp(0.5, 8.0);
+        d.corner_radius = d.corner_radius.clamp(0.0, 128.0);
+        d.tint_opacity = d.tint_opacity.clamp(0.0, 1.0);
+        d.edge_light = d.edge_light.clamp(0.0, 1.0);
+        d.animation_ms = d.animation_ms.clamp(0, 1000);
+    }
+}
+
+/// Parses "#RRGGBB" or "#AARRGGBB" into (a, r, g, b). Invalid colors become dark gray.
+pub fn parse_color(hex: &str) -> (u8, u8, u8, u8) {
+    let s = hex.trim().trim_start_matches('#');
+    let byte = |i: usize| u8::from_str_radix(s.get(i..i + 2).unwrap_or("zz"), 16).ok();
+    let parsed = match s.len() {
+        6 => byte(0).zip(byte(2)).zip(byte(4)).map(|((r, g), b)| (255, r, g, b)),
+        8 => byte(0).zip(byte(2)).zip(byte(4)).zip(byte(6)).map(|(((a, r), g), b)| (a, r, g, b)),
+        _ => None,
+    };
+    parsed.unwrap_or((255, 0x16, 0x18, 0x1D))
+}
+
+/// `%APPDATA%\Lunar`, or `./Lunar` when the variable is missing.
+pub fn config_dir() -> PathBuf {
+    std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".")).join("Lunar")
+}
+
+pub fn config_path() -> PathBuf {
+    config_dir().join("config.toml")
+}
+
+/// `%LOCALAPPDATA%\Lunar\logs`.
+pub fn log_dir() -> PathBuf {
+    std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".")).join("Lunar").join("logs")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_roundtrips_through_toml() {
+        let cfg = Config::default();
+        let back = Config::from_toml(&cfg.to_toml()).unwrap();
+        assert_eq!(cfg, back);
+    }
+
+    #[test]
+    fn partial_file_fills_defaults() {
+        let cfg = Config::from_toml("[dock]\nposition = \"left\"\n").unwrap();
+        assert_eq!(cfg.dock.position, DockPosition::Left);
+        assert_eq!(cfg.dock.icon_size, DockConfig::default().icon_size);
+        assert_eq!(cfg.shell.win_key, WinKeyAction::Start);
+    }
+
+    #[test]
+    fn out_of_range_values_are_clamped() {
+        let cfg = Config::from_toml("[dock]\nmagnification = 9.0\nicon_size = 2.0\n").unwrap();
+        assert_eq!(cfg.dock.magnification, 3.0);
+        assert_eq!(cfg.dock.icon_size, 16.0);
+    }
+
+    #[test]
+    fn colors_parse() {
+        assert_eq!(parse_color("#FF0080"), (255, 255, 0, 128));
+        assert_eq!(parse_color("80102030"), (0x80, 0x10, 0x20, 0x30));
+        assert_eq!(parse_color("nope"), (255, 0x16, 0x18, 0x1D));
+    }
+}
