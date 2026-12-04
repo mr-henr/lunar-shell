@@ -78,6 +78,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Win + V and Win + W no longer also count as a lone Windows key tap when
+  the letter is released first, which opened the launcher over (and closed)
+  the clipboard history or the widgets. The hook's decisions now live in
+  `lunar_core::winkey` with unit tests for each key order.
 - The Windows key, Win + V and Win + W now work over remote access tools
   (RDP, AnyDesk), which deliver every key as injected input; only the keys
   Lunar sends itself are ignored by the keyboard hook.
