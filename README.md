@@ -62,7 +62,8 @@ see the [roadmap](docs/roadmap.md).
 | Live wallpaper behind the desktop icons: video decoded by the GPU, or animated aurora and gradient styles drawn by the compositor; paused while covered or on battery saver | Implemented |
 | Settings window: every common option as toggles, choices and steppers, applied live | Implemented |
 | Per-user installer (no admin rights) and release pipeline | Implemented |
-| Own tray icons, auto-update, signed builds | Planned |
+| Tray icons of other apps in the top bar (experimental) | Implemented |
+| Auto-update, signed builds | Planned |
 
 ## Getting started
 

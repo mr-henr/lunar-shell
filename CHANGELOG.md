@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Tray icons in the top bar (`[topbar] tray_icons`, experimental, off by
+  default): Lunar hosts a `Shell_TrayWnd` next to Explorer's, shows the
+  icons apps add with `Shell_NotifyIcon` and sends their clicks the way the
+  native tray does. Every message is passed on to Explorer, so AppBars keep
+  working and the icons are still there when Lunar quits.
 - Per-user installer (Inno Setup, `installer/lunar-shell.iss`): installs in
   `%LOCALAPPDATA%\Programs\Lunar Shell` without administrator rights, with
   an optional sign-in start through the user's `Run` key, Start menu

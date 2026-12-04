@@ -397,6 +397,8 @@ pub struct TopBarConfig {
     pub show_seconds: bool,
     /// Reserve screen space so maximized windows start below the bar.
     pub reserve_space: bool,
+    /// Show the apps' notification-area (tray) icons in the bar.
+    pub tray_icons: bool,
 }
 
 impl Default for TopBarConfig {
@@ -411,6 +413,7 @@ impl Default for TopBarConfig {
             show_ram: true,
             show_seconds: false,
             reserve_space: true,
+            tray_icons: false,
         }
     }
 }

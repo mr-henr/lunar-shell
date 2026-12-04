@@ -1821,6 +1821,10 @@ impl Dock {
             self.schedule_refresh();
             return Some(());
         }
+        if msg == self.taskbar_created_msg && msg != 0 && shell_win::tray::broadcast_recently() {
+            // Our own tray host asked apps to re-add their icons.
+            return Some(());
+        }
         if msg == self.taskbar_created_msg && msg != 0 {
             log::info!("Explorer restarted; re-applying shell settings");
             self.appbar = None;

@@ -14,6 +14,7 @@ pub mod layout;
 pub mod logging;
 pub mod settings;
 pub mod theme;
+pub mod tray;
 pub mod wallpaper;
 pub mod widgets;
 pub mod winkey;

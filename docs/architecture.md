@@ -39,6 +39,28 @@ strength re-tints every live plate in place, without rebuilding visuals,
 and dropped plates are pruned. The Windows accent is read from
 `UISettings` at startup, on settings reload and on `WM_SETTINGCHANGE`.
 
+## Tray icons
+
+`shell_win::tray` creates a window of class `Shell_TrayWnd`, kept topmost
+so `FindWindow` (which `Shell_NotifyIcon` and `SHAppBarMessage` use) finds
+it before Explorer's. Each `WM_COPYDATA` it receives is passed on to
+Explorer's tray with `SendMessageTimeout` and Explorer's answer is
+returned, so Explorer keeps its icons and keeps handling AppBars; messages
+at or above `WM_USER` are forwarded too. Tray payloads (`dwData` 1) are
+also parsed by `lunar_core::tray` (a fixed 32-bit `NOTIFYICONDATA` layout;
+unit tested) into a list of icons keyed by window and id or by GUID,
+honoring add, modify, delete, hidden state and version. When the host
+starts it broadcasts `TaskbarCreated` so running apps add their icons
+again; the dock ignores that broadcast instead of treating it as an
+Explorer restart. Code that hides or restores Explorer's taskbar looks for
+a `Shell_TrayWnd` of another process, never the host.
+
+The top bar draws the visible icons before the clock and turns a click
+into the callback messages the app expects: button down and up, then
+`NIN_SELECT` or `WM_CONTEXTMENU` for version 4 icons, with
+`AllowSetForegroundWindow` so the app can bring its menu to the front.
+Icons of windows that no longer exist are dropped every few seconds.
+
 ## Settings window
 
 The options shown are data, not code: `lunar_core::settings::SECTIONS`

@@ -96,6 +96,7 @@ turned off or Lunar quits, the normal Windows wallpaper is repainted.
 | `show_ram` | bool | `true` | | Memory usage on the left |
 | `show_seconds` | bool | `false` | | Seconds in the clock |
 | `reserve_space` | bool | `true` | | Keep maximized windows below the bar |
+| `tray_icons` | bool | `false` | | Show the apps' notification-area (tray) icons in the bar, before the clock. Left and right clicks reach the app as in the native tray. Experimental, see the architecture notes |
 
 The date and time sit on the right, next to the Wi-Fi and volume icons, so
 the center stays free for the dynamic island. Clicking the stats opens Task

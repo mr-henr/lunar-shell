@@ -10,14 +10,14 @@ Each phase starts only after the previous one meets its exit criteria.
 | 3. Dynamic island and control center | Media, notifications (listener with sparse package), Wi-Fi, Bluetooth, volume, brightness | | Implemented and validated on hardware |
 | 4. Productivity | Clipboard history, radial file converter (Ctrl + drag), widgets (tasks, notes, kanban, weather, pomodoro) | | Implemented and validated on hardware (clipboard history, radial file converter, widgets). An NTFS fast file index was dropped: it needed an elevated helper that Microsoft Defender flags, and the folder walk is fast enough |
 | 5. Wallpaper and themes | Live wallpaper (video, animated styles, light copies), themes (accent, glass color and strength), settings app | | Implemented, pending validation on hardware. Custom shaders were replaced by compositor-animated styles, which cost no CPU; the `.lwp` format by cached MP4 copies tuned for the monitor; the theme editor is the Appearance section of the settings app |
-| 6. Full shell mode and distribution | Own system tray host (`Shell_TrayWnd`), installer, auto-update, signed builds | | In progress (done, pending validation on hardware: per-user installer and release workflow; code signing awaits a certificate decision) |
+| 6. Full shell mode and distribution | Own system tray host (`Shell_TrayWnd`), installer, auto-update, signed builds | | In progress (done, pending validation on hardware: per-user installer and release workflow, tray host with icons in the top bar; code signing awaits a certificate decision; auto-update needs public releases) |
 
 ## Next up
 
 Phase 2:
 
-- Own tray icons in the top bar (today the bar opens the native Quick Settings
-  and notification center, which hold the Wi-Fi, volume and battery controls)
+- Done, pending validation on hardware: tray icons of other apps in the top
+  bar (experimental, `[topbar] tray_icons`)
 - Done, pending validation on hardware: a configurable launcher hotkey
   besides the Windows key
 

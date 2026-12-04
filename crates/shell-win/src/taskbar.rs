@@ -25,8 +25,16 @@ fn state_file() -> PathBuf {
         .join("taskbar_state")
 }
 
+/// Explorer's taskbar. Lunar's own tray host uses the same class, so the
+/// window must belong to another process.
 fn primary() -> Option<HWND> {
-    unsafe { FindWindowW(w!("Shell_TrayWnd"), None) }.ok().filter(|h| !h.is_invalid())
+    crate::tray::explorer_tray()
+        .or_else(|| unsafe { FindWindowW(w!("Shell_TrayWnd"), None) }.ok().filter(|h| !h.is_invalid()))
+        .filter(|&h| {
+            let mut pid = 0;
+            unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+            pid != std::process::id()
+        })
 }
 
 fn secondaries() -> Vec<HWND> {

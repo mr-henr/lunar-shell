@@ -183,6 +183,7 @@ pub const SECTIONS: &[Section] = &[
             toggle("topbar.show_seconds", w("Seconds on the clock", "Segundos no relógio")),
             toggle("topbar.show_cpu", w("CPU usage", "Uso de CPU")),
             toggle("topbar.show_ram", w("Memory usage", "Uso de memória")),
+            toggle("topbar.tray_icons", w("App icons (tray)", "Ícones dos apps (bandeja)")),
             toggle("island.enabled", w("Dynamic island", "Ilha dinâmica")),
             toggle("island.show_media", w("Now playing", "Tocando agora")),
             toggle("island.show_notifications", w("Notifications", "Notificações")),

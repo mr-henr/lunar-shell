@@ -3,21 +3,25 @@
 
 use crate::dock::Dock;
 use lunar_core::config::{self, TopBarConfig};
+use lunar_core::tray::{self, Tray};
 use shell_win::appbar::{AppBar, Edge};
 use shell_win::sysinfo::{self, CpuMeter};
-use shell_win::{keyboard, launch};
+use shell_win::tray as tray_host;
+use shell_win::{icons, keyboard, launch};
+use std::collections::HashMap;
 use std::rc::Rc;
 use ui_kit::glass::{Glass, GlassStyle};
 use ui_kit::surface::{TextStyle, Weight};
 use ui_kit::{argb, Composition, Vector2, Vector3, WindowRoot};
 use windows::core::Result;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
-    KillTimer, SetTimer, SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE, WM_APP,
-    WM_LBUTTONUP, WM_TIMER,
+    AllowSetForegroundWindow, GetCursorPos, GetWindowThreadProcessId, IsWindow, KillTimer, PostMessageW, SetTimer,
+    SetWindowPos, ShowWindow, HICON, HWND_TOPMOST, SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE, WM_APP, WM_LBUTTONUP,
+    WM_RBUTTONUP, WM_TIMER,
 };
-use windows::UI::Composition::SpriteVisual;
+use windows::UI::Composition::{CompositionSurfaceBrush, SpriteVisual};
 
 /// AppBar notifications for the top bar.
 pub const WM_TOPBAR_APPBAR: u32 = WM_APP + 3;
@@ -34,8 +38,14 @@ const GLYPH_BELL: char = '\u{EA8F}';
 const GLYPH_WIDGETS: char = '\u{F0E2}';
 const GLYPH_TIMER: char = '\u{E916}';
 
+/// Tray icon changes, posted by `shell_win::tray`.
+pub const WM_TOPBAR_TRAY: u32 = WM_APP + 13;
+/// Tray icons are drawn at this size (logical pixels).
+const TRAY_ICON: f32 = 16.0;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Zone {
+    Tray(usize),
     Widgets,
     Pomodoro,
     Stats,
@@ -69,6 +79,10 @@ pub struct TopBar {
     hidden: bool,
     controls_requested: bool,
     widgets_requested: bool,
+    tray: Tray,
+    tray_sprites: Vec<SpriteVisual>,
+    /// Icon images by 32-bit icon handle; `None` when it could not be read.
+    tray_images: HashMap<u32, Option<CompositionSurfaceBrush>>,
 }
 
 impl TopBar {
@@ -111,7 +125,11 @@ impl TopBar {
             hidden: false,
             controls_requested: false,
             widgets_requested: false,
+            tray: Tray::default(),
+            tray_sprites: Vec::new(),
+            tray_images: HashMap::new(),
         };
+        bar.sync_tray_host();
         bar.cpu.sample();
         bar.layout_window();
         bar.render();
@@ -254,7 +272,103 @@ impl TopBar {
         let cx = qx - 20.0 * s - cw;
         self.place(&self.clock, cx, ch)?;
         self.zones.push((cx - 6.0 * s, qx - 6.0 * s, Zone::Clock));
+        self.render_tray(cx - 18.0 * s)
+    }
+
+    /// Draws the tray icons right-aligned before `right`.
+    fn render_tray(&mut self, right: f32) -> Result<()> {
+        let s = self.scale;
+        let size = (TRAY_ICON * s).round();
+        let gap = 10.0 * s;
+        let visible: Vec<(usize, u32)> = if self.cfg.tray_icons {
+            self.tray.visible().map(|(i, icon)| (i, icon.icon)).collect()
+        } else {
+            Vec::new()
+        };
+        let mut x = right - visible.len() as f32 * (size + gap) + gap;
+        let mut used = 0;
+        for (index, handle) in visible {
+            let Some(brush) = self.tray_image(handle) else { continue };
+            if used == self.tray_sprites.len() {
+                let v = self.comp.compositor.CreateSpriteVisual()?;
+                self._win.root.Children()?.InsertAtTop(&v)?;
+                self.tray_sprites.push(v);
+            }
+            let sprite = &self.tray_sprites[used];
+            used += 1;
+            sprite.SetBrush(&brush)?;
+            sprite.SetSize(Vector2 { x: size, y: size })?;
+            sprite.SetOffset(Vector3 { x: x.round(), y: ((self.height - size) / 2.0).round(), z: 0.0 })?;
+            sprite.SetIsVisible(true)?;
+            self.zones.push((x - gap / 2.0, x + size + gap / 2.0, Zone::Tray(index)));
+            x += size + gap;
+        }
+        for sprite in &self.tray_sprites[used..] {
+            sprite.SetIsVisible(false)?;
+        }
         Ok(())
+    }
+
+    /// The image of an icon handle, read once and cached.
+    fn tray_image(&mut self, handle: u32) -> Option<CompositionSurfaceBrush> {
+        if !self.tray_images.contains_key(&handle) {
+            let px = (TRAY_ICON * self.scale).round() as u32;
+            let image = icons::hicon_to_pixels(HICON(handle as usize as *mut _))
+                .and_then(|p| self.comp.graphics.image_brush(p.width, p.height, &p.bgra, px).ok());
+            self.tray_images.insert(handle, image);
+        }
+        self.tray_images.get(&handle).cloned().flatten()
+    }
+
+    /// Starts or stops the tray host to match the settings.
+    fn sync_tray_host(&mut self) {
+        if self.cfg.tray_icons {
+            tray_host::start(self.hwnd, WM_TOPBAR_TRAY);
+        } else if tray_host::is_running() {
+            tray_host::stop();
+            self.tray = Tray::default();
+            self.tray_images.clear();
+        }
+    }
+
+    fn on_tray_commands(&mut self) {
+        let mut changed = false;
+        for cmd in tray_host::take_commands() {
+            changed |= self.tray.apply(&cmd);
+        }
+        // Forget images of handles no icon uses any more.
+        let used: Vec<u32> = self.tray.icons.iter().map(|i| i.icon).collect();
+        self.tray_images.retain(|h, _| used.contains(h));
+        if changed && !self.hidden {
+            self.render();
+        }
+    }
+
+    /// Drops icons of apps that closed without removing them.
+    fn prune_tray(&mut self) {
+        if self.tray.retain_alive(|h| unsafe { IsWindow(Some(HWND(h as usize as *mut _))) }.as_bool()) && !self.hidden {
+            self.render();
+        }
+    }
+
+    /// Sends a click on tray icon `index` to its app, the way the native
+    /// tray does.
+    fn click_tray(&mut self, index: usize, right: bool) {
+        let Some(icon) = self.tray.icons.get(index).cloned() else { return };
+        let hwnd = HWND(icon.hwnd as usize as *mut _);
+        let mut pt = POINT::default();
+        unsafe {
+            let _ = GetCursorPos(&mut pt);
+            let mut pid = 0;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            // Lets the app bring its menu or window to the front.
+            let _ = AllowSetForegroundWindow(pid);
+        }
+        for (wparam, lparam) in tray::click_messages(&icon, right, pt.x, pt.y) {
+            unsafe {
+                let _ = PostMessageW(Some(hwnd), icon.callback, WPARAM(wparam), LPARAM(lparam));
+            }
+        }
     }
 
     fn schedule_clock(&self) {
@@ -273,9 +387,17 @@ impl TopBar {
         }
     }
 
-    fn on_click(&mut self, x: f32) {
+    fn on_click(&mut self, x: f32, right: bool) {
         let Some(&(_, _, zone)) = self.zones.iter().find(|(a, b, _)| x >= *a && x <= *b) else { return };
+        if let Zone::Tray(i) = zone {
+            self.click_tray(i, right);
+            return;
+        }
+        if right {
+            return;
+        }
         match zone {
+            Zone::Tray(_) => {}
             Zone::Stats => {
                 launch::open("taskmgr.exe", None);
             }
@@ -347,6 +469,7 @@ impl TopBar {
             }
             Err(e) => log::error!("top bar glass: {e}"),
         }
+        self.sync_tray_host();
         self.layout_window();
         self.render();
         self.schedule_clock();
@@ -367,12 +490,15 @@ impl TopBar {
                 }
             }
             WM_TIMER if wparam.0 == TIMER_STATS => {
+                self.prune_tray();
                 self.cpu_pct = self.cpu.sample();
                 if !self.hidden {
                     self.render();
                 }
             }
-            WM_LBUTTONUP => self.on_click((lparam.0 & 0xFFFF) as u16 as i16 as f32),
+            WM_LBUTTONUP => self.on_click((lparam.0 & 0xFFFF) as u16 as i16 as f32, false),
+            WM_RBUTTONUP => self.on_click((lparam.0 & 0xFFFF) as u16 as i16 as f32, true),
+            WM_TOPBAR_TRAY => self.on_tray_commands(),
             WM_TOPBAR_APPBAR if wparam.0 as u32 == 1 => self.on_display_change(),
             _ => return None,
         }
@@ -380,6 +506,7 @@ impl TopBar {
     }
 
     pub fn shutdown(&mut self) {
+        tray_host::stop();
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_CLOCK);
             let _ = KillTimer(Some(self.hwnd), TIMER_STATS);
