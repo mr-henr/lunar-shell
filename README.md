@@ -54,7 +54,6 @@ launcher, dynamic island and control center) are implemented and phase 4
 | Clipboard history on Win + V: text, images and files, search, pin, paste | Implemented |
 | Radial file converter on Ctrl + drag: images to PNG, JPG, PDF, ICO, BMP, TIFF; audio and video to MP3, M4A, WAV, FLAC, MP4, WMV | Implemented |
 | Widgets on Win + W or the top bar: weather, pomodoro, tasks, quick note, kanban board | Implemented |
-| Fast file index from the NTFS master file table, through an elevated helper installed with one UAC prompt | Implemented |
 | Own tray icons, wallpapers | Planned |
 
 ## Getting started

@@ -164,37 +164,13 @@ Windows key tap ─► keyboard hook ─► WM_APP+1 ─► App ─► Launcher:
   region matches the panel so clicks outside reach the window below, which
   deactivates and closes the launcher. Icons are cached per app and per file
   extension.
-
-- **Fast index.** With `fast_index`, NTFS drives are read from the master
-  file table (`FSCTL_ENUM_USN_DATA`, in `shell_win::ntfs`), and
-  `lunar_core::ntfs` rebuilds full paths from parent references and applies
-  roots and exclusions. Opening a volume needs administrator rights, and the
-  shell must stay unelevated (UIPI would block drag and drop from normal
-  apps), so `shell_win::index_helper` runs an elevated copy of the UI on
-  demand:
-  - installed once after a UAC prompt to `%ProgramFiles%\Lunar Shell`
-    (administrators-only, so it cannot be swapped) with an on-demand
-    scheduled task at the highest run level;
-  - the shell creates a per-user named pipe (first instance, local clients
-    only), runs the task and sends a bounded text request; the helper
-    answers with one line per entry and exits. Elevated code never writes
-    files or logs in user-writable folders;
-  - a 20-second watchdog unblocks the pipe if the helper never connects,
-    and any failure falls back to the folder walk;
-  - the helper runs at normal priority and reports, per drive, the record
-    count and the time spent reading and filtering, which the shell logs.
-- **Helper trust boundary.** The task can be started by any process of the
-  same user, and so could anything that creates the pipe first. Since UAC
-  does not separate processes of one user, the helper is built so that a
-  hostile caller gains nothing the user could not already see:
-  `lunar_core::ntfs::helper_may_index` limits the roots to the user's own
-  profile on the system drive (and to anything but `System Volume
-  Information` and the recycle bin on other drives), refusing relative,
-  UNC and device paths and `..` segments; the request is size-bounded; the
-  helper opens the pipe with identification-only impersonation, so the pipe
-  owner cannot act with its token; and it returns names only, never file
-  contents. Roots outside that set are walked by the shell itself.
-  Watching the USN journal for live updates is a possible next step.
+- **File index.** The configured roots are walked once in the background
+  (`lunar_core::files`), skipping excluded folders and extensions, and kept
+  in memory. A faster index read from the NTFS master file table was tried
+  and dropped: reading a volume needs administrator rights, and the
+  elevated helper it required was flagged by Microsoft Defender as a
+  persistence behavior, while a plain walk of the user folders took about
+  two seconds anyway.
 
 ## Clipboard history
 

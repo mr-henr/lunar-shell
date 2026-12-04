@@ -87,7 +87,6 @@ brings the playing app to the front.
 | `exclude_extensions` | list | `tmp`, `temp`, `lnk`, `ini`, `db`, `log` | File extensions skipped, without the dot |
 | `max_results` | integer | `8` | Rows shown (1 to 20) |
 | `max_indexed` | integer | `200000` | Upper bound on indexed files and folders, to cap memory use |
-| `fast_index` | bool | `false` | Read NTFS drives from the master file table through the index helper instead of walking the folders (see below) |
 | `width` | number | `640` | Panel width in logical pixels |
 | `tint` | string | `"#14161B"` | Glass tint color |
 | `tint_opacity` | number | `0.62` | Tint opacity over the blur |
@@ -103,24 +102,6 @@ default_kinds = ["apps", "settings", "folders", "calculator"]
 file_roots = ['%USERPROFILE%\Documents', 'D:\Projects']
 exclude_dirs = ["node_modules", ".git", "target", "bin", "obj"]
 ```
-
-### Fast file index
-
-With `fast_index = true`, NTFS drives are read straight from their master
-file table, which takes about a second even for a million files. That needs
-administrator rights, and Lunar itself stays unelevated (an elevated shell
-could not receive files dragged from normal apps), so a small helper does it:
-the first time the launcher indexes after the option is turned on, Windows
-asks once for permission to install it. The helper is a copy of
-`lunar-ui.exe` in `%ProgramFiles%\Lunar Shell\lunar-index.exe`, started on
-request by the scheduled task `\LunarShell\FileIndex`; it only reads
-volumes and sends the matching names back over a local pipe. After a Lunar
-update it is refreshed the same way. If the prompt is declined, or the drive
-is not NTFS, Lunar walks the folders as before. The helper only serves
-your own profile on the system drive (and other drives apart from their
-system folders); roots elsewhere on the system drive, such as
-`C:\Tools`, are walked as usual. To remove the helper, run
-`lunar-ui.exe --uninstall-index-helper` (it asks for permission).
 
 The launch history used for ranking is stored in
 `%APPDATA%\Lunar\launcher_history.toml`.

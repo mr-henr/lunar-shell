@@ -9,7 +9,7 @@ use lunar_core::clipboard::{age, ClipContent, ClipHistory};
 use lunar_core::config::{self, ClipboardConfig, LauncherConfig};
 use lunar_core::i18n::{tr, Lang, Text};
 use lunar_core::launcher::{app_keywords, parse_query, search, settings_entries, Entry, History, Kind};
-use lunar_core::{calc, files, ntfs};
+use lunar_core::{calc, files};
 use shell_win::clipboard::{Captured, WM_CLIPBOARDUPDATE};
 use shell_win::{apps, clipboard, icons, launch, windows_list};
 use std::collections::HashMap;
@@ -429,16 +429,12 @@ impl Launcher {
         } else {
             self.cfg.file_roots.iter().map(|r| PathBuf::from(expand_env(r))).collect()
         };
-        let (dirs, exts, max, fast) = (
-            self.cfg.exclude_dirs.clone(),
-            self.cfg.exclude_extensions.clone(),
-            self.cfg.max_indexed,
-            self.cfg.fast_index,
-        );
+        let (dirs, exts, max) =
+            (self.cfg.exclude_dirs.clone(), self.cfg.exclude_extensions.clone(), self.cfg.max_indexed);
         let target = self.hwnd.0 as isize;
         std::thread::spawn(move || {
             let started = Instant::now();
-            let entries = index_files(&roots, &dirs, &exts, max, fast);
+            let entries = files::index(&roots, &dirs, &exts, max);
             log::info!("launcher: {} files and folders indexed in {:?}", entries.len(), started.elapsed());
             post_box(target, WM_LAUNCHER_FILES, entries);
         });
@@ -1068,8 +1064,7 @@ impl Launcher {
         let reindex = cfg.file_roots != self.cfg.file_roots
             || cfg.exclude_dirs != self.cfg.exclude_dirs
             || cfg.exclude_extensions != self.cfg.exclude_extensions
-            || cfg.max_indexed != self.cfg.max_indexed
-            || cfg.fast_index != self.cfg.fast_index;
+            || cfg.max_indexed != self.cfg.max_indexed;
         self.cfg = cfg;
         if lang != self.lang {
             self.lang = lang;
@@ -1201,68 +1196,6 @@ fn thumbnail(width: u32, height: u32, bgra: &[u8], side: u32) -> Vec<u8> {
             }
             out[dst + 3] = a as u8;
         }
-    }
-    out
-}
-
-/// Set once the user was asked to install the index helper this session.
-static HELPER_ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Indexes the roots. NTFS drives are read from the master file table:
-/// directly when this process may open the volume, else through the
-/// elevated index helper when `fast` is on. Everything else is walked.
-fn index_files(roots: &[PathBuf], dirs: &[String], exts: &[String], max: usize, fast: bool) -> Vec<Entry> {
-    use shell_win::index_helper;
-    let mut out = Vec::new();
-    let on = |drive: &str| -> Vec<PathBuf> {
-        roots.iter().filter(|r| ntfs::drives_of(std::slice::from_ref(r)) == [drive.to_string()]).cloned().collect()
-    };
-    let mut walk: Vec<PathBuf> =
-        roots.iter().filter(|r| ntfs::drives_of(std::slice::from_ref(r)).is_empty()).cloned().collect();
-    let mut for_helper: Vec<PathBuf> = Vec::new();
-    for drive in ntfs::drives_of(roots) {
-        if !shell_win::ntfs::is_ntfs(&drive) {
-            walk.extend(on(&drive));
-            continue;
-        }
-        match shell_win::ntfs::scan(&drive) {
-            Ok(records) => {
-                log::info!("launcher: {drive} read from the master file table ({} records)", records.len());
-                out.extend(ntfs::entries(&records, &drive, &on(&drive), dirs, exts, max.saturating_sub(out.len())));
-            }
-            Err(_) if fast => {
-                // The helper serves only the user's own files; the rest is walked.
-                let (mine, other): (Vec<PathBuf>, Vec<PathBuf>) =
-                    on(&drive).into_iter().partition(|r| index_helper::may_index(r));
-                for_helper.extend(mine);
-                walk.extend(other);
-            }
-            Err(_) => walk.extend(on(&drive)),
-        }
-    }
-    if !for_helper.is_empty() {
-        // Install (or refresh after an update) once per session, with UAC.
-        let ready = index_helper::current()
-            || (!HELPER_ASKED.swap(true, std::sync::atomic::Ordering::Relaxed)
-                && index_helper::run_elevated(index_helper::INSTALL_ARG)
-                && index_helper::current());
-        match ready.then(|| index_helper::query(&for_helper, dirs, exts, max.saturating_sub(out.len()))) {
-            Some(Ok(entries)) => {
-                log::info!("launcher: {} entries from the index helper", entries.len());
-                out.extend(entries);
-            }
-            Some(Err(e)) => {
-                log::warn!("launcher: index helper failed ({e}); walking the folders");
-                walk.extend(for_helper);
-            }
-            None => {
-                log::info!("launcher: index helper not installed; walking the folders");
-                walk.extend(for_helper);
-            }
-        }
-    }
-    if !walk.is_empty() {
-        out.extend(files::index(&walk, dirs, exts, max.saturating_sub(out.len())));
     }
     out
 }
