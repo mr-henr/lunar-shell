@@ -76,6 +76,11 @@ All notable changes to this project are documented here. The format follows
 - Dock labels: the app name appears beside the icon under the cursor, on
   the side away from the screen edge. Running apps and unnamed pinned apps
   use the program's own description. `dock.labels` turns it off.
+- Dock drag and drop: drag an icon to reorder the pinned apps, drag a
+  running app into the pinned group to pin it there, or pull a pinned icon
+  away from the dock (it fades) and let go to unpin it. Programs, shortcuts
+  or any file or folder dragged from Explorer onto the dock are pinned where
+  the gap opens. The order is saved to `config.toml`.
 - Launcher hotkey: `launcher.hotkey` (for example `"Alt+Space"`) opens the
   launcher besides the Windows key.
 - Launcher web search: the last row searches the web for the typed text

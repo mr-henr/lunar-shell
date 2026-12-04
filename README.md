@@ -41,6 +41,7 @@ see the [roadmap](docs/roadmap.md).
 | --- | --- |
 | Glass dock with macOS-style magnification (bottom, left or right) | Implemented |
 | Pinned apps, running apps, window cycling, running indicators, app names on hover | Implemented |
+| Drag to reorder, pin and unpin on the dock; drop programs or files from Explorer to pin them | Implemented |
 | Hide native taskbar, reserve screen space, survive Explorer restarts | Implemented |
 | Stay above windows, hide during full-screen apps | Implemented |
 | Windows key capture (Start, nothing, or Lunar launcher) | Implemented |

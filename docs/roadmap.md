@@ -23,6 +23,7 @@ Phase 2:
 
 Carried over from phase 1:
 
-- Drag to reorder and drag to pin
+- Done, pending validation on hardware: drag to reorder, drag to pin and
+  unpin, and dropping files from Explorer to pin them
 - Window previews with DWM thumbnails
 - Multi-monitor support

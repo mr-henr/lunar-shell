@@ -140,6 +140,55 @@ pub fn compute(n: usize, m: &DockMetrics, window_len: f32, cursor: Option<f32>) 
     }
 }
 
+/// The slot under `pos` among `n` icons at rest in a window `window_len`
+/// long, clamped to the ends: where a dragged icon would land.
+pub fn slot_at(n: usize, m: &DockMetrics, window_len: f32, pos: f32) -> usize {
+    if n <= 1 {
+        return 0;
+    }
+    let start = (window_len - m.rest_length(n)) / 2.0 + m.padding + m.icon / 2.0;
+    let k = ((pos - start) / m.slot()).round();
+    k.clamp(0.0, (n - 1) as f32) as usize
+}
+
+/// What dropping a dragged dock icon does. Pinned icons come first, in the
+/// order of the settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DragOutcome {
+    /// Nothing changes.
+    Stay,
+    /// Move pinned app `from` to pinned position `to`.
+    Reorder { from: usize, to: usize },
+    /// Pin the running app at pinned position `at`.
+    Pin { at: usize },
+    /// Remove the pinned app.
+    Unpin,
+    /// Move a running (unpinned) app to item position `to`; not saved.
+    MoveRunning { to: usize },
+}
+
+/// Decides the outcome of dragging item `from` to slot `to`, with
+/// `pinned` pinned items at the start. `pulled_out`: dropped well away
+/// from the dock.
+pub fn drag_outcome(pinned: usize, from: usize, to: usize, pulled_out: bool) -> DragOutcome {
+    if from < pinned {
+        if pulled_out {
+            return DragOutcome::Unpin;
+        }
+        let to = to.min(pinned - 1);
+        return if to == from { DragOutcome::Stay } else { DragOutcome::Reorder { from, to } };
+    }
+    if pulled_out || to == from {
+        return DragOutcome::Stay;
+    }
+    // Landing in the pinned group, or right after it, pins the app.
+    if to <= pinned {
+        DragOutcome::Pin { at: to }
+    } else {
+        DragOutcome::MoveRunning { to }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,5 +269,36 @@ mod tests {
         let w = window(&m, 3);
         let l = compute(3, &m, w, Some(w / 2.0));
         assert!(l.items.iter().all(|i| i.scale == 1.0));
+    }
+
+    #[test]
+    fn slot_under_the_pointer() {
+        let m = metrics();
+        let w = window(&m, 5);
+        let rest = compute(5, &m, w, None);
+        for (k, it) in rest.items.iter().enumerate() {
+            assert_eq!(slot_at(5, &m, w, it.center), k);
+            assert_eq!(slot_at(5, &m, w, it.center + m.slot() * 0.4), k);
+        }
+        assert_eq!(slot_at(5, &m, w, -100.0), 0);
+        assert_eq!(slot_at(5, &m, w, w + 100.0), 4);
+        assert_eq!(slot_at(1, &m, w, 0.0), 0);
+    }
+
+    #[test]
+    fn drag_outcomes() {
+        use DragOutcome::*;
+        // Three pinned (0..3), two running (3, 4).
+        assert_eq!(drag_outcome(3, 0, 2, false), Reorder { from: 0, to: 2 });
+        assert_eq!(drag_outcome(3, 0, 4, false), Reorder { from: 0, to: 2 });
+        assert_eq!(drag_outcome(3, 1, 1, false), Stay);
+        assert_eq!(drag_outcome(3, 1, 1, true), Unpin);
+        assert_eq!(drag_outcome(3, 4, 1, false), Pin { at: 1 });
+        assert_eq!(drag_outcome(3, 3, 3, false), Stay);
+        assert_eq!(drag_outcome(3, 4, 3, false), Pin { at: 3 });
+        assert_eq!(drag_outcome(3, 3, 4, false), MoveRunning { to: 4 });
+        assert_eq!(drag_outcome(3, 4, 4, false), Stay);
+        assert_eq!(drag_outcome(3, 4, 0, true), Stay);
+        assert_eq!(drag_outcome(0, 1, 0, false), Pin { at: 0 });
     }
 }

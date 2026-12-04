@@ -6,7 +6,7 @@
 //! process stays small and idle when nothing moves.
 
 use crate::control::ControlCenter;
-use crate::dock::{Dock, TIMER_WATCH, WM_APPBAR, WM_WINKEY};
+use crate::dock::{Dock, TIMER_WATCH, WM_APPBAR, WM_DOCK_DROP, WM_WINKEY};
 use crate::island::Island;
 use crate::launcher::Launcher;
 use crate::radial::Radial;
@@ -14,6 +14,7 @@ use crate::topbar::TopBar;
 use crate::widgets::Widgets;
 use lunar_core::config::{self, Config, WinKeyAction};
 use lunar_core::i18n::Lang;
+use shell_win::dragdrop::{DropEvent, DropKind, REFUSE};
 use shell_win::sysinfo;
 use std::cell::{Cell, RefCell};
 use std::path::Path;
@@ -28,9 +29,10 @@ use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CON
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, LoadCursorW, PostMessageW,
     PostQuitMessage, RegisterClassW, TranslateMessage, CS_DBLCLKS, IDC_ARROW, MA_ACTIVATE, MA_NOACTIVATE, MSG,
-    WINDOW_EX_STYLE, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETTINGCHANGE,
-    WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_RBUTTONDOWN,
+    WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP,
 };
 
 /// Not exported by the `windows` crate under this feature set.
@@ -227,7 +229,16 @@ impl App {
         match msg {
             WM_MOUSEMOVE => d.on_mouse_move(lparam_point(lparam)),
             WM_MOUSELEAVE => d.on_mouse_leave(),
-            WM_LBUTTONUP => d.on_click(lparam_point(lparam), false),
+            WM_LBUTTONDOWN => d.on_press(lparam_point(lparam)),
+            WM_LBUTTONUP => d.on_release(lparam_point(lparam)),
+            WM_CAPTURECHANGED => d.on_capture_lost(),
+            WM_DOCK_DROP => {
+                let Some(kind) = DropKind::from_wparam(wparam) else { return Some(LRESULT(REFUSE)) };
+                // SAFETY: sent synchronously by the drop target with a
+                // pointer to a live event.
+                let event = unsafe { &*(lparam.0 as *const DropEvent) };
+                return Some(LRESULT(d.on_drop_event(kind, event)));
+            }
             WM_MBUTTONUP => d.on_click(lparam_point(lparam), true),
             WM_RBUTTONUP => d.on_context_menu(lparam_point(lparam)),
             WM_TIMER => {

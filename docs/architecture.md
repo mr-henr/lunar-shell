@@ -94,6 +94,15 @@ Win32 popup window (WS_EX_NOREDIRECTIONBITMAP)
 - While hovered, a 40 ms timer double-checks the cursor position, because leave
   notifications can be lost when the window region changes. The timer stops as
   soon as the mouse leaves, so it costs nothing at rest.
+- Pressing an icon captures the mouse; past a 6 px threshold it becomes a
+  drag. The icons are laid out at rest with the dragged one moved to the slot
+  under the pointer (`lunar_core::layout::slot_at`), and the dragged visual
+  follows the pointer. On release `layout::drag_outcome` decides between
+  reordering the pinned apps, pinning a running app, unpinning (pulled more
+  than 24 px beyond the dock) or moving a running app for the session; the
+  pinned list is re-sorted to match and saved. The dock is also an OLE drop
+  target: files dragged from other apps open a gap in the pinned group and
+  are pinned there on drop.
 - The app name under the cursor is drawn by DirectWrite into a cached
   surface and placed beside the magnified icon, away from the screen edge.
   The window is thicker by the label's room (a text line on a bottom dock,

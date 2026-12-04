@@ -3,11 +3,13 @@
 use crate::window::request_exit;
 use lunar_core::config::{self, Config, DockPosition, PinnedApp, WinKeyAction};
 use lunar_core::i18n::{tr, Lang, Text};
-use lunar_core::layout::{self, DockLayout, DockMetrics};
+use lunar_core::layout::{self, DockLayout, DockMetrics, DragOutcome, ItemLayout};
 use shell_win::appbar::{AppBar, Edge};
+use shell_win::dragdrop::{self, DropEvent, DropKind, ACCEPT, REFUSE};
 use shell_win::windows_list::{self, AppWindow};
 use shell_win::{apps, icons, keyboard, launch, taskbar};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 use ui_kit::glass::{Glass, GlassStyle};
 use ui_kit::rounded::Rounded;
@@ -20,8 +22,8 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    RegisterHotKey, TrackMouseEvent, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT,
-    MOD_SHIFT, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE,
+    RegisterHotKey, ReleaseCapture, SetCapture, TrackMouseEvent, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT,
+    MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowRect,
@@ -37,6 +39,8 @@ use windows::UI::Composition::{
 pub const WM_WINKEY: u32 = WM_APP + 1;
 /// AppBar notifications from the system.
 pub const WM_APPBAR: u32 = WM_APP + 2;
+/// Files dragged over the dock from other apps (see [`dragdrop`]).
+pub const WM_DOCK_DROP: u32 = WM_APP + 4;
 
 const TIMER_REFRESH: usize = 1;
 pub const TIMER_WATCH: usize = 2;
@@ -70,6 +74,29 @@ const LABEL_PAD: (f32, f32) = (10.0, 5.0);
 const LABEL_GAP: f32 = 6.0;
 /// Widest label on a side dock, in logical pixels.
 const LABEL_MAX_WIDTH: f32 = 240.0;
+
+/// Pointer travel, in logical pixels, before a press becomes a drag.
+const DRAG_THRESHOLD: f32 = 6.0;
+/// How far beyond the dock, in logical pixels, a pinned icon must be pulled
+/// to be removed.
+const PULL_OUT: f32 = 24.0;
+
+/// An icon pressed with the left button, possibly being dragged.
+struct Press {
+    index: usize,
+    start: (i32, i32),
+    dragging: bool,
+    /// Pointer along the dock axis and its distance from the screen edge.
+    main: f32,
+    depth: f32,
+}
+
+/// Files from another app being dragged over the dock.
+struct Incoming {
+    paths: Vec<PathBuf>,
+    /// Pointer along the dock axis, while over the dock.
+    pos: Option<f32>,
+}
 
 /// The app name shown next to the icon under the cursor.
 struct Label {
@@ -137,6 +164,8 @@ pub struct Dock {
     label_cache: HashMap<String, (CompositionSurfaceBrush, f32, f32)>,
     /// Extra window thickness, beyond the magnified icons, for the label.
     label_room: f32,
+    press: Option<Press>,
+    incoming: Option<Incoming>,
     divider: SpriteVisual,
     icons_layer: ContainerVisual,
     item_anim: ImplicitAnimationCollection,
@@ -189,6 +218,8 @@ impl Dock {
             label,
             label_cache: HashMap::new(),
             label_room: 0.0,
+            press: None,
+            incoming: None,
             divider,
             icons_layer,
             item_anim,
@@ -253,6 +284,9 @@ impl Dock {
         self.layout_window();
         self.sync_items();
         self.render();
+        if let Err(e) = dragdrop::register(self.hwnd, WM_DOCK_DROP) {
+            log::warn!("dock: dropping files to pin them is unavailable: {e}");
+        }
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
             SetTimer(Some(self.hwnd), TIMER_WATCH, WATCH_INTERVAL_MS, None);
@@ -316,6 +350,7 @@ impl Dock {
             let _ = UnregisterHotKey(Some(self.hwnd), HOTKEY_LAUNCHER);
         }
         keyboard::uninstall();
+        dragdrop::revoke(self.hwnd);
         if let Some(mut bar) = self.appbar.take() {
             bar.remove();
         }
@@ -568,9 +603,51 @@ impl Dock {
         }
     }
 
+    fn pinned_count(&self) -> usize {
+        self.items.iter().take_while(|i| i.pinned).count()
+    }
+
+    /// The dragged item and the slot it would land in.
+    fn drag_slots(&self) -> Option<(usize, usize)> {
+        let p = self.press.as_ref().filter(|p| p.dragging)?;
+        Some((p.index, layout::slot_at(self.items.len(), &self.metrics, self.axis_len, p.main)))
+    }
+
+    /// Where dropped files would be pinned: a slot within the pinned group.
+    fn incoming_slot(&self) -> Option<usize> {
+        let pos = self.incoming.as_ref()?.pos?;
+        let slot = layout::slot_at(self.items.len() + 1, &self.metrics, self.axis_len, pos);
+        Some(slot.min(self.pinned_count()))
+    }
+
+    /// The plate and each item's place, making room for a drag in progress.
+    fn placement(&self) -> (DockLayout, Vec<ItemLayout>) {
+        let n = self.items.len();
+        if let Some((from, to)) = self.drag_slots() {
+            let l = layout::compute(n, &self.metrics, self.axis_len, None);
+            let mut order: Vec<usize> = (0..n).filter(|&i| i != from).collect();
+            order.insert(to.min(order.len()), from);
+            let mut placed = l.items.clone();
+            for (k, &i) in order.iter().enumerate() {
+                placed[i] = l.items[k];
+            }
+            return (l, placed);
+        }
+        if let Some(gap) = self.incoming_slot() {
+            let l = layout::compute(n + 1, &self.metrics, self.axis_len, None);
+            let placed = (0..n).map(|i| l.items[if i < gap { i } else { i + 1 }]).collect();
+            return (l, placed);
+        }
+        let l = self.current_layout();
+        let placed = l.items.clone();
+        (l, placed)
+    }
+
     fn try_render(&mut self) -> Result<()> {
         let m = self.metrics;
-        let l = self.current_layout();
+        let (l, placed) = self.placement();
+        let dragged = self.press.as_ref().filter(|p| p.dragging).map(|p| (p.index, p.main, p.depth));
+        let pull_out = m.thickness() + PULL_OUT * self.dpi_scale();
         let pt = self.plate_thickness();
         let t = self.thickness;
         let pos = self.cfg.dock.position;
@@ -593,8 +670,25 @@ impl Dock {
         let (pw, ph) = self.to_window(l.plate_length, pt);
         self.glass.set_bounds(px, py, pw, ph)?;
 
-        for (it, lay) in self.items.iter().zip(&l.items) {
-            let (x, y) = self.to_window(lay.center - m.icon / 2.0, icon_cross);
+        for (i, (it, lay)) in self.items.iter().zip(&placed).enumerate() {
+            let mut main = lay.center;
+            let mut cross = icon_cross;
+            let mut opacity = 1.0;
+            if let Some((index, pointer, depth)) = dragged.filter(|d| d.0 == i) {
+                // The dragged icon follows the pointer, lifted off the plate;
+                // faded when letting go would remove it.
+                main = pointer.clamp(m.icon / 2.0, self.axis_len - m.icon / 2.0);
+                let lift = m.padding;
+                cross = match pos {
+                    DockPosition::Left => cross + lift,
+                    _ => cross - lift,
+                };
+                if self.items[index].pinned && depth > pull_out {
+                    opacity = 0.4;
+                }
+            }
+            it.visual.SetOpacity(opacity)?;
+            let (x, y) = self.to_window(main - m.icon / 2.0, cross);
             it.visual.SetSize(Vector2 { x: m.icon, y: m.icon })?;
             it.visual.SetCenterPoint(center)?;
             it.visual.SetOffset(Vector3 { x, y, z: 0.0 })?;
@@ -606,13 +700,15 @@ impl Dock {
             let (dx, dy) = self.to_window(lay.center - len / 2.0, dot_cross);
             it.dot.SetSize(Vector2 { x: dw, y: dh })?;
             it.dot.SetOffset(Vector3 { x: dx, y: dy, z: 0.0 })?;
-            it.dot.SetOpacity(if it.windows.is_empty() { 0.0 } else { 1.0 })?;
+            let hide_dot = it.windows.is_empty() || dragged.is_some_and(|d| d.0 == i);
+            it.dot.SetOpacity(if hide_dot { 0.0 } else { 1.0 })?;
         }
 
         self.render_label(&l)?;
 
         // Thin divider between pinned and running-only apps.
-        let split = self.items.iter().position(|i| !i.pinned);
+        let moving = dragged.is_some() || self.incoming.is_some();
+        let split = self.items.iter().position(|i| !i.pinned).filter(|_| !moving);
         match split {
             Some(k) if k > 0 => {
                 let a = &l.items[k - 1];
@@ -735,16 +831,188 @@ impl Dock {
         }
     }
 
+    /// Distance of a window point from the screen-side edge of the window.
+    fn depth(&self, pt: (i32, i32)) -> f32 {
+        match self.cfg.dock.position {
+            DockPosition::Bottom => self.thickness - pt.1 as f32,
+            DockPosition::Right => self.thickness - pt.0 as f32,
+            DockPosition::Left => pt.0 as f32,
+        }
+    }
+
+    pub fn on_press(&mut self, pt: (i32, i32)) {
+        let Some(index) = self.hit(pt) else { return };
+        self.press = Some(Press { index, start: pt, dragging: false, main: self.main_axis(pt), depth: self.depth(pt) });
+        unsafe {
+            SetCapture(self.hwnd);
+        }
+    }
+
+    /// Mouse moves while an icon is pressed. Returns false when the press
+    /// is not (yet) a drag, so the move is handled as hover.
+    fn drag_move(&mut self, pt: (i32, i32)) -> bool {
+        let threshold = DRAG_THRESHOLD * self.dpi_scale();
+        let (main, depth) = (self.main_axis(pt), self.depth(pt));
+        let Some(p) = self.press.as_mut() else { return false };
+        if !p.dragging {
+            let (dx, dy) = ((pt.0 - p.start.0) as f32, (pt.1 - p.start.1) as f32);
+            if dx.hypot(dy) < threshold {
+                return false;
+            }
+            p.dragging = true;
+        }
+        p.main = main;
+        p.depth = depth;
+        self.cursor = None;
+        self.expanded = true;
+        self.render();
+        true
+    }
+
+    pub fn on_release(&mut self, pt: (i32, i32)) {
+        let press = self.press.take();
+        unsafe {
+            let _ = ReleaseCapture();
+        }
+        match press {
+            Some(p) if p.dragging => {
+                self.finish_drag(&p);
+                self.render();
+                self.settle();
+            }
+            _ => self.on_click(pt, false),
+        }
+        self.on_mouse_move(pt);
+    }
+
+    /// The mouse capture was taken away (Esc, another window): cancel.
+    pub fn on_capture_lost(&mut self) {
+        if self.press.take().is_some_and(|p| p.dragging) {
+            self.render();
+            self.settle();
+        }
+    }
+
+    /// After a drag: shrink the input region back once the icons are at
+    /// rest, unless the mouse is over the dock again by then.
+    fn settle(&self) {
+        unsafe {
+            SetTimer(Some(self.hwnd), TIMER_SHRINK, self.cfg.dock.animation_ms + 80, None);
+        }
+    }
+
+    fn finish_drag(&mut self, p: &Press) {
+        let n = self.items.len();
+        if p.index >= n {
+            return;
+        }
+        let to = layout::slot_at(n, &self.metrics, self.axis_len, p.main);
+        let pulled_out = p.depth > self.metrics.thickness() + PULL_OUT * self.dpi_scale();
+        let outcome = layout::drag_outcome(self.pinned_count(), p.index, to, pulled_out);
+        log::info!("dock: drag of {} ends with {outcome:?}", self.items[p.index].name);
+        let mut order: Vec<String> = self.items.iter().map(|i| i.key.clone()).collect();
+        let key = order.remove(p.index);
+        match outcome {
+            DragOutcome::Stay => return,
+            DragOutcome::Unpin => self.cfg.pinned.retain(|a| a.path.to_lowercase() != key),
+            DragOutcome::Reorder { to, .. } => order.insert(to, key),
+            DragOutcome::Pin { at } => {
+                let it = &self.items[p.index];
+                if it.path.is_empty() {
+                    return;
+                }
+                self.cfg.pinned.push(PinnedApp { path: it.path.clone(), args: None, name: Some(it.name.clone()) });
+                order.insert(at, key);
+            }
+            DragOutcome::MoveRunning { to } => {
+                let item = self.items.remove(p.index);
+                self.items.insert(to.min(self.items.len()), item);
+                self.render();
+                return;
+            }
+        }
+        // The pinned list follows the new order on screen.
+        self.cfg.pinned.sort_by_key(|a| order.iter().position(|k| *k == a.path.to_lowercase()).unwrap_or(usize::MAX));
+        self.save_pins();
+    }
+
+    fn save_pins(&mut self) {
+        if let Err(e) = self.cfg.save(&config::config_path()) {
+            log::error!("could not save settings: {e}");
+        }
+        self.saved = Some(self.cfg.clone());
+        self.sync_items();
+        self.render();
+    }
+
+    /// Files dragged from other apps: dropping them on the dock pins them
+    /// where the gap opens. Called synchronously by the drop target.
+    pub fn on_drop_event(&mut self, kind: DropKind, event: &DropEvent) -> isize {
+        let mut rc = RECT::default();
+        unsafe {
+            let _ = GetWindowRect(self.hwnd, &mut rc);
+        }
+        let local = (event.x - rc.left, event.y - rc.top);
+        match kind {
+            DropKind::Enter => {
+                let paths: Vec<PathBuf> = event.paths.iter().filter(|p| p.exists()).cloned().collect();
+                if paths.is_empty() {
+                    return REFUSE;
+                }
+                self.incoming = Some(Incoming { paths, pos: None });
+                self.drop_over(local)
+            }
+            DropKind::Over => self.drop_over(local),
+            DropKind::Leave => {
+                self.incoming = None;
+                self.render();
+                self.settle();
+                REFUSE
+            }
+            DropKind::Drop => {
+                let at = self.incoming_slot();
+                let incoming = self.incoming.take();
+                let (Some(at), Some(incoming)) = (at, incoming) else {
+                    self.render();
+                    self.settle();
+                    return REFUSE;
+                };
+                let mut at = at.min(self.cfg.pinned.len());
+                for path in incoming.paths {
+                    let path = path.to_string_lossy().into_owned();
+                    if self.cfg.pinned.iter().any(|a| a.path.eq_ignore_ascii_case(&path)) {
+                        continue;
+                    }
+                    log::info!("dock: pinned {path} by drop");
+                    self.cfg.pinned.insert(at, PinnedApp { path, args: None, name: None });
+                    at += 1;
+                }
+                self.save_pins();
+                self.settle();
+                ACCEPT
+            }
+        }
+    }
+
+    fn drop_over(&mut self, local: (i32, i32)) -> isize {
+        let main = self.main_axis(local);
+        let Some(incoming) = self.incoming.as_mut() else { return REFUSE };
+        incoming.pos = Some(main);
+        self.cursor = None;
+        self.expanded = true;
+        self.render();
+        ACCEPT
+    }
+
     pub fn on_mouse_move(&mut self, pt: (i32, i32)) {
+        if self.drag_move(pt) {
+            return;
+        }
         let pos = self.main_axis(pt);
         let l = self.current_layout();
         // Distance from the screen edge: the label band above the magnified
         // icons does not count as the dock.
-        let depth = match self.cfg.dock.position {
-            DockPosition::Bottom => self.thickness - pt.1 as f32,
-            DockPosition::Right => self.thickness - pt.0 as f32,
-            DockPosition::Left => pt.0 as f32,
-        };
+        let depth = self.depth(pt);
         if pos < l.plate_start || pos > l.plate_start + l.plate_length || depth > self.metrics.thickness() {
             self.on_mouse_leave();
             return;
@@ -784,6 +1052,9 @@ impl Dock {
     /// Checks the real cursor position while hovered. Leave notifications can
     /// be lost when the window region changes, which left icons magnified.
     fn poll_hover(&mut self) {
+        if self.press.is_some() || self.incoming.is_some() {
+            return;
+        }
         let mut p = POINT::default();
         let mut rc = RECT::default();
         unsafe {
@@ -901,12 +1172,7 @@ impl Dock {
         } else if !it.path.is_empty() {
             self.cfg.pinned.push(PinnedApp { path: it.path.clone(), args: None, name: Some(it.name.clone()) });
         }
-        if let Err(e) = self.cfg.save(&config::config_path()) {
-            log::error!("could not save settings: {e}");
-        }
-        self.saved = Some(self.cfg.clone());
-        self.sync_items();
-        self.render();
+        self.save_pins();
     }
 
     // ------------------------------------------------------- system events
@@ -931,7 +1197,7 @@ impl Dock {
                 unsafe {
                     let _ = KillTimer(Some(self.hwnd), TIMER_SHRINK);
                 }
-                if self.cursor.is_none() {
+                if self.cursor.is_none() && self.press.is_none() && self.incoming.is_none() {
                     self.expanded = false;
                     self.update_region();
                 }

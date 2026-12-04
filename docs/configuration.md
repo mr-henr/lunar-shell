@@ -188,13 +188,15 @@ Store; reading MKV and WebM depends on the codecs installed.
 
 ## `[[pinned]]`
 
-One table per pinned app, in dock order.
+One table per pinned app, in dock order. The dock edits this list itself
+when you drag icons to reorder, pin or unpin them, or drop files from
+Explorer onto it.
 
 | Key | Required | Description |
 | --- | --- | --- |
 | `path` | yes | Executable, shortcut or any file Windows can open |
 | `args` | no | Command-line arguments |
-| `name` | no | Display name (defaults to the file name) |
+| `name` | no | Display name (defaults to the program's description, else the file name) |
 
 Use single quotes for Windows paths so backslashes need no escaping:
 
