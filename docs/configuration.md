@@ -16,6 +16,7 @@ version 1 files get `dock.reserve_space = false` and `shell.win_key =
 | `hide_taskbar` | bool | `true` | Hide the native taskbar while Lunar runs |
 | `win_key` | `"launcher"` \| `"start"` \| `"none"` | `"launcher"` | What tapping the Windows key does: open the Lunar launcher, the native Start menu, or nothing. `Win + <key>` shortcuts always keep working |
 | `language` | `"auto"` \| `"en"` \| `"pt-BR"` | `"auto"` | Interface language. `auto` follows the Windows display language |
+| `display` | integer | `0` | Monitor for the dock, top bar and island. `0` is the primary monitor; `1`, `2`, ... count monitors from left to right (then top to bottom). A monitor that is not connected falls back to the primary one |
 
 ## `[dock]`
 
@@ -29,6 +30,7 @@ version 1 files get `dock.reserve_space = false` and `shell.win_key =
 | `divider` | bool | `true` | | Thin line between pinned and running-only apps |
 | `autohide` | bool | `false` | | Slide the dock off screen when not in use; touching the screen edge brings it back. Screen space is never reserved while it is on |
 | `autohide_delay_ms` | integer | `700` | 0 to 5000 | Wait after the pointer leaves before hiding |
+| `this_display_only` | bool | `false` | | Show only windows on the dock's monitor. Apps whose windows are all on other monitors leave the dock; pinned apps stay without the running dot. The dock updates when a window is dragged to another monitor |
 | `icon_size` | number | `48` | 16 to 256 | Icon size at rest, in logical pixels |
 | `spacing` | number | `6` | 0 to 64 | Gap between icons |
 | `padding` | number | `8` | 0 to 64 | Gap between plate edge and icons |

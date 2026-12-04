@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Multiple monitors: `[shell] display` picks the monitor for the dock, top
+  bar, island, control center and widgets (0 = primary, then 1, 2, ... from
+  left to right), with a fallback to the primary monitor when it is
+  unplugged. `[dock] this_display_only` shows only windows on the dock's
+  monitor and follows windows dragged between monitors.
 - Workspace with `lunar-core`, `shell-win` and `ui-kit` crates and the `lunar`
   and `lunar-ui` apps.
 - Glass dock on the Windows Visual Layer: backdrop blur, tint, rounded corners

@@ -6,7 +6,7 @@
 //! process stays small and idle when nothing moves.
 
 use crate::control::ControlCenter;
-use crate::dock::{Dock, TIMER_WATCH, WM_APPBAR, WM_DOCK_DROP, WM_DOCK_FRAME, WM_WINKEY};
+use crate::dock::{Dock, TIMER_WATCH, WM_APPBAR, WM_DOCK_DROP, WM_DOCK_FRAME, WM_DOCK_MOVED, WM_WINKEY};
 use crate::island::Island;
 use crate::launcher::Launcher;
 use crate::previews::Previews;
@@ -241,6 +241,7 @@ impl App {
             WM_LBUTTONUP => d.on_release(lparam_point(lparam)),
             WM_CAPTURECHANGED => d.on_capture_lost(),
             WM_DOCK_FRAME => d.on_frame(),
+            WM_DOCK_MOVED => d.on_window_moved(),
             WM_DOCK_DROP => {
                 let Some(kind) = DropKind::from_wparam(wparam) else { return Some(LRESULT(REFUSE)) };
                 // SAFETY: sent synchronously by the drop target with a
@@ -369,6 +370,8 @@ impl App {
         };
         log::info!("settings reloaded");
         let lang = resolve_lang(&cfg);
+        let moved = cfg.shell.display != self.cfg.shell.display;
+        shell_win::monitors::set_choice(cfg.shell.display);
         self.dock.apply_config(cfg.clone(), lang);
         match (cfg.topbar.enabled, self.topbar.as_mut()) {
             (true, Some(bar)) => bar.apply_config(cfg.topbar.clone()),
@@ -392,6 +395,24 @@ impl App {
         }
         self.widgets.apply_config(cfg.widgets.clone(), lang);
         self.cfg = cfg;
+        if moved {
+            self.on_display_change();
+        }
+    }
+
+    /// Lays every surface out again, on the monitor now chosen.
+    fn on_display_change(&mut self) {
+        self.dock.on_display_change();
+        if let Some(bar) = self.topbar.as_mut() {
+            bar.on_display_change();
+        }
+        if let Some(island) = self.island.as_mut() {
+            island.on_display_change();
+        }
+        self.controls.on_display_change();
+        self.widgets.on_display_change();
+        self.launcher.hide();
+        self.previews.hide();
     }
 
     fn close_topbar(&mut self) {
@@ -506,6 +527,7 @@ pub fn run() -> Result<i32> {
         Config::default()
     });
     let lang = resolve_lang(&cfg);
+    shell_win::monitors::set_choice(cfg.shell.display);
 
     for class in [
         CLASS_DOCK,

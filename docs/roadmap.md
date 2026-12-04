@@ -26,4 +26,5 @@ Carried over from phase 1:
 - Done, pending validation on hardware: drag to reorder, drag to pin and
   unpin, and dropping files from Explorer to pin them
 - Done, pending validation on hardware: window previews with DWM thumbnails
-- Multi-monitor support
+- Done, pending validation on hardware: multi-monitor support (monitor
+  choice for the shell surfaces, windows of the dock's monitor only)

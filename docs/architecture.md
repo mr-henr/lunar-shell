@@ -29,6 +29,23 @@ maximized (games, videos, F11 browsers), the dock hides until it leaves.
 
 A full shell-replacement mode is planned for phase 6.
 
+## Multiple monitors
+
+The dock, top bar, island, control center and widgets all live on one
+monitor, chosen by `[shell] display` (`shell_win::monitors::chosen`). The
+numbering, primary for 0 and then left to right, is pure logic in
+`lunar_core::display` and unit tested; a monitor that is gone falls back to
+the primary one. Display, DPI and settings changes lay every surface out
+again, and the AppBar reservation moves with the dock. Full-screen detection
+looks only at the dock's monitor, so a video on another screen leaves the
+dock alone. The native taskbar is hidden on every monitor.
+
+With `[dock] this_display_only`, the dock lists only windows whose monitor
+(`MonitorFromWindow`, which uses the restored position of a minimized
+window) is its own. A `EVENT_SYSTEM_MOVESIZEEND` WinEvent hook, installed
+only while the option is on, refreshes the list when a window is dragged
+to another monitor; it is event driven and costs nothing at rest.
+
 ## Processes
 
 ```text

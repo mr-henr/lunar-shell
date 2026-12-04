@@ -8,6 +8,7 @@ use lunar_core::layout::{self, DockLayout, DockMetrics, DragOutcome, ItemLayout}
 use shell_win::appbar::{AppBar, Edge};
 use shell_win::dragdrop::{self, DropEvent, DropKind, ACCEPT, REFUSE};
 use shell_win::frames::FrameClock;
+use shell_win::monitors;
 use shell_win::windows_list::{self, AppWindow};
 use shell_win::{apps, icons, keyboard, launch, taskbar};
 use std::collections::HashMap;
@@ -20,9 +21,7 @@ use ui_kit::surface::{TextStyle, Weight};
 use ui_kit::{anim, argb, Composition, Vector2, Vector3, WindowRoot};
 use windows::core::{h, Interface, Result};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{
-    CreateRectRgn, GetMonitorInfoW, MonitorFromPoint, SetWindowRgn, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
-};
+use windows::Win32::Graphics::Gdi::{CreateRectRgn, SetWindowRgn};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, RegisterHotKey, ReleaseCapture, SetCapture, TrackMouseEvent, UnregisterHotKey, HOT_KEY_MODIFIERS,
@@ -46,6 +45,8 @@ pub const WM_APPBAR: u32 = WM_APP + 2;
 pub const WM_DOCK_DROP: u32 = WM_APP + 4;
 /// One display frame while the dock animates (see [`FrameClock`]).
 pub const WM_DOCK_FRAME: u32 = WM_APP + 5;
+/// A window finished moving (see `monitors::watch_moves`).
+pub const WM_DOCK_MOVED: u32 = WM_APP + 6;
 
 const TIMER_REFRESH: usize = 1;
 pub const TIMER_WATCH: usize = 2;
@@ -410,6 +411,11 @@ impl Dock {
     }
 
     fn apply_shell_settings(&mut self) -> Result<()> {
+        if self.cfg.dock.this_display_only {
+            monitors::watch_moves(self.hwnd, WM_DOCK_MOVED);
+        } else {
+            monitors::stop_watching_moves();
+        }
         if self.cfg.shell.hide_taskbar {
             taskbar::hide();
             taskbar::start_guard();
@@ -478,13 +484,9 @@ impl Dock {
         }
     }
 
+    /// Bounds of the monitor chosen in `[shell] display`.
     pub(crate) fn monitor_rect() -> RECT {
-        let monitor = unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) };
-        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-        unsafe {
-            let _ = GetMonitorInfoW(monitor, &mut info);
-        }
-        info.rcMonitor
+        monitors::chosen().rect
     }
 
     fn vertical(&self) -> bool {
@@ -639,7 +641,11 @@ impl Dock {
                 }
             }
         }
+        let here = self.cfg.dock.this_display_only.then(|| monitors::of_window(self.hwnd));
         for w in windows {
+            if here.is_some_and(|m| monitors::of_window(w.handle()) != m) {
+                continue;
+            }
             // Windows of a pinned app group under the pin, even when the
             // pin is a stub that starts a packaged app elsewhere.
             let key = match pins.iter().find(|(_, p)| p.matches(&w.app_key)) {
@@ -1790,6 +1796,17 @@ impl Dock {
     pub fn on_display_change(&mut self) {
         self.layout_window();
         self.render();
+        // Windows may now sit on another monitor than the dock.
+        if self.cfg.dock.this_display_only {
+            self.schedule_refresh();
+        }
+    }
+
+    /// A window was moved or resized by the user.
+    pub fn on_window_moved(&mut self) {
+        if self.cfg.dock.this_display_only {
+            self.schedule_refresh();
+        }
     }
 
     /// Messages whose ids are assigned at runtime (shell hook, TaskbarCreated).

@@ -5,6 +5,7 @@ pub mod calc;
 pub mod clipboard;
 pub mod config;
 pub mod convert;
+pub mod display;
 pub mod files;
 pub mod hotkey;
 pub mod i18n;

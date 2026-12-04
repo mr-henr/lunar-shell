@@ -42,6 +42,7 @@ see the [roadmap](docs/roadmap.md).
 | Glass dock with macOS-style magnification or lift, glow or no highlight (bottom, left or right) | Implemented |
 | Dock size, floating or attached, pill/rounded/square shape, full-width bar, auto-hide | Implemented |
 | Pinned apps, running apps, window cycling, running indicators, app names on hover, live window previews | Implemented |
+| Multiple monitors: pick the monitor for the dock, top bar and island; optionally show only that monitor's windows | Implemented |
 | Drag to reorder, pin and unpin on the dock; drop programs or files from Explorer to pin them | Implemented |
 | Hide native taskbar, reserve screen space, survive Explorer restarts | Implemented |
 | Stay above windows, hide during full-screen apps | Implemented |

@@ -14,9 +14,7 @@ use ui_kit::surface::{TextStyle, Weight};
 use ui_kit::{anim, argb, Color, Composition, Vector2, Vector3, WindowRoot};
 use windows::core::Result;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows::Win32::Graphics::Gdi::{
-    CreateRoundRectRgn, GetMonitorInfoW, MonitorFromPoint, SetWindowRgn, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
-};
+use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -262,11 +260,7 @@ impl ControlCenter {
         self.scale = if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 };
         let s = self.scale;
         // Under the top bar, at the right edge of the work area.
-        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-        unsafe {
-            let _ = GetMonitorInfoW(MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY), &mut info);
-        }
-        let work = info.rcWork;
+        let work = shell_win::monitors::chosen().work;
         let w = (WIDTH * s).round() as i32;
         let h = ((PAD + TILE_H + 14.0 + 2.0 * SLIDER_H + 10.0 + FOOTER_H + 10.0) * s).ceil() as i32;
         let margin = (10.0 * s) as i32;

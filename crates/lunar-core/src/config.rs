@@ -124,6 +124,9 @@ pub struct DockConfig {
     pub autohide: bool,
     /// Wait after the pointer leaves before hiding, in milliseconds.
     pub autohide_delay_ms: u32,
+    /// Show only windows on the dock's own monitor; apps whose windows are
+    /// all elsewhere leave the dock (pinned ones stay, without the dot).
+    pub this_display_only: bool,
 }
 
 impl Default for DockConfig {
@@ -154,6 +157,7 @@ impl Default for DockConfig {
             divider: true,
             autohide: false,
             autohide_delay_ms: 700,
+            this_display_only: false,
         }
     }
 }
@@ -166,11 +170,14 @@ pub struct ShellConfig {
     pub win_key: WinKeyAction,
     /// Interface language: "auto", "en" or "pt-BR".
     pub language: LanguageSetting,
+    /// Monitor for the dock, top bar and island: 0 is the primary one,
+    /// 1, 2, ... count monitors from left to right.
+    pub display: u32,
 }
 
 impl Default for ShellConfig {
     fn default() -> Self {
-        Self { hide_taskbar: true, win_key: WinKeyAction::Launcher, language: LanguageSetting::Auto }
+        Self { hide_taskbar: true, win_key: WinKeyAction::Launcher, language: LanguageSetting::Auto, display: 0 }
     }
 }
 

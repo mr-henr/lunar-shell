@@ -42,6 +42,7 @@ implementadas; veja o [roadmap](docs/roadmap.md).
 | Dock de vidro com ampliação estilo macOS, ou destaque de elevação, brilho ou nenhum (embaixo, à esquerda ou à direita) | Pronto |
 | Tamanho da dock, flutuante ou colada na borda, formato pílula/arredondado/quadrado, barra na largura toda, ocultar automaticamente | Pronto |
 | Apps fixados, apps abertos, alternância de janelas, indicadores, nome do app ao passar o mouse, miniaturas das janelas | Pronto |
+| Vários monitores: escolha o monitor da dock, da barra e da ilha; opcionalmente mostre só as janelas daquele monitor | Pronto |
 | Arrastar para reordenar, fixar e desafixar na dock; soltar programas ou arquivos do Explorer para fixá-los | Pronto |
 | Esconder a barra nativa, reservar espaço na tela, sobreviver ao reinício do Explorer | Pronto |
 | Ficar acima das janelas e se esconder em apps de tela cheia | Pronto |
