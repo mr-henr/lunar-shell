@@ -33,6 +33,30 @@ pub enum WinKeyAction {
     Launcher,
 }
 
+/// Whether the dock floats above the screen edge or sits on it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DockMode {
+    /// Away from the edge by `margin`, all corners rounded.
+    #[default]
+    Floating,
+    /// On the screen edge; the corners on that edge are square.
+    Attached,
+}
+
+/// Outline of the dock's glass.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DockShape {
+    /// Fully round ends.
+    Pill,
+    /// Corners rounded by `corner_radius`.
+    #[default]
+    Rounded,
+    /// Square corners.
+    Square,
+}
+
 /// How the dock shows the icon under the cursor.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -86,6 +110,20 @@ pub struct DockConfig {
     /// Middle-click on a preview closes its window (the close button
     /// always does).
     pub preview_middle_click_close: bool,
+    /// Overall size: multiplies icon size, spacing, padding, margin and
+    /// corner radius (0.5 to 2.0).
+    pub scale: f32,
+    pub mode: DockMode,
+    pub shape: DockShape,
+    /// The glass spans the whole screen edge, like a taskbar.
+    pub stretch: bool,
+    /// Thin line between pinned and running-only apps.
+    pub divider: bool,
+    /// Slide the dock off screen when not in use; it comes back when the
+    /// pointer touches the screen edge.
+    pub autohide: bool,
+    /// Wait after the pointer leaves before hiding, in milliseconds.
+    pub autohide_delay_ms: u32,
 }
 
 impl Default for DockConfig {
@@ -109,6 +147,13 @@ impl Default for DockConfig {
             previews: true,
             preview_delay_ms: 450,
             preview_middle_click_close: false,
+            scale: 1.0,
+            mode: DockMode::Floating,
+            shape: DockShape::Rounded,
+            stretch: false,
+            divider: true,
+            autohide: false,
+            autohide_delay_ms: 700,
         }
     }
 }
@@ -507,6 +552,8 @@ impl Config {
         d.tint_opacity = d.tint_opacity.clamp(0.0, 1.0);
         d.edge_light = d.edge_light.clamp(0.0, 1.0);
         d.animation_ms = d.animation_ms.clamp(0, 1000);
+        d.scale = if d.scale.is_finite() { d.scale.clamp(0.5, 2.0) } else { 1.0 };
+        d.autohide_delay_ms = d.autohide_delay_ms.clamp(0, 5000);
         self.clipboard.max_items = self.clipboard.max_items.clamp(10, 5000);
         self.converter.jpeg_quality = self.converter.jpeg_quality.clamp(0.1, 1.0);
         self.converter.radius = self.converter.radius.clamp(100.0, 260.0);

@@ -22,6 +22,13 @@ version 1 files get `dock.reserve_space = false` and `shell.win_key =
 | Key | Type | Default | Range | Description |
 | --- | --- | --- | --- | --- |
 | `position` | `"bottom"` \| `"left"` \| `"right"` | `"bottom"` | | Screen edge |
+| `scale` | number | `1.0` | 0.5 to 2.0 | Overall dock size: multiplies icon size, spacing, padding, margin and corner radius, so the whole dock grows or shrinks in proportion |
+| `mode` | `"floating"` \| `"attached"` | `"floating"` | | `floating` keeps the dock `margin` away from the edge; `attached` sets it on the edge with square corners on that side |
+| `shape` | `"pill"` \| `"rounded"` \| `"square"` | `"rounded"` | | Glass outline: fully round ends, corners rounded by `corner_radius`, or square |
+| `stretch` | bool | `false` | | The glass spans the whole screen edge, like a taskbar; the icons stay centered |
+| `divider` | bool | `true` | | Thin line between pinned and running-only apps |
+| `autohide` | bool | `false` | | Slide the dock off screen when not in use; touching the screen edge brings it back. Screen space is never reserved while it is on |
+| `autohide_delay_ms` | integer | `700` | 0 to 5000 | Wait after the pointer leaves before hiding |
 | `icon_size` | number | `48` | 16 to 256 | Icon size at rest, in logical pixels |
 | `spacing` | number | `6` | 0 to 64 | Gap between icons |
 | `padding` | number | `8` | 0 to 64 | Gap between plate edge and icons |

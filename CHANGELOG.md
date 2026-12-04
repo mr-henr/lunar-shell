@@ -76,6 +76,11 @@ All notable changes to this project are documented here. The format follows
 - Dock labels: the app name appears beside the icon under the cursor, on
   the side away from the screen edge. Running apps and unnamed pinned apps
   use the program's own description. `dock.labels` turns it off.
+- Dock appearance options, all live-reloaded: `scale` (whole dock size),
+  `mode` (`floating` or `attached` to the screen edge), `shape` (`pill`,
+  `rounded`, `square`), `stretch` (glass along the whole edge), `divider`,
+  and `autohide` with `autohide_delay_ms`. None of them costs anything at
+  rest: animations run only while something moves.
 - Window previews: hovering a dock icon whose app has windows shows a live
   thumbnail (drawn by DWM) and the title of each, above or beside the icon.
   Click one to switch to it, or the × on the hovered card to close it.

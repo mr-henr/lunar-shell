@@ -2,7 +2,7 @@
 
 use crate::previews::PreviewRequest;
 use crate::window::request_exit;
-use lunar_core::config::{self, Config, DockPosition, Highlight, PinnedApp, WinKeyAction};
+use lunar_core::config::{self, Config, DockMode, DockPosition, DockShape, Highlight, PinnedApp, WinKeyAction};
 use lunar_core::i18n::{tr, Lang, Text};
 use lunar_core::layout::{self, DockLayout, DockMetrics, DragOutcome, ItemLayout};
 use shell_win::appbar::{AppBar, Edge};
@@ -57,6 +57,10 @@ const TIMER_SHRINK: usize = 4;
 const TIMER_PREVIEW: usize = 5;
 /// Rest on another icon before open previews switch to it.
 const PREVIEW_SWITCH_MS: u32 = 300;
+/// Hides the dock a moment after the pointer leaves, with `autohide`.
+const TIMER_AUTOHIDE: usize = 6;
+/// Width of the strip at the screen edge that brings a hidden dock back.
+const REVEAL_STRIP: i32 = 2;
 const HOVER_POLL_MS: u32 = 40;
 const REFRESH_DELAY_MS: u32 = 60;
 const WATCH_INTERVAL_MS: u32 = 2000;
@@ -200,6 +204,14 @@ pub struct Dock {
     label_room: f32,
     press: Option<Press>,
     incoming: Option<Incoming>,
+    /// Empty band between the content and the screen edge: the floating
+    /// margin when the window must touch the edge (autohide), else 0.
+    gap: f32,
+    /// Corner radius of the glass, in pixels.
+    radius: f32,
+    /// How hidden the dock is now, 0 (shown) to 1 (off screen), and the goal.
+    hidden: f32,
+    hide_goal: bool,
     /// App with windows under the pointer, for the previews.
     preview_hover: Option<String>,
     /// Previews to show, for the app to pick up.
@@ -283,6 +295,10 @@ impl Dock {
             incoming: None,
             swallow_release: false,
             region_ready: Instant::now(),
+            gap: 0.0,
+            radius: 0.0,
+            hidden: 0.0,
+            hide_goal: false,
             preview_hover: None,
             preview_request: None,
             previews_open: None,
@@ -388,6 +404,7 @@ impl Dock {
                 log::warn!("emergency hotkey Ctrl+Alt+Shift+Esc is taken by another app");
             }
         }
+        self.schedule_autohide();
         log::info!("dock started with {} items", self.items.len());
     }
 
@@ -435,6 +452,7 @@ impl Dock {
             let _ = KillTimer(Some(self.hwnd), TIMER_HOVER);
             let _ = KillTimer(Some(self.hwnd), TIMER_SHRINK);
             let _ = KillTimer(Some(self.hwnd), TIMER_PREVIEW);
+            let _ = KillTimer(Some(self.hwnd), TIMER_AUTOHIDE);
             let _ = UnregisterHotKey(Some(self.hwnd), HOTKEY_EMERGENCY);
             let _ = UnregisterHotKey(Some(self.hwnd), HOTKEY_LAUNCHER);
         }
@@ -478,8 +496,10 @@ impl Dock {
 
     /// Sizes and positions the window and reserves screen space.
     fn layout_window(&mut self) {
-        let s = self.dpi_scale();
+        let dpi = self.dpi_scale();
         let d = &self.cfg.dock;
+        // DPI and the user's size choice scale everything together.
+        let s = dpi * d.scale;
         self.metrics = DockMetrics {
             icon: (d.icon_size * s).round(),
             spacing: (d.spacing * s).round(),
@@ -488,18 +508,31 @@ impl Dock {
             range: d.magnify_range,
         };
         self.lift_px = if d.highlight == Highlight::Lift { (self.metrics.icon * LIFT).round() } else { 0.0 };
-        let margin = (d.margin * s).round() as i32;
+        let margin = if d.mode == DockMode::Attached { 0 } else { (d.margin * s).round() as i32 };
         self.label_room = match (d.labels, d.position.is_vertical()) {
             (false, _) => 0.0,
-            (true, false) => ((LABEL_SIZE * 1.4 + LABEL_PAD.1 * 2.0 + LABEL_GAP) * s).ceil(),
-            (true, true) => ((LABEL_MAX_WIDTH + LABEL_GAP) * s).ceil(),
+            (true, false) => ((LABEL_SIZE * 1.4 + LABEL_PAD.1 * 2.0 + LABEL_GAP) * dpi).ceil(),
+            (true, true) => ((LABEL_MAX_WIDTH + LABEL_GAP) * dpi).ceil(),
         };
-        let thick = (self.metrics.thickness() + self.lift_px + self.label_room).ceil() as i32;
-        let reserve = (self.plate_thickness() as i32) + margin;
+        let plate = self.plate_thickness();
+        self.radius = match d.shape {
+            DockShape::Pill => plate / 2.0,
+            DockShape::Rounded => (d.corner_radius * s).min(plate / 2.0),
+            DockShape::Square => 0.0,
+        };
+        let _ = self.glass.set_corner_radius(self.radius);
+        // A hidden dock comes back when the pointer touches the screen edge,
+        // so the window must reach it; the margin becomes an empty band.
+        let autohide = d.autohide;
+        self.gap = if autohide { margin as f32 } else { 0.0 };
+        let margin = if autohide { 0 } else { margin };
+        let content = (self.metrics.thickness() + self.lift_px + self.label_room).ceil() as i32;
+        let thick = content + self.gap as i32;
+        let reserve = (plate as i32) + margin;
         let mon = Self::monitor_rect();
         let edge = edge_of(d.position);
 
-        if d.reserve_space {
+        if d.reserve_space && !autohide {
             if self.appbar.is_none() {
                 self.appbar = Some(AppBar::register(self.hwnd, WM_APPBAR));
             }
@@ -516,7 +549,7 @@ impl Dock {
             DockPosition::Right => (mon.right - margin - thick, mon.top, thick, mon.bottom - mon.top),
         };
         self.axis_len = if self.vertical() { h as f32 } else { w as f32 };
-        self.thickness = thick as f32;
+        self.thickness = content as f32;
         unsafe {
             let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);
         }
@@ -792,6 +825,8 @@ impl Dock {
             }
         }
         moving |= approach(&mut self.glow_alpha, if glow_target.is_some() { 1.0 } else { 0.0 }, k, 0.002);
+        let hide = self.cfg.dock.autohide && self.hide_goal && !hovering && !dragging;
+        moving |= approach(&mut self.hidden, if hide { 1.0 } else { 0.0 }, ease(tau * 1.5), 0.001);
         moving
     }
 
@@ -884,8 +919,37 @@ impl Dock {
             DockPosition::Right => Vector3 { x: m.icon, y: m.icon / 2.0, z: 0.0 },
         };
 
-        let (px, py) = self.to_window(l.plate_start, plate_cross);
-        let (pw, ph) = self.to_window(l.plate_length, pt);
+        // Whole content: shifted past the edge band, and slid off screen
+        // while hidden.
+        let away = (pt + self.gap + 2.0) * self.hidden;
+        let root = match pos {
+            DockPosition::Bottom => Vector3 { x: 0.0, y: away, z: 0.0 },
+            DockPosition::Left => Vector3 { x: self.gap - away, y: 0.0, z: 0.0 },
+            DockPosition::Right => Vector3 { x: away, y: 0.0, z: 0.0 },
+        };
+        self.win.root.SetOffset(root)?;
+
+        let d = &self.cfg.dock;
+        let attached = d.mode == DockMode::Attached;
+        let (mut plate_main, mut plate_len) = (l.plate_start, l.plate_length);
+        if d.stretch {
+            // Along the whole edge; attached, the ends go past the screen
+            // so only the inner corners show.
+            let inset = if attached { -self.radius } else { (d.margin * self.dpi_scale() * d.scale).round() };
+            plate_main = inset;
+            plate_len = self.axis_len - inset * 2.0;
+        }
+        // Attached: the glass runs past the screen edge, which hides the
+        // corners on that side.
+        let (mut cross_at, mut cross_len) = (plate_cross, pt);
+        if attached {
+            cross_len += self.radius;
+            if pos == DockPosition::Left {
+                cross_at -= self.radius;
+            }
+        }
+        let (px, py) = self.to_window(plate_main, cross_at);
+        let (pw, ph) = self.to_window(plate_len, cross_len);
         self.glass.set_bounds(px, py, pw, ph)?;
 
         for (i, (it, lay)) in self.items.iter().zip(&placed).enumerate() {
@@ -931,7 +995,11 @@ impl Dock {
 
         // Thin divider between pinned and running-only apps.
         let moving = dragged.is_some() || self.incoming.is_some();
-        let split = self.items.iter().position(|i| !i.pinned).filter(|_| !moving && l.items.len() == self.items.len());
+        let split = self
+            .items
+            .iter()
+            .position(|i| !i.pinned)
+            .filter(|_| self.cfg.dock.divider && !moving && l.items.len() == self.items.len());
         match split {
             Some(k) if k > 0 => {
                 let a = &l.items[k - 1];
@@ -1034,15 +1102,29 @@ impl Dock {
         // grow past its resting size; the region must not clip it. At rest it
         // matches the plate, so clicks beside the dock reach the windows below.
         let grow = if self.expanded { self.metrics.max_growth() } else { 0.0 };
-        let start = (rest.plate_start - grow).max(0.0).floor() as i32;
-        let end = (rest.plate_start + rest.plate_length + grow).min(self.axis_len).ceil() as i32;
+        let mut start = (rest.plate_start - grow).max(0.0).floor() as i32;
+        let mut end = (rest.plate_start + rest.plate_length + grow).min(self.axis_len).ceil() as i32;
+        if self.cfg.dock.stretch {
+            (start, end) = (0, self.axis_len.ceil() as i32);
+        }
         let t = self.thickness as i32;
+        let gap = self.gap as i32;
         let pt = self.plate_thickness().ceil() as i32;
-        let (c0, c1) = if self.expanded {
-            (0, t)
+        let hidden = self.hidden >= 0.999 && self.hide_goal;
+        let (c0, c1) = if hidden {
+            // Only a strip on the screen edge, to bring the dock back.
+            match self.cfg.dock.position {
+                DockPosition::Left => (0, REVEAL_STRIP),
+                _ => (t + gap - REVEAL_STRIP, t + gap),
+            }
+        } else if self.expanded {
+            match self.cfg.dock.position {
+                DockPosition::Left => (gap, t + gap),
+                _ => (0, t),
+            }
         } else {
             match self.cfg.dock.position {
-                DockPosition::Left => (0, pt),
+                DockPosition::Left => (gap, gap + pt),
                 _ => (t - pt, t),
             }
         };
@@ -1072,7 +1154,7 @@ impl Dock {
         match self.cfg.dock.position {
             DockPosition::Bottom => self.thickness - pt.1 as f32,
             DockPosition::Right => self.thickness - pt.0 as f32,
-            DockPosition::Left => pt.0 as f32,
+            DockPosition::Left => pt.0 as f32 - self.gap,
         }
     }
 
@@ -1302,10 +1384,8 @@ impl Dock {
         // Distance from the screen edge: the label band above the magnified
         // icons does not count as the dock.
         let depth = self.depth(pt);
-        if pos < l.plate_start
-            || pos > l.plate_start + l.plate_length
-            || depth > self.metrics.thickness() + self.lift_px
-        {
+        let off_plate = !self.cfg.dock.stretch && (pos < l.plate_start || pos > l.plate_start + l.plate_length);
+        if off_plate || depth > self.metrics.thickness() + self.lift_px {
             self.on_mouse_leave();
             return;
         }
@@ -1332,6 +1412,12 @@ impl Dock {
         }
         self.cursor = Some(pos);
         self.last_cursor = Some(pos);
+        if self.hide_goal {
+            self.hide_goal = false;
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), TIMER_AUTOHIDE);
+            }
+        }
         self.render();
         self.update_preview_hover();
     }
@@ -1387,7 +1473,7 @@ impl Dock {
         let center = lay.center.round() as i32;
         let anchor = match self.cfg.dock.position {
             DockPosition::Bottom => (rc.left + center, rc.top + (t - reach).round() as i32),
-            DockPosition::Left => (rc.left + reach.round() as i32, rc.top + center),
+            DockPosition::Left => (rc.left + (self.gap + reach).round() as i32, rc.top + center),
             DockPosition::Right => (rc.left + (t - reach).round() as i32, rc.top + center),
         };
         self.preview_request = Some(PreviewRequest {
@@ -1425,6 +1511,7 @@ impl Dock {
                 let _ = KillTimer(Some(self.hwnd), TIMER_PREVIEW);
             }
         }
+        self.schedule_autohide();
         if !self.tracking && self.cursor.is_none() {
             return;
         }
@@ -1463,6 +1550,14 @@ impl Dock {
 
     fn hit(&self, pt: (i32, i32)) -> Option<usize> {
         self.shown_layout().hit(self.main_axis(pt), &self.metrics)
+    }
+
+    fn schedule_autohide(&self) {
+        if self.cfg.dock.autohide {
+            unsafe {
+                SetTimer(Some(self.hwnd), TIMER_AUTOHIDE, self.cfg.dock.autohide_delay_ms.max(1), None);
+            }
+        }
     }
 
     /// A display frame while animating.
@@ -1597,6 +1692,18 @@ impl Dock {
                 self.render();
             }
             TIMER_HOVER => self.poll_hover(),
+            TIMER_AUTOHIDE => {
+                unsafe {
+                    let _ = KillTimer(Some(self.hwnd), TIMER_AUTOHIDE);
+                }
+                let busy = self.press.is_some() || self.incoming.is_some() || self.previews_open.is_some();
+                if busy {
+                    self.schedule_autohide();
+                } else if self.cursor.is_none() {
+                    self.hide_goal = true;
+                    self.render();
+                }
+            }
             TIMER_PREVIEW => {
                 unsafe {
                     let _ = KillTimer(Some(self.hwnd), TIMER_PREVIEW);
@@ -1734,6 +1841,10 @@ impl Dock {
         }
         self.layout_window();
         self.sync_items();
+        if !self.cfg.dock.autohide {
+            self.hide_goal = false;
+        }
+        self.schedule_autohide();
         self.render();
     }
 
