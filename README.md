@@ -57,6 +57,7 @@ see the [roadmap](docs/roadmap.md).
 | Clipboard history on Win + V: text, images and files, search, pin, paste | Implemented |
 | Radial file converter on Ctrl + drag: images to PNG, JPG, PDF, ICO, BMP, TIFF; audio and video to MP3, M4A, WAV, FLAC, MP4, WMV | Implemented |
 | Widgets on Win + W or the top bar: weather, pomodoro, tasks, quick note, kanban board | Implemented |
+| Themes: Windows or custom accent color, one glass transparency setting for every surface | Implemented |
 | Own tray icons, wallpapers | Planned |
 
 ## Getting started

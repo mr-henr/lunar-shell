@@ -279,7 +279,13 @@ impl App {
                 }
             }
             WM_APPBAR => d.on_appbar_notify(wparam.0 as u32, lparam),
-            WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SETTINGCHANGE => d.on_display_change(),
+            WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SETTINGCHANGE => {
+                if msg == WM_SETTINGCHANGE {
+                    // The Windows accent color may have changed.
+                    crate::theme::refresh_accent();
+                }
+                d.on_display_change();
+            }
             _ => d.on_registered_message(msg, wparam)?,
         }
         Some(LRESULT(0))
@@ -377,6 +383,7 @@ impl App {
         let lang = resolve_lang(&cfg);
         let moved = cfg.shell.display != self.cfg.shell.display;
         shell_win::monitors::set_choice(cfg.shell.display);
+        crate::theme::apply(&cfg.theme);
         self.dock.apply_config(cfg.clone(), lang);
         match (cfg.topbar.enabled, self.topbar.as_mut()) {
             (true, Some(bar)) => bar.apply_config(cfg.topbar.clone()),
@@ -549,6 +556,7 @@ pub fn run() -> Result<i32> {
     });
     let lang = resolve_lang(&cfg);
     shell_win::monitors::set_choice(cfg.shell.display);
+    crate::theme::apply(&cfg.theme);
 
     for class in [
         CLASS_DOCK,

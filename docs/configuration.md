@@ -18,6 +18,15 @@ version 1 files get `dock.reserve_space = false` and `shell.win_key =
 | `language` | `"auto"` \| `"en"` \| `"pt-BR"` | `"auto"` | Interface language. `auto` follows the Windows display language |
 | `display` | integer | `0` | Monitor for the dock, top bar and island. `0` is the primary monitor; `1`, `2`, ... count monitors from left to right (then top to bottom). A monitor that is not connected falls back to the primary one |
 
+## `[theme]`
+
+Look shared by every surface. Changes apply live.
+
+| Key | Type | Default | Range | Description |
+| --- | --- | --- | --- | --- |
+| `accent` | `"auto"` \| `"#RRGGBB"` | `"auto"` | | Accent for toggles, sliders, the converter's hover and the kanban "doing" column. `auto` follows the Windows accent color (very dark accents are lifted for contrast); an invalid value falls back to blue `#4C8DFF` |
+| `glass` | number | `1.0` | 0.2 to 2.0 | Glass tint strength for every surface: lower is clearer, higher is more solid. Multiplies each surface's own `tint_opacity`. The blur itself comes from Windows and does not change |
+
 ## `[dock]`
 
 | Key | Type | Default | Range | Description |

@@ -433,7 +433,7 @@ impl Radial {
             }
             let (cx, cy) = ring.center_of(i);
             let (x, y) = (half + cx, half + cy);
-            let color = if self.hover == Some(i) { argb(235, 76, 141, 255) } else { argb(22, 255, 255, 255) };
+            let color = if self.hover == Some(i) { crate::theme::accent(235) } else { argb(22, 255, 255, 255) };
             slot.bg.set_color(&self.comp.compositor, color)?;
             slot.bg.set_rect(x - d / 2.0, y - d / 2.0, d, d, d / 2.0)?;
             let (lw, lh) = self.text(&slot.label, self.targets[i].label(), TEXT_FONT, 13.0, 245)?;

@@ -181,6 +181,25 @@ impl Default for ShellConfig {
     }
 }
 
+/// Look shared by every surface.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ThemeConfig {
+    /// Accent for highlights, toggles and sliders: "auto" follows the
+    /// Windows accent color, or "#RRGGBB".
+    pub accent: String,
+    /// Glass tint strength for every surface: 1.0 as designed, lower is
+    /// clearer, higher is more solid (0.2 to 2.0). Multiplies each
+    /// surface's own `tint_opacity`.
+    pub glass: f32,
+}
+
+impl Default for ThemeConfig {
+    fn default() -> Self {
+        Self { accent: "auto".into(), glass: 1.0 }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ClipboardConfig {
@@ -437,6 +456,7 @@ pub struct Config {
     #[serde(default)]
     pub version: u32,
     pub shell: ShellConfig,
+    pub theme: ThemeConfig,
     pub dock: DockConfig,
     pub topbar: TopBarConfig,
     pub island: IslandConfig,
@@ -452,6 +472,7 @@ impl Default for Config {
         Self {
             version: CONFIG_VERSION,
             shell: ShellConfig::default(),
+            theme: ThemeConfig::default(),
             dock: DockConfig::default(),
             topbar: TopBarConfig::default(),
             island: IslandConfig::default(),
@@ -548,6 +569,7 @@ impl Config {
 
     /// Clamps values to safe ranges so the layout never breaks.
     pub fn sanitize(&mut self) {
+        self.theme.glass = if self.theme.glass.is_finite() { self.theme.glass.clamp(0.2, 2.0) } else { 1.0 };
         let d = &mut self.dock;
         d.icon_size = d.icon_size.clamp(16.0, 256.0);
         d.spacing = d.spacing.clamp(0.0, 64.0);

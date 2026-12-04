@@ -29,6 +29,16 @@ maximized (games, videos, F11 browsers), the dock hides until it leaves.
 
 A full shell-replacement mode is planned for phase 6.
 
+## Themes
+
+`[theme]` is resolved in `lunar_core::theme` (accent choice, lifting very
+dark system accents for contrast, alpha scaling; unit tested) and applied
+by `lunar-ui`'s `theme` module. The glass strength lives in `ui_kit::glass`:
+each plate registers its tint brush there by weak reference, so a new
+strength re-tints every live plate in place, without rebuilding visuals,
+and dropped plates are pruned. The Windows accent is read from
+`UISettings` at startup, on settings reload and on `WM_SETTINGCHANGE`.
+
 ## Multiple monitors
 
 The dock, top bar, island, control center and widgets all live on one

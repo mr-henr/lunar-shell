@@ -63,7 +63,7 @@ const MAX_TASKS: usize = 8;
 const MAX_CARDS: usize = 5;
 
 fn accent() -> Color {
-    argb(235, 76, 141, 255)
+    crate::theme::accent(235)
 }
 
 fn card_color() -> Color {
@@ -1089,7 +1089,7 @@ impl Widgets {
             for c in cards {
                 let color = match col {
                     Column::Todo => argb(26, 255, 255, 255),
-                    Column::Doing => argb(70, 76, 141, 255),
+                    Column::Doing => crate::theme::accent(70),
                     Column::Done => argb(50, 87, 200, 140),
                 };
                 self.rect(cx, ry, col_w, card_h, 8.0 * s, color)?;

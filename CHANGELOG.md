@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Themes (`[theme]`): `accent` follows the Windows accent color or takes a
+  custom `#RRGGBB`, and `glass` sets the tint strength of every glass
+  surface at once. Both apply live, and a change of the Windows accent is
+  picked up without a restart.
 - Multiple monitors: `[shell] display` picks the monitor for the dock, top
   bar, island, control center and widgets (0 = primary, then 1, 2, ... from
   left to right), with a fallback to the primary monitor when it is

@@ -57,6 +57,7 @@ implementadas; veja o [roadmap](docs/roadmap.md).
 | Histórico da área de transferência no Win + V: textos, imagens e arquivos, busca, fixar e colar | Implementado |
 | Conversor radial de arquivos no Ctrl + arrastar: imagens para PNG, JPG, PDF, ICO, BMP, TIFF; áudio e vídeo para MP3, M4A, WAV, FLAC, MP4, WMV | Implementado |
 | Widgets no Win + W ou na barra superior: clima, pomodoro, tarefas, nota rápida, quadro kanban | Implementado |
+| Temas: cor de destaque do Windows ou personalizada, uma opção de transparência do vidro para todas as superfícies | Pronto |
 | Ícones próprios da bandeja, wallpapers | Planejado |
 
 ## Primeiros passos

@@ -6,6 +6,7 @@
 //! files.
 #![cfg(windows)]
 
+pub mod accent;
 pub mod appbar;
 pub mod apps;
 pub mod audio;

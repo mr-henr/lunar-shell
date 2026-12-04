@@ -2,11 +2,41 @@
 //! light (brighter at the top, like lit glass).
 
 use crate::{argb, Vector2, Vector3};
+use std::cell::{Cell, RefCell};
 use windows::core::{h, Result};
 use windows::UI::Color;
 use windows::UI::Composition::{
-    CompositionRoundedRectangleGeometry, Compositor, ContainerVisual, ImplicitAnimationCollection,
+    CompositionColorBrush, CompositionRoundedRectangleGeometry, Compositor, ContainerVisual,
+    ImplicitAnimationCollection,
 };
+use windows_core::{Interface, Weak};
+
+thread_local! {
+    /// Theme glass strength: multiplies every tint's alpha.
+    static STRENGTH: Cell<f32> = const { Cell::new(1.0) };
+    /// Live tint brushes with their designed color, so a strength change
+    /// reaches every plate at once. Weak: a dropped plate is not kept.
+    static TINTS: RefCell<Vec<(Weak<CompositionColorBrush>, Color)>> = const { RefCell::new(Vec::new()) };
+}
+
+fn scaled(c: Color, strength: f32) -> Color {
+    Color { A: (c.A as f32 * strength).round().clamp(0.0, 255.0) as u8, ..c }
+}
+
+/// Sets the theme's glass strength (1.0 as designed) and re-tints every
+/// live plate.
+pub fn set_glass_strength(strength: f32) {
+    STRENGTH.with(|s| s.set(strength));
+    TINTS.with(|t| {
+        t.borrow_mut().retain(|(weak, base)| match weak.upgrade() {
+            Some(brush) => {
+                let _ = brush.SetColor(scaled(*base, strength));
+                true
+            }
+            None => false,
+        })
+    });
+}
 
 pub struct GlassStyle {
     pub corner_radius: f32,
@@ -35,7 +65,15 @@ impl Glass {
 
         // 2. Color tint over the blur.
         let tint = c.CreateSpriteVisual()?;
-        tint.SetBrush(&c.CreateColorBrushWithColor(style.tint)?)?;
+        let brush = c.CreateColorBrushWithColor(scaled(style.tint, STRENGTH.with(|s| s.get())))?;
+        if let Ok(weak) = brush.downgrade() {
+            TINTS.with(|t| {
+                let mut list = t.borrow_mut();
+                list.retain(|(w, _)| w.upgrade().is_some());
+                list.push((weak, style.tint));
+            });
+        }
+        tint.SetBrush(&brush)?;
         tint.SetRelativeSizeAdjustment(full)?;
         visual.Children()?.InsertAtTop(&tint)?;
 

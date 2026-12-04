@@ -49,7 +49,7 @@ const SLIDER_H: f32 = 36.0;
 const FOOTER_H: f32 = 30.0;
 
 fn accent() -> Color {
-    argb(235, 76, 141, 255)
+    crate::theme::accent(235)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

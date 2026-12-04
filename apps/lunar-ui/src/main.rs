@@ -19,6 +19,8 @@ mod previews;
 #[cfg(windows)]
 mod radial;
 #[cfg(windows)]
+mod theme;
+#[cfg(windows)]
 mod topbar;
 #[cfg(windows)]
 mod widgets;
