@@ -33,6 +33,21 @@ pub enum WinKeyAction {
     Launcher,
 }
 
+/// How the dock shows the icon under the cursor.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Highlight {
+    /// The icon and its neighbors grow, as on macOS (see `magnification`).
+    #[default]
+    Magnify,
+    /// The icon rises a little; the others stay put.
+    Lift,
+    /// A soft light glides behind the icon.
+    Glow,
+    /// No effect.
+    None,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DockConfig {
@@ -62,6 +77,8 @@ pub struct DockConfig {
     pub animation_ms: u32,
     /// Show the app name above the icon under the cursor.
     pub labels: bool,
+    /// Effect on the icon under the cursor.
+    pub highlight: Highlight,
 }
 
 impl Default for DockConfig {
@@ -81,6 +98,7 @@ impl Default for DockConfig {
             reserve_space: false,
             animation_ms: 110,
             labels: true,
+            highlight: Highlight::Magnify,
         }
     }
 }

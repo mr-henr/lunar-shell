@@ -15,6 +15,7 @@ pub mod controls;
 pub mod convert;
 pub mod drag;
 pub mod dragdrop;
+pub mod frames;
 pub mod icons;
 pub mod keyboard;
 pub mod launch;

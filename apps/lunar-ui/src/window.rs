@@ -6,7 +6,7 @@
 //! process stays small and idle when nothing moves.
 
 use crate::control::ControlCenter;
-use crate::dock::{Dock, TIMER_WATCH, WM_APPBAR, WM_DOCK_DROP, WM_WINKEY};
+use crate::dock::{Dock, TIMER_WATCH, WM_APPBAR, WM_DOCK_DROP, WM_DOCK_FRAME, WM_WINKEY};
 use crate::island::Island;
 use crate::launcher::Launcher;
 use crate::radial::Radial;
@@ -232,6 +232,7 @@ impl App {
             WM_LBUTTONDOWN => d.on_press(lparam_point(lparam)),
             WM_LBUTTONUP => d.on_release(lparam_point(lparam)),
             WM_CAPTURECHANGED => d.on_capture_lost(),
+            WM_DOCK_FRAME => d.on_frame(),
             WM_DOCK_DROP => {
                 let Some(kind) = DropKind::from_wparam(wparam) else { return Some(LRESULT(REFUSE)) };
                 // SAFETY: sent synchronously by the drop target with a

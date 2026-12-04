@@ -1,16 +1,18 @@
 //! Dock state, layout and input handling.
 
 use crate::window::request_exit;
-use lunar_core::config::{self, Config, DockPosition, PinnedApp, WinKeyAction};
+use lunar_core::config::{self, Config, DockPosition, Highlight, PinnedApp, WinKeyAction};
 use lunar_core::i18n::{tr, Lang, Text};
 use lunar_core::layout::{self, DockLayout, DockMetrics, DragOutcome, ItemLayout};
 use shell_win::appbar::{AppBar, Edge};
 use shell_win::dragdrop::{self, DropEvent, DropKind, ACCEPT, REFUSE};
+use shell_win::frames::FrameClock;
 use shell_win::windows_list::{self, AppWindow};
 use shell_win::{apps, icons, keyboard, launch, taskbar};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Instant;
 use ui_kit::glass::{Glass, GlassStyle};
 use ui_kit::rounded::Rounded;
 use ui_kit::surface::{TextStyle, Weight};
@@ -41,6 +43,8 @@ pub const WM_WINKEY: u32 = WM_APP + 1;
 pub const WM_APPBAR: u32 = WM_APP + 2;
 /// Files dragged over the dock from other apps (see [`dragdrop`]).
 pub const WM_DOCK_DROP: u32 = WM_APP + 4;
+/// One display frame while the dock animates (see [`FrameClock`]).
+pub const WM_DOCK_FRAME: u32 = WM_APP + 5;
 
 const TIMER_REFRESH: usize = 1;
 pub const TIMER_WATCH: usize = 2;
@@ -127,6 +131,23 @@ impl Label {
 }
 const DOT_ACTIVE: f32 = 14.0;
 
+/// How far the icon under the cursor rises with `highlight = "lift"`, as a
+/// fraction of the icon size.
+const LIFT: f32 = 0.22;
+/// Time constant of the glow following the cursor, in seconds.
+const GLOW_FOLLOW: f32 = 0.03;
+
+/// Moves `value` toward `goal` by `k` (0 to 1), snapping when close.
+fn approach(value: &mut f32, goal: f32, k: f32, epsilon: f32) -> bool {
+    *value += (goal - *value) * k;
+    if (goal - *value).abs() < epsilon {
+        *value = goal;
+        false
+    } else {
+        true
+    }
+}
+
 struct Item {
     key: String,
     path: String,
@@ -136,6 +157,10 @@ struct Item {
     windows: Vec<AppWindow>,
     visual: SpriteVisual,
     dot: SpriteVisual,
+    /// Where the icon is drawn now; eases toward its layout target.
+    shown: Option<ItemLayout>,
+    /// Lift highlight, 0 (rest) to 1 (raised).
+    lift: f32,
 }
 
 /// Everything needed to create the visuals of a dock item.
@@ -166,6 +191,20 @@ pub struct Dock {
     label_room: f32,
     press: Option<Press>,
     incoming: Option<Incoming>,
+    /// Magnification strength now, 0 to 1; eases in and out on hover.
+    amount: f32,
+    /// Last pointer position along the axis, kept while magnification fades.
+    last_cursor: Option<f32>,
+    /// Plate start and length as drawn now.
+    shown_plate: Option<(f32, f32)>,
+    glow: Rounded,
+    /// Glow center along the axis and its opacity, as drawn now.
+    glow_at: Option<f32>,
+    glow_alpha: f32,
+    /// Rise of a lifted icon, in pixels (0 unless `highlight = "lift"`).
+    lift_px: f32,
+    clock: FrameClock,
+    last_frame: Instant,
     divider: SpriteVisual,
     icons_layer: ContainerVisual,
     item_anim: ImplicitAnimationCollection,
@@ -206,6 +245,7 @@ impl Dock {
         let win = comp.attach(hwnd)?;
         let (glass, divider, icons_layer, item_anim) = Self::create_layers(&comp, &win, &cfg)?;
         let label = Label::new(&comp, &win)?;
+        let glow = Self::create_glow(&comp, &icons_layer)?;
         let dock = Self {
             hwnd,
             cfg,
@@ -220,6 +260,15 @@ impl Dock {
             label_room: 0.0,
             press: None,
             incoming: None,
+            amount: 0.0,
+            last_cursor: None,
+            shown_plate: None,
+            glow,
+            glow_at: None,
+            glow_alpha: 0.0,
+            lift_px: 0.0,
+            clock: FrameClock::new(hwnd, WM_DOCK_FRAME),
+            last_frame: Instant::now(),
             divider,
             icons_layer,
             item_anim,
@@ -248,19 +297,20 @@ impl Dock {
     ) -> Result<(Glass, SpriteVisual, ContainerVisual, ImplicitAnimationCollection)> {
         let c = &comp.compositor;
         let d = &cfg.dock;
-        let ms = d.animation_ms;
         let (_, r, g, b) = config::parse_color(&d.tint);
         let style = GlassStyle {
             corner_radius: d.corner_radius,
             tint: argb((d.tint_opacity * 255.0) as u8, r, g, b),
             edge_light: d.edge_light,
         };
-        let plate_anim = anim::implicit(c, ms, &["Offset"], &["Size"])?;
+        // Plate and icons are animated frame by frame (see `try_render`), so
+        // they always move together; implicit animations would lag apart.
+        let plate_anim = anim::implicit(c, 0, &["Offset"], &["Size"])?;
         let glass = Glass::new(c, &style, &plate_anim)?;
 
         let divider = c.CreateSpriteVisual()?;
         divider.SetBrush(&c.CreateColorBrushWithColor(argb(70, 255, 255, 255))?)?;
-        divider.SetImplicitAnimations(&anim::implicit(c, ms, &["Offset"], &[])?)?;
+        divider.SetImplicitAnimations(&anim::implicit(c, 0, &["Offset"], &[])?)?;
 
         let icons_layer = c.CreateContainerVisual()?;
         icons_layer.SetRelativeSizeAdjustment(Vector2 { x: 1.0, y: 1.0 })?;
@@ -271,8 +321,18 @@ impl Dock {
         children.InsertAtTop(&divider)?;
         children.InsertAtTop(&icons_layer)?;
 
-        let item_anim = anim::implicit(c, ms, &["Offset", "Scale"], &["Size"])?;
+        let item_anim = anim::implicit(c, 0, &["Offset", "Scale"], &["Size"])?;
         Ok((glass, divider, icons_layer, item_anim))
+    }
+
+    /// The soft light behind the hovered icon, below the icons.
+    fn create_glow(comp: &Composition, icons_layer: &ContainerVisual) -> Result<Rounded> {
+        let glow = Rounded::filled(&comp.compositor, icons_layer, argb(255, 255, 255, 255))?;
+        let children = icons_layer.Children()?;
+        children.Remove(&glow.visual)?;
+        children.InsertAtBottom(&glow.visual)?;
+        glow.visual.SetOpacity(0.0)?;
+        Ok(glow)
     }
 
     // ---------------------------------------------------------------- setup
@@ -343,6 +403,7 @@ impl Dock {
     pub fn shutdown(mut self) {
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_WATCH);
+            self.clock.stop();
             let _ = KillTimer(Some(self.hwnd), TIMER_REFRESH);
             let _ = KillTimer(Some(self.hwnd), TIMER_HOVER);
             let _ = KillTimer(Some(self.hwnd), TIMER_SHRINK);
@@ -395,16 +456,17 @@ impl Dock {
             icon: (d.icon_size * s).round(),
             spacing: (d.spacing * s).round(),
             padding: (d.padding * s).round(),
-            max_scale: d.magnification,
+            max_scale: if d.highlight == Highlight::Magnify { d.magnification } else { 1.0 },
             range: d.magnify_range,
         };
+        self.lift_px = if d.highlight == Highlight::Lift { (self.metrics.icon * LIFT).round() } else { 0.0 };
         let margin = (d.margin * s).round() as i32;
         self.label_room = match (d.labels, d.position.is_vertical()) {
             (false, _) => 0.0,
             (true, false) => ((LABEL_SIZE * 1.4 + LABEL_PAD.1 * 2.0 + LABEL_GAP) * s).ceil(),
             (true, true) => ((LABEL_MAX_WIDTH + LABEL_GAP) * s).ceil(),
         };
-        let thick = (self.metrics.thickness() + self.label_room).ceil() as i32;
+        let thick = (self.metrics.thickness() + self.lift_px + self.label_room).ceil() as i32;
         let reserve = (self.plate_thickness() as i32) + margin;
         let mon = Self::monitor_rect();
         let edge = edge_of(d.position);
@@ -479,7 +541,7 @@ impl Dock {
         if let Some(brush) = self.brush_for(&key, &path, hwnd) {
             visual.SetBrush(&brush)?;
         }
-        Ok(Item { key, path, args, name, pinned, windows: Vec::new(), visual, dot })
+        Ok(Item { key, path, args, name, pinned, windows: Vec::new(), visual, dot, shown: None, lift: 0.0 })
     }
 
     fn drop_item(&self, item: &Item) {
@@ -590,8 +652,83 @@ impl Dock {
 
     // --------------------------------------------------------------- render
 
+    /// The target layout: magnified around the pointer by the current
+    /// strength, so it eases in and out instead of jumping.
     fn current_layout(&self) -> DockLayout {
-        layout::compute(self.items.len(), &self.metrics, self.axis_len, self.cursor)
+        let mut m = self.metrics;
+        m.max_scale = 1.0 + (m.max_scale - 1.0) * self.amount;
+        let cursor = if self.amount > 0.0 { self.last_cursor } else { None };
+        layout::compute(self.items.len(), &m, self.axis_len, cursor)
+    }
+
+    /// The layout as drawn now.
+    fn shown_layout(&self) -> DockLayout {
+        let fallback = self.current_layout();
+        let (plate_start, plate_length) = self.shown_plate.unwrap_or((fallback.plate_start, fallback.plate_length));
+        let items = self.items.iter().zip(&fallback.items).map(|(it, target)| it.shown.unwrap_or(*target)).collect();
+        DockLayout { items, plate_start, plate_length }
+    }
+
+    /// Eases everything drawn toward its target for one frame. Returns true
+    /// while something still moves.
+    fn advance(&mut self) -> bool {
+        let now = Instant::now();
+        let dt = (now - self.last_frame).as_secs_f32().min(0.05);
+        self.last_frame = now;
+        let tau = self.cfg.dock.animation_ms as f32 / 1000.0 / 3.0;
+        let ease = |tau: f32| if tau <= 0.0 { 1.0 } else { 1.0 - (-dt / tau).exp() };
+        let k = ease(tau);
+        let dragging = self.press.as_ref().is_some_and(|p| p.dragging);
+        let hovering = self.cursor.is_some() && !dragging && self.incoming.is_none();
+        let mut moving = false;
+
+        if self.cfg.dock.highlight == Highlight::Magnify {
+            moving |= approach(&mut self.amount, if hovering { 1.0 } else { 0.0 }, k, 0.002);
+        } else {
+            self.amount = 0.0;
+        }
+        let (l, placed) = self.placement();
+        // While the pointer is over the dock, icons and plate follow it at
+        // once (the strength eases in); otherwise they glide.
+        let follow = hovering;
+        for (it, target) in self.items.iter_mut().zip(&placed) {
+            let shown = it.shown.get_or_insert(ItemLayout { center: target.center, scale: 0.0 });
+            if follow {
+                *shown = *target;
+            } else {
+                moving |= approach(&mut shown.center, target.center, k, 0.05);
+                moving |= approach(&mut shown.scale, target.scale, k, 0.001);
+            }
+        }
+        let plate = self.shown_plate.get_or_insert((l.plate_start, l.plate_length));
+        if follow {
+            *plate = (l.plate_start, l.plate_length);
+        } else {
+            moving |= approach(&mut plate.0, l.plate_start, k, 0.05);
+            moving |= approach(&mut plate.1, l.plate_length, k, 0.05);
+        }
+
+        let hovered = if hovering {
+            let shown = self.shown_layout();
+            self.cursor.and_then(|c| shown.hit(c, &self.metrics))
+        } else {
+            None
+        };
+        let lift_k = ease(tau * 1.2);
+        for (i, it) in self.items.iter_mut().enumerate() {
+            let goal = if hovered == Some(i) && self.lift_px > 0.0 { 1.0 } else { 0.0 };
+            moving |= approach(&mut it.lift, goal, lift_k, 0.002);
+        }
+        let glowing = self.cfg.dock.highlight == Highlight::Glow;
+        let glow_target = hovered.filter(|_| glowing).and_then(|i| self.items[i].shown).map(|s| s.center);
+        if let Some(goal) = glow_target {
+            match self.glow_at.as_mut() {
+                Some(at) if self.glow_alpha > 0.01 => moving |= approach(at, goal, ease(GLOW_FOLLOW), 0.05),
+                _ => self.glow_at = Some(goal),
+            }
+        }
+        moving |= approach(&mut self.glow_alpha, if glow_target.is_some() { 1.0 } else { 0.0 }, k, 0.002);
+        moving
     }
 
     /// Maps (along-axis, across-axis) to window coordinates.
@@ -650,8 +787,19 @@ impl Dock {
     }
 
     fn try_render(&mut self) -> Result<()> {
+        let moving = self.advance();
+        if moving {
+            self.clock.start();
+        } else {
+            self.clock.stop();
+            // At rest: give the space beside the dock back to the windows.
+            if self.expanded && self.cursor.is_none() && self.press.is_none() && self.incoming.is_none() {
+                self.expanded = false;
+            }
+        }
         let m = self.metrics;
-        let (l, placed) = self.placement();
+        let l = self.shown_layout();
+        let placed = l.items.clone();
         let dragged = self.press.as_ref().filter(|p| p.dragging).map(|p| (p.index, p.main, p.depth));
         let pull_out = m.thickness() + PULL_OUT * self.dpi_scale();
         let pt = self.plate_thickness();
@@ -678,7 +826,11 @@ impl Dock {
 
         for (i, (it, lay)) in self.items.iter().zip(&placed).enumerate() {
             let mut main = lay.center;
-            let mut cross = icon_cross;
+            let rise = it.lift * self.lift_px;
+            let mut cross = match pos {
+                DockPosition::Left => icon_cross + rise,
+                _ => icon_cross - rise,
+            };
             let mut opacity = 1.0;
             if let Some((index, pointer, depth)) = dragged.filter(|d| d.0 == i) {
                 // The dragged icon follows the pointer, lifted off the plate;
@@ -710,11 +862,12 @@ impl Dock {
             it.dot.SetOpacity(if hide_dot { 0.0 } else { 1.0 })?;
         }
 
+        self.render_glow(icon_cross)?;
         self.render_label(&l)?;
 
         // Thin divider between pinned and running-only apps.
         let moving = dragged.is_some() || self.incoming.is_some();
-        let split = self.items.iter().position(|i| !i.pinned).filter(|_| !moving);
+        let split = self.items.iter().position(|i| !i.pinned).filter(|_| !moving && l.items.len() == self.items.len());
         match split {
             Some(k) if k > 0 => {
                 let a = &l.items[k - 1];
@@ -756,6 +909,17 @@ impl Dock {
         Ok(entry)
     }
 
+    fn render_glow(&self, icon_cross: f32) -> Result<()> {
+        let Some(at) = self.glow_at.filter(|_| self.glow_alpha > 0.0) else {
+            return self.glow.visual.SetOpacity(0.0);
+        };
+        let m = self.metrics;
+        let size = m.icon + m.padding * 1.2;
+        let (x, y) = self.to_window(at - size / 2.0, icon_cross + (m.icon - size) / 2.0);
+        self.glow.set_rect(x, y, size, size, size * 0.28)?;
+        self.glow.visual.SetOpacity(0.16 * self.glow_alpha)
+    }
+
     /// Shows the name of the icon under the cursor beside it, on the side
     /// away from the screen edge.
     fn render_label(&mut self, l: &DockLayout) -> Result<()> {
@@ -772,7 +936,7 @@ impl Dock {
         let m = self.metrics;
         let t = self.thickness;
         // Distance from the screen-side edge of the window to the icon's far side.
-        let reach = m.padding + m.icon * lay.scale;
+        let reach = m.padding + m.icon * lay.scale + self.items[i].lift * self.lift_px;
         let (along, across) = if self.vertical() { (bh, bw) } else { (bw, bh) };
         let main = (lay.center - along / 2.0).min(self.axis_len - along).max(0.0).round();
         let cross = match self.cfg.dock.position {
@@ -1015,11 +1179,14 @@ impl Dock {
             return;
         }
         let pos = self.main_axis(pt);
-        let l = self.current_layout();
+        let l = self.shown_layout();
         // Distance from the screen edge: the label band above the magnified
         // icons does not count as the dock.
         let depth = self.depth(pt);
-        if pos < l.plate_start || pos > l.plate_start + l.plate_length || depth > self.metrics.thickness() {
+        if pos < l.plate_start
+            || pos > l.plate_start + l.plate_length
+            || depth > self.metrics.thickness() + self.lift_px
+        {
             self.on_mouse_leave();
             return;
         }
@@ -1039,6 +1206,7 @@ impl Dock {
         }
         self.expanded = true;
         self.cursor = Some(pos);
+        self.last_cursor = Some(pos);
         self.render();
     }
 
@@ -1076,7 +1244,13 @@ impl Dock {
     }
 
     fn hit(&self, pt: (i32, i32)) -> Option<usize> {
-        self.current_layout().hit(self.main_axis(pt), &self.metrics)
+        self.shown_layout().hit(self.main_axis(pt), &self.metrics)
+    }
+
+    /// A display frame while animating.
+    pub fn on_frame(&mut self) {
+        self.clock.frame_done();
+        self.render();
     }
 
     pub fn on_click(&mut self, pt: (i32, i32), middle: bool) {
@@ -1312,6 +1486,12 @@ impl Dock {
                     Ok(label) => self.label = label,
                     Err(e) => log::error!("could not rebuild the label: {e}"),
                 }
+                match Self::create_glow(&self.comp, &self.icons_layer) {
+                    Ok(glow) => self.glow = glow,
+                    Err(e) => log::error!("could not rebuild the glow: {e}"),
+                }
+                self.shown_plate = None;
+                self.glow_at = None;
             }
             Err(e) => log::error!("could not rebuild visuals: {e}"),
         }

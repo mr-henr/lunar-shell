@@ -39,7 +39,7 @@ implementadas; veja o [roadmap](docs/roadmap.md).
 
 | Recurso | Situação |
 | --- | --- |
-| Dock de vidro com ampliação estilo macOS (embaixo, à esquerda ou à direita) | Pronto |
+| Dock de vidro com ampliação estilo macOS, ou destaque de elevação, brilho ou nenhum (embaixo, à esquerda ou à direita) | Pronto |
 | Apps fixados, apps abertos, alternância de janelas, indicadores, nome do app ao passar o mouse | Pronto |
 | Arrastar para reordenar, fixar e desafixar na dock; soltar programas ou arquivos do Explorer para fixá-los | Pronto |
 | Esconder a barra nativa, reservar espaço na tela, sobreviver ao reinício do Explorer | Pronto |

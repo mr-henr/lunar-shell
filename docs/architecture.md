@@ -83,9 +83,20 @@ Win32 popup window (WS_EX_NOREDIRECTIONBITMAP)
 - Icons are extracted at up to 256 px (`SHIL_JUMBO`, falling back to 48 px for
   legacy icons) and resampled once with Direct2D high-quality cubic filtering
   to the largest size they can be shown at.
-- Magnification sets each icon's `Offset` and `Scale`. Implicit animations make
-  the compositor interpolate, so the dock thread only does work while the mouse
-  moves over it.
+- Motion is driven frame by frame on the UI thread. A frame clock
+  (`shell_win::frames`, paced by `DwmFlush`) ticks only while something
+  moves. Each frame eases a magnification strength (0 to 1) toward its goal
+  and computes the layout around the pointer with that strength. While the
+  pointer is over the dock, icons and plate take that layout at once; when it
+  leaves, or during a drag, every icon and the plate glide toward their
+  targets with the same exponential easing. Because plate and icons come from
+  one layout and one easing, they always agree, even with a fast pointer.
+  Implicit composition animations were dropped for them: each property
+  restarted its own animation on every mouse move, so a fast sweep grew the
+  plate while the icons barely did.
+- `highlight` picks the hover effect: `magnify` (above), `lift` (the hovered
+  icon rises by 22% of its size), `glow` (a light that glides behind the
+  hovered icon) or `none`.
 - The window spans the monitor edge, but a window region limits input so
   clicks pass through the transparent area. Along the dock axis the region
   covers the largest size the plate can reach, so it never clips the animated

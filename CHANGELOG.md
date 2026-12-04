@@ -76,6 +76,8 @@ All notable changes to this project are documented here. The format follows
 - Dock labels: the app name appears beside the icon under the cursor, on
   the side away from the screen edge. Running apps and unnamed pinned apps
   use the program's own description. `dock.labels` turns it off.
+- Dock highlight styles: `dock.highlight` picks `magnify` (default),
+  `lift`, `glow` or `none`.
 - Dock drag and drop: drag an icon to reorder the pinned apps, drag a
   running app into the pinned group to pin it there, or pull a pinned icon
   away from the dock (it fades) and let go to unpin it. Programs, shortcuts
@@ -95,6 +97,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Dock magnification is smooth and consistent with a fast pointer: plate
+  and icons now move from one layout per display frame, instead of
+  separate animations that left the plate grown while the icons were not.
 - A pinned Windows stub such as `C:\Windows\System32\notepad.exe` now
   matches the packaged app it starts (Notepad, Paint), so clicking the pin
   focuses the open window instead of starting a new one, and no second
