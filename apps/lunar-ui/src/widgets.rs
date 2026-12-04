@@ -9,8 +9,9 @@
 use lunar_core::config::{self, WidgetsConfig};
 use lunar_core::i18n::{tr, Lang, Text};
 use lunar_core::widgets::{clock, describe, Column, Phase, Pomodoro, PomodoroTimes, Weather, WidgetData};
+use shell_win::media::Artwork;
 use shell_win::notifications::Toast;
-use shell_win::weather::{self, Reply};
+use shell_win::weather::{self, Failure, Reply};
 use shell_win::{clipboard, sysinfo, windows_list};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -186,6 +187,59 @@ pub struct Widgets {
     next_notice: u32,
 }
 
+fn phase_text(phase: Phase) -> Text {
+    match phase {
+        Phase::Focus => Text::Focus,
+        Phase::ShortBreak => Text::ShortBreak,
+        Phase::LongBreak => Text::LongBreak,
+    }
+}
+
+/// A small tomato for the pomodoro notices: red body, green leaves.
+fn tomato() -> Artwork {
+    const N: u32 = 64;
+    let mut bgra = vec![0u8; (N * N * 4) as usize];
+    // Coverage of a disc with soft (1 px) edges.
+    let disc = |x: f32, y: f32, cx: f32, cy: f32, rx: f32, ry: f32| {
+        let d = (((x - cx) / rx).powi(2) + ((y - cy) / ry).powi(2)).sqrt();
+        ((1.0 - d) * rx.min(ry)).clamp(0.0, 1.0)
+    };
+    for y in 0..N {
+        for x in 0..N {
+            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+            let body = disc(fx, fy, 32.0, 36.0, 25.0, 23.0);
+            let leaf = disc(fx, fy, 25.0, 15.0, 8.0, 3.5)
+                .max(disc(fx, fy, 39.0, 15.0, 8.0, 3.5))
+                .max(disc(fx, fy, 32.0, 11.0, 2.2, 6.0));
+            // Straight BGRA: leaves over the body.
+            let (r, g, b, a) = if leaf > 0.0 {
+                let a = leaf.max(body);
+                let mix = leaf / a.max(0.001);
+                (
+                    (82.0 * mix + 232.0 * (1.0 - mix)) as u8,
+                    (170.0 * mix + 72.0 * (1.0 - mix)) as u8,
+                    (70.0 * mix + 60.0 * (1.0 - mix)) as u8,
+                    a,
+                )
+            } else {
+                // A soft highlight on the upper left.
+                let shine = disc(fx, fy, 22.0, 28.0, 7.0, 5.0) * 0.35;
+                let r = 232.0 + (255.0 - 232.0) * shine;
+                let g = 72.0 + (255.0 - 72.0) * shine;
+                let b = 60.0 + (255.0 - 60.0) * shine;
+                (r as u8, g as u8, b as u8, body)
+            };
+            let i = ((y * N + x) * 4) as usize;
+            // Premultiplied, as Direct2D expects.
+            bgra[i] = (f32::from(b) * a) as u8;
+            bgra[i + 1] = (f32::from(g) * a) as u8;
+            bgra[i + 2] = (f32::from(r) * a) as u8;
+            bgra[i + 3] = (a * 255.0) as u8;
+        }
+    }
+    Artwork { size: N, bgra, key: 0x70_6d_64_72 }
+}
+
 fn times(cfg: &WidgetsConfig) -> PomodoroTimes {
     PomodoroTimes {
         focus_ms: u64::from(cfg.focus_minutes) * 60_000,
@@ -288,14 +342,19 @@ impl Widgets {
         std::mem::take(&mut self.notices)
     }
 
-    /// The pomodoro countdown for the top bar, while one is under way.
+    /// The pomodoro countdown for the top bar, while one is under way, for
+    /// example "Foco 24:58" or "Pausa curta 04:10 · pausado".
     pub fn topbar_label(&self) -> Option<String> {
         if !self.cfg.pomodoro_in_topbar || self.pomodoro.untouched() {
             return None;
         }
-        let icon = if self.pomodoro.phase == Phase::Focus { "🍅" } else { "☕" };
-        let pause = if self.pomodoro.running() { "" } else { "  ⏸" };
-        Some(format!("{icon} {}{pause}", clock(self.pomodoro.remaining(self.now()))))
+        let phase = tr(self.lang, phase_text(self.pomodoro.phase));
+        let time = clock(self.pomodoro.remaining(self.now()));
+        Some(if self.pomodoro.running() {
+            format!("{phase} {time}")
+        } else {
+            format!("{phase} {time} · {}", tr(self.lang, Text::Paused))
+        })
     }
 
     fn now(&self) -> u64 {
@@ -446,7 +505,8 @@ impl Widgets {
                 }
                 self.refresh_weather();
             }
-            Reply::Place(Err(_)) => self.weather_error = Some(Text::CityNotFound),
+            Reply::Place(Err(Failure::NotFound)) => self.weather_error = Some(Text::CityNotFound),
+            Reply::Place(Err(Failure::Network(_))) => self.weather_error = Some(Text::Offline),
         }
         if self.visible {
             self.render();
@@ -474,7 +534,7 @@ impl Widgets {
                 Phase::Focus => (tr(self.lang, Text::Focus), tr(self.lang, Text::FocusDone)),
                 _ => (tr(self.lang, Text::ShortBreak), tr(self.lang, Text::BreakDone)),
             };
-            self.notice(format!("🍅 {title}"), body.to_string());
+            self.notice(title.to_string(), body.to_string());
             self.pomodoro_timer();
         }
         if self.visible {
@@ -490,7 +550,7 @@ impl Widgets {
             app_id: String::new(),
             title,
             body,
-            icon: None,
+            icon: Some(tomato()),
             reveal: None,
         });
     }
@@ -854,14 +914,10 @@ impl Widgets {
         };
         self.rect(x, y, w, h, 14.0 * s, tint)?;
         let max = w - 2.0 * p;
-        let phase = match self.pomodoro.phase {
-            Phase::Focus => Text::Focus,
-            Phase::ShortBreak => Text::ShortBreak,
-            Phase::LongBreak => Text::LongBreak,
-        };
+        let phase = phase_text(self.pomodoro.phase);
         self.text(tr(lang, phase), Style(TEXT_FONT, 12.0, Weight::SemiBold, 200), max, x + p, y + p)?;
-        let count = format!("🍅 {}", self.data.pomodoros_on(&sysinfo::today()));
-        let style = Style(EMOJI_FONT, 11.0, Weight::Regular, 200);
+        let count = format!("{} {}", self.data.pomodoros_on(&sysinfo::today()), tr(lang, Text::Today));
+        let style = Style(TEXT_FONT, 11.0, Weight::Regular, 180);
         let (cw, _) = self.measure(&count, style, max)?;
         self.text(&count, style, max, x + w - p - cw, y + p)?;
         let time = clock(self.pomodoro.remaining(now));

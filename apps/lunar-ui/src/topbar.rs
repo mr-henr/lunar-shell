@@ -32,6 +32,7 @@ const GLYPH_WIFI: char = '\u{E701}';
 const GLYPH_VOLUME: char = '\u{E767}';
 const GLYPH_BELL: char = '\u{EA8F}';
 const GLYPH_WIDGETS: char = '\u{F0E2}';
+const GLYPH_TIMER: char = '\u{E916}';
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Zone {
@@ -55,6 +56,7 @@ pub struct TopBar {
     bell: SpriteVisual,
     widgets: SpriteVisual,
     pomodoro: SpriteVisual,
+    pomodoro_icon: SpriteVisual,
     pomodoro_label: Option<String>,
     show_widgets: bool,
     appbar: Option<AppBar>,
@@ -83,7 +85,7 @@ impl TopBar {
             Ok(v)
         };
         let (stats, clock, quick, bell) = (sprite()?, sprite()?, sprite()?, sprite()?);
-        let (widgets, pomodoro) = (sprite()?, sprite()?);
+        let (widgets, pomodoro, pomodoro_icon) = (sprite()?, sprite()?, sprite()?);
         let mut bar = Self {
             hwnd,
             comp: comp.clone(),
@@ -96,6 +98,7 @@ impl TopBar {
             bell,
             widgets,
             pomodoro,
+            pomodoro_icon,
             pomodoro_label: None,
             show_widgets: false,
             appbar: None,
@@ -199,13 +202,22 @@ impl TopBar {
         }
         match self.pomodoro_label.clone() {
             Some(label) => {
+                let start = x;
+                let icon = GLYPH_TIMER.to_string();
+                let (iw, ih) = self.put_text(&self.pomodoro_icon, &icon, ICON_FONT, 12.0, Weight::Regular, 235)?;
+                self.place(&self.pomodoro_icon, x, ih)?;
+                x += iw + 6.0 * s;
                 let (pw, ph) = self.put_text(&self.pomodoro, &label, TEXT_FONT, 12.0, Weight::SemiBold, 235)?;
                 self.place(&self.pomodoro, x, ph)?;
                 self.pomodoro.SetOpacity(1.0)?;
-                self.zones.push((x - 6.0 * s, x + pw + 8.0 * s, Zone::Pomodoro));
+                self.pomodoro_icon.SetOpacity(1.0)?;
+                self.zones.push((start - 6.0 * s, x + pw + 8.0 * s, Zone::Pomodoro));
                 x += pw + 22.0 * s;
             }
-            None => self.pomodoro.SetOpacity(0.0)?,
+            None => {
+                self.pomodoro.SetOpacity(0.0)?;
+                self.pomodoro_icon.SetOpacity(0.0)?;
+            }
         }
         let mut parts = Vec::new();
         if self.cfg.show_cpu {

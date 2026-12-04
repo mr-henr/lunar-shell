@@ -197,7 +197,9 @@ planned for phase 4.
   pomodoro state machine (time is passed in, so it is unit tested) and the
   Open-Meteo request and response handling.
 - **Weather.** `shell_win::weather` runs each request on a short-lived
-  thread with WinRT's `HttpClient` and posts the parsed result back.
+  thread with WinHTTP (system proxy, TLS 1.2 or 1.3), falling back to WinRT's
+  `HttpClient`, and posts the parsed result back; a network failure and an
+  unknown city are reported separately.
 - **Rendering.** The panel redraws its whole content from the model on each
   change, reusing a pool of rounded rectangles (one layer) and text sprites
   (a layer above) and caching text surfaces, so the per-second pomodoro

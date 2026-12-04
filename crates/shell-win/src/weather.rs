@@ -1,28 +1,148 @@
 //! Weather for the widgets panel, from Open-Meteo (free, no key). Requests
 //! run on a short-lived thread and the result is posted back to a window.
+//!
+//! Requests go through WinHTTP, which uses the system proxy and does not
+//! fail when a certificate's revocation list cannot be reached (WinRT's
+//! `HttpClient` does, with 0x80072F8F, on some machines). `HttpClient` is
+//! kept as a fallback.
 
 use lunar_core::i18n::Lang;
 use lunar_core::widgets::{forecast_url, geocode_url, parse_forecast, parse_geocode, Place, Weather};
-use windows::core::HSTRING;
+use windows::core::{w, HSTRING, PCWSTR};
 use windows::Foundation::Uri;
 use windows::Web::Http::HttpClient;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Networking::WinHttp::{
+    WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable,
+    WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption,
+    INTERNET_DEFAULT_HTTPS_PORT, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE,
+    WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2, WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3, WINHTTP_OPTION_SECURE_PROTOCOLS,
+    WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
+};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+
+/// Why a request failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Failure {
+    /// No connection, TLS or server trouble (details are logged).
+    Network(String),
+    /// The service answered, but found nothing (unknown city).
+    NotFound,
+}
 
 /// What a request produced; posted as `Box<Reply>` in `lparam`.
 #[derive(Debug, Clone)]
 pub enum Reply {
-    Forecast(Result<Weather, String>),
+    Forecast(Result<Weather, Failure>),
     /// A city name was looked up.
-    Place(Result<Place, String>),
+    Place(Result<Place, Failure>),
 }
 
-fn get(url: &str) -> windows::core::Result<String> {
+/// Closes a WinHTTP handle when dropped.
+struct Handle(*mut core::ffi::c_void);
+
+impl Handle {
+    fn new(raw: *mut core::ffi::c_void) -> windows::core::Result<Self> {
+        if raw.is_null() {
+            Err(windows::core::Error::from_thread())
+        } else {
+            Ok(Handle(raw))
+        }
+    }
+}
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = WinHttpCloseHandle(self.0);
+        }
+    }
+}
+
+/// HTTPS GET with WinHTTP. Only `https://host/path?query` URLs.
+fn get_winhttp(url: &str) -> windows::core::Result<String> {
+    let rest = url.strip_prefix("https://").ok_or_else(windows::core::Error::empty)?;
+    let (host, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let host = HSTRING::from(host);
+    let path = HSTRING::from(if path.is_empty() { "/" } else { path });
+    unsafe {
+        let session = Handle::new(WinHttpOpen(
+            w!("LunarShell/0.1"),
+            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+            PCWSTR::null(),
+            PCWSTR::null(),
+            0,
+        ))?;
+        // TLS 1.2 and 1.3 where the system has it (older builds refuse 1.3).
+        let both = (WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3).to_le_bytes();
+        if WinHttpSetOption(Some(session.0), WINHTTP_OPTION_SECURE_PROTOCOLS, Some(&both)).is_err() {
+            let tls12 = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2.to_le_bytes();
+            let _ = WinHttpSetOption(Some(session.0), WINHTTP_OPTION_SECURE_PROTOCOLS, Some(&tls12));
+        }
+        let connect = Handle::new(WinHttpConnect(session.0, &host, INTERNET_DEFAULT_HTTPS_PORT, 0))?;
+        let request = Handle::new(WinHttpOpenRequest(
+            connect.0,
+            w!("GET"),
+            &path,
+            PCWSTR::null(),
+            PCWSTR::null(),
+            std::ptr::null(),
+            WINHTTP_FLAG_SECURE,
+        ))?;
+        WinHttpSendRequest(request.0, None, None, 0, 0, 0)?;
+        WinHttpReceiveResponse(request.0, std::ptr::null_mut())?;
+        let mut status = 0u32;
+        let mut len = size_of::<u32>() as u32;
+        WinHttpQueryHeaders(
+            request.0,
+            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+            PCWSTR::null(),
+            Some(&mut status as *mut u32 as *mut _),
+            &mut len,
+            std::ptr::null_mut(),
+        )?;
+        let mut body = Vec::new();
+        loop {
+            let mut available = 0u32;
+            WinHttpQueryDataAvailable(request.0, &mut available)?;
+            if available == 0 {
+                break;
+            }
+            let start = body.len();
+            body.resize(start + available as usize, 0);
+            let mut read = 0u32;
+            WinHttpReadData(request.0, body[start..].as_mut_ptr() as *mut _, available, &mut read)?;
+            body.truncate(start + read as usize);
+            if body.len() > 4 << 20 {
+                break;
+            }
+        }
+        if status != 200 {
+            return Err(windows::core::Error::new(windows::Win32::Foundation::E_FAIL, format!("HTTP {status}")));
+        }
+        Ok(String::from_utf8_lossy(&body).into_owned())
+    }
+}
+
+fn get_winrt(url: &str) -> windows::core::Result<String> {
     let client = HttpClient::new()?;
     let _ = client.DefaultRequestHeaders()?.UserAgent()?.TryParseAdd(&HSTRING::from("LunarShell/0.1"));
     let uri = Uri::CreateUri(&HSTRING::from(url))?;
     Ok(client.GetStringAsync(&uri)?.join()?.to_string_lossy())
+}
+
+fn get(url: &str) -> Result<String, Failure> {
+    match get_winhttp(url) {
+        Ok(body) => Ok(body),
+        Err(first) => {
+            log::warn!("weather: WinHTTP failed ({:#010x}: {}); trying HttpClient", first.code().0, first.message());
+            get_winrt(url).map_err(|e| {
+                log::warn!("weather: HttpClient failed ({:#010x}: {})", e.code().0, e.message());
+                Failure::Network(format!("{:#010x}", first.code().0))
+            })
+        }
+    }
 }
 
 fn run(hwnd: HWND, message: u32, job: impl FnOnce() -> Reply + Send + 'static) {
@@ -46,12 +166,12 @@ fn run(hwnd: HWND, message: u32, job: impl FnOnce() -> Reply + Send + 'static) {
 /// Fetches the current weather for `place`.
 pub fn fetch(hwnd: HWND, message: u32, place: Place, fahrenheit: bool) {
     run(hwnd, message, move || {
-        let result = get(&forecast_url(&place, fahrenheit))
-            .map_err(|e| e.message())
-            .and_then(|json| parse_forecast(&json).ok_or_else(|| "unexpected weather data".to_string()));
-        if let Err(e) = &result {
-            log::warn!("weather: {e}");
-        }
+        let result = get(&forecast_url(&place, fahrenheit)).and_then(|json| {
+            parse_forecast(&json).ok_or_else(|| {
+                log::warn!("weather: unexpected forecast data");
+                Failure::Network("unexpected data".into())
+            })
+        });
         Reply::Forecast(result)
     });
 }
@@ -59,9 +179,11 @@ pub fn fetch(hwnd: HWND, message: u32, place: Place, fahrenheit: bool) {
 /// Looks up a city by name.
 pub fn find_place(hwnd: HWND, message: u32, name: String, lang: Lang) {
     run(hwnd, message, move || {
-        let result = get(&geocode_url(&name, lang))
-            .map_err(|e| e.message())
-            .and_then(|json| parse_geocode(&json).ok_or_else(|| "not found".to_string()));
+        // The service answers without "results" when nothing matches.
+        let result = get(&geocode_url(&name, lang)).and_then(|json| parse_geocode(&json).ok_or(Failure::NotFound));
+        if result == Err(Failure::NotFound) {
+            log::info!("weather: no place named {name:?}");
+        }
         Reply::Place(result)
     });
 }

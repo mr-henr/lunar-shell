@@ -96,6 +96,7 @@ pub enum Text {
     BreakDone,
     WidgetsHint,
     BoardHint,
+    Paused,
 }
 
 pub fn tr(lang: Lang, text: Text) -> &'static str {
@@ -220,6 +221,8 @@ pub fn tr(lang: Lang, text: Text) -> &'static str {
         (Lang::PtBr, WidgetsHint) => "Enter adiciona · Clique marca · Botão direito apaga",
         (Lang::En, BoardHint) => "Click moves right · Right click moves left · Click in Done removes",
         (Lang::PtBr, BoardHint) => "Clique avança · Botão direito volta · Clique em Feito apaga",
+        (Lang::En, Paused) => "paused",
+        (Lang::PtBr, Paused) => "pausado",
     }
 }
 
