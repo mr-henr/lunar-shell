@@ -406,6 +406,9 @@ pub fn is_excluded(path: &str, exclude_dirs: &[String], exclude_extensions: &[St
 }
 
 /// Windows settings pages, searchable in English and Portuguese.
+/// Launcher target that opens Lunar's own settings window.
+pub const LUNAR_SETTINGS: &str = "lunar:settings";
+
 pub fn settings_entries(lang: Lang) -> Vec<Entry> {
     const PAGES: &[(&str, &str, &str, &str)] = &[
         ("Display", "Tela", "ms-settings:display", "monitor resolution brightness resolucao brilho escala scale"),
@@ -456,6 +459,12 @@ pub fn settings_entries(lang: Lang) -> Vec<Entry> {
         ("Clipboard", "Área de transferência", "ms-settings:clipboard", "copy paste copiar colar history historico"),
         ("Control Panel", "Painel de Controle", "control.exe", "classic classico"),
         ("Task Manager", "Gerenciador de Tarefas", "taskmgr.exe", "processes processos cpu memory memoria"),
+        (
+            "Lunar settings",
+            "Configurações do Lunar",
+            LUNAR_SETTINGS,
+            "dock theme tema wallpaper papel de parede preferences preferencias",
+        ),
     ];
     PAGES
         .iter()

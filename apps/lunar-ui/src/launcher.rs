@@ -12,7 +12,7 @@ use lunar_core::files::{self, FileIndex};
 use lunar_core::i18n::{tr, Lang, Text};
 use lunar_core::launcher::{
     app_keywords, is_excluded, is_web_url, parse_query, query_words, search, search_by, settings_entries,
-    web_search_url, Entry, History, Kind,
+    web_search_url, Entry, History, Kind, LUNAR_SETTINGS,
 };
 use shell_win::clipboard::{Captured, WM_CLIPBOARDUPDATE};
 use shell_win::{apps, clipboard, icons, launch, recent, windows_list};
@@ -195,6 +195,8 @@ pub struct Launcher {
     previous: HWND,
     /// A search is waiting for typing to pause.
     search_pending: bool,
+    /// The user picked "Lunar settings".
+    settings_requested: bool,
     /// The last file prefilter: its query and the matching items, reused
     /// while the query only grows.
     file_candidates: Option<(String, Vec<u32>)>,
@@ -247,6 +249,7 @@ impl Launcher {
             clip_thumbs: HashMap::new(),
             previous: HWND::default(),
             search_pending: false,
+            settings_requested: false,
             file_candidates: None,
         };
         launcher.watch_clipboard();
@@ -328,6 +331,10 @@ impl Launcher {
         } else {
             self.show();
         }
+    }
+
+    pub fn take_settings_request(&mut self) -> bool {
+        std::mem::take(&mut self.settings_requested)
     }
 
     /// Opens the clipboard history (Win+V), or closes it if it is open.
@@ -1035,6 +1042,10 @@ impl Launcher {
             return;
         }
         self.hide();
+        if item.target == LUNAR_SETTINGS {
+            self.settings_requested = true;
+            return;
+        }
         let ok = match item.kind {
             Kind::Calculator => {
                 clipboard::set_text(self.hwnd, &item.target);

@@ -76,6 +76,7 @@ const CMD_CLOSE: usize = 2;
 const CMD_NEW_WINDOW: usize = 3;
 const CMD_EDIT_CONFIG: usize = 10;
 const CMD_RELOAD: usize = 11;
+const CMD_SETTINGS: usize = 13;
 const CMD_QUIT: usize = 12;
 
 const DOT: f32 = 5.0;
@@ -197,6 +198,7 @@ pub struct Dock {
     saved: Option<Config>,
     /// Set when the user asked to reload the settings from the menu.
     reload_requested: bool,
+    settings_requested: bool,
     glass: Glass,
     label: Label,
     /// Rendered app names: brush, width and height.
@@ -288,6 +290,7 @@ impl Dock {
             win,
             saved: None,
             reload_requested: false,
+            settings_requested: false,
             glass,
             label,
             label_cache: HashMap::new(),
@@ -1622,6 +1625,7 @@ impl Dock {
                 let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
             }
         }
+        add(CMD_SETTINGS, tr(self.lang, Text::LunarSettings));
         add(CMD_EDIT_CONFIG, tr(self.lang, Text::EditSettings));
         add(CMD_RELOAD, tr(self.lang, Text::ReloadSettings));
         add(CMD_QUIT, tr(self.lang, Text::Quit));
@@ -1661,6 +1665,7 @@ impl Dock {
                 launch::open(&config::config_path().to_string_lossy(), None);
             }
             (CMD_RELOAD, _) => self.reload_requested = true,
+            (CMD_SETTINGS, _) => self.settings_requested = true,
             (CMD_QUIT, _) => request_exit(self.hwnd, 0, "Quit chosen in the dock menu"),
             _ => {}
         }
@@ -1871,6 +1876,10 @@ impl Dock {
     /// Settings the dock changed and saved itself, if any.
     pub fn take_saved_config(&mut self) -> Option<Config> {
         self.saved.take()
+    }
+
+    pub fn take_settings_request(&mut self) -> bool {
+        std::mem::take(&mut self.settings_requested)
     }
 
     pub fn take_reload_request(&mut self) -> bool {

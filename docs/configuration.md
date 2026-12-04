@@ -4,6 +4,12 @@ Lunar reads `%APPDATA%\Lunar\config.toml`. The file is created with defaults
 on first run and reloaded automatically when it changes. Missing keys use their
 defaults and out-of-range values are clamped, so a partial file is fine.
 
+Most options can also be changed in the **settings window**: right-click the
+dock and choose *Settings…*, or search "Lunar settings" in the launcher.
+Each change is saved to this file at once and applied live. Options that
+take free text (paths, colors, lists, hotkeys) stay in the file, which the
+window opens.
+
 The top-level `version` key records the settings format. Files written by
 older builds are migrated once at startup and saved again; for example,
 version 1 files get `dock.reserve_space = false` and `shell.win_key =

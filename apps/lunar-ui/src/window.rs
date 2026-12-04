@@ -11,6 +11,7 @@ use crate::island::Island;
 use crate::launcher::Launcher;
 use crate::previews::Previews;
 use crate::radial::Radial;
+use crate::settings::SettingsWindow;
 use crate::topbar::TopBar;
 use crate::wallpaper::Wallpaper;
 use crate::widgets::Widgets;
@@ -33,8 +34,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PostQuitMessage, RegisterClassW, TranslateMessage, CS_DBLCLKS, IDC_ARROW, MA_ACTIVATE, MA_NOACTIVATE, MSG,
     WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION,
     WM_HOTKEY, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
-    WM_QUERYENDSESSION, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE,
-    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WM_QUERYENDSESSION, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_EX_APPWINDOW,
+    WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 /// Not exported by the `windows` crate under this feature set.
@@ -43,6 +44,7 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 const CLASS_DOCK: PCWSTR = w!("LunarShell.Dock");
 const CLASS_TOPBAR: PCWSTR = w!("LunarShell.TopBar");
 const CLASS_WALLPAPER: PCWSTR = w!("LunarShell.Wallpaper");
+const CLASS_SETTINGS: PCWSTR = w!("LunarShell.Settings");
 const CLASS_LAUNCHER: PCWSTR = w!("LunarShell.Launcher");
 const CLASS_ISLAND: PCWSTR = w!("LunarShell.Island");
 const CLASS_CONTROLS: PCWSTR = w!("LunarShell.Controls");
@@ -60,6 +62,7 @@ thread_local! {
     static LAUNCHER_HWND: Cell<isize> = const { Cell::new(0) };
     static CONTROLS_HWND: Cell<isize> = const { Cell::new(0) };
     static WIDGETS_HWND: Cell<isize> = const { Cell::new(0) };
+    static SETTINGS_HWND: Cell<isize> = const { Cell::new(0) };
 }
 
 /// Closes every Lunar window; the process then exits with `code`.
@@ -195,6 +198,7 @@ struct App {
     topbar: Option<TopBar>,
     island: Option<Island>,
     wallpaper: Option<Wallpaper>,
+    settings: SettingsWindow,
     launcher: Launcher,
     controls: ControlCenter,
     radial: Option<Radial>,
@@ -247,6 +251,8 @@ impl App {
                 self.widgets.on_display_change();
             }
             self.widgets.handle(msg, wparam, lparam)
+        } else if hwnd == self.settings.hwnd() {
+            self.settings.handle(msg, wparam, lparam)
         } else if let Some(wp) = self.wallpaper.as_mut().filter(|w| w.hwnd() == hwnd) {
             if wp.handle(msg, wparam, lparam) {
                 Some(LRESULT(0))
@@ -324,8 +330,14 @@ impl App {
     /// Work that follows any message: settings changed by a surface, and
     /// hiding the top bar with the dock while a full-screen app runs.
     fn after_message(&mut self) {
-        if self.dock.take_reload_request() {
+        if self.dock.take_reload_request() || self.settings.take_changed() {
             self.reload();
+        }
+        if self.dock.take_settings_request() | self.launcher.take_settings_request() {
+            self.launcher.hide();
+            self.controls.hide();
+            self.widgets.hide();
+            self.settings.show();
         }
         if let Some(cfg) = self.dock.take_saved_config() {
             self.cfg = cfg;
@@ -442,6 +454,7 @@ impl App {
             self.widgets.hide();
         }
         self.widgets.apply_config(cfg.widgets.clone(), lang);
+        self.settings.set_config(cfg.clone(), lang);
         self.cfg = cfg;
         if moved {
             self.on_display_change();
@@ -517,6 +530,10 @@ impl App {
         self.close_island();
         self.close_topbar();
         self.close_wallpaper();
+        self.settings.hide();
+        unsafe {
+            let _ = DestroyWindow(self.settings.hwnd());
+        }
         unsafe {
             let _ = DestroyWindow(self.launcher.hwnd());
         }
@@ -535,7 +552,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             let raw = hwnd.0 as isize;
             let launcher = LAUNCHER_HWND.with(|h| h.get()) == raw
                 || CONTROLS_HWND.with(|h| h.get()) == raw
-                || WIDGETS_HWND.with(|h| h.get()) == raw;
+                || WIDGETS_HWND.with(|h| h.get()) == raw
+                || SETTINGS_HWND.with(|h| h.get()) == raw;
             return LRESULT(if launcher { MA_ACTIVATE } else { MA_NOACTIVATE } as isize);
         }
         WM_CLOSE if DOCK_HWND.with(|h| h.get()) == hwnd.0 as isize => {
@@ -617,6 +635,7 @@ pub fn run() -> Result<i32> {
         CLASS_WIDGETS,
         CLASS_PREVIEWS,
         CLASS_WALLPAPER,
+        CLASS_SETTINGS,
     ] {
         register_class(class)?;
     }
@@ -646,6 +665,11 @@ pub fn run() -> Result<i32> {
     let radial = create_radial(&comp, &cfg, lang);
     let wallpaper = if cfg.wallpaper.enabled { create_wallpaper(&comp, &cfg) } else { None };
 
+    let settings_ex = WINDOW_EX_STYLE(WS_EX_NOREDIRECTIONBITMAP.0 | WS_EX_APPWINDOW.0);
+    let settings_hwnd = create_window(CLASS_SETTINGS, w!("Lunar Settings"), settings_ex)?;
+    SETTINGS_HWND.with(|h| h.set(settings_hwnd.0 as isize));
+    let settings = SettingsWindow::new(settings_hwnd, comp.clone(), cfg.clone(), lang)?;
+
     let previews_hwnd = create_window(CLASS_PREVIEWS, w!("Lunar Window Previews"), surface_style())?;
     let previews = Previews::new(previews_hwnd, comp.clone())?;
 
@@ -657,6 +681,7 @@ pub fn run() -> Result<i32> {
         topbar,
         island,
         wallpaper,
+        settings,
         launcher,
         controls,
         radial,

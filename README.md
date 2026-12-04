@@ -59,7 +59,8 @@ see the [roadmap](docs/roadmap.md).
 | Widgets on Win + W or the top bar: weather, pomodoro, tasks, quick note, kanban board | Implemented |
 | Themes: Windows or custom accent color, one glass transparency setting for every surface | Implemented |
 | Live video wallpaper behind the desktop icons, decoded by the GPU, paused while covered or on battery saver | Implemented |
-| Own tray icons, shader wallpapers, settings app | Planned |
+| Settings window: every common option as toggles, choices and steppers, applied live | Implemented |
+| Own tray icons, shader wallpapers | Planned |
 
 ## Getting started
 

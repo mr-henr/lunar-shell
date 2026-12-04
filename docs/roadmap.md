@@ -9,7 +9,7 @@ Each phase starts only after the previous one meets its exit criteria.
 | 2. Top bar and launcher (MVP) | Clock, tray, CPU/RAM, launcher for apps and settings with type filters and exclusions | Daily use without the native taskbar and Start | Implemented and validated on hardware (own tray icons moved to phase 6) |
 | 3. Dynamic island and control center | Media, notifications (listener with sparse package), Wi-Fi, Bluetooth, volume, brightness | | Implemented and validated on hardware |
 | 4. Productivity | Clipboard history, radial file converter (Ctrl + drag), widgets (tasks, notes, kanban, weather, pomodoro) | | Implemented and validated on hardware (clipboard history, radial file converter, widgets). An NTFS fast file index was dropped: it needed an elevated helper that Microsoft Defender flags, and the folder walk is fast enough |
-| 5. Wallpaper and themes | `.lwp` light wallpaper format and converter, hardware video playback, shader wallpapers, theme editor, settings app | | In progress (done, pending validation on hardware: themes with accent color and glass strength, live video wallpaper, light wallpaper copies; the `.lwp` format was replaced by cached MP4 copies tuned for the monitor) |
+| 5. Wallpaper and themes | `.lwp` light wallpaper format and converter, hardware video playback, shader wallpapers, theme editor, settings app | | In progress (done, pending validation on hardware: themes with accent color and glass strength, live video wallpaper, light wallpaper copies; the `.lwp` format was replaced by cached MP4 copies tuned for the monitor; settings window) |
 | 6. Full shell mode and distribution | Own system tray host (`Shell_TrayWnd`), installer, auto-update, signed builds | | Planned |
 
 ## Next up

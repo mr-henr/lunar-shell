@@ -39,6 +39,19 @@ strength re-tints every live plate in place, without rebuilding visuals,
 and dropped plates are pruned. The Windows accent is read from
 `UISettings` at startup, on settings reload and on `WM_SETTINGCHANGE`.
 
+## Settings window
+
+The options shown are data, not code: `lunar_core::settings::SECTIONS`
+lists each row's key path (`"dock.autohide"`), its words in English and
+Portuguese and its control (toggle, choice, number with range and step).
+Values are read and written through the TOML form of `Config`, so a change
+goes through the same deserializing and sanitizing as a hand-edited file,
+and a unit test checks that every row points at a real setting of the
+right type and that every choice is accepted. The window (`settings.rs`)
+draws the rows on glass, saves each change to `config.toml` and asks the
+app to reload, which applies it to every surface. It frees its text images
+when closed.
+
 ## Live wallpaper
 
 The wallpaper window sits behind the desktop icons. `shell_win::desktop::host`

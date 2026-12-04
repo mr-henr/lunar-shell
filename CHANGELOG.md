@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Settings window (dock menu *Settings…* or "Lunar settings" in the
+  launcher): sections for general, appearance, dock, top bar and island,
+  launcher and clipboard, wallpaper, widgets and converter. Toggles,
+  segmented choices and − / + steppers save to `config.toml` at once and
+  apply live; a link opens the file for the remaining options.
 - Light wallpapers: a heavy video (larger than the monitor or above 30 fps)
   is re-encoded once in the background, at low priority, into a cached
   copy sized for the monitor, at most 30 fps and without audio, which

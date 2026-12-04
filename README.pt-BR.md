@@ -59,7 +59,8 @@ implementadas; veja o [roadmap](docs/roadmap.md).
 | Widgets no Win + W ou na barra superior: clima, pomodoro, tarefas, nota rápida, quadro kanban | Implementado |
 | Temas: cor de destaque do Windows ou personalizada, uma opção de transparência do vidro para todas as superfícies | Pronto |
 | Papel de parede em vídeo atrás dos ícones da área de trabalho, decodificado pela GPU, pausado quando coberto ou na economia de bateria | Pronto |
-| Ícones próprios da bandeja, papéis de parede com shader, app de configurações | Planejado |
+| Janela de configurações: as opções mais usadas como chaves, escolhas e botões de − e +, aplicadas na hora | Pronto |
+| Ícones próprios da bandeja, papéis de parede com shader | Planejado |
 
 ## Primeiros passos
 

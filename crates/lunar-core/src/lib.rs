@@ -12,6 +12,7 @@ pub mod i18n;
 pub mod launcher;
 pub mod layout;
 pub mod logging;
+pub mod settings;
 pub mod theme;
 pub mod wallpaper;
 pub mod widgets;
