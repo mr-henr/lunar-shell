@@ -169,6 +169,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Every exit path is logged: Quit in the dock menu, the emergency hotkey, a
+  close sent by another program, and Windows sign-out or shutdown (which
+  now also restores the native taskbar).
 - Faster file search in the launcher: a literal prefilter over pre-folded
   names, narrowed from the previous result while the query grows, and a
   short typing debounce on large indexes.

@@ -1661,7 +1661,7 @@ impl Dock {
                 launch::open(&config::config_path().to_string_lossy(), None);
             }
             (CMD_RELOAD, _) => self.reload_requested = true,
-            (CMD_QUIT, _) => request_exit(self.hwnd, 0),
+            (CMD_QUIT, _) => request_exit(self.hwnd, 0, "Quit chosen in the dock menu"),
             _ => {}
         }
     }
@@ -1743,7 +1743,7 @@ impl Dock {
     pub fn on_hotkey(&mut self, id: i32) -> bool {
         if id == HOTKEY_EMERGENCY {
             log::warn!("emergency hotkey: restoring the native taskbar and quitting");
-            request_exit(self.hwnd, 0);
+            request_exit(self.hwnd, 0, "emergency hotkey");
         }
         id == HOTKEY_LAUNCHER
     }

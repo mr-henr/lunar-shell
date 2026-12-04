@@ -30,10 +30,10 @@ use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CON
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, LoadCursorW, PostMessageW,
     PostQuitMessage, RegisterClassW, TranslateMessage, CS_DBLCLKS, IDC_ARROW, MA_ACTIVATE, MA_NOACTIVATE, MSG,
-    WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_RBUTTONDOWN,
-    WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_POPUP,
+    WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION,
+    WM_HOTKEY, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
+    WM_QUERYENDSESSION, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE,
+    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 /// Not exported by the `windows` crate under this feature set.
@@ -51,6 +51,8 @@ const CLASS_PREVIEWS: PCWSTR = w!("LunarShell.Previews");
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
     static EXIT_CODE: Cell<i32> = const { Cell::new(0) };
+    /// Set when Lunar itself asked to quit, so an outside close is told apart.
+    static EXIT_REQUESTED: Cell<bool> = const { Cell::new(false) };
     /// Raw handles, readable while the app is borrowed (e.g. during WM_DESTROY).
     static DOCK_HWND: Cell<isize> = const { Cell::new(0) };
     static LAUNCHER_HWND: Cell<isize> = const { Cell::new(0) };
@@ -60,8 +62,11 @@ thread_local! {
 
 /// Closes every Lunar window; the process then exits with `code`.
 /// Safe to call from inside a handler: the close is posted, not sent.
-pub fn request_exit(hwnd: HWND, code: i32) {
+/// `reason` goes to the log, so every exit can be traced.
+pub fn request_exit(hwnd: HWND, code: i32, reason: &str) {
+    log::info!("exit requested: {reason} (code {code})");
     EXIT_CODE.with(|c| c.set(code));
+    EXIT_REQUESTED.with(|r| r.set(true));
     unsafe {
         let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
     }
@@ -477,7 +482,23 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 || WIDGETS_HWND.with(|h| h.get()) == raw;
             return LRESULT(if launcher { MA_ACTIVATE } else { MA_NOACTIVATE } as isize);
         }
+        WM_CLOSE if DOCK_HWND.with(|h| h.get()) == hwnd.0 as isize => {
+            if !EXIT_REQUESTED.with(|r| r.get()) {
+                log::warn!("the dock window was closed from outside Lunar (another program sent WM_CLOSE); quitting");
+            }
+        }
+        WM_QUERYENDSESSION if DOCK_HWND.with(|h| h.get()) == hwnd.0 as isize => {
+            log::info!("Windows is signing out or shutting down (flags {:#x})", lparam.0);
+        }
+        WM_ENDSESSION if DOCK_HWND.with(|h| h.get()) == hwnd.0 as isize && wparam.0 != 0 => {
+            log::info!("session ending; restoring the native taskbar");
+            if let Some(app) = APP.with(|a| a.try_borrow_mut().ok().and_then(|mut a| a.take())) {
+                app.shutdown();
+            }
+            return LRESULT(0);
+        }
         WM_DESTROY if DOCK_HWND.with(|h| h.get()) == hwnd.0 as isize => {
+            log::info!("dock window destroyed; shutting down");
             if let Some(app) = APP.with(|a| a.try_borrow_mut().ok().and_then(|mut a| a.take())) {
                 app.shutdown();
             }
