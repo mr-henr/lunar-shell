@@ -110,6 +110,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Auto-hide no longer flickers when the pointer rests on the screen edge
+  under a revealed dock: the edge band counts as part of the dock.
+- The dock divider is easier to see on light and busy wallpapers.
+- Previews of minimized windows are dimmed, since Windows only offers their
+  last frame.
 - Esc or switching windows (Alt+Tab) during a dock drag cancels it, and
   the button release that follows is not taken as a click.
 - A pin made from a shortcut (`.lnk`) matches the program the shortcut
@@ -159,6 +164,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Lower memory use: the launcher's file index stores paths in one compact
+  buffer, and clipboard history keeps image data within a fixed budget
+  (48 MB), dropping the oldest unpinned images first.
 - The top bar shows the date and time on the right, leaving the center to the
   dynamic island.
 - The `lunar-dock` app is now `lunar-ui` and hosts the dock, the top bar and

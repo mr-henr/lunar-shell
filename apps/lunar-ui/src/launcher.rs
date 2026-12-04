@@ -5,15 +5,18 @@
 //! handed back to the UI thread with a posted message, so typing never waits
 //! for the disk.
 
+use lunar_core::calc;
 use lunar_core::clipboard::{age, ClipContent, ClipHistory};
 use lunar_core::config::{self, ClipboardConfig, LauncherConfig};
+use lunar_core::files::{self, FileIndex};
 use lunar_core::i18n::{tr, Lang, Text};
 use lunar_core::launcher::{
-    app_keywords, is_excluded, is_web_url, parse_query, search, settings_entries, web_search_url, Entry, History, Kind,
+    app_keywords, is_excluded, is_web_url, parse_query, search, search_by, settings_entries, web_search_url, Entry,
+    History, Kind,
 };
-use lunar_core::{calc, files};
 use shell_win::clipboard::{Captured, WM_CLIPBOARDUPDATE};
 use shell_win::{apps, clipboard, icons, launch, recent, windows_list};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -44,7 +47,7 @@ use windows::UI::Composition::{
 
 /// A worker thread finished listing installed apps (`lparam`: `Box<Vec<Entry>>`).
 pub const WM_LAUNCHER_APPS: u32 = WM_APP + 10;
-/// A worker thread finished indexing files (`lparam`: `Box<Vec<Entry>>`).
+/// A worker thread finished indexing files (`lparam`: `Box<FileIndex>`).
 pub const WM_LAUNCHER_FILES: u32 = WM_APP + 11;
 /// Posted by the recent items reader with a `Box<Vec<Entry>>`.
 pub const WM_LAUNCHER_RECENT: u32 = WM_APP + 12;
@@ -164,7 +167,7 @@ pub struct Launcher {
     results: Vec<ResultItem>,
     apps: Vec<Entry>,
     settings: Vec<Entry>,
-    files: Vec<Entry>,
+    files: FileIndex,
     apps_at: Option<Instant>,
     apps_loading: bool,
     files_at: Option<Instant>,
@@ -214,7 +217,7 @@ impl Launcher {
             selected: 0,
             results: Vec::new(),
             apps: Vec::new(),
-            files: Vec::new(),
+            files: FileIndex::default(),
             apps_at: None,
             apps_loading: false,
             files_at: None,
@@ -451,7 +454,12 @@ impl Launcher {
         std::thread::spawn(move || {
             let started = Instant::now();
             let entries = files::index(&roots, &dirs, &exts, max);
-            log::info!("launcher: {} files and folders indexed in {:?}", entries.len(), started.elapsed());
+            log::info!(
+                "launcher: {} files and folders indexed in {:?} ({} KB)",
+                entries.len(),
+                started.elapsed(),
+                entries.bytes() / 1024
+            );
             post_box(target, WM_LAUNCHER_FILES, entries);
         });
     }
@@ -539,23 +547,33 @@ impl Launcher {
             }
         }
 
-        let mut hits: Vec<(u32, &Entry)> = Vec::new();
+        let mut found: Vec<(u32, Cow<Entry>)> = Vec::new();
         for list in [&self.apps, &self.settings] {
-            hits.extend(
-                search(list, &q, defaults, &self.history, limit).into_iter().map(|h| (h.score, &list[h.index])),
+            found.extend(
+                search(list, &q, defaults, &self.history, limit)
+                    .into_iter()
+                    .map(|h| (h.score, Cow::Borrowed(&list[h.index]))),
             );
         }
         let recent = self.cfg.recent_files;
         let is_recent = |target: &str| recent && self.recent.iter().any(|r| r.target == target);
+        let boost = |target: &str| if is_recent(target) { RECENT_BOOST } else { 0 };
         if !q.text.is_empty() {
-            let lists: &[&Vec<Entry>] = if recent { &[&self.files, &self.recent] } else { &[&self.files] };
-            for list in lists {
-                hits.extend(search(list, &q, defaults, &self.history, limit).into_iter().map(|h| {
-                    let e = &list[h.index];
-                    (h.score + if is_recent(&e.target) { RECENT_BOOST } else { 0 }, e)
+            let files = &self.files;
+            found.extend(
+                search_by(files.len(), |i| files.view(i), &q, defaults, &self.history, limit).into_iter().map(|h| {
+                    let e = files.entry(h.index);
+                    (h.score + boost(&e.target), Cow::Owned(e))
+                }),
+            );
+            if recent {
+                found.extend(search(&self.recent, &q, defaults, &self.history, limit).into_iter().map(|h| {
+                    let e = &self.recent[h.index];
+                    (h.score + boost(&e.target), Cow::Borrowed(e))
                 }));
             }
         }
+        let mut hits: Vec<(u32, &Entry)> = found.iter().map(|(score, e)| (*score, e.as_ref())).collect();
         hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.len().cmp(&b.1.name.len())));
         let mut seen: Vec<&str> = Vec::new();
         hits.retain(|(_, e)| {
@@ -1240,14 +1258,14 @@ impl Launcher {
                 }
             }
             WM_LAUNCHER_APPS | WM_LAUNCHER_FILES => {
-                // SAFETY: posted by `post_box` with a leaked `Box<Vec<Entry>>`.
-                let entries = *unsafe { Box::from_raw(lparam.0 as *mut Vec<Entry>) };
                 if msg == WM_LAUNCHER_APPS {
-                    self.apps = entries;
+                    // SAFETY: posted by `post_box` with a leaked `Box<Vec<Entry>>`.
+                    self.apps = *unsafe { Box::from_raw(lparam.0 as *mut Vec<Entry>) };
                     self.apps_at = Some(Instant::now());
                     self.apps_loading = false;
                 } else {
-                    self.files = entries;
+                    // SAFETY: posted by `post_box` with a leaked `Box<FileIndex>`.
+                    self.files = *unsafe { Box::from_raw(lparam.0 as *mut FileIndex) };
                     self.files_at = Some(Instant::now());
                     self.files_loading = false;
                 }

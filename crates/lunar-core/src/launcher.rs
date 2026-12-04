@@ -174,6 +174,34 @@ pub struct Hit {
 /// Ranks `entries` for `query`. With an empty query it returns the most used
 /// entries. `default_kinds` applies when the query has no kind prefix.
 pub fn search(entries: &[Entry], query: &Query, default_kinds: &[Kind], history: &History, limit: usize) -> Vec<Hit> {
+    search_by(entries.len(), |i| entries[i].view(), query, default_kinds, history, limit)
+}
+
+/// A borrowed view of an entry, so large lists can store entries compactly
+/// (see [`crate::files::FileIndex`]) and still be searched.
+#[derive(Debug, Clone, Copy)]
+pub struct EntryView<'a> {
+    pub kind: Kind,
+    pub name: &'a str,
+    pub keywords: &'a str,
+    pub target: &'a str,
+}
+
+impl Entry {
+    pub fn view(&self) -> EntryView<'_> {
+        EntryView { kind: self.kind, name: &self.name, keywords: &self.keywords, target: &self.target }
+    }
+}
+
+/// [`search`] over `n` entries read through `get`.
+pub fn search_by<'a>(
+    n: usize,
+    get: impl Fn(usize) -> EntryView<'a>,
+    query: &Query,
+    default_kinds: &[Kind],
+    history: &History,
+    limit: usize,
+) -> Vec<Hit> {
     let allowed = |k: Kind| match query.kind {
         Some(only) => k == only,
         None => default_kinds.contains(&k),
@@ -181,11 +209,10 @@ pub fn search(entries: &[Entry], query: &Query, default_kinds: &[Kind], history:
     let mut hits: Vec<Hit> = Vec::new();
 
     if query.text.is_empty() {
-        hits = entries
-            .iter()
-            .enumerate()
+        hits = (0..n)
+            .map(|i| (i, get(i)))
             .filter(|(_, e)| allowed(e.kind) && e.kind == Kind::Apps)
-            .map(|(i, e)| Hit { index: i, score: history.boost(&e.target) })
+            .map(|(i, e)| Hit { index: i, score: history.boost(e.target) })
             .filter(|h| h.score > 0)
             .collect();
     } else {
@@ -193,23 +220,24 @@ pub fn search(entries: &[Entry], query: &Query, default_kinds: &[Kind], history:
         let mut matcher = Matcher::new(nucleo_matcher::Config::DEFAULT);
         let mut buf = Vec::new();
         let q = Folded::query(&query.text);
-        for (i, e) in entries.iter().enumerate() {
+        for i in 0..n {
+            let e = get(i);
             if !allowed(e.kind) {
                 continue;
             }
-            let literal = literal_score(&Folded::new(&e.name), &q)
-                .max(literal_score(&Folded::new(&e.keywords), &q).map(|s| s * 3 / 4));
+            let literal = literal_score(&Folded::new(e.name), &q)
+                .max(literal_score(&Folded::new(e.keywords), &q).map(|s| s * 3 / 4));
             let files = matches!(e.kind, Kind::Files | Kind::Folders);
             // Files are many and their names arbitrary: scattered fuzzy
             // matches there are noise, so they need the text as typed.
             if files && literal.is_none() {
                 continue;
             }
-            let name_score = pattern.score(Utf32Str::new(&e.name, &mut buf), &mut matcher);
+            let name_score = pattern.score(Utf32Str::new(e.name, &mut buf), &mut matcher);
             let key_score = if e.keywords.is_empty() {
                 None
             } else {
-                pattern.score(Utf32Str::new(&e.keywords, &mut buf), &mut matcher).map(|s| s * 3 / 4)
+                pattern.score(Utf32Str::new(e.keywords, &mut buf), &mut matcher).map(|s| s * 3 / 4)
             };
             let fuzzy = name_score.max(key_score);
             if fuzzy.is_none() && literal.is_none() {
@@ -217,13 +245,11 @@ pub fn search(entries: &[Entry], query: &Query, default_kinds: &[Kind], history:
             }
             let literal = literal.unwrap_or(0);
             let literal = if files { literal / 2 } else { literal };
-            let score = fuzzy.unwrap_or(0) + literal + e.kind.weight() + history.boost(&e.target);
+            let score = fuzzy.unwrap_or(0) + literal + e.kind.weight() + history.boost(e.target);
             hits.push(Hit { index: i, score });
         }
     }
-    hits.sort_by(|a, b| {
-        b.score.cmp(&a.score).then_with(|| entries[a.index].name.len().cmp(&entries[b.index].name.len()))
-    });
+    hits.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| get(a.index).name.len().cmp(&get(b.index).name.len())));
     hits.truncate(limit);
     hits
 }

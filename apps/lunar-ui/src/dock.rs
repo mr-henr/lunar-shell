@@ -352,7 +352,8 @@ impl Dock {
         let glass = Glass::new(c, &style, &plate_anim)?;
 
         let divider = c.CreateSpriteVisual()?;
-        divider.SetBrush(&c.CreateColorBrushWithColor(argb(70, 255, 255, 255))?)?;
+        // Light enough to read on dark glass too.
+        divider.SetBrush(&c.CreateColorBrushWithColor(argb(150, 255, 255, 255))?)?;
         divider.SetImplicitAnimations(&anim::implicit(c, 0, &["Offset"], &[])?)?;
 
         let icons_layer = c.CreateContainerVisual()?;
@@ -1118,14 +1119,16 @@ impl Dock {
                 _ => (t + gap - REVEAL_STRIP, t + gap),
             }
         } else if self.expanded {
+            // The band between the dock and the screen edge counts as the
+            // dock, so resting the pointer on the edge does not hide it.
             match self.cfg.dock.position {
-                DockPosition::Left => (gap, t + gap),
-                _ => (0, t),
+                DockPosition::Left => (0, t + gap),
+                _ => (0, t + gap),
             }
         } else {
             match self.cfg.dock.position {
-                DockPosition::Left => (gap, gap + pt),
-                _ => (t - pt, t),
+                DockPosition::Left => (0, gap + pt),
+                _ => (t - pt, t + gap),
             }
         };
         let region = if self.vertical() { (c0, start, c1, end) } else { (start, c0, end, c1) };

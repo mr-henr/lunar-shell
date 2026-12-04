@@ -1,7 +1,7 @@
 //! A simple file and folder index for the launcher: walks the configured
 //! roots and keeps names in memory.
 
-use crate::launcher::{is_excluded, Entry, Kind};
+use crate::launcher::{is_excluded, Entry, EntryView, Kind};
 use std::path::{Path, PathBuf};
 
 const MAX_DEPTH: usize = 12;
@@ -28,17 +28,87 @@ fn is_hidden(_meta: &std::fs::Metadata) -> bool {
     false
 }
 
-/// Walks `roots` and returns up to `max` entries for files and folders,
-/// skipping hidden items, links and anything excluded.
-pub fn index(roots: &[PathBuf], exclude_dirs: &[String], exclude_extensions: &[String], max: usize) -> Vec<Entry> {
-    let mut out = Vec::new();
+/// Files and folders kept compactly: every path in one string buffer, plus
+/// offsets. A walk of the user folders can list a few hundred thousand
+/// items; as separate `Entry` values (name, path and folder as three
+/// strings each) they took three times the memory.
+#[derive(Debug, Default, Clone)]
+pub struct FileIndex {
+    paths: String,
+    items: Vec<Item>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Item {
+    start: u32,
+    len: u32,
+    /// Offset of the name within the path.
+    name: u32,
+    dir: bool,
+}
+
+impl FileIndex {
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    fn push(&mut self, path: &str, dir: bool) {
+        let start = self.paths.len() as u32;
+        let name = path.rfind(['\\', '/']).map(|i| i + 1).unwrap_or(0) as u32;
+        self.paths.push_str(path);
+        self.items.push(Item { start, len: path.len() as u32, name, dir });
+    }
+
+    fn path(&self, it: &Item) -> &str {
+        &self.paths[it.start as usize..(it.start + it.len) as usize]
+    }
+
+    /// Entry `i` as a search view (no allocation).
+    pub fn view(&self, i: usize) -> EntryView<'_> {
+        let it = &self.items[i];
+        let path = self.path(it);
+        EntryView {
+            kind: if it.dir { Kind::Folders } else { Kind::Files },
+            name: &path[it.name as usize..],
+            keywords: "",
+            target: path,
+        }
+    }
+
+    /// Entry `i` as an owned launcher entry, for showing it.
+    pub fn entry(&self, i: usize) -> Entry {
+        let it = &self.items[i];
+        let path = self.path(it);
+        let parent = path[..it.name as usize].trim_end_matches(['\\', '/']);
+        Entry {
+            kind: if it.dir { Kind::Folders } else { Kind::Files },
+            name: path[it.name as usize..].to_string(),
+            target: path.to_string(),
+            subtitle: parent.to_string(),
+            keywords: String::new(),
+        }
+    }
+
+    /// Memory held, in bytes (for the log).
+    pub fn bytes(&self) -> usize {
+        self.paths.capacity() + self.items.capacity() * std::mem::size_of::<Item>()
+    }
+}
+
+/// Walks `roots` and indexes up to `max` files and folders, skipping hidden
+/// items, links and anything excluded.
+pub fn index(roots: &[PathBuf], exclude_dirs: &[String], exclude_extensions: &[String], max: usize) -> FileIndex {
+    let mut out = FileIndex::default();
     let mut stack: Vec<(PathBuf, usize)> = roots.iter().map(|r| (r.clone(), 0)).collect();
-    while let Some((dir, depth)) = stack.pop() {
+    'walk: while let Some((dir, depth)) = stack.pop() {
         let Ok(read) = std::fs::read_dir(&dir) else { continue };
-        let parent = dir.to_string_lossy().into_owned();
         for item in read.flatten() {
             if out.len() >= max {
-                return out;
+                break 'walk;
             }
             let Ok(kind) = item.file_type() else { continue };
             if kind.is_symlink() {
@@ -49,27 +119,22 @@ pub fn index(roots: &[PathBuf], exclude_dirs: &[String], exclude_extensions: &[S
                 continue;
             }
             let path = item.path();
-            let path_str = path.to_string_lossy().into_owned();
+            let path_str = path.to_string_lossy();
             if is_excluded(&path_str, exclude_dirs, exclude_extensions) {
                 continue;
             }
-            let name = item.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') {
+            if item.file_name().to_string_lossy().starts_with('.') {
                 continue;
             }
             let is_dir = kind.is_dir();
-            out.push(Entry {
-                kind: if is_dir { Kind::Folders } else { Kind::Files },
-                name,
-                target: path_str,
-                subtitle: parent.clone(),
-                keywords: String::new(),
-            });
+            out.push(&path_str, is_dir);
             if is_dir && depth < MAX_DEPTH {
                 stack.push((path, depth + 1));
             }
         }
     }
+    out.paths.shrink_to_fit();
+    out.items.shrink_to_fit();
     out
 }
 
@@ -91,11 +156,17 @@ mod tests {
 
         let dirs = vec!["node_modules".to_string()];
         let exts = vec!["tmp".to_string()];
-        let entries = index(std::slice::from_ref(&root), &dirs, &exts, 100);
+        let found = index(std::slice::from_ref(&root), &dirs, &exts, 100);
+        let entries: Vec<Entry> = (0..found.len()).map(|i| found.entry(i)).collect();
         let mut names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
         names.sort();
         assert_eq!(names, vec!["docs", "notes.md", "report.pdf", "sub"]);
         assert!(entries.iter().any(|e| e.name == "docs" && e.kind == Kind::Folders));
+        let report = entries.iter().find(|e| e.name == "report.pdf").unwrap();
+        assert_eq!(report.subtitle, root.join("docs").to_string_lossy());
+        assert_eq!(report.target, root.join("docs").join("report.pdf").to_string_lossy());
+        let views: Vec<&str> = (0..found.len()).map(|i| found.view(i).name).collect();
+        assert!(views.contains(&"notes.md"));
 
         let capped = index(std::slice::from_ref(&root), &dirs, &exts, 2);
         assert_eq!(capped.len(), 2);

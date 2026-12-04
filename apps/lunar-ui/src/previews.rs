@@ -191,7 +191,8 @@ impl Previews {
                 let dy = cy + pad + (th - dh) / 2.0;
                 let rect = RECT { left: dx as i32, top: dy as i32, right: (dx + dw) as i32, bottom: (dy + dh) as i32 };
                 if t.source_size().is_some() {
-                    let _ = t.place(rect, 255);
+                    // A minimized window only offers its last frame: dim it so it reads as inactive.
+                    let _ = t.place(rect, if win.minimized { 105 } else { 255 });
                 }
             }
             let title = c.CreateSpriteVisual()?;
@@ -203,7 +204,7 @@ impl Previews {
                     font: TEXT_FONT,
                     size: 12.5 * s,
                     weight: Weight::Regular,
-                    color: argb(235, 255, 255, 255),
+                    color: if win.minimized { argb(150, 255, 255, 255) } else { argb(235, 255, 255, 255) },
                     max_width: tw - (CLOSE + GAP) * s * 2.0,
                 },
             )?;

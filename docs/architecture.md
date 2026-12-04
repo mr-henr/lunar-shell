@@ -205,7 +205,11 @@ Windows key tap ─► keyboard hook ─► WM_APP+1 ─► App ─► Launcher:
   extension.
 - **File index.** The configured roots are walked once in the background
   (`lunar_core::files`), skipping excluded folders and extensions, and kept
-  in memory. A faster index read from the NTFS master file table was tried
+  in memory as a compact `FileIndex`: every path lives in one shared string
+  buffer and each item stores only offsets into it, so a large home folder
+  costs a few megabytes instead of three heap strings per file. Search runs
+  over borrowed views (`search_by`) and only the shown results are turned
+  into full entries. A faster index read from the NTFS master file table was tried
   and dropped: reading a volume needs administrator rights, and the
   elevated helper it required was flagged by Microsoft Defender as a
   persistence behavior, while a plain walk of the user folders took about

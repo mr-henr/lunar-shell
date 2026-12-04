@@ -98,6 +98,9 @@ pub struct ClipHistory {
 
 /// Images kept at most, newest first; they are large.
 const MAX_IMAGES: usize = 12;
+/// Pixels of unpinned images kept in memory, in bytes. The newest image is
+/// always kept; older ones beyond this are dropped.
+const IMAGE_BUDGET: usize = 48 << 20;
 
 impl ClipHistory {
     /// Adds `content` at the top. Copying something already in the history
@@ -121,10 +124,12 @@ impl ClipHistory {
     fn trim(&mut self, max: usize) {
         let mut unpinned = 0;
         let mut images = 0;
+        let mut bytes = 0usize;
         self.items.retain(|i| {
-            if matches!(i.content, ClipContent::Image { .. }) {
+            if let ClipContent::Image { bgra, .. } = &i.content {
                 images += 1;
-                if images > MAX_IMAGES && !i.pinned {
+                bytes += bgra.len();
+                if !i.pinned && images > 1 && (images > MAX_IMAGES || bytes > IMAGE_BUDGET) {
                     return false;
                 }
             }
@@ -300,5 +305,18 @@ mod tests {
         assert_eq!(age(0, 30, Lang::PtBr), "agora");
         assert_eq!(age(0, 30, Lang::En), "now");
         assert_eq!(age(0, 300, Lang::En), "5 min");
+    }
+
+    #[test]
+    fn image_memory_is_bounded() {
+        let mut h = ClipHistory::default();
+        let big = |n: u8| ClipContent::Image { width: 2000, height: 2000, bgra: vec![n; 2000 * 2000 * 4], hash: n as u64 };
+        for n in 0..5 {
+            h.push(big(n), n as u64, 200);
+        }
+        // 16 MB each: three fit in the budget, the rest are dropped.
+        let kept = h.items.iter().filter(|i| matches!(i.content, ClipContent::Image { .. })).count();
+        assert_eq!(kept, 3);
+        assert!(matches!(&h.items[0].content, ClipContent::Image { hash: 4, .. }));
     }
 }
