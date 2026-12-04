@@ -1,6 +1,6 @@
-//! A simple file and folder index for the launcher. Walks the configured
-//! roots once and keeps names in memory; a faster NTFS-journal index is
-//! planned for phase 4.
+//! A simple file and folder index for the launcher: walks the configured
+//! roots and keeps names in memory. Used where the NTFS master file table
+//! cannot be read (see [`crate::ntfs`]).
 
 use crate::launcher::{is_excluded, Entry, Kind};
 use std::path::{Path, PathBuf};

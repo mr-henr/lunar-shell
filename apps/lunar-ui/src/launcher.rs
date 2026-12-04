@@ -9,7 +9,7 @@ use lunar_core::clipboard::{age, ClipContent, ClipHistory};
 use lunar_core::config::{self, ClipboardConfig, LauncherConfig};
 use lunar_core::i18n::{tr, Lang, Text};
 use lunar_core::launcher::{app_keywords, parse_query, search, settings_entries, Entry, History, Kind};
-use lunar_core::{calc, files};
+use lunar_core::{calc, files, ntfs};
 use shell_win::clipboard::{Captured, WM_CLIPBOARDUPDATE};
 use shell_win::{apps, clipboard, icons, launch, windows_list};
 use std::collections::HashMap;
@@ -434,7 +434,7 @@ impl Launcher {
         let target = self.hwnd.0 as isize;
         std::thread::spawn(move || {
             let started = Instant::now();
-            let entries = files::index(&roots, &dirs, &exts, max);
+            let entries = index_files(&roots, &dirs, &exts, max);
             log::info!("launcher: {} files and folders indexed in {:?}", entries.len(), started.elapsed());
             post_box(target, WM_LAUNCHER_FILES, entries);
         });
@@ -1196,6 +1196,31 @@ fn thumbnail(width: u32, height: u32, bgra: &[u8], side: u32) -> Vec<u8> {
             }
             out[dst + 3] = a as u8;
         }
+    }
+    out
+}
+
+/// Indexes the roots: from the NTFS master file table where the volume can
+/// be read directly (needs administrator rights), by walking the folders
+/// everywhere else.
+fn index_files(roots: &[PathBuf], dirs: &[String], exts: &[String], max: usize) -> Vec<Entry> {
+    let mut out = Vec::new();
+    let mut walk: Vec<PathBuf> =
+        roots.iter().filter(|r| ntfs::drives_of(std::slice::from_ref(r)).is_empty()).cloned().collect();
+    for drive in ntfs::drives_of(roots) {
+        let on_drive: Vec<PathBuf> =
+            roots.iter().filter(|r| ntfs::drives_of(std::slice::from_ref(r)) == [drive.clone()]).cloned().collect();
+        let scanned = if shell_win::ntfs::is_ntfs(&drive) { shell_win::ntfs::scan(&drive).ok() } else { None };
+        match scanned {
+            Some(records) => {
+                log::info!("launcher: {drive} read from the master file table ({} records)", records.len());
+                out.extend(ntfs::entries(&records, &drive, &on_drive, dirs, exts, max.saturating_sub(out.len())));
+            }
+            None => walk.extend(on_drive),
+        }
+    }
+    if !walk.is_empty() {
+        out.extend(files::index(&walk, dirs, exts, max.saturating_sub(out.len())));
     }
     out
 }

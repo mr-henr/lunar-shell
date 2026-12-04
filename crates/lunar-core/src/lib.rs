@@ -10,5 +10,6 @@ pub mod i18n;
 pub mod launcher;
 pub mod layout;
 pub mod logging;
+pub mod ntfs;
 pub mod widgets;
 pub mod winkey;
