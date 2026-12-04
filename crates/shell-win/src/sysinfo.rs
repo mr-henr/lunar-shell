@@ -65,6 +65,12 @@ pub fn time_text(seconds: bool) -> String {
     String::from_utf16_lossy(&buf[..(n.max(1) - 1) as usize])
 }
 
+/// Today's local date as `YYYY-MM-DD`.
+pub fn today() -> String {
+    let t = unsafe { GetLocalTime() };
+    format!("{:04}-{:02}-{:02}", t.wYear, t.wMonth, t.wDay)
+}
+
 /// Milliseconds until the next whole second or minute, for clock timers.
 pub fn ms_until_next(seconds: bool) -> u32 {
     let t = unsafe { GetLocalTime() };

@@ -66,6 +66,13 @@ All notable changes to this project are documented here. The format follows
   next to the originals without overwriting anything, and the dynamic island
   reports them (click shows the file in Explorer). Dropping in the middle or
   leaving the ring cancels. Configured in `[converter]`.
+- Widgets panel, opened with Win + W (replacing the Windows widgets) or the
+  button at the left of the top bar: current weather from Open-Meteo for a
+  city typed in the panel, a pomodoro timer (focus, short and long breaks,
+  sessions counted per day, notices in the dynamic island, countdown in the
+  top bar), a task list, a quick note and a three-column kanban board.
+  Everything is saved to `%APPDATA%\Lunar\widgets.toml`. Configured in
+  `[widgets]`.
 - English and Portuguese (Brazil) interface, following the Windows language or
   set with `shell.language`.
 

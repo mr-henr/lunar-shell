@@ -122,6 +122,46 @@ impl Default for ClipboardConfig {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct WidgetsConfig {
+    /// The widgets panel (tasks, note, kanban, weather, pomodoro).
+    pub enabled: bool,
+    /// Win+W opens Lunar's widgets instead of Windows' own.
+    pub win_w: bool,
+    /// Weather in Fahrenheit instead of Celsius.
+    pub fahrenheit: bool,
+    /// Minutes between weather updates.
+    pub weather_minutes: u32,
+    /// Pomodoro focus, short break and long break lengths, in minutes.
+    pub focus_minutes: u32,
+    pub short_break_minutes: u32,
+    pub long_break_minutes: u32,
+    /// A long break after this many focus sessions.
+    pub long_break_every: u32,
+    /// Start the next pomodoro phase on its own.
+    pub auto_start: bool,
+    /// Show the running pomodoro's countdown in the top bar.
+    pub pomodoro_in_topbar: bool,
+}
+
+impl Default for WidgetsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            win_w: true,
+            fahrenheit: false,
+            weather_minutes: 30,
+            focus_minutes: 25,
+            short_break_minutes: 5,
+            long_break_minutes: 15,
+            long_break_every: 4,
+            auto_start: false,
+            pomodoro_in_topbar: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ConverterConfig {
     /// Show the radial converter when files are dragged with Ctrl held.
     pub enabled: bool,
@@ -282,6 +322,7 @@ pub struct Config {
     pub island: IslandConfig,
     pub clipboard: ClipboardConfig,
     pub converter: ConverterConfig,
+    pub widgets: WidgetsConfig,
     pub launcher: LauncherConfig,
     pub pinned: Vec<PinnedApp>,
 }
@@ -296,6 +337,7 @@ impl Default for Config {
             island: IslandConfig::default(),
             clipboard: ClipboardConfig::default(),
             converter: ConverterConfig::default(),
+            widgets: WidgetsConfig::default(),
             launcher: LauncherConfig::default(),
             pinned: vec![
                 PinnedApp { path: r"C:\Windows\explorer.exe".into(), args: None, name: Some("File Explorer".into()) },
@@ -400,6 +442,12 @@ impl Config {
         self.clipboard.max_items = self.clipboard.max_items.clamp(10, 5000);
         self.converter.jpeg_quality = self.converter.jpeg_quality.clamp(0.1, 1.0);
         self.converter.radius = self.converter.radius.clamp(100.0, 260.0);
+        let w = &mut self.widgets;
+        w.weather_minutes = w.weather_minutes.clamp(10, 240);
+        w.focus_minutes = w.focus_minutes.clamp(1, 180);
+        w.short_break_minutes = w.short_break_minutes.clamp(1, 60);
+        w.long_break_minutes = w.long_break_minutes.clamp(1, 120);
+        w.long_break_every = w.long_break_every.clamp(1, 12);
         let i = &mut self.island;
         i.tint_opacity = i.tint_opacity.clamp(0.0, 1.0);
         i.expanded_width = i.expanded_width.clamp(300.0, 640.0);
@@ -452,6 +500,11 @@ pub fn clipboard_path() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
         .join("Lunar")
         .join("clipboard.toml")
+}
+
+/// `%APPDATA%\Lunar\widgets.toml`: tasks, note, kanban cards, weather place.
+pub fn widgets_path() -> PathBuf {
+    config_dir().join("widgets.toml")
 }
 
 /// `%LOCALAPPDATA%\Lunar\logs`.

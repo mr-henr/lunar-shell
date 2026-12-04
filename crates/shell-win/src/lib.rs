@@ -23,6 +23,7 @@ pub mod notifications;
 pub mod radios;
 pub mod sysinfo;
 pub mod taskbar;
+pub mod weather;
 pub mod windows_list;
 
 /// Converts a Rust string to null-terminated UTF-16.

@@ -19,7 +19,7 @@ use windows::Win32::Graphics::Direct3D11::{
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL,
     DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_METRICS,
-    DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
@@ -95,8 +95,19 @@ impl Graphics {
         Ok(Self { device, compositor: compositor.clone(), _d2d: d2d, dwrite })
     }
 
-    /// Draws `text` into a new surface sized to fit it.
+    /// Draws `text` on one line (cut with an ellipsis at `max_width`) into a
+    /// new surface sized to fit it.
     pub fn text(&self, text: &str, style: &TextStyle) -> Result<TextImage> {
+        self.layout(text, style, None)
+    }
+
+    /// Draws `text` wrapped at `max_width`, keeping line breaks, at most
+    /// `max_height` tall.
+    pub fn paragraph(&self, text: &str, style: &TextStyle, max_height: f32) -> Result<TextImage> {
+        self.layout(text, style, Some(max_height.max(1.0)))
+    }
+
+    fn layout(&self, text: &str, style: &TextStyle, wrap: Option<f32>) -> Result<TextImage> {
         let utf16: Vec<u16> = text.encode_utf16().collect();
         let family: Vec<u16> = style.font.encode_utf16().chain([0]).collect();
         let weight = match style.weight {
@@ -115,17 +126,21 @@ impl Graphics {
             )?
         };
         unsafe {
-            format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            format.SetWordWrapping(if wrap.is_some() {
+                DWRITE_WORD_WRAPPING_WRAP
+            } else {
+                DWRITE_WORD_WRAPPING_NO_WRAP
+            })?;
             let sign = self.dwrite.CreateEllipsisTrimmingSign(&format)?;
             let trimming = DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, ..Default::default() };
             format.SetTrimming(&trimming, &sign)?;
         }
-        let layout =
-            unsafe { self.dwrite.CreateTextLayout(&utf16, &format, style.max_width.max(1.0), style.size * 2.0)? };
+        let box_height = wrap.unwrap_or(style.size * 2.0);
+        let layout = unsafe { self.dwrite.CreateTextLayout(&utf16, &format, style.max_width.max(1.0), box_height)? };
         let mut m = DWRITE_TEXT_METRICS::default();
         unsafe { layout.GetMetrics(&mut m)? };
         let width = m.widthIncludingTrailingWhitespace.min(style.max_width).ceil().max(1.0);
-        let height = m.height.ceil().max(1.0);
+        let height = m.height.min(wrap.unwrap_or(f32::MAX)).ceil().max(1.0);
         let c = style.color;
         let color =
             D2D1_COLOR_F { r: c.R as f32 / 255.0, g: c.G as f32 / 255.0, b: c.B as f32 / 255.0, a: c.A as f32 / 255.0 };

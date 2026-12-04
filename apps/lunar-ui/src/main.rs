@@ -19,6 +19,8 @@ mod radial;
 #[cfg(windows)]
 mod topbar;
 #[cfg(windows)]
+mod widgets;
+#[cfg(windows)]
 mod window;
 
 #[cfg(windows)]

@@ -3,9 +3,11 @@
 //! When the Windows key is pressed and released on its own, the hook injects
 //! an unassigned "mask" key before the release. Explorer then treats it as a
 //! shortcut (like Win+E) and does not open Start. Win+<key> shortcuts keep
-//! working as usual, except Win+V when Lunar's clipboard history takes it.
+//! working as usual, except Win+V and Win+W when Lunar's clipboard history
+//! and widgets take them.
 //!
-//! The hook posts its message with `wparam` [`WIN_TAP`] or [`WIN_V`].
+//! The hook posts its message with `wparam` [`WIN_TAP`], [`WIN_V`] or
+//! [`WIN_W`].
 
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -27,15 +29,20 @@ static WIN_DOWN: AtomicBool = AtomicBool::new(false);
 static COMBO: AtomicBool = AtomicBool::new(false);
 static TAKE_TAP: AtomicBool = AtomicBool::new(false);
 static TAKE_V: AtomicBool = AtomicBool::new(false);
-/// Set while a Win+V press is being swallowed.
+static TAKE_W: AtomicBool = AtomicBool::new(false);
+/// Set while a taken Win+<key> press is being swallowed.
 static SWALLOWED: AtomicBool = AtomicBool::new(false);
-/// Set when Win+V was taken during the current Windows key press.
+/// The key being swallowed.
+static SWALLOWED_VK: AtomicU32 = AtomicU32::new(0);
+/// Set when a Win+<key> was taken during the current Windows key press.
 static V_TAKEN: AtomicBool = AtomicBool::new(false);
 
 /// `wparam` of the hook message: the Windows key was tapped alone.
 pub const WIN_TAP: usize = 0;
 /// `wparam` of the hook message: Win+V was pressed.
 pub const WIN_V: usize = 1;
+/// `wparam` of the hook message: Win+W was pressed.
+pub const WIN_W: usize = 2;
 
 /// What the hook takes over from Windows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -44,6 +51,8 @@ pub struct Capture {
     pub win_tap: bool,
     /// Win+V (instead of Windows' clipboard history).
     pub win_v: bool,
+    /// Win+W (instead of Windows' widgets).
+    pub win_w: bool,
 }
 
 fn notify(kind: usize) {
@@ -74,8 +83,8 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         let down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
         let up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
         if !injected {
-            if vk == b'V' as u16 && SWALLOWED.load(Ordering::Relaxed) {
-                // Repeat and release of a swallowed Win+V.
+            if SWALLOWED.load(Ordering::Relaxed) && u32::from(vk) == SWALLOWED_VK.load(Ordering::Relaxed) {
+                // Repeat and release of a swallowed Win+<key>.
                 if up {
                     SWALLOWED.store(false, Ordering::Relaxed);
                 }
@@ -86,9 +95,15 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
                     COMBO.store(false, Ordering::Relaxed);
                 }
             } else if !is_win && down && WIN_DOWN.load(Ordering::Relaxed) {
-                if vk == b'V' as u16 && TAKE_V.load(Ordering::Relaxed) {
+                let taken = match vk {
+                    k if k == b'V' as u16 && TAKE_V.load(Ordering::Relaxed) => Some(WIN_V),
+                    k if k == b'W' as u16 && TAKE_W.load(Ordering::Relaxed) => Some(WIN_W),
+                    _ => None,
+                };
+                if let Some(kind) = taken {
                     SWALLOWED.store(true, Ordering::Relaxed);
-                    notify(WIN_V);
+                    SWALLOWED_VK.store(u32::from(vk), Ordering::Relaxed);
+                    notify(kind);
                     return LRESULT(1);
                 }
                 // A real shortcut that Explorer sees (Win+E, Win+D, ...).
@@ -96,7 +111,7 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
             } else if is_win && up {
                 WIN_DOWN.store(false, Ordering::Relaxed);
                 if !COMBO.load(Ordering::Relaxed) {
-                    // Explorer saw the Windows key alone (a tap, or Win+V
+                    // Explorer saw the Windows key alone (a tap, or Win+V or Win+W
                     // with the V swallowed): mask it, or Start would open.
                     let took_v = SWALLOWED.load(Ordering::Relaxed) || V_TAKEN.swap(false, Ordering::Relaxed);
                     if took_v || TAKE_TAP.load(Ordering::Relaxed) {
@@ -124,6 +139,7 @@ pub fn install(target: HWND, message: u32, capture: Capture) -> windows::core::R
     MESSAGE.store(message, Ordering::Relaxed);
     TAKE_TAP.store(capture.win_tap, Ordering::Relaxed);
     TAKE_V.store(capture.win_v, Ordering::Relaxed);
+    TAKE_W.store(capture.win_w, Ordering::Relaxed);
     if HOOK.load(Ordering::Relaxed) != 0 {
         return Ok(());
     }

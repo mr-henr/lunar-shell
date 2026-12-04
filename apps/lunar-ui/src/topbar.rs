@@ -1,4 +1,4 @@
-//! Top bar: system stats on the left, the dynamic island in the center (its
+//! Top bar: the widgets button and system stats on the left, the dynamic island in the center (its
 //! own window), date and time, quick settings and notifications on the right.
 
 use crate::dock::Dock;
@@ -31,9 +31,12 @@ const ICON_FONT: &str = "Segoe MDL2 Assets";
 const GLYPH_WIFI: char = '\u{E701}';
 const GLYPH_VOLUME: char = '\u{E767}';
 const GLYPH_BELL: char = '\u{EA8F}';
+const GLYPH_WIDGETS: char = '\u{F0E2}';
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Zone {
+    Widgets,
+    Pomodoro,
     Stats,
     Clock,
     QuickSettings,
@@ -50,6 +53,10 @@ pub struct TopBar {
     clock: SpriteVisual,
     quick: SpriteVisual,
     bell: SpriteVisual,
+    widgets: SpriteVisual,
+    pomodoro: SpriteVisual,
+    pomodoro_label: Option<String>,
+    show_widgets: bool,
     appbar: Option<AppBar>,
     width: f32,
     height: f32,
@@ -59,6 +66,7 @@ pub struct TopBar {
     zones: Vec<(f32, f32, Zone)>,
     hidden: bool,
     controls_requested: bool,
+    widgets_requested: bool,
 }
 
 impl TopBar {
@@ -75,6 +83,7 @@ impl TopBar {
             Ok(v)
         };
         let (stats, clock, quick, bell) = (sprite()?, sprite()?, sprite()?, sprite()?);
+        let (widgets, pomodoro) = (sprite()?, sprite()?);
         let mut bar = Self {
             hwnd,
             comp: comp.clone(),
@@ -85,6 +94,10 @@ impl TopBar {
             clock,
             quick,
             bell,
+            widgets,
+            pomodoro,
+            pomodoro_label: None,
+            show_widgets: false,
             appbar: None,
             width: 0.0,
             height: 0.0,
@@ -94,6 +107,7 @@ impl TopBar {
             zones: Vec::new(),
             hidden: false,
             controls_requested: false,
+            widgets_requested: false,
         };
         bar.cpu.sample();
         bar.layout_window();
@@ -173,7 +187,26 @@ impl TopBar {
         self.zones.clear();
         self.glass.set_bounds(0.0, 0.0, self.width, self.height)?;
 
-        // Left: CPU and memory.
+        // Left: widgets button, the running pomodoro, then CPU and memory.
+        let mut x = pad;
+        self.widgets.SetOpacity(if self.show_widgets { 1.0 } else { 0.0 })?;
+        if self.show_widgets {
+            let (ww, wh) =
+                self.put_text(&self.widgets, &GLYPH_WIDGETS.to_string(), ICON_FONT, 13.0, Weight::Regular, 230)?;
+            self.place(&self.widgets, x, wh)?;
+            self.zones.push((0.0, x + ww + 8.0 * s, Zone::Widgets));
+            x += ww + 18.0 * s;
+        }
+        match self.pomodoro_label.clone() {
+            Some(label) => {
+                let (pw, ph) = self.put_text(&self.pomodoro, &label, TEXT_FONT, 12.0, Weight::SemiBold, 235)?;
+                self.place(&self.pomodoro, x, ph)?;
+                self.pomodoro.SetOpacity(1.0)?;
+                self.zones.push((x - 6.0 * s, x + pw + 8.0 * s, Zone::Pomodoro));
+                x += pw + 22.0 * s;
+            }
+            None => self.pomodoro.SetOpacity(0.0)?,
+        }
         let mut parts = Vec::new();
         if self.cfg.show_cpu {
             parts.push(format!("CPU {}%", self.cpu_pct));
@@ -185,9 +218,9 @@ impl TopBar {
             self.stats.SetOpacity(0.0)?;
         } else {
             let (w, h) = self.put_text(&self.stats, &parts.join("    "), TEXT_FONT, 12.0, Weight::Regular, 215)?;
-            self.place(&self.stats, pad, h)?;
+            self.place(&self.stats, x, h)?;
             self.stats.SetOpacity(1.0)?;
-            self.zones.push((pad, pad + w, Zone::Stats));
+            self.zones.push((x, x + w, Zone::Stats));
         }
 
         // Right, from the edge inwards: notifications bell, Quick Settings
@@ -236,6 +269,7 @@ impl TopBar {
             }
             Zone::Clock | Zone::Notifications => keyboard::send_win_combo(b'N' as u16),
             Zone::QuickSettings => self.controls_requested = true,
+            Zone::Widgets | Zone::Pomodoro => self.widgets_requested = true,
         }
     }
 
@@ -243,6 +277,29 @@ impl TopBar {
     /// then opens or closes the control center.
     pub fn take_controls_request(&mut self) -> bool {
         std::mem::take(&mut self.controls_requested)
+    }
+
+    /// True once after the widgets button (or the pomodoro) was clicked.
+    pub fn take_widgets_request(&mut self) -> bool {
+        std::mem::take(&mut self.widgets_requested)
+    }
+
+    /// Shows or hides the widgets button.
+    pub fn set_widgets_button(&mut self, show: bool) {
+        if show != self.show_widgets {
+            self.show_widgets = show;
+            self.render();
+        }
+    }
+
+    /// Text of the running pomodoro, or `None` to hide it.
+    pub fn set_pomodoro(&mut self, label: Option<String>) {
+        if label != self.pomodoro_label {
+            self.pomodoro_label = label;
+            if !self.hidden {
+                self.render();
+            }
+        }
     }
 
     /// Hides the bar while a full-screen app is in front.

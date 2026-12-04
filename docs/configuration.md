@@ -124,6 +124,40 @@ mark as private is not recorded.
 | `images` | bool | `true` | | Record copied images (the 12 newest, in memory only) |
 | `persist` | bool | `false` | | Keep text and files across restarts in `%LOCALAPPDATA%\Lunar\clipboard.toml`. Pinned items are always kept |
 
+## `[widgets]`
+
+`Win + W` or the button at the left of the top bar opens the widgets panel:
+
+- **Weather**: click the card and type a city, then Enter. Data comes from
+  [Open-Meteo](https://open-meteo.com) (no account needed) and refreshes on
+  its own.
+- **Pomodoro**: start or pause, reset and skip. A notice appears in the
+  dynamic island when a phase ends, and the countdown shows in the top bar
+  while a session is under way (click it to open the panel).
+- **Tasks**: type and press Enter to add; click to check, right click to
+  remove, **Clear done** removes the checked ones.
+- **Note**: click and type; Enter starts a new line, Ctrl + Enter or Esc
+  finishes.
+- **Board**: Enter adds a card to *To do*; click moves a card right, right
+  click moves it left, and clicking a card in *Done* removes it.
+
+Typing with nothing selected adds a task; Tab moves between the fields and
+Esc closes the panel. Tasks, the note, the cards and the city are saved to
+`%APPDATA%\Lunar\widgets.toml`.
+
+| Key | Type | Default | Range | Description |
+| --- | --- | --- | --- | --- |
+| `enabled` | bool | `true` | | Show the widgets button and panel |
+| `win_w` | bool | `true` | | Open Lunar's widgets with `Win + W` instead of the Windows ones |
+| `fahrenheit` | bool | `false` | | Temperatures in °F |
+| `weather_minutes` | integer | `30` | 10 to 240 | Minutes between weather updates |
+| `focus_minutes` | integer | `25` | 1 to 180 | Pomodoro focus length |
+| `short_break_minutes` | integer | `5` | 1 to 60 | Short break length |
+| `long_break_minutes` | integer | `15` | 1 to 120 | Long break length |
+| `long_break_every` | integer | `4` | 1 to 12 | Focus sessions before a long break |
+| `auto_start` | bool | `false` | | Start the next phase on its own |
+| `pomodoro_in_topbar` | bool | `true` | | Show the running pomodoro in the top bar |
+
 ## `[converter]`
 
 Drag one or more files with **Ctrl** held (before or during the drag) and a

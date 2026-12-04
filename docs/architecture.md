@@ -187,6 +187,23 @@ planned for phase 4.
   launcher, returns the focus to the window that was in front when it opened
   and, after a short timer, sends Ctrl + V.
 
+## Widgets panel
+
+- **Surface.** `LunarShell.Widgets`, a focusable popup like the control
+  center, at the top left of the work area. Opened by `Win + W` (taken by
+  the keyboard hook like `Win + V`) or the top bar's widgets button.
+- **Model.** `lunar_core::widgets` holds the tasks, note, kanban cards and
+  weather place (`WidgetData`, saved atomically to `widgets.toml`), the
+  pomodoro state machine (time is passed in, so it is unit tested) and the
+  Open-Meteo request and response handling.
+- **Weather.** `shell_win::weather` runs each request on a short-lived
+  thread with WinRT's `HttpClient` and posts the parsed result back.
+- **Rendering.** The panel redraws its whole content from the model on each
+  change, reusing a pool of rounded rectangles (one layer) and text sprites
+  (a layer above) and caching text surfaces, so the per-second pomodoro
+  redraw stays cheap. The pomodoro timer runs while the panel is closed and
+  feeds the top bar's countdown and the island's notices.
+
 ## Radial file converter
 
 - **Detection.** A low-level mouse hook on its own thread (so a busy UI

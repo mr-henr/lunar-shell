@@ -11,6 +11,7 @@ use crate::island::Island;
 use crate::launcher::Launcher;
 use crate::radial::Radial;
 use crate::topbar::TopBar;
+use crate::widgets::Widgets;
 use lunar_core::config::{self, Config, WinKeyAction};
 use lunar_core::i18n::Lang;
 use shell_win::sysinfo;
@@ -41,6 +42,7 @@ const CLASS_LAUNCHER: PCWSTR = w!("LunarShell.Launcher");
 const CLASS_ISLAND: PCWSTR = w!("LunarShell.Island");
 const CLASS_CONTROLS: PCWSTR = w!("LunarShell.Controls");
 const CLASS_RADIAL: PCWSTR = w!("LunarShell.Radial");
+const CLASS_WIDGETS: PCWSTR = w!("LunarShell.Widgets");
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
@@ -49,6 +51,7 @@ thread_local! {
     static DOCK_HWND: Cell<isize> = const { Cell::new(0) };
     static LAUNCHER_HWND: Cell<isize> = const { Cell::new(0) };
     static CONTROLS_HWND: Cell<isize> = const { Cell::new(0) };
+    static WIDGETS_HWND: Cell<isize> = const { Cell::new(0) };
 }
 
 /// Closes every Lunar window; the process then exits with `code`.
@@ -162,6 +165,7 @@ struct App {
     launcher: Launcher,
     controls: ControlCenter,
     radial: Option<Radial>,
+    widgets: Widgets,
 }
 
 impl App {
@@ -177,6 +181,9 @@ impl App {
             let topbar = self.topbar.as_ref().is_some_and(|b| b.hwnd() == hwnd);
             if hwnd != self.controls.hwnd() && !topbar {
                 self.controls.hide();
+            }
+            if hwnd != self.widgets.hwnd() && !topbar {
+                self.widgets.hide();
             }
         }
         let result = if hwnd == self.dock.hwnd() {
@@ -196,6 +203,11 @@ impl App {
                 bar.on_display_change();
             }
             bar.handle(msg, wparam, lparam)
+        } else if hwnd == self.widgets.hwnd() {
+            if display {
+                self.widgets.on_display_change();
+            }
+            self.widgets.handle(msg, wparam, lparam)
         } else if let Some(radial) = self.radial.as_mut().filter(|r| r.hwnd() == hwnd) {
             radial.handle(msg, wparam, lparam)
         } else if let Some(island) = self.island.as_mut().filter(|i| i.hwnd() == hwnd) {
@@ -227,7 +239,10 @@ impl App {
             WM_HOTKEY => d.on_hotkey(wparam.0 as i32),
             WM_WINKEY => {
                 if wparam.0 == shell_win::keyboard::WIN_V {
+                    self.widgets.hide();
                     self.launcher.toggle_clipboard();
+                } else if wparam.0 == shell_win::keyboard::WIN_W {
+                    self.toggle_widgets();
                 } else if self.cfg.shell.win_key == WinKeyAction::Launcher {
                     self.launcher.toggle();
                 }
@@ -254,7 +269,20 @@ impl App {
             bar.set_hidden(fullscreen);
             if bar.take_controls_request() {
                 self.launcher.hide();
+                self.widgets.hide();
                 self.controls.toggle();
+            }
+            let open_widgets = bar.take_widgets_request();
+            bar.set_widgets_button(self.cfg.widgets.enabled);
+            bar.set_pomodoro(self.widgets.topbar_label());
+            if open_widgets {
+                self.toggle_widgets();
+            }
+        }
+        for notice in self.widgets.take_notices() {
+            match self.island.as_mut() {
+                Some(island) => island.notify_local(notice),
+                None => log::info!("{}: {}", notice.title, notice.body),
             }
         }
         if let Some(island) = self.island.as_mut() {
@@ -272,6 +300,17 @@ impl App {
                 }
             }
         }
+    }
+
+    fn toggle_widgets(&mut self) {
+        if !self.cfg.widgets.enabled {
+            return;
+        }
+        if !self.widgets.is_visible() {
+            self.launcher.hide();
+            self.controls.hide();
+        }
+        self.widgets.toggle();
     }
 
     fn check_config_file(&mut self) {
@@ -313,6 +352,10 @@ impl App {
         if let Some(radial) = self.radial.as_mut() {
             radial.apply_config(cfg.converter.clone(), lang);
         }
+        if !cfg.widgets.enabled {
+            self.widgets.hide();
+        }
+        self.widgets.apply_config(cfg.widgets.clone(), lang);
         self.cfg = cfg;
     }
 
@@ -341,6 +384,10 @@ impl App {
                 let _ = DestroyWindow(radial.hwnd());
             }
         }
+        self.widgets.shutdown();
+        unsafe {
+            let _ = DestroyWindow(self.widgets.hwnd());
+        }
         self.launcher.hide();
         self.launcher.shutdown();
         self.controls.shutdown();
@@ -365,7 +412,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_MOUSEACTIVATE => {
             // Only the launcher takes focus; the dock and bar never steal it.
             let raw = hwnd.0 as isize;
-            let launcher = LAUNCHER_HWND.with(|h| h.get()) == raw || CONTROLS_HWND.with(|h| h.get()) == raw;
+            let launcher = LAUNCHER_HWND.with(|h| h.get()) == raw
+                || CONTROLS_HWND.with(|h| h.get()) == raw
+                || WIDGETS_HWND.with(|h| h.get()) == raw;
             return LRESULT(if launcher { MA_ACTIVATE } else { MA_NOACTIVATE } as isize);
         }
         WM_DESTROY if DOCK_HWND.with(|h| h.get()) == hwnd.0 as isize => {
@@ -419,7 +468,7 @@ pub fn run() -> Result<i32> {
     });
     let lang = resolve_lang(&cfg);
 
-    for class in [CLASS_DOCK, CLASS_TOPBAR, CLASS_ISLAND, CLASS_LAUNCHER, CLASS_CONTROLS, CLASS_RADIAL] {
+    for class in [CLASS_DOCK, CLASS_TOPBAR, CLASS_ISLAND, CLASS_LAUNCHER, CLASS_CONTROLS, CLASS_RADIAL, CLASS_WIDGETS] {
         register_class(class)?;
     }
     let comp = Rc::new(Composition::new()?);
@@ -441,9 +490,13 @@ pub fn run() -> Result<i32> {
     // Created after the top bar so it sits above it.
     let island = if cfg.island.enabled { create_island(&comp, &cfg) } else { None };
 
+    let widgets_hwnd = create_window(CLASS_WIDGETS, w!("Lunar Widgets"), launcher_ex)?;
+    WIDGETS_HWND.with(|h| h.set(widgets_hwnd.0 as isize));
+    let widgets = Widgets::new(widgets_hwnd, comp.clone(), cfg.widgets.clone(), lang)?;
+
     let radial = create_radial(&comp, &cfg, lang);
 
-    let app = App { comp, cfg_mtime: mtime(&cfg_path), cfg, dock, topbar, island, launcher, controls, radial };
+    let app = App { comp, cfg_mtime: mtime(&cfg_path), cfg, dock, topbar, island, launcher, controls, radial, widgets };
     APP.with(|a| *a.borrow_mut() = Some(app));
     with_app(|app| app.dock.show());
 
