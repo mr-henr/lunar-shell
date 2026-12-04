@@ -165,8 +165,23 @@ Windows key tap ─► keyboard hook ─► WM_APP+1 ─► App ─► Launcher:
   deactivates and closes the launcher. Icons are cached per app and per file
   extension.
 
-A faster file index based on the NTFS master file table and USN journal is
-planned for phase 4.
+- **Fast index.** With `fast_index`, NTFS drives are read from the master
+  file table (`FSCTL_ENUM_USN_DATA`, in `shell_win::ntfs`), and
+  `lunar_core::ntfs` rebuilds full paths from parent references and applies
+  roots and exclusions. Opening a volume needs administrator rights, and the
+  shell must stay unelevated (UIPI would block drag and drop from normal
+  apps), so `shell_win::index_helper` runs an elevated copy of the UI on
+  demand:
+  - installed once after a UAC prompt to `%ProgramFiles%\Lunar Shell`
+    (administrators-only, so it cannot be swapped) with an on-demand
+    scheduled task at the highest run level;
+  - the shell creates a per-user named pipe (first instance, local clients
+    only), runs the task and sends a bounded text request; the helper
+    answers with one line per entry and exits. Elevated code never writes
+    files or logs in user-writable folders;
+  - a 20-second watchdog unblocks the pipe if the helper never connects,
+    and any failure falls back to the folder walk.
+  Watching the USN journal for live updates is a possible next step.
 
 ## Clipboard history
 

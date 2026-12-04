@@ -25,6 +25,25 @@ mod window;
 
 #[cfg(windows)]
 fn main() {
+    use shell_win::index_helper;
+    let args: Vec<String> = std::env::args().collect();
+    let has = |flag: &str| args.iter().any(|a| a == flag);
+    // Elevated helper modes: short-lived, no windows. They write no log
+    // file: an elevated process must not write into folders the user can
+    // redirect. Errors reach the shell through the pipe or the exit code.
+    if has(index_helper::HELPER_ARG) || has(index_helper::INSTALL_ARG) || has(index_helper::UNINSTALL_ARG) {
+        let code = if has(index_helper::HELPER_ARG) {
+            index_helper::serve()
+        } else {
+            let result =
+                if has(index_helper::INSTALL_ARG) { index_helper::install() } else { index_helper::uninstall() };
+            match result {
+                Ok(()) => 0,
+                Err(_) => 1,
+            }
+        };
+        std::process::exit(code);
+    }
     lunar_core::logging::init(&lunar_core::config::log_dir(), "ui");
     if std::env::args().any(|a| a == "--restore-taskbar") {
         shell_win::taskbar::restore();

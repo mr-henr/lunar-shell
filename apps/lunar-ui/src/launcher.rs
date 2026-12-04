@@ -429,12 +429,16 @@ impl Launcher {
         } else {
             self.cfg.file_roots.iter().map(|r| PathBuf::from(expand_env(r))).collect()
         };
-        let (dirs, exts, max) =
-            (self.cfg.exclude_dirs.clone(), self.cfg.exclude_extensions.clone(), self.cfg.max_indexed);
+        let (dirs, exts, max, fast) = (
+            self.cfg.exclude_dirs.clone(),
+            self.cfg.exclude_extensions.clone(),
+            self.cfg.max_indexed,
+            self.cfg.fast_index,
+        );
         let target = self.hwnd.0 as isize;
         std::thread::spawn(move || {
             let started = Instant::now();
-            let entries = index_files(&roots, &dirs, &exts, max);
+            let entries = index_files(&roots, &dirs, &exts, max, fast);
             log::info!("launcher: {} files and folders indexed in {:?}", entries.len(), started.elapsed());
             post_box(target, WM_LAUNCHER_FILES, entries);
         });
@@ -1064,7 +1068,8 @@ impl Launcher {
         let reindex = cfg.file_roots != self.cfg.file_roots
             || cfg.exclude_dirs != self.cfg.exclude_dirs
             || cfg.exclude_extensions != self.cfg.exclude_extensions
-            || cfg.max_indexed != self.cfg.max_indexed;
+            || cfg.max_indexed != self.cfg.max_indexed
+            || cfg.fast_index != self.cfg.fast_index;
         self.cfg = cfg;
         if lang != self.lang {
             self.lang = lang;
@@ -1200,23 +1205,54 @@ fn thumbnail(width: u32, height: u32, bgra: &[u8], side: u32) -> Vec<u8> {
     out
 }
 
-/// Indexes the roots: from the NTFS master file table where the volume can
-/// be read directly (needs administrator rights), by walking the folders
-/// everywhere else.
-fn index_files(roots: &[PathBuf], dirs: &[String], exts: &[String], max: usize) -> Vec<Entry> {
+/// Set once the user was asked to install the index helper this session.
+static HELPER_ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Indexes the roots. NTFS drives are read from the master file table:
+/// directly when this process may open the volume, else through the
+/// elevated index helper when `fast` is on. Everything else is walked.
+fn index_files(roots: &[PathBuf], dirs: &[String], exts: &[String], max: usize, fast: bool) -> Vec<Entry> {
+    use shell_win::index_helper;
     let mut out = Vec::new();
+    let on = |drive: &str| -> Vec<PathBuf> {
+        roots.iter().filter(|r| ntfs::drives_of(std::slice::from_ref(r)) == [drive.to_string()]).cloned().collect()
+    };
     let mut walk: Vec<PathBuf> =
         roots.iter().filter(|r| ntfs::drives_of(std::slice::from_ref(r)).is_empty()).cloned().collect();
+    let mut for_helper: Vec<PathBuf> = Vec::new();
     for drive in ntfs::drives_of(roots) {
-        let on_drive: Vec<PathBuf> =
-            roots.iter().filter(|r| ntfs::drives_of(std::slice::from_ref(r)) == [drive.clone()]).cloned().collect();
-        let scanned = if shell_win::ntfs::is_ntfs(&drive) { shell_win::ntfs::scan(&drive).ok() } else { None };
-        match scanned {
-            Some(records) => {
+        if !shell_win::ntfs::is_ntfs(&drive) {
+            walk.extend(on(&drive));
+            continue;
+        }
+        match shell_win::ntfs::scan(&drive) {
+            Ok(records) => {
                 log::info!("launcher: {drive} read from the master file table ({} records)", records.len());
-                out.extend(ntfs::entries(&records, &drive, &on_drive, dirs, exts, max.saturating_sub(out.len())));
+                out.extend(ntfs::entries(&records, &drive, &on(&drive), dirs, exts, max.saturating_sub(out.len())));
             }
-            None => walk.extend(on_drive),
+            Err(_) if fast => for_helper.extend(on(&drive)),
+            Err(_) => walk.extend(on(&drive)),
+        }
+    }
+    if !for_helper.is_empty() {
+        // Install (or refresh after an update) once per session, with UAC.
+        let ready = index_helper::current()
+            || (!HELPER_ASKED.swap(true, std::sync::atomic::Ordering::Relaxed)
+                && index_helper::run_elevated(index_helper::INSTALL_ARG)
+                && index_helper::current());
+        match ready.then(|| index_helper::query(&for_helper, dirs, exts, max.saturating_sub(out.len()))) {
+            Some(Ok(entries)) => {
+                log::info!("launcher: {} entries from the index helper", entries.len());
+                out.extend(entries);
+            }
+            Some(Err(e)) => {
+                log::warn!("launcher: index helper failed ({e}); walking the folders");
+                walk.extend(for_helper);
+            }
+            None => {
+                log::info!("launcher: index helper not installed; walking the folders");
+                walk.extend(for_helper);
+            }
         }
     }
     if !walk.is_empty() {

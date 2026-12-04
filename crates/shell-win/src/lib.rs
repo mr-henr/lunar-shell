@@ -16,6 +16,7 @@ pub mod convert;
 pub mod drag;
 pub mod dragdrop;
 pub mod icons;
+pub mod index_helper;
 pub mod keyboard;
 pub mod launch;
 pub mod media;

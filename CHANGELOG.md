@@ -73,6 +73,12 @@ All notable changes to this project are documented here. The format follows
   top bar), a task list, a quick note and a three-column kanban board.
   Everything is saved to `%APPDATA%\Lunar\widgets.toml`. Configured in
   `[widgets]`.
+- Fast file index: with `launcher.fast_index`, NTFS drives are read from
+  the master file table instead of walking every folder. Lunar stays
+  unelevated; an elevated helper (`%ProgramFiles%\Lunar Shell\lunar-index.exe`,
+  run on demand by the `\LunarShell\FileIndex` scheduled task, installed
+  after one UAC prompt) reads the volumes and returns the matching names
+  over a local named pipe. Falls back to the folder walk when unavailable.
 - English and Portuguese (Brazil) interface, following the Windows language or
   set with `shell.language`.
 

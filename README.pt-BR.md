@@ -54,7 +54,8 @@ launcher, ilha dinâmica e central de controle) estão implementadas e a Fase 4
 | Histórico da área de transferência no Win + V: textos, imagens e arquivos, busca, fixar e colar | Implementado |
 | Conversor radial de arquivos no Ctrl + arrastar: imagens para PNG, JPG, PDF, ICO, BMP, TIFF; áudio e vídeo para MP3, M4A, WAV, FLAC, MP4, WMV | Implementado |
 | Widgets no Win + W ou na barra superior: clima, pomodoro, tarefas, nota rápida, quadro kanban | Implementado |
-| Índice rápido de arquivos NTFS, ícones próprios da bandeja, wallpapers | Planejado |
+| Índice rápido de arquivos pela tabela NTFS, com um ajudante instalado após um pedido de administrador | Implementado |
+| Ícones próprios da bandeja, wallpapers | Planejado |
 
 ## Primeiros passos
 
