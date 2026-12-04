@@ -79,6 +79,10 @@ pub struct DockConfig {
     pub labels: bool,
     /// Effect on the icon under the cursor.
     pub highlight: Highlight,
+    /// Show live previews of an app's windows when hovering its icon.
+    pub previews: bool,
+    /// Hover time before the previews appear, in milliseconds.
+    pub preview_delay_ms: u32,
 }
 
 impl Default for DockConfig {
@@ -99,6 +103,8 @@ impl Default for DockConfig {
             animation_ms: 110,
             labels: true,
             highlight: Highlight::Magnify,
+            previews: true,
+            preview_delay_ms: 450,
         }
     }
 }

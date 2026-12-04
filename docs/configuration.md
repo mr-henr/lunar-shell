@@ -26,6 +26,8 @@ version 1 files get `dock.reserve_space = false` and `shell.win_key =
 | `spacing` | number | `6` | 0 to 64 | Gap between icons |
 | `padding` | number | `8` | 0 to 64 | Gap between plate edge and icons |
 | `margin` | number | `8` | 0 to 128 | Distance from the screen edge |
+| `previews` | bool | `true` | | Show live previews of an app's windows when hovering its icon; click one to switch to it, middle-click to close it |
+| `preview_delay_ms` | integer | `450` | | Hover time before the previews appear; moving to another app while they are open switches at once |
 | `highlight` | string | `"magnify"` | `magnify`, `lift`, `glow`, `none` | Effect on the icon under the cursor: `magnify` grows it and its neighbors (macOS style), `lift` raises only that icon, `glow` slides a soft light behind it, `none` does nothing |
 | `magnification` | number | `1.6` | 1.0 to 3.0 | Scale of the icon under the cursor with `highlight = "magnify"`; `1.0` turns it off |
 | `magnify_range` | number | `2.5` | 0.5 to 8 | Icons affected on each side of the cursor |

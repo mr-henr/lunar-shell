@@ -25,5 +25,5 @@ Carried over from phase 1:
 
 - Done, pending validation on hardware: drag to reorder, drag to pin and
   unpin, and dropping files from Explorer to pin them
-- Window previews with DWM thumbnails
+- Done, pending validation on hardware: window previews with DWM thumbnails
 - Multi-monitor support

@@ -9,6 +9,7 @@ use crate::control::ControlCenter;
 use crate::dock::{Dock, TIMER_WATCH, WM_APPBAR, WM_DOCK_DROP, WM_DOCK_FRAME, WM_WINKEY};
 use crate::island::Island;
 use crate::launcher::Launcher;
+use crate::previews::Previews;
 use crate::radial::Radial;
 use crate::topbar::TopBar;
 use crate::widgets::Widgets;
@@ -45,6 +46,7 @@ const CLASS_ISLAND: PCWSTR = w!("LunarShell.Island");
 const CLASS_CONTROLS: PCWSTR = w!("LunarShell.Controls");
 const CLASS_RADIAL: PCWSTR = w!("LunarShell.Radial");
 const CLASS_WIDGETS: PCWSTR = w!("LunarShell.Widgets");
+const CLASS_PREVIEWS: PCWSTR = w!("LunarShell.Previews");
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
@@ -168,6 +170,7 @@ struct App {
     controls: ControlCenter,
     radial: Option<Radial>,
     widgets: Widgets,
+    previews: Previews,
 }
 
 impl App {
@@ -178,6 +181,9 @@ impl App {
         if matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN) {
             if hwnd != self.launcher.hwnd() {
                 self.launcher.hide();
+            }
+            if hwnd != self.previews.hwnd() {
+                self.previews.hide();
             }
             // The top bar toggles the control center itself.
             let topbar = self.topbar.as_ref().is_some_and(|b| b.hwnd() == hwnd);
@@ -205,6 +211,8 @@ impl App {
                 bar.on_display_change();
             }
             bar.handle(msg, wparam, lparam)
+        } else if hwnd == self.previews.hwnd() {
+            self.previews.handle(msg, wparam, lparam)
         } else if hwnd == self.widgets.hwnd() {
             if display {
                 self.widgets.on_display_change();
@@ -282,6 +290,15 @@ impl App {
             self.cfg_mtime = mtime(&config::config_path());
         }
         let fullscreen = self.dock.is_fullscreen();
+        if let Some(request) = self.dock.take_preview_request() {
+            self.previews.show(request);
+        }
+        let hovering = self.previews.key().is_some_and(|k| self.dock.hovered_app() == Some(k));
+        self.previews.keep_alive(hovering && !fullscreen);
+        self.dock.set_previews_open(self.previews.key().map(String::from));
+        if self.previews.take_acted() {
+            self.dock.refresh_soon();
+        }
         if let Some(bar) = self.topbar.as_mut() {
             bar.set_hidden(fullscreen);
             if bar.take_controls_request() {
@@ -401,6 +418,10 @@ impl App {
                 let _ = DestroyWindow(radial.hwnd());
             }
         }
+        self.previews.hide();
+        unsafe {
+            let _ = DestroyWindow(self.previews.hwnd());
+        }
         self.widgets.shutdown();
         unsafe {
             let _ = DestroyWindow(self.widgets.hwnd());
@@ -485,7 +506,16 @@ pub fn run() -> Result<i32> {
     });
     let lang = resolve_lang(&cfg);
 
-    for class in [CLASS_DOCK, CLASS_TOPBAR, CLASS_ISLAND, CLASS_LAUNCHER, CLASS_CONTROLS, CLASS_RADIAL, CLASS_WIDGETS] {
+    for class in [
+        CLASS_DOCK,
+        CLASS_TOPBAR,
+        CLASS_ISLAND,
+        CLASS_LAUNCHER,
+        CLASS_CONTROLS,
+        CLASS_RADIAL,
+        CLASS_WIDGETS,
+        CLASS_PREVIEWS,
+    ] {
         register_class(class)?;
     }
     let comp = Rc::new(Composition::new()?);
@@ -513,7 +543,22 @@ pub fn run() -> Result<i32> {
 
     let radial = create_radial(&comp, &cfg, lang);
 
-    let app = App { comp, cfg_mtime: mtime(&cfg_path), cfg, dock, topbar, island, launcher, controls, radial, widgets };
+    let previews_hwnd = create_window(CLASS_PREVIEWS, w!("Lunar Window Previews"), surface_style())?;
+    let previews = Previews::new(previews_hwnd, comp.clone())?;
+
+    let app = App {
+        comp,
+        cfg_mtime: mtime(&cfg_path),
+        cfg,
+        dock,
+        topbar,
+        island,
+        launcher,
+        controls,
+        radial,
+        widgets,
+        previews,
+    };
     APP.with(|a| *a.borrow_mut() = Some(app));
     with_app(|app| app.dock.show());
 

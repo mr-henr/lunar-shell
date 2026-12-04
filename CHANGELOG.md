@@ -76,6 +76,10 @@ All notable changes to this project are documented here. The format follows
 - Dock labels: the app name appears beside the icon under the cursor, on
   the side away from the screen edge. Running apps and unnamed pinned apps
   use the program's own description. `dock.labels` turns it off.
+- Window previews: hovering a dock icon whose app has windows shows a live
+  thumbnail (drawn by DWM) and the title of each, above or beside the icon.
+  Click one to switch to it, middle-click to close it. `dock.previews` and
+  `dock.preview_delay_ms` configure it.
 - Dock highlight styles: `dock.highlight` picks `magnify` (default),
   `lift`, `glow` or `none`.
 - Dock drag and drop: drag an icon to reorder the pinned apps, drag a

@@ -25,6 +25,7 @@ pub mod radios;
 pub mod recent;
 pub mod sysinfo;
 pub mod taskbar;
+pub mod thumbnail;
 pub mod weather;
 pub mod windows_list;
 

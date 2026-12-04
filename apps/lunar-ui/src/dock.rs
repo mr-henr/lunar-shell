@@ -1,5 +1,6 @@
 //! Dock state, layout and input handling.
 
+use crate::previews::PreviewRequest;
 use crate::window::request_exit;
 use lunar_core::config::{self, Config, DockPosition, Highlight, PinnedApp, WinKeyAction};
 use lunar_core::i18n::{tr, Lang, Text};
@@ -52,6 +53,8 @@ pub const TIMER_WATCH: usize = 2;
 const TIMER_HOVER: usize = 3;
 /// Shrinks the input region once the un-magnify animation has finished.
 const TIMER_SHRINK: usize = 4;
+/// Hover time before window previews appear.
+const TIMER_PREVIEW: usize = 5;
 const HOVER_POLL_MS: u32 = 40;
 const REFRESH_DELAY_MS: u32 = 60;
 const WATCH_INTERVAL_MS: u32 = 2000;
@@ -195,6 +198,12 @@ pub struct Dock {
     label_room: f32,
     press: Option<Press>,
     incoming: Option<Incoming>,
+    /// App with windows under the pointer, for the previews.
+    preview_hover: Option<String>,
+    /// Previews to show, for the app to pick up.
+    preview_request: Option<PreviewRequest>,
+    /// App whose previews are on screen.
+    previews_open: Option<String>,
     /// When a widened input region is surely in effect; growing waits for it.
     region_ready: Instant,
     /// A drag was cancelled with the button still down: its release is not a click.
@@ -272,6 +281,9 @@ impl Dock {
             incoming: None,
             swallow_release: false,
             region_ready: Instant::now(),
+            preview_hover: None,
+            preview_request: None,
+            previews_open: None,
             link_targets: HashMap::new(),
             amount: 0.0,
             last_cursor: None,
@@ -420,6 +432,7 @@ impl Dock {
             let _ = KillTimer(Some(self.hwnd), TIMER_REFRESH);
             let _ = KillTimer(Some(self.hwnd), TIMER_HOVER);
             let _ = KillTimer(Some(self.hwnd), TIMER_SHRINK);
+            let _ = KillTimer(Some(self.hwnd), TIMER_PREVIEW);
             let _ = UnregisterHotKey(Some(self.hwnd), HOTKEY_EMERGENCY);
             let _ = UnregisterHotKey(Some(self.hwnd), HOTKEY_LAUNCHER);
         }
@@ -973,6 +986,8 @@ impl Dock {
     /// away from the screen edge.
     fn render_label(&mut self, l: &DockLayout) -> Result<()> {
         let hovered = if self.cfg.dock.labels { self.cursor.and_then(|c| l.hit(c, &self.metrics)) } else { None };
+        // The previews show the titles; the label would sit under them.
+        let hovered = hovered.filter(|&i| self.previews_open.as_deref() != Some(self.items[i].key.as_str()));
         let Some(i) = hovered.filter(|&i| !self.items[i].name.is_empty()) else {
             return self.label.hide();
         };
@@ -1091,6 +1106,10 @@ impl Dock {
                 return false;
             }
             p.dragging = true;
+            self.preview_hover = None;
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), TIMER_PREVIEW);
+            }
             // Keeps checking for Esc while the pointer rests.
             unsafe {
                 SetTimer(Some(self.hwnd), TIMER_HOVER, HOVER_POLL_MS, None);
@@ -1312,11 +1331,98 @@ impl Dock {
         self.cursor = Some(pos);
         self.last_cursor = Some(pos);
         self.render();
+        self.update_preview_hover();
+    }
+
+    // ------------------------------------------------------------- previews
+
+    /// Tracks the app under the pointer; its previews appear after a delay,
+    /// or at once when previews are already open.
+    fn update_preview_hover(&mut self) {
+        let dragging = self.press.as_ref().is_some_and(|p| p.dragging);
+        let index = if self.cfg.dock.previews && !dragging && self.incoming.is_none() {
+            let shown = self.shown_layout();
+            self.cursor.and_then(|c| shown.hit(c, &self.metrics)).filter(|&i| !self.items[i].windows.is_empty())
+        } else {
+            None
+        };
+        let key = index.map(|i| self.items[i].key.clone());
+        if key == self.preview_hover {
+            return;
+        }
+        self.preview_hover = key;
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), TIMER_PREVIEW);
+        }
+        if self.preview_hover.is_some() {
+            if self.previews_open.is_some() {
+                self.make_preview_request();
+            } else {
+                unsafe {
+                    SetTimer(Some(self.hwnd), TIMER_PREVIEW, self.cfg.dock.preview_delay_ms.max(1), None);
+                }
+            }
+        }
+    }
+
+    fn make_preview_request(&mut self) {
+        let Some(key) = self.preview_hover.clone() else { return };
+        let Some(i) = self.items.iter().position(|it| it.key == key) else { return };
+        if self.items[i].windows.is_empty() {
+            return;
+        }
+        let shown = self.shown_layout();
+        let Some(lay) = shown.items.get(i).copied() else { return };
+        let mut rc = RECT::default();
+        unsafe {
+            let _ = GetWindowRect(self.hwnd, &mut rc);
+        }
+        let m = self.metrics;
+        let s = self.dpi_scale();
+        let gap = 6.0 * s;
+        // From the screen edge to the far side of the icon at full size.
+        let reach = m.padding + m.icon * m.max_scale.max(lay.scale) + self.lift_px + gap;
+        let t = self.thickness;
+        let center = lay.center.round() as i32;
+        let anchor = match self.cfg.dock.position {
+            DockPosition::Bottom => (rc.left + center, rc.top + (t - reach).round() as i32),
+            DockPosition::Left => (rc.left + reach.round() as i32, rc.top + center),
+            DockPosition::Right => (rc.left + (t - reach).round() as i32, rc.top + center),
+        };
+        self.preview_request = Some(PreviewRequest {
+            key,
+            windows: self.items[i].windows.clone(),
+            anchor,
+            position: self.cfg.dock.position,
+            scale: s,
+        });
+    }
+
+    pub fn take_preview_request(&mut self) -> Option<PreviewRequest> {
+        self.preview_request.take()
+    }
+
+    /// The app with windows under the pointer, if any.
+    pub fn hovered_app(&self) -> Option<&str> {
+        self.preview_hover.as_deref()
+    }
+
+    /// Which app's previews are on screen; its label is hidden meanwhile.
+    pub fn set_previews_open(&mut self, key: Option<String>) {
+        if key != self.previews_open {
+            self.previews_open = key;
+            self.render();
+        }
     }
 
     pub fn on_mouse_leave(&mut self) {
         if self.press.as_ref().is_some_and(|p| p.dragging) {
             return;
+        }
+        if self.preview_hover.take().is_some() {
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), TIMER_PREVIEW);
+            }
         }
         if !self.tracking && self.cursor.is_none() {
             return;
@@ -1468,6 +1574,12 @@ impl Dock {
 
     // ------------------------------------------------------- system events
 
+    /// Re-reads the open windows shortly (after a window was switched or
+    /// closed elsewhere).
+    pub fn refresh_soon(&self) {
+        self.schedule_refresh();
+    }
+
     fn schedule_refresh(&self) {
         unsafe {
             SetTimer(Some(self.hwnd), TIMER_REFRESH, REFRESH_DELAY_MS, None);
@@ -1484,6 +1596,12 @@ impl Dock {
                 self.render();
             }
             TIMER_HOVER => self.poll_hover(),
+            TIMER_PREVIEW => {
+                unsafe {
+                    let _ = KillTimer(Some(self.hwnd), TIMER_PREVIEW);
+                }
+                self.make_preview_request();
+            }
             TIMER_SHRINK => {
                 unsafe {
                     let _ = KillTimer(Some(self.hwnd), TIMER_SHRINK);

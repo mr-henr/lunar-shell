@@ -94,6 +94,12 @@ Win32 popup window (WS_EX_NOREDIRECTIONBITMAP)
   Implicit composition animations were dropped for them: each property
   restarted its own animation on every mouse move, so a fast sweep grew the
   plate while the icons barely did.
+- Window previews (`LunarShell.Previews`, a no-activate popup): after
+  `preview_delay_ms` on an icon with windows the dock hands the app a
+  request with the windows and an anchor point; the popup registers one DWM
+  thumbnail per window (`shell_win::thumbnail`) over glass cards with the
+  titles. After each message the app keeps it open while the pointer is on
+  the same icon or on the popup, and hides it after a 350 ms grace.
 - `highlight` picks the hover effect: `magnify` (above), `lift` (the hovered
   icon rises by 22% of its size), `glow` (a light that glides behind the
   hovered icon) or `none`.
