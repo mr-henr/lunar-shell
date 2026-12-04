@@ -20,6 +20,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::UI::Composition::{CompositionStretch, CompositionSurfaceBrush, SpriteVisual};
 
 const TIMER_CHECK: usize = 1;
+/// Posted by the encoder thread with a `Box<(String, PathBuf)>`: the
+/// source it worked on and the light copy to play.
+pub const WM_WALLPAPER_LIGHT: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 70;
 /// How often to look for windows hiding the desktop and for a lost parent
 /// (Explorer restarted).
 const CHECK_MS: u32 = 1000;
@@ -82,7 +85,31 @@ impl Wallpaper {
         let uri = Uri::CreateUri(&HSTRING::from(format!("file:///{}", path.replace('\\', "/"))))?;
         self.player.SetSource(&MediaSource::CreateFromUri(&uri)?)?;
         log::info!("wallpaper: playing {path}");
+        if self.cfg.optimize {
+            let mon = monitors::chosen().rect;
+            spawn_light(self.hwnd, path.to_string(), (mon.right - mon.left) as u32, (mon.bottom - mon.top) as u32);
+        }
         Ok(())
+    }
+
+    /// Switches to the light copy, if it is still for the current video.
+    fn use_light(&mut self, source: &str, light: &std::path::Path) {
+        if source != self.cfg.video.trim() {
+            return;
+        }
+        let uri = format!("file:///{}", light.to_string_lossy().replace('\\', "/"));
+        let result = Uri::CreateUri(&HSTRING::from(uri))
+            .and_then(|u| MediaSource::CreateFromUri(&u))
+            .and_then(|m| self.player.SetSource(&m));
+        match result {
+            Ok(()) => {
+                log::info!("wallpaper: playing the light copy {}", light.display());
+                if self.playing {
+                    let _ = self.player.Play();
+                }
+            }
+            Err(e) => log::warn!("wallpaper: light copy not playable: {e}"),
+        }
     }
 
     fn stretch(&self) -> CompositionStretch {
@@ -184,7 +211,18 @@ impl Wallpaper {
         self.check();
     }
 
-    pub fn handle(&mut self, msg: u32, wparam: windows::Win32::Foundation::WPARAM) -> bool {
+    pub fn handle(
+        &mut self,
+        msg: u32,
+        wparam: windows::Win32::Foundation::WPARAM,
+        lparam: windows::Win32::Foundation::LPARAM,
+    ) -> bool {
+        if msg == WM_WALLPAPER_LIGHT {
+            // SAFETY: posted by `spawn_light` with a leaked `Box<(String, PathBuf)>`.
+            let (source, light) = *unsafe { Box::from_raw(lparam.0 as *mut (String, std::path::PathBuf)) };
+            self.use_light(&source, &light);
+            return true;
+        }
         if msg == windows::Win32::UI::WindowsAndMessaging::WM_TIMER && wparam.0 == TIMER_CHECK {
             self.check();
             return true;
@@ -200,5 +238,101 @@ impl Wallpaper {
         let _ = self.player.Pause();
         let _ = self.player.Close();
         desktop::repaint_wallpaper();
+    }
+}
+
+fn cache_dir() -> std::path::PathBuf {
+    std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from("."))
+        .join("Lunar")
+        .join("wallpapers")
+}
+
+/// Finds or makes the light copy of `source` for a `mon_w`×`mon_h`
+/// monitor on a background thread (low priority work: one encode per
+/// video, then cached), and posts [`WM_WALLPAPER_LIGHT`] when there is one.
+fn spawn_light(hwnd: HWND, source: String, mon_w: u32, mon_h: u32) {
+    use lunar_core::wallpaper::{cache_name, plan};
+    let raw = hwnd.0 as isize;
+    let job = move || {
+        use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+        use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN};
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            // Background mode: lower CPU and disk priority, so the one-time
+            // encode never competes with what the user is doing.
+            let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+        }
+        let path = std::path::Path::new(&source);
+        let Some((w, h, fps)) = shell_win::convert::video_info(path) else {
+            log::warn!("wallpaper: could not read the video format; playing the original");
+            return;
+        };
+        let Some(enc) = plan(w, h, fps, mon_w, mon_h) else {
+            log::info!("wallpaper: {w}x{h} at {fps:.0} fps is already light");
+            return;
+        };
+        let meta = std::fs::metadata(path).ok();
+        let len = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+        let modified = meta
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let dir = cache_dir();
+        let light = dir.join(cache_name(&source, len, modified, &enc));
+        if !light.is_file() {
+            if let Err(e) = std::fs::create_dir_all(&dir) {
+                log::warn!("wallpaper cache: {e}");
+                return;
+            }
+            let part = light.with_extension("part.mp4");
+            let _ = std::fs::remove_file(&part);
+            let started = std::time::Instant::now();
+            log::info!(
+                "wallpaper: making a light copy ({w}x{h} {fps:.0} fps -> {}x{} {} fps, {} kbps)",
+                enc.width,
+                enc.height,
+                enc.fps,
+                enc.bitrate / 1000
+            );
+            if let Err(e) =
+                shell_win::convert::light_wallpaper(path, &part, enc.width, enc.height, enc.fps, enc.bitrate)
+            {
+                log::warn!("wallpaper: light copy failed ({e}); playing the original");
+                let _ = std::fs::remove_file(&part);
+                return;
+            }
+            if let Err(e) = std::fs::rename(&part, &light) {
+                log::warn!("wallpaper cache: {e}");
+                return;
+            }
+            log::info!("wallpaper: light copy ready in {:?}", started.elapsed());
+            // Only the current copy is kept, so the cache never grows.
+            if let Ok(entries) = std::fs::read_dir(&dir) {
+                for entry in entries.flatten() {
+                    if entry.path() != light {
+                        let _ = std::fs::remove_file(entry.path());
+                    }
+                }
+            }
+        }
+        let ptr = Box::into_raw(Box::new((source, light)));
+        let posted = unsafe {
+            windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                Some(HWND(raw as *mut _)),
+                WM_WALLPAPER_LIGHT,
+                windows::Win32::Foundation::WPARAM(0),
+                windows::Win32::Foundation::LPARAM(ptr as isize),
+            )
+        };
+        if posted.is_err() {
+            // SAFETY: the message was not queued, so nobody else owns `ptr`.
+            drop(unsafe { Box::from_raw(ptr) });
+        }
+    };
+    if let Err(e) = std::thread::Builder::new().name("lunar-wallpaper".into()).spawn(job) {
+        log::error!("wallpaper thread: {e}");
     }
 }

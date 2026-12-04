@@ -13,5 +13,6 @@ pub mod launcher;
 pub mod layout;
 pub mod logging;
 pub mod theme;
+pub mod wallpaper;
 pub mod widgets;
 pub mod winkey;

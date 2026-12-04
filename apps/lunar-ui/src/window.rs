@@ -248,7 +248,7 @@ impl App {
             }
             self.widgets.handle(msg, wparam, lparam)
         } else if let Some(wp) = self.wallpaper.as_mut().filter(|w| w.hwnd() == hwnd) {
-            if wp.handle(msg, wparam) {
+            if wp.handle(msg, wparam, lparam) {
                 Some(LRESULT(0))
             } else {
                 None

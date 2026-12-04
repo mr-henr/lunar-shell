@@ -84,6 +84,9 @@ pub struct WallpaperConfig {
     pub pause_when_covered: bool,
     /// Pause while the Windows battery saver is on.
     pub pause_on_battery_saver: bool,
+    /// Re-encode a heavy video once (monitor size, at most 30 fps, no
+    /// audio) and play the light copy, cached in the local app data.
+    pub optimize: bool,
 }
 
 impl Default for WallpaperConfig {
@@ -94,6 +97,7 @@ impl Default for WallpaperConfig {
             fit: WallpaperFit::Fill,
             pause_when_covered: true,
             pause_on_battery_saver: true,
+            optimize: true,
         }
     }
 }

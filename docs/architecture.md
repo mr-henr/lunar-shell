@@ -57,6 +57,18 @@ parent is gone (Explorer restarted, so it re-attaches). It pauses the player
 whenever nothing can be seen. On close it asks Windows to repaint the
 static wallpaper.
 
+**Light wallpapers.** Instead of a custom file format, Lunar makes a light
+copy of a heavy video: `lunar_core::wallpaper::plan` (unit tested) decides
+whether the source exceeds the monitor or 30 fps and picks the size (just
+covering the monitor, aspect kept, even dimensions), frame rate and a
+bitrate of about 0.07 bit per pixel. A background thread in background
+mode (low CPU and disk priority) encodes it once with
+`Windows.Media.Transcoding` (hardware accelerated, no audio track) into
+`%LOCALAPPDATA%\Lunar\wallpapers`, named by a hash of the source path,
+size and modification time, so an edited source is encoded again. Only the
+current copy is kept. The original plays meanwhile, and the player switches
+when the copy is ready.
+
 ## Multiple monitors
 
 The dock, top bar, island, control center and widgets all live on one

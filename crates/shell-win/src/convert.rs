@@ -437,3 +437,65 @@ fn transcode(source: &Path, dest: &Path, target: Target) -> windows::core::Resul
     }
     result
 }
+
+// ------------------------------------------------------- light wallpaper
+
+/// Frame size and frame rate of a video, read from its encoding profile.
+/// Blocks; COM must be initialized on the calling thread.
+pub fn video_info(source: &Path) -> Option<(u32, u32, f64)> {
+    let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(source.as_os_str())).ok()?.join().ok()?;
+    let profile = MediaEncodingProfile::CreateFromFileAsync(&file).ok()?.join().ok()?;
+    let video = profile.Video().ok()?;
+    let rate = video.FrameRate().ok()?;
+    let (num, den) = (rate.Numerator().ok()?, rate.Denominator().ok()?);
+    let fps = if den == 0 { 0.0 } else { f64::from(num) / f64::from(den) };
+    Some((video.Width().ok()?, video.Height().ok()?, fps))
+}
+
+/// Re-encodes `source` into `dest` as a light wallpaper: H.264 in MP4 at
+/// `width`×`height`, `fps` and `bitrate`, without audio. Blocks; COM must
+/// be initialized on the calling thread. `dest` must not exist.
+pub fn light_wallpaper(
+    source: &Path,
+    dest: &Path,
+    width: u32,
+    height: u32,
+    fps: u32,
+    bitrate: u32,
+) -> windows::core::Result<()> {
+    let input = StorageFile::GetFileFromPathAsync(&HSTRING::from(source.as_os_str()))?.join()?;
+    let dir = dest.parent().unwrap_or_else(|| Path::new("."));
+    let folder = StorageFolder::GetFolderFromPathAsync(&HSTRING::from(dir.as_os_str()))?.join()?;
+    let name = dest.file_name().map(HSTRING::from).unwrap_or_default();
+    let output = folder.CreateFileAsync(&name, CreationCollisionOption::FailIfExists)?.join()?;
+    let run = || -> windows::core::Result<()> {
+        let profile = MediaEncodingProfile::CreateMp4(VideoEncodingQuality::HD1080p)?;
+        let video = profile.Video()?;
+        video.SetWidth(width)?;
+        video.SetHeight(height)?;
+        video.SetBitrate(bitrate)?;
+        let rate = video.FrameRate()?;
+        rate.SetNumerator(fps)?;
+        rate.SetDenominator(1)?;
+        // A wallpaper is always muted: no audio track at all.
+        profile.SetAudio(None)?;
+        let transcoder = MediaTranscoder::new()?;
+        transcoder.SetHardwareAccelerationEnabled(true)?;
+        let prepared = transcoder.PrepareFileTranscodeAsync(&input, &output, &profile)?.join()?;
+        if !prepared.CanTranscode()? {
+            let reason = prepared.FailureReason()?;
+            return Err(windows::core::Error::new(
+                windows::Win32::Foundation::E_FAIL,
+                format!("cannot transcode ({reason:?})"),
+            ));
+        }
+        prepared.TranscodeAsync()?.join()
+    };
+    let result = run();
+    if result.is_err() {
+        if let Ok(op) = output.DeleteAsyncOverloadDefaultOptions() {
+            let _ = op.join();
+        }
+    }
+    result
+}

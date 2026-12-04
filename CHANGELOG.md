@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Light wallpapers: a heavy video (larger than the monitor or above 30 fps)
+  is re-encoded once in the background, at low priority, into a cached
+  copy sized for the monitor, at most 30 fps and without audio, which
+  costs the GPU less to play (`[wallpaper] optimize`).
 - Live video wallpaper (`[wallpaper]`): a looping, muted video behind the
   desktop icons, decoded by the GPU into a composition surface. It pauses
   while a maximized or full-screen window hides the desktop and while the
