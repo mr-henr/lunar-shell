@@ -58,7 +58,8 @@ see the [roadmap](docs/roadmap.md).
 | Radial file converter on Ctrl + drag: images to PNG, JPG, PDF, ICO, BMP, TIFF; audio and video to MP3, M4A, WAV, FLAC, MP4, WMV | Implemented |
 | Widgets on Win + W or the top bar: weather, pomodoro, tasks, quick note, kanban board | Implemented |
 | Themes: Windows or custom accent color, one glass transparency setting for every surface | Implemented |
-| Own tray icons, wallpapers | Planned |
+| Live video wallpaper behind the desktop icons, decoded by the GPU, paused while covered or on battery saver | Implemented |
+| Own tray icons, shader wallpapers, settings app | Planned |
 
 ## Getting started
 

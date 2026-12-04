@@ -12,6 +12,7 @@ use crate::launcher::Launcher;
 use crate::previews::Previews;
 use crate::radial::Radial;
 use crate::topbar::TopBar;
+use crate::wallpaper::Wallpaper;
 use crate::widgets::Widgets;
 use lunar_core::config::{self, Config, WinKeyAction};
 use lunar_core::i18n::Lang;
@@ -41,6 +42,7 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 
 const CLASS_DOCK: PCWSTR = w!("LunarShell.Dock");
 const CLASS_TOPBAR: PCWSTR = w!("LunarShell.TopBar");
+const CLASS_WALLPAPER: PCWSTR = w!("LunarShell.Wallpaper");
 const CLASS_LAUNCHER: PCWSTR = w!("LunarShell.Launcher");
 const CLASS_ISLAND: PCWSTR = w!("LunarShell.Island");
 const CLASS_CONTROLS: PCWSTR = w!("LunarShell.Controls");
@@ -143,6 +145,27 @@ fn create_island(comp: &Rc<Composition>, cfg: &Config) -> Option<Island> {
     }
 }
 
+fn create_wallpaper(comp: &Rc<Composition>, cfg: &Config) -> Option<Wallpaper> {
+    let ex = WINDOW_EX_STYLE(WS_EX_NOREDIRECTIONBITMAP.0 | WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0);
+    let hwnd = match create_window(CLASS_WALLPAPER, w!("Lunar Wallpaper"), ex) {
+        Ok(h) => h,
+        Err(e) => {
+            log::error!("wallpaper window: {e}");
+            return None;
+        }
+    };
+    match Wallpaper::new(hwnd, comp.clone(), cfg.wallpaper.clone()) {
+        Ok(w) => Some(w),
+        Err(e) => {
+            log::error!("wallpaper: {e}");
+            unsafe {
+                let _ = DestroyWindow(hwnd);
+            }
+            None
+        }
+    }
+}
+
 fn create_radial(comp: &Rc<Composition>, cfg: &Config, lang: Lang) -> Option<Radial> {
     let hwnd = match create_window(CLASS_RADIAL, w!("Lunar Converter"), surface_style()) {
         Ok(h) => h,
@@ -171,6 +194,7 @@ struct App {
     dock: Dock,
     topbar: Option<TopBar>,
     island: Option<Island>,
+    wallpaper: Option<Wallpaper>,
     launcher: Launcher,
     controls: ControlCenter,
     radial: Option<Radial>,
@@ -223,6 +247,12 @@ impl App {
                 self.widgets.on_display_change();
             }
             self.widgets.handle(msg, wparam, lparam)
+        } else if let Some(wp) = self.wallpaper.as_mut().filter(|w| w.hwnd() == hwnd) {
+            if wp.handle(msg, wparam) {
+                Some(LRESULT(0))
+            } else {
+                None
+            }
         } else if let Some(radial) = self.radial.as_mut().filter(|r| r.hwnd() == hwnd) {
             radial.handle(msg, wparam, lparam)
         } else if let Some(island) = self.island.as_mut().filter(|i| i.hwnd() == hwnd) {
@@ -397,6 +427,12 @@ impl App {
             (false, Some(_)) => self.close_island(),
             (false, None) => {}
         }
+        match (cfg.wallpaper.enabled, self.wallpaper.as_mut()) {
+            (true, Some(wp)) => wp.apply_config(cfg.wallpaper.clone()),
+            (true, None) => self.wallpaper = create_wallpaper(&self.comp, &cfg),
+            (false, Some(_)) => self.close_wallpaper(),
+            (false, None) => {}
+        }
         self.launcher.apply_config(cfg.launcher.clone(), cfg.clipboard.clone(), lang);
         self.controls.set_lang(lang);
         if let Some(radial) = self.radial.as_mut() {
@@ -421,10 +457,22 @@ impl App {
         if let Some(island) = self.island.as_mut() {
             island.on_display_change();
         }
+        if let Some(wp) = self.wallpaper.as_mut() {
+            wp.on_display_change();
+        }
         self.controls.on_display_change();
         self.widgets.on_display_change();
         self.launcher.hide();
         self.previews.hide();
+    }
+
+    fn close_wallpaper(&mut self) {
+        if let Some(mut wp) = self.wallpaper.take() {
+            wp.shutdown();
+            unsafe {
+                let _ = DestroyWindow(wp.hwnd());
+            }
+        }
     }
 
     fn close_topbar(&mut self) {
@@ -468,6 +516,7 @@ impl App {
         }
         self.close_island();
         self.close_topbar();
+        self.close_wallpaper();
         unsafe {
             let _ = DestroyWindow(self.launcher.hwnd());
         }
@@ -567,6 +616,7 @@ pub fn run() -> Result<i32> {
         CLASS_RADIAL,
         CLASS_WIDGETS,
         CLASS_PREVIEWS,
+        CLASS_WALLPAPER,
     ] {
         register_class(class)?;
     }
@@ -594,6 +644,7 @@ pub fn run() -> Result<i32> {
     let widgets = Widgets::new(widgets_hwnd, comp.clone(), cfg.widgets.clone(), lang)?;
 
     let radial = create_radial(&comp, &cfg, lang);
+    let wallpaper = if cfg.wallpaper.enabled { create_wallpaper(&comp, &cfg) } else { None };
 
     let previews_hwnd = create_window(CLASS_PREVIEWS, w!("Lunar Window Previews"), surface_style())?;
     let previews = Previews::new(previews_hwnd, comp.clone())?;
@@ -605,6 +656,7 @@ pub fn run() -> Result<i32> {
         dock,
         topbar,
         island,
+        wallpaper,
         launcher,
         controls,
         radial,

@@ -27,6 +27,21 @@ Look shared by every surface. Changes apply live.
 | `accent` | `"auto"` \| `"#RRGGBB"` | `"auto"` | | Accent for toggles, sliders, the converter's hover and the kanban "doing" column. `auto` follows the Windows accent color (very dark accents are lifted for contrast); an invalid value falls back to blue `#4C8DFF` |
 | `glass` | number | `1.0` | 0.2 to 2.0 | Glass tint strength for every surface: lower is clearer, higher is more solid. Multiplies each surface's own `tint_opacity`. The blur itself comes from Windows and does not change |
 
+## `[wallpaper]`
+
+Live video wallpaper behind the desktop icons. Off by default.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `enabled` | bool | `false` | Show the video wallpaper |
+| `video` | string | `""` | Full path to a video file (MP4, MKV, WebM, anything Windows plays). It loops, muted, decoded by the GPU |
+| `fit` | `"fill"` \| `"fit"` \| `"stretch"` \| `"center"` | `"fill"` | Fill crops to cover the monitor, fit shows the whole video, stretch ignores the aspect ratio, center keeps the original size |
+| `pause_when_covered` | bool | `true` | Pause while a maximized or full-screen window hides the desktop on that monitor |
+| `pause_on_battery_saver` | bool | `true` | Pause while the Windows battery saver is on |
+
+The wallpaper uses the monitor chosen in `[shell] display`. When it is
+turned off or Lunar quits, the normal Windows wallpaper is repainted.
+
 ## `[dock]`
 
 | Key | Type | Default | Range | Description |

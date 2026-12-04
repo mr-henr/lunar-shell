@@ -21,6 +21,9 @@ windows-core.workspace = true
 windows-numerics.workspace = true
 windows = { workspace = true, features = [
     "Foundation",
+    "Media",
+    "Media_Core",
+    "Media_Playback",
     "UI",
     "UI_Composition",
     "Win32_Foundation",

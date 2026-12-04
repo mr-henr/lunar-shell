@@ -39,6 +39,24 @@ strength re-tints every live plate in place, without rebuilding visuals,
 and dropped plates are pruned. The Windows accent is read from
 `UISettings` at startup, on settings reload and on `WM_SETTINGCHANGE`.
 
+## Live wallpaper
+
+The wallpaper window sits behind the desktop icons. `shell_win::desktop::host`
+asks Progman to create its WorkerW layer (message `0x052C`), then picks the
+parent: on Windows 11 24H2 and later the layer is a child of Progman, so the
+window becomes a Progman child placed just below the icons view
+(`SHELLDLL_DefView`); on earlier versions it becomes a child of the
+top-level WorkerW that follows the window holding the icons.
+
+The video plays in a `Windows.Media.Playback.MediaPlayer` that renders into
+a composition surface (`MediaPlayer.GetSurface`), so decoding and scaling
+stay on the GPU and the UI thread does no per-frame work. Once a second the
+window checks whether a maximized or monitor-sized window of another
+process hides its monitor, whether the battery saver is on, and whether its
+parent is gone (Explorer restarted, so it re-attaches). It pauses the player
+whenever nothing can be seen. On close it asks Windows to repaint the
+static wallpaper.
+
 ## Multiple monitors
 
 The dock, top bar, island, control center and widgets all live on one

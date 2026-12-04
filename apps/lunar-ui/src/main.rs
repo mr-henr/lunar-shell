@@ -23,6 +23,8 @@ mod theme;
 #[cfg(windows)]
 mod topbar;
 #[cfg(windows)]
+mod wallpaper;
+#[cfg(windows)]
 mod widgets;
 #[cfg(windows)]
 mod window;

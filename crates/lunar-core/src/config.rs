@@ -57,6 +57,47 @@ pub enum DockShape {
     Square,
 }
 
+/// How a wallpaper fills the monitor.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WallpaperFit {
+    /// Cover the whole monitor, cropping the overflow.
+    #[default]
+    Fill,
+    /// Show the whole video, with bars if the shapes differ.
+    Fit,
+    /// Stretch to the monitor, ignoring the aspect ratio.
+    Stretch,
+    /// Original size, centered.
+    Center,
+}
+
+/// Live video wallpaper behind the desktop icons.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WallpaperConfig {
+    pub enabled: bool,
+    /// Path to a video file (MP4, MKV, WebM, ...), decoded by the GPU.
+    pub video: String,
+    pub fit: WallpaperFit,
+    /// Pause while a maximized or full-screen window hides the desktop.
+    pub pause_when_covered: bool,
+    /// Pause while the Windows battery saver is on.
+    pub pause_on_battery_saver: bool,
+}
+
+impl Default for WallpaperConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            video: String::new(),
+            fit: WallpaperFit::Fill,
+            pause_when_covered: true,
+            pause_on_battery_saver: true,
+        }
+    }
+}
+
 /// How the dock shows the icon under the cursor.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -457,6 +498,7 @@ pub struct Config {
     pub version: u32,
     pub shell: ShellConfig,
     pub theme: ThemeConfig,
+    pub wallpaper: WallpaperConfig,
     pub dock: DockConfig,
     pub topbar: TopBarConfig,
     pub island: IslandConfig,
@@ -473,6 +515,7 @@ impl Default for Config {
             version: CONFIG_VERSION,
             shell: ShellConfig::default(),
             theme: ThemeConfig::default(),
+            wallpaper: WallpaperConfig::default(),
             dock: DockConfig::default(),
             topbar: TopBarConfig::default(),
             island: IslandConfig::default(),

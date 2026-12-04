@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Live video wallpaper (`[wallpaper]`): a looping, muted video behind the
+  desktop icons, decoded by the GPU into a composition surface. It pauses
+  while a maximized or full-screen window hides the desktop and while the
+  battery saver is on, re-attaches after Explorer restarts, and repaints
+  the Windows wallpaper when turned off.
 - Themes (`[theme]`): `accent` follows the Windows accent color or takes a
   custom `#RRGGBB`, and `glass` sets the tint strength of every glass
   surface at once. Both apply live, and a change of the Windows accent is

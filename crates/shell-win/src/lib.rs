@@ -14,6 +14,7 @@ pub mod brightness;
 pub mod clipboard;
 pub mod controls;
 pub mod convert;
+pub mod desktop;
 pub mod drag;
 pub mod dragdrop;
 pub mod frames;
