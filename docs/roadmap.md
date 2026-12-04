@@ -10,7 +10,21 @@ Each phase starts only after the previous one meets its exit criteria.
 | 3. Dynamic island and control center | Media, notifications (listener with sparse package), Wi-Fi, Bluetooth, volume, brightness | | Implemented and validated on hardware |
 | 4. Productivity | Clipboard history, radial file converter (Ctrl + drag), widgets (tasks, notes, kanban, weather, pomodoro) | | Implemented and validated on hardware (clipboard history, radial file converter, widgets). An NTFS fast file index was dropped: it needed an elevated helper that Microsoft Defender flags, and the folder walk is fast enough |
 | 5. Wallpaper and themes | Live wallpaper (video, animated styles, light copies), themes (accent, glass color and strength), settings app | | Implemented, pending validation on hardware. Custom shaders were replaced by compositor-animated styles, which cost no CPU; the `.lwp` format by cached MP4 copies tuned for the monitor; the theme editor is the Appearance section of the settings app |
-| 6. Full shell mode and distribution | Own system tray host (`Shell_TrayWnd`), installer, auto-update, signed builds | | In progress (done, pending validation on hardware: per-user installer and release workflow, tray host with icons in the top bar; code signing awaits a certificate decision; auto-update needs public releases) |
+| 6. Full shell mode and distribution | Own system tray host (`Shell_TrayWnd`), installer, auto-update, signed builds | | In progress (done, pending validation on hardware: per-user installer and release workflow, tray host with icons in the top bar; code signing and auto-update are deferred until a complete release is validated as stable) |
+
+## Toward a stable release
+
+Decided: builds stay unsigned and Lunar does not update itself until a
+complete release has been validated as stable on hardware. Signing and
+auto-update come after that. The path to the first stable release:
+
+1. Validate on hardware every feature marked "pending validation", with the
+   consolidated test plan (functional checks plus CPU, GPU and RAM of Lunar
+   alone in each state).
+2. Fix what that finds, then one week of daily use without freezes, crashes
+   or memory growth (the phase 1 exit criterion).
+3. Decide the license (today all rights reserved).
+4. Tag `v1.0.0`; the release workflow publishes the installer.
 
 ## Next up
 

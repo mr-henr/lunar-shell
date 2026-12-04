@@ -46,7 +46,12 @@ cargo build --release -p lunar -p lunar-ui
 & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /DAppVersion=0.2.0 installer\lunar-shell.iss
 ```
 
-## Code signing
+## Code signing and auto-update
+
+Decided: until a complete release is validated as stable, builds stay
+unsigned and Lunar has no auto-update; updates are done by running the new
+installer. Both are revisited after the stable release (auto-update also
+needs releases that can be downloaded without signing in to GitHub).
 
 Builds are not signed yet. Unsigned installers show a SmartScreen warning
 ("Windows protected your PC") until they gain reputation. Signing needs a
