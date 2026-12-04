@@ -14,7 +14,7 @@ lunar-core = { path = "crates/lunar-core" }
 shell-win = { path = "crates/shell-win" }
 ui-kit = { path = "crates/ui-kit" }
 serde = { version = "1", features = ["derive"] }
-toml = "0.8"
+toml = "1.2"
 log = "0.4"
 windows-core = "0.101"
 windows-numerics = "0.101"
