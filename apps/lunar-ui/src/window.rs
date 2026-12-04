@@ -236,7 +236,12 @@ impl App {
                     self.check_config_file();
                 }
             }
-            WM_HOTKEY => d.on_hotkey(wparam.0 as i32),
+            WM_HOTKEY => {
+                if d.on_hotkey(wparam.0 as i32) {
+                    self.widgets.hide();
+                    self.launcher.toggle();
+                }
+            }
             WM_WINKEY => {
                 if wparam.0 == shell_win::keyboard::WIN_V {
                     self.widgets.hide();

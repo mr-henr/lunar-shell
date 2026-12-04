@@ -47,7 +47,7 @@ see the [roadmap](docs/roadmap.md).
 | Supervisor with crash recovery and autostart | Implemented |
 | Live-reloaded `config.toml`, English and Portuguese (Brazil) interface | Implemented |
 | Top bar: clock, date, CPU and RAM, Quick Settings and notifications | Implemented |
-| Launcher on the Windows key: apps, settings, folders, files, recent files, calculator, web search, type filters and exclusions | Implemented |
+| Launcher on the Windows key: apps, settings, folders, files, recent files, calculator, web search, type filters and exclusions; optional extra hotkey | Implemented |
 | Dynamic island: now playing from any app, media controls, volume | Implemented |
 | Control center: Wi-Fi, Bluetooth, volume and brightness | Implemented |
 | Notifications in the dynamic island | Implemented |

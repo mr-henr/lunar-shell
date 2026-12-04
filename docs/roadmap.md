@@ -18,9 +18,8 @@ Phase 2:
 
 - Own tray icons in the top bar (today the bar opens the native Quick Settings
   and notification center, which hold the Wi-Fi, volume and battery controls)
-- Launcher: a configurable hotkey besides the Windows key
-- Done, pending validation on hardware: launcher web search and recent
-  files, app names on hover in the dock
+- Done, pending validation on hardware: a configurable launcher hotkey
+  besides the Windows key
 
 Carried over from phase 1:
 

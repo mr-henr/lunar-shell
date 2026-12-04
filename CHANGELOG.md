@@ -76,6 +76,8 @@ All notable changes to this project are documented here. The format follows
 - Dock labels: the app name appears beside the icon under the cursor, on
   the side away from the screen edge. Running apps and unnamed pinned apps
   use the program's own description. `dock.labels` turns it off.
+- Launcher hotkey: `launcher.hotkey` (for example `"Alt+Space"`) opens the
+  launcher besides the Windows key.
 - Launcher web search: the last row searches the web for the typed text
   (`w:` searches only the web). The address is set with
   `launcher.search_url`; only http and https addresses are used.

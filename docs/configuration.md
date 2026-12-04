@@ -88,6 +88,7 @@ brings the playing app to the front.
 | `exclude_extensions` | list | `tmp`, `temp`, `lnk`, `ini`, `db`, `log` | File extensions skipped, without the dot |
 | `max_results` | integer | `8` | Rows shown (1 to 20) |
 | `max_indexed` | integer | `200000` | Upper bound on indexed files and folders, to cap memory use |
+| `hotkey` | string | `""` | Extra shortcut that opens the launcher, besides the Windows key, for example `"Alt+Space"` or `"Ctrl+Shift+K"`. Modifiers: `Ctrl`, `Alt`, `Shift`, `Win`; keys: letters, digits, `F1` to `F24`, `Space`, `Tab`, `Enter`, `Insert`, `Delete`, `Home`, `End`, `PageUp`, `PageDown` and `` ` ``. A modifier is required, except for `F13` to `F24`. If Windows or another app already uses it, the log says so |
 | `web_search` | bool | `true` | Offer a web search for the typed text as the last row |
 | `search_url` | string | `"https://www.google.com/search?q={query}"` | Search address; `{query}` is replaced by the encoded text. Only `http` and `https` addresses are used, for example `"https://duckduckgo.com/?q={query}"` or `"https://www.bing.com/search?q={query}"` |
 | `recent_files` | bool | `true` | With an empty search box, show the files and folders opened recently (from Windows' Recent items) after the most used apps; while typing, rank them higher. `exclude_dirs` and `exclude_extensions` apply here too, so with the default `AppData` exclusion files opened from there do not show up |

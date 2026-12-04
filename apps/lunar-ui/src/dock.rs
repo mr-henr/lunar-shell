@@ -20,8 +20,8 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    RegisterHotKey, TrackMouseEvent, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, TME_LEAVE,
-    TRACKMOUSEEVENT, VK_ESCAPE,
+    RegisterHotKey, TrackMouseEvent, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT,
+    MOD_SHIFT, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowRect,
@@ -48,6 +48,7 @@ const HOVER_POLL_MS: u32 = 40;
 const REFRESH_DELAY_MS: u32 = 60;
 const WATCH_INTERVAL_MS: u32 = 2000;
 const HOTKEY_EMERGENCY: i32 = 1;
+const HOTKEY_LAUNCHER: i32 = 2;
 
 const ABN_POSCHANGED: u32 = 1;
 const ABN_FULLSCREENAPP: u32 = 2;
@@ -278,6 +279,21 @@ impl Dock {
             taskbar::restore();
             self.taskbar_hidden = false;
         }
+        unsafe {
+            let _ = UnregisterHotKey(Some(self.hwnd), HOTKEY_LAUNCHER);
+        }
+        let text = self.cfg.launcher.hotkey.trim();
+        if !text.is_empty() {
+            match lunar_core::hotkey::parse(text) {
+                Some(key) => {
+                    let mods = HOT_KEY_MODIFIERS(key.modifiers) | MOD_NOREPEAT;
+                    if unsafe { RegisterHotKey(Some(self.hwnd), HOTKEY_LAUNCHER, mods, key.vk) }.is_err() {
+                        log::warn!("launcher hotkey {text} is taken by Windows or another app");
+                    }
+                }
+                None => log::warn!("launcher hotkey {text:?} is not a valid shortcut"),
+            }
+        }
         keyboard::uninstall();
         let capture = keyboard::Capture {
             win_tap: self.cfg.shell.win_key != WinKeyAction::Start,
@@ -297,6 +313,7 @@ impl Dock {
             let _ = KillTimer(Some(self.hwnd), TIMER_HOVER);
             let _ = KillTimer(Some(self.hwnd), TIMER_SHRINK);
             let _ = UnregisterHotKey(Some(self.hwnd), HOTKEY_EMERGENCY);
+            let _ = UnregisterHotKey(Some(self.hwnd), HOTKEY_LAUNCHER);
         }
         keyboard::uninstall();
         if let Some(mut bar) = self.appbar.take() {
@@ -930,11 +947,13 @@ impl Dock {
         }
     }
 
-    pub fn on_hotkey(&mut self, id: i32) {
+    /// Handles a registered shortcut. Returns true for the launcher one.
+    pub fn on_hotkey(&mut self, id: i32) -> bool {
         if id == HOTKEY_EMERGENCY {
             log::warn!("emergency hotkey: restoring the native taskbar and quitting");
             request_exit(self.hwnd, 0);
         }
+        id == HOTKEY_LAUNCHER
     }
 
     pub fn on_appbar_notify(&mut self, code: u32, lparam: LPARAM) {

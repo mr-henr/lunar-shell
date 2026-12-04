@@ -265,6 +265,9 @@ pub struct LauncherConfig {
     pub max_results: usize,
     /// Upper bound on indexed files and folders, to cap memory use.
     pub max_indexed: usize,
+    /// Extra shortcut that opens the launcher, like `"Alt+Space"`. Empty
+    /// for none.
+    pub hotkey: String,
     /// Offer a web search for the query as the last row.
     pub web_search: bool,
     /// Search address; `{query}` is replaced by the typed text.
@@ -301,6 +304,7 @@ impl Default for LauncherConfig {
             exclude_extensions: ["tmp", "temp", "lnk", "ini", "db", "log"].map(String::from).to_vec(),
             max_results: 8,
             max_indexed: 200_000,
+            hotkey: String::new(),
             web_search: true,
             search_url: "https://www.google.com/search?q={query}".into(),
             recent_files: true,
