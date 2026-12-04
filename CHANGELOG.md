@@ -97,6 +97,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Esc or switching windows (Alt+Tab) during a dock drag cancels it.
+- A pin made from a shortcut (`.lnk`) matches the program the shortcut
+  starts, so its windows show under the pin instead of as a second icon.
 - Dock magnification is smooth and consistent with a fast pointer: plate
   and icons now move from one layout per display frame, instead of
   separate animations that left the plate grown while the icons were not.

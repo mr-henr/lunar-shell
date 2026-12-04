@@ -24,8 +24,8 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    RegisterHotKey, ReleaseCapture, SetCapture, TrackMouseEvent, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT,
-    MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE,
+    GetAsyncKeyState, RegisterHotKey, ReleaseCapture, SetCapture, TrackMouseEvent, UnregisterHotKey, HOT_KEY_MODIFIERS,
+    MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowRect,
@@ -93,6 +93,8 @@ struct Press {
     /// Pointer along the dock axis and its distance from the screen edge.
     main: f32,
     depth: f32,
+    /// Foreground window when the press began; a change (Alt+Tab) cancels.
+    foreground: isize,
 }
 
 /// Files from another app being dragged over the dock.
@@ -191,6 +193,8 @@ pub struct Dock {
     label_room: f32,
     press: Option<Press>,
     incoming: Option<Incoming>,
+    /// Targets of pinned shortcuts, by lowercase shortcut path.
+    link_targets: HashMap<String, Option<String>>,
     /// Magnification strength now, 0 to 1; eases in and out on hover.
     amount: f32,
     /// Last pointer position along the axis, kept while magnification fades.
@@ -260,6 +264,7 @@ impl Dock {
             label_room: 0.0,
             press: None,
             incoming: None,
+            link_targets: HashMap::new(),
             amount: 0.0,
             last_cursor: None,
             shown_plate: None,
@@ -560,11 +565,28 @@ impl Dock {
     fn sync_items(&mut self) {
         let windows = windows_list::enumerate();
         let mut groups: Vec<(String, Vec<AppWindow>)> = Vec::new();
+        // Each pin with what it really starts: a shortcut's target, resolved
+        // once per path.
+        let mut pins: Vec<(String, PinnedApp)> = Vec::new();
+        for p in &self.cfg.pinned {
+            let key = p.path.to_lowercase();
+            pins.push((key.clone(), p.clone()));
+            if key.ends_with(".lnk") {
+                let target = self
+                    .link_targets
+                    .entry(key.clone())
+                    .or_insert_with(|| shell_win::recent::link_target(std::path::Path::new(&p.path)))
+                    .clone();
+                if let Some(path) = target {
+                    pins.push((key, PinnedApp { path, args: None, name: None }));
+                }
+            }
+        }
         for w in windows {
             // Windows of a pinned app group under the pin, even when the
             // pin is a stub that starts a packaged app elsewhere.
-            let key = match self.cfg.pinned.iter().find(|p| p.matches(&w.app_key)) {
-                Some(p) => p.path.to_lowercase(),
+            let key = match pins.iter().find(|(_, p)| p.matches(&w.app_key)) {
+                Some((key, _)) => key.clone(),
                 None => w.app_key.clone(),
             };
             match groups.iter_mut().find(|(k, _)| *k == key) {
@@ -706,6 +728,21 @@ impl Dock {
         } else {
             moving |= approach(&mut plate.0, l.plate_start, k, 0.05);
             moving |= approach(&mut plate.1, l.plate_length, k, 0.05);
+        }
+        // The glass always holds every icon as drawn, whatever the timing.
+        let (m, dragged) = (self.metrics, self.press.as_ref().filter(|p| p.dragging).map(|p| p.index));
+        let extents = self
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| Some(*i) != dragged)
+            .filter_map(|(_, it)| it.shown)
+            .map(|s| (s.center - m.icon * s.scale / 2.0 - m.padding, s.center + m.icon * s.scale / 2.0 + m.padding))
+            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
+        if let (Some((lo, hi)), Some(plate)) = (extents, self.shown_plate.as_mut()) {
+            let end = (plate.0 + plate.1).max(hi);
+            plate.0 = plate.0.min(lo);
+            plate.1 = end - plate.0;
         }
 
         let hovered = if hovering {
@@ -1012,7 +1049,18 @@ impl Dock {
 
     pub fn on_press(&mut self, pt: (i32, i32)) {
         let Some(index) = self.hit(pt) else { return };
-        self.press = Some(Press { index, start: pt, dragging: false, main: self.main_axis(pt), depth: self.depth(pt) });
+        // Clears the "pressed since" bit, so only a press during the drag counts.
+        unsafe {
+            GetAsyncKeyState(i32::from(VK_ESCAPE.0));
+        }
+        self.press = Some(Press {
+            index,
+            start: pt,
+            dragging: false,
+            main: self.main_axis(pt),
+            depth: self.depth(pt),
+            foreground: unsafe { GetForegroundWindow() }.0 as isize,
+        });
         unsafe {
             SetCapture(self.hwnd);
         }
@@ -1030,16 +1078,49 @@ impl Dock {
                 return false;
             }
             p.dragging = true;
+            // Keeps checking for Esc while the pointer rests.
+            unsafe {
+                SetTimer(Some(self.hwnd), TIMER_HOVER, HOVER_POLL_MS, None);
+            }
         }
         p.main = main;
         p.depth = depth;
         self.cursor = None;
         self.expanded = true;
-        self.render();
+        if self.drag_cancelled() {
+            self.cancel_drag();
+        } else {
+            self.render();
+        }
         true
     }
 
+    /// Esc (seen even though the dock never has the keyboard focus, and
+    /// also when injected by remote tools) or a change of foreground window
+    /// cancels a drag.
+    fn drag_cancelled(&self) -> bool {
+        let Some(p) = self.press.as_ref().filter(|p| p.dragging) else { return false };
+        let esc = unsafe { GetAsyncKeyState(i32::from(VK_ESCAPE.0)) } as u16 & 0x8001 != 0;
+        esc || unsafe { GetForegroundWindow() }.0 as isize != p.foreground
+    }
+
+    fn cancel_drag(&mut self) {
+        if self.press.take().is_none() {
+            return;
+        }
+        log::info!("dock: drag cancelled");
+        unsafe {
+            let _ = ReleaseCapture();
+        }
+        self.render();
+        self.settle();
+    }
+
     pub fn on_release(&mut self, pt: (i32, i32)) {
+        if self.drag_cancelled() {
+            self.cancel_drag();
+            return;
+        }
         let press = self.press.take();
         unsafe {
             let _ = ReleaseCapture();
@@ -1211,6 +1292,9 @@ impl Dock {
     }
 
     pub fn on_mouse_leave(&mut self) {
+        if self.press.as_ref().is_some_and(|p| p.dragging) {
+            return;
+        }
         if !self.tracking && self.cursor.is_none() {
             return;
         }
@@ -1226,6 +1310,10 @@ impl Dock {
     /// Checks the real cursor position while hovered. Leave notifications can
     /// be lost when the window region changes, which left icons magnified.
     fn poll_hover(&mut self) {
+        if self.drag_cancelled() {
+            self.cancel_drag();
+            return;
+        }
         if self.press.is_some() || self.incoming.is_some() {
             return;
         }
