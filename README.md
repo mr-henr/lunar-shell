@@ -61,11 +61,19 @@ see the [roadmap](docs/roadmap.md).
 | Themes: Windows or custom accent color, glass color presets and one transparency setting for every surface | Implemented |
 | Live wallpaper behind the desktop icons: video decoded by the GPU, or animated aurora and gradient styles drawn by the compositor; paused while covered or on battery saver | Implemented |
 | Settings window: every common option as toggles, choices and steppers, applied live | Implemented |
-| Own tray icons, installer, auto-update | Planned |
+| Per-user installer (no admin rights) and release pipeline | Implemented |
+| Own tray icons, auto-update, signed builds | Planned |
 
 ## Getting started
 
-### Requirements
+### Install
+
+Run `LunarShell-Setup-<version>.exe` from the
+[releases](https://github.com/mr-henr/lunar-shell/releases). It installs for
+your user only, needs no administrator rights, and can start Lunar when you
+sign in. See [installing and releasing](docs/releasing.md).
+
+### Requirements (to build from source)
 
 - Windows 10 1903 or later (Windows 11 recommended for the best glass effect)
 - [Rust](https://rustup.rs) stable (MSVC toolchain)

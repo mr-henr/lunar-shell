@@ -1,0 +1,71 @@
+name: Release
+
+# Builds the Windows installer and a portable zip for every version tag
+# (v0.2.0, v0.2.0-preview.1, ...) and publishes them as a GitHub release.
+# Code signing is not set up yet; see docs/releasing.md.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release:
+    name: Build installer (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Version from the tag
+        id: version
+        shell: pwsh
+        run: |
+          $ref = "${{ github.ref_name }}"
+          $version = if ($ref -like "v*") { $ref.Substring(1) } else { "0.0.0-dev" }
+          "value=$version" >> $env:GITHUB_OUTPUT
+
+      - run: cargo test --workspace
+      - run: cargo build --release -p lunar -p lunar-ui
+
+      - name: Installer
+        shell: pwsh
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=${{ steps.version.outputs.value }}" installer\lunar-shell.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Portable zip and checksums
+        shell: pwsh
+        run: |
+          $v = "${{ steps.version.outputs.value }}"
+          $dir = "target\portable\lunar-shell"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Copy-Item target\release\lunar.exe, target\release\lunar-ui.exe, README.md, README.pt-BR.md $dir
+          Copy-Item -Recurse packaging, scripts $dir
+          Compress-Archive -Path $dir -DestinationPath "target\installer\LunarShell-$v-portable.zip" -Force
+          Get-ChildItem target\installer\* | Get-FileHash -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } |
+            Set-Content target\installer\SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lunar-shell-${{ steps.version.outputs.value }}
+          path: target/installer/*
+          if-no-files-found: error
+
+      - name: GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $pre = if ($tag -like "*-*") { "--prerelease" } else { "" }
+          gh release create $tag target/installer/* --title "Lunar Shell $tag" --notes-file CHANGELOG.md $pre

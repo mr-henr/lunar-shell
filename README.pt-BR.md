@@ -61,11 +61,20 @@ implementadas; veja o [roadmap](docs/roadmap.md).
 | Temas: cor de destaque do Windows ou personalizada, cores de vidro prontas e uma opção de transparência para todas as superfícies | Pronto |
 | Papel de parede animado atrás dos ícones: vídeo decodificado pela GPU, ou estilos aurora e gradiente desenhados pelo compositor; pausado quando coberto ou na economia de bateria | Pronto |
 | Janela de configurações: as opções mais usadas como chaves, escolhas e botões de − e +, aplicadas na hora | Pronto |
-| Ícones próprios da bandeja, instalador, atualização automática | Planejado |
+| Instalador por usuário (sem admin) e publicação automática de versões | Pronto |
+| Ícones próprios da bandeja, atualização automática, builds assinados | Planejado |
 
 ## Primeiros passos
 
-### Requisitos
+### Instalar
+
+Rode o `LunarShell-Setup-<versão>.exe` das
+[releases](https://github.com/mr-henr/lunar-shell/releases). Ele instala só
+para o seu usuário, não pede permissão de administrador e pode iniciar o
+Lunar quando você entra no Windows. Veja [instalação e
+publicação](docs/releasing.md) (em inglês).
+
+### Requisitos (para compilar o código)
 
 - Windows 10 1903 ou mais novo (Windows 11 recomendado para o melhor efeito de vidro)
 - [Rust](https://rustup.rs) estável (toolchain MSVC)

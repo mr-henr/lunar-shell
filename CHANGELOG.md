@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Per-user installer (Inno Setup, `installer/lunar-shell.iss`): installs in
+  `%LOCALAPPDATA%\Programs\Lunar Shell` without administrator rights, with
+  an optional sign-in start through the user's `Run` key, Start menu
+  entries (including *Restore taskbar*), and an uninstaller that closes
+  Lunar and restores the native taskbar. A release workflow builds the
+  installer, a portable zip and checksums for every version tag. See
+  `docs/releasing.md`.
 - Animated wallpapers (`[wallpaper] style = "aurora"` or `"gradient"`):
   colors from the accent, moved by key-frame animations in the system
   compositor, so the Lunar process does no per-frame work; paused like the
