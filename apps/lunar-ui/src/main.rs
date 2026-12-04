@@ -34,6 +34,15 @@ fn main() {
     if has(index_helper::HELPER_ARG) || has(index_helper::INSTALL_ARG) || has(index_helper::UNINSTALL_ARG) {
         let code = if has(index_helper::HELPER_ARG) {
             index_helper::serve()
+        } else if !index_helper::elevated() {
+            // Run by hand from a normal prompt: ask for elevation once.
+            let arg =
+                if has(index_helper::INSTALL_ARG) { index_helper::INSTALL_ARG } else { index_helper::UNINSTALL_ARG };
+            if index_helper::run_elevated(arg) {
+                0
+            } else {
+                1
+            }
         } else {
             let result =
                 if has(index_helper::INSTALL_ARG) { index_helper::install() } else { index_helper::uninstall() };

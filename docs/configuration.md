@@ -116,7 +116,10 @@ asks once for permission to install it. The helper is a copy of
 request by the scheduled task `\LunarShell\FileIndex`; it only reads
 volumes and sends the matching names back over a local pipe. After a Lunar
 update it is refreshed the same way. If the prompt is declined, or the drive
-is not NTFS, Lunar walks the folders as before. To remove the helper, run
+is not NTFS, Lunar walks the folders as before. The helper only serves
+your own profile on the system drive (and other drives apart from their
+system folders); roots elsewhere on the system drive, such as
+`C:\Tools`, are walked as usual. To remove the helper, run
 `lunar-ui.exe --uninstall-index-helper` (it asks for permission).
 
 The launch history used for ranking is stored in

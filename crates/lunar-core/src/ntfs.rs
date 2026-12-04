@@ -7,6 +7,7 @@
 use crate::launcher::{is_excluded, Entry, Kind};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 const HIDDEN: u32 = 0x2;
 const SYSTEM: u32 = 0x4;
@@ -52,9 +53,28 @@ fn prefix(path: &str) -> String {
     p
 }
 
+/// Where a directory stands relative to the roots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    /// A root or inside one: its children are kept.
+    Inside,
+    /// Above a root: only children that are inside a root are kept.
+    Above,
+    /// Unrelated to every root: its whole subtree is skipped.
+    Outside,
+}
+
+#[derive(Debug)]
+struct Dir {
+    path: Rc<str>,
+    scope: Scope,
+}
+
 /// Builds launcher entries for the records of volume `drive` (like `"C:"`).
 /// Only items under `roots` are kept (all of them when `roots` is empty),
-/// at most `max`.
+/// at most `max`. Directories are resolved once and whole subtrees outside
+/// the roots are skipped without building their paths, so a volume of a
+/// million records takes a fraction of a second.
 pub fn entries(
     records: &[MftRecord],
     drive: &str,
@@ -63,23 +83,37 @@ pub fn entries(
     exclude_extensions: &[String],
     max: usize,
 ) -> Vec<Entry> {
+    let drive_prefix = prefix(drive);
+    let any_roots = !roots.is_empty();
+    let roots: Vec<String> =
+        roots.iter().map(|r| prefix(&r.to_string_lossy())).filter(|r| r.starts_with(&drive_prefix)).collect();
+    if any_roots && roots.is_empty() {
+        return Vec::new();
+    }
+    let scope_of = |lower: &str| -> Scope {
+        if roots.is_empty() || roots.iter().any(|r| lower.starts_with(r.as_str())) {
+            Scope::Inside
+        } else if roots.iter().any(|r| r.starts_with(lower)) {
+            Scope::Above
+        } else {
+            Scope::Outside
+        }
+    };
+
     let by_number: HashMap<u64, usize> =
         records.iter().enumerate().filter(|(_, r)| r.is_dir()).map(|(i, r)| (record_number(r.frn), i)).collect();
-    // Full path of each directory, or None when it is skipped or orphaned.
-    let mut dir_paths: HashMap<u64, Option<String>> = HashMap::new();
-    dir_paths.insert(ROOT_RECORD, Some(format!("{}\\", drive.trim_end_matches('\\'))));
+    // Each directory once; None when it is skipped (hidden, system) or orphaned.
+    let mut dirs: HashMap<u64, Option<Rc<Dir>>> = HashMap::with_capacity(by_number.len());
+    let root_path = format!("{}\\", drive.trim_end_matches('\\'));
+    let root_scope = scope_of(&prefix(&root_path));
+    dirs.insert(ROOT_RECORD, Some(Rc::new(Dir { path: root_path.into(), scope: root_scope })));
 
-    fn dir_path(
-        number: u64,
-        records: &[MftRecord],
-        by_number: &HashMap<u64, usize>,
-        memo: &mut HashMap<u64, Option<String>>,
-    ) -> Option<String> {
-        // Walk up until a known directory, then fill the memo on the way down.
+    let resolve = |number: u64, dirs: &mut HashMap<u64, Option<Rc<Dir>>>| -> Option<Rc<Dir>> {
+        // Walk up to a known directory, then fill in the way back down.
         let mut chain = Vec::new();
         let mut current = number;
-        let base = loop {
-            if let Some(known) = memo.get(&current) {
+        let mut base = loop {
+            if let Some(known) = dirs.get(&current) {
                 break known.clone();
             }
             let Some(&i) = by_number.get(&current) else { break None };
@@ -90,28 +124,22 @@ pub fn entries(
             chain.push(current);
             current = record_number(r.parent);
         };
-        let mut path = base;
         for n in chain.into_iter().rev() {
-            path = path.map(|p| {
-                let name = &records[by_number[&n]].name;
-                if p.ends_with('\\') {
-                    format!("{p}{name}")
-                } else {
-                    format!("{p}\\{name}")
+            base = base.map(|parent| {
+                if parent.scope == Scope::Outside {
+                    // Everything below stays outside; no path needed.
+                    return parent;
                 }
+                let name = &records[by_number[&n]].name;
+                let path = join(&parent.path, name);
+                let scope = scope_of(&prefix(&path));
+                Rc::new(Dir { path: path.into(), scope })
             });
-            memo.insert(n, path.clone());
+            dirs.insert(n, base.clone());
         }
-        path
-    }
+        base
+    };
 
-    let drive_prefix = prefix(drive);
-    let any_roots = !roots.is_empty();
-    let roots: Vec<String> =
-        roots.iter().map(|r| prefix(&r.to_string_lossy())).filter(|r| r.starts_with(&drive_prefix)).collect();
-    if any_roots && roots.is_empty() {
-        return Vec::new();
-    }
     let mut out = Vec::new();
     for r in records {
         if out.len() >= max {
@@ -120,14 +148,23 @@ pub fn entries(
         if r.skipped() || record_number(r.frn) == ROOT_RECORD {
             continue;
         }
-        let Some(parent) = dir_path(record_number(r.parent), records, &by_number, &mut dir_paths) else { continue };
-        let path = if parent.ends_with('\\') { format!("{parent}{}", r.name) } else { format!("{parent}\\{}", r.name) };
-        if !roots.is_empty() {
-            let lower = prefix(&path);
-            // Inside a root, but not the root itself.
-            if !roots.iter().any(|root| lower.starts_with(root.as_str()) && lower.len() > root.len()) {
-                continue;
+        let Some(parent) = resolve(record_number(r.parent), &mut dirs) else { continue };
+        let path = match parent.scope {
+            Scope::Outside => continue,
+            Scope::Inside => join(&parent.path, &r.name),
+            Scope::Above => {
+                // Kept only when strictly inside a root.
+                let path = join(&parent.path, &r.name);
+                let lower = prefix(&path);
+                if !roots.iter().any(|root| lower.starts_with(root.as_str()) && lower.len() > root.len()) {
+                    continue;
+                }
+                path
             }
+        };
+        // A root itself is not an entry.
+        if parent.scope == Scope::Inside && !roots.is_empty() && r.is_dir() && roots.contains(&prefix(&path)) {
+            continue;
         }
         if is_excluded(&path, exclude_dirs, exclude_extensions) {
             continue;
@@ -135,12 +172,20 @@ pub fn entries(
         out.push(Entry {
             kind: if r.is_dir() { Kind::Folders } else { Kind::Files },
             name: r.name.clone(),
+            subtitle: parent.path.trim_end_matches('\\').to_string(),
             target: path,
-            subtitle: parent.trim_end_matches('\\').to_string(),
             keywords: String::new(),
         });
     }
     out
+}
+
+fn join(parent: &str, name: &str) -> String {
+    if parent.ends_with('\\') {
+        format!("{parent}{name}")
+    } else {
+        format!("{parent}\\{name}")
+    }
 }
 
 /// The roots grouped by drive letter (`"C:"`), for reading each volume once.
@@ -157,6 +202,41 @@ pub fn drives_of(roots: &[PathBuf]) -> Vec<String> {
     drives.sort();
     drives.dedup();
     drives
+}
+
+/// Whether the elevated index helper may read the names under `root`.
+///
+/// The helper reads the whole volume with administrator rights, so it would
+/// otherwise list names the user cannot see (other profiles, protected
+/// system folders). On the system drive it serves only the user's own
+/// profile; on other drives anything but the volume's system folders.
+/// Relative, UNC and device paths, and `.`/`..` segments, are refused.
+pub fn helper_may_index(root: &str, system_drive: &str, profile: &str) -> bool {
+    let (Some(path), Some(system), Some(profile)) = (absolute(root), absolute(system_drive), absolute(profile)) else {
+        return false;
+    };
+    if path[..2] != system[..2] {
+        return true;
+    }
+    profile.len() > 3 && (path == profile || path.starts_with(&format!("{profile}\\")))
+}
+
+/// A lowercase `x:\...` path without trailing backslash, or None when the
+/// path is not a plain absolute one.
+fn absolute(p: &str) -> Option<String> {
+    let path = p.replace('/', "\\").trim_end_matches('\\').to_lowercase();
+    let b = path.as_bytes();
+    if b.len() < 2 || !b[0].is_ascii_alphabetic() || b[1] != b':' || (b.len() > 2 && b[2] != b'\\') {
+        return None;
+    }
+    let parts: Vec<&str> = path.get(3..).unwrap_or("").split('\\').filter(|_| path.len() > 3).collect();
+    if parts.iter().any(|p| p.is_empty() || *p == "." || *p == ".." || p.contains(':')) {
+        return None;
+    }
+    if parts.first().is_some_and(|p| *p == "system volume information" || *p == "$recycle.bin") {
+        return None;
+    }
+    Some(path)
 }
 
 #[cfg(test)]
@@ -227,5 +307,30 @@ mod tests {
     #[test]
     fn respects_the_cap() {
         assert_eq!(entries(&sample(), "C:", &[], &[], &[], 2).len(), 2);
+    }
+
+    #[test]
+    fn helper_roots_are_limited() {
+        let ok = |r| helper_may_index(r, "C:", r"C:\Users\ana");
+        assert!(ok(r"C:\Users\ana"));
+        assert!(ok(r"c:\users\ANA\Documents\"));
+        assert!(ok(r"D:\"));
+        assert!(ok(r"D:\Projects"));
+        assert!(!ok(r"C:\"));
+        assert!(!ok(r"C:\Users"));
+        assert!(!ok(r"C:\Users\anabel"));
+        assert!(!ok(r"C:\Users\bob\Documents"));
+        assert!(!ok(r"C:\Windows"));
+        assert!(!ok(r"C:\Users\ana\..\bob"));
+        assert!(!ok(r"C:\Users\ana\\x"));
+        assert!(!ok(r"D:\System Volume Information"));
+        assert!(!ok(r"D:\$Recycle.Bin\S-1-5-21"));
+        assert!(!ok(r"\\server\share"));
+        assert!(!ok(r"\\?\C:\Users\ana"));
+        assert!(!ok(r"Users\ana"));
+        assert!(!ok(r"C:foo"));
+        assert!(!helper_may_index(r"C:\Users\ana", "C:", ""));
+        assert!(!helper_may_index(r"C:\Users\ana", "", r"C:\Users\ana"));
+        assert!(!helper_may_index(r"C:\Users\ana", "C:", r"C:\"));
     }
 }

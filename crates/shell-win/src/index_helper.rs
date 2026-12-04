@@ -17,21 +17,27 @@
 use lunar_core::launcher::{Entry, Kind};
 use lunar_core::ntfs;
 use std::io::{BufRead, BufReader, Read, Write};
+use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::FromRawHandle;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::core::{w, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, LocalFree, HANDLE, HLOCAL, INVALID_HANDLE_VALUE};
 use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
-use windows::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
+use windows::Win32::Security::{
+    GetTokenInformation, TokenElevation, TokenUser, TOKEN_ELEVATION, TOKEN_QUERY, TOKEN_USER,
+};
 use windows::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX};
 use windows::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
 };
-use windows::Win32::System::Threading::{GetCurrentProcess, GetExitCodeProcess, OpenProcessToken, WaitForSingleObject};
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, GetExitCodeProcess, OpenProcessToken, SetPriorityClass, WaitForSingleObject,
+    NORMAL_PRIORITY_CLASS,
+};
 use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
 use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
@@ -127,7 +133,7 @@ fn task_xml(exe: &Path) -> String {
     <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
     <AllowStartOnDemand>true</AllowStartOnDemand>
     <ExecutionTimeLimit>PT10M</ExecutionTimeLimit>
-    <Priority>7</Priority>
+    <Priority>4</Priority>
   </Settings>
   <Actions Context="Author"><Exec><Command>{}</Command><Arguments>{HELPER_ARG}</Arguments></Exec></Actions>
 </Task>"#,
@@ -161,6 +167,35 @@ pub fn uninstall() -> Result<(), String> {
         let _ = std::fs::remove_dir(dir);
     }
     task
+}
+
+/// Whether this process runs with an elevated (administrator) token.
+pub fn elevated() -> bool {
+    unsafe {
+        let mut token = HANDLE::default();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).is_err() {
+            return false;
+        }
+        let mut info = TOKEN_ELEVATION::default();
+        let mut len = 0u32;
+        let ok = GetTokenInformation(
+            token,
+            TokenElevation,
+            Some(&mut info as *mut _ as *mut _),
+            size_of::<TOKEN_ELEVATION>() as u32,
+            &mut len,
+        )
+        .is_ok();
+        let _ = CloseHandle(token);
+        ok && info.TokenIsElevated != 0
+    }
+}
+
+/// Whether the helper serves `root` for this user: only the user's own
+/// profile on the system drive (see [`ntfs::helper_may_index`]).
+pub fn may_index(root: &Path) -> bool {
+    let var = |name| std::env::var(name).unwrap_or_default();
+    ntfs::helper_may_index(&root.to_string_lossy(), &var("SystemDrive"), &var("USERPROFILE"))
 }
 
 /// Runs this program elevated with `arg` (UAC prompt) and waits for it.
@@ -240,7 +275,20 @@ fn read_request(input: impl Read) -> Request {
 /// the process exit code.
 pub fn serve() -> i32 {
     let Some(name) = pipe_name() else { return 2 };
-    let pipe = match std::fs::OpenOptions::new().read(true).write(true).open(&name) {
+    // A scheduled task may start at a lowered priority; the user is waiting.
+    unsafe {
+        let _ = SetPriorityClass(GetCurrentProcess(), NORMAL_PRIORITY_CLASS);
+    }
+    // Identification only: whoever holds the pipe cannot act as this
+    // elevated process.
+    const SECURITY_SQOS_PRESENT: u32 = 0x0010_0000;
+    const SECURITY_IDENTIFICATION: u32 = 0x0001_0000;
+    let pipe = match std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .security_qos_flags(SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION)
+        .open(&name)
+    {
         Ok(p) => p,
         Err(e) => {
             log::error!("index helper: cannot reach the shell: {e}");
@@ -252,6 +300,14 @@ pub fn serve() -> i32 {
         Err(_) => return 3,
     };
     let mut out = std::io::BufWriter::with_capacity(1 << 16, pipe);
+    let mut request = request;
+    request.roots.retain(|root| {
+        let ok = may_index(root);
+        if !ok {
+            let _ = writeln!(out, "E\trefused {}", root.display());
+        }
+        ok
+    });
     if request.roots.is_empty() {
         let _ = writeln!(out, "E\tno roots");
         return 4;
@@ -264,10 +320,19 @@ pub fn serve() -> i32 {
             .filter(|r| ntfs::drives_of(std::slice::from_ref(r)) == [drive.clone()])
             .cloned()
             .collect();
+        let started = Instant::now();
         match crate::ntfs::scan(&drive) {
             Ok(records) => {
+                let scanned = started.elapsed();
                 let entries =
                     ntfs::entries(&records, &drive, &on_drive, &request.dirs, &request.exts, request.max - sent);
+                let _ = writeln!(
+                    out,
+                    "T\t{drive}\t{}\t{}\t{}",
+                    records.len(),
+                    scanned.as_millis(),
+                    (started.elapsed() - scanned).as_millis()
+                );
                 sent += entries.len();
                 for e in entries {
                     let tag = if e.kind == Kind::Folders { 'D' } else { 'F' };
@@ -318,6 +383,7 @@ pub fn query(roots: &[PathBuf], dirs: &[String], exts: &[String], max: usize) ->
     }
     // SAFETY: we own the new pipe handle; the File closes it.
     let pipe = unsafe { std::fs::File::from_raw_handle(handle.0) };
+    let started = Instant::now();
     schtasks(&["/run", "/tn", TASK]).map_err(|e| format!("task: {e}"))?;
     // ConnectNamedPipe has no timeout: a watchdog connects to the pipe
     // itself to unblock it if the helper never comes.
@@ -350,6 +416,7 @@ pub fn query(roots: &[PathBuf], dirs: &[String], exts: &[String], max: usize) ->
             return Err(format!("connect: {}", e.message()));
         }
     }
+    log::info!("index helper: connected after {} ms", started.elapsed().as_millis());
     let request = Request { roots: roots.to_vec(), dirs: dirs.to_vec(), exts: exts.to_vec(), max };
     let mut writer = pipe.try_clone().map_err(|e| e.to_string())?;
     write_request(&mut writer, &request).map_err(|e| e.to_string())?;
@@ -360,6 +427,12 @@ pub fn query(roots: &[PathBuf], dirs: &[String], exts: &[String], max: usize) ->
             Some(("F", path)) => out.push(entry_from(Kind::Files, path)),
             Some(("D", path)) => out.push(entry_from(Kind::Folders, path)),
             Some(("E", msg)) => log::warn!("index helper: {msg}"),
+            Some(("T", t)) => {
+                let f: Vec<&str> = t.split('\t').collect();
+                if let [drive, records, scan, filter] = f[..] {
+                    log::info!("index helper: {drive} {records} records, read in {scan} ms, filtered in {filter} ms");
+                }
+            }
             _ => {}
         }
         if out.len() >= max {

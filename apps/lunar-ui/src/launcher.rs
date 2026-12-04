@@ -1230,7 +1230,13 @@ fn index_files(roots: &[PathBuf], dirs: &[String], exts: &[String], max: usize, 
                 log::info!("launcher: {drive} read from the master file table ({} records)", records.len());
                 out.extend(ntfs::entries(&records, &drive, &on(&drive), dirs, exts, max.saturating_sub(out.len())));
             }
-            Err(_) if fast => for_helper.extend(on(&drive)),
+            Err(_) if fast => {
+                // The helper serves only the user's own files; the rest is walked.
+                let (mine, other): (Vec<PathBuf>, Vec<PathBuf>) =
+                    on(&drive).into_iter().partition(|r| index_helper::may_index(r));
+                for_helper.extend(mine);
+                walk.extend(other);
+            }
             Err(_) => walk.extend(on(&drive)),
         }
     }

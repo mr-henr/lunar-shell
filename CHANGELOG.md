@@ -79,6 +79,11 @@ All notable changes to this project are documented here. The format follows
   run on demand by the `\LunarShell\FileIndex` scheduled task, installed
   after one UAC prompt) reads the volumes and returns the matching names
   over a local named pipe. Falls back to the folder walk when unavailable.
+  The helper serves only the user's own profile on the system drive, opens
+  the pipe with identification-only impersonation, runs at normal priority
+  and reports per-drive timings to the log. `--install-index-helper` and
+  `--uninstall-index-helper` ask for elevation when run from a normal
+  prompt.
 - English and Portuguese (Brazil) interface, following the Windows language or
   set with `shell.language`.
 
