@@ -104,6 +104,8 @@ All notable changes to this project are documented here. The format follows
 - Dock magnification is smooth and consistent with a fast pointer: plate
   and icons now move from one layout per display frame, instead of
   separate animations that left the plate grown while the icons were not.
+  Growth waits for the widened input region, so the first frames of an
+  entry no longer clip the icons.
 - A pinned Windows stub such as `C:\Windows\System32\notepad.exe` now
   matches the packaged app it starts (Notepad, Paint), so clicking the pin
   focuses the open window instead of starting a new one, and no second

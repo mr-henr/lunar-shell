@@ -138,6 +138,8 @@ const DOT_ACTIVE: f32 = 14.0;
 const LIFT: f32 = 0.22;
 /// Time constant of the glow following the cursor, in seconds.
 const GLOW_FOLLOW: f32 = 0.03;
+/// Time for Windows to apply a widened window region (about two frames).
+const REGION_DELAY: std::time::Duration = std::time::Duration::from_millis(35);
 
 /// Moves `value` toward `goal` by `k` (0 to 1), snapping when close.
 fn approach(value: &mut f32, goal: f32, k: f32, epsilon: f32) -> bool {
@@ -193,6 +195,8 @@ pub struct Dock {
     label_room: f32,
     press: Option<Press>,
     incoming: Option<Incoming>,
+    /// When a widened input region is surely in effect; growing waits for it.
+    region_ready: Instant,
     /// A drag was cancelled with the button still down: its release is not a click.
     swallow_release: bool,
     /// Targets of pinned shortcuts, by lowercase shortcut path.
@@ -267,6 +271,7 @@ impl Dock {
             press: None,
             incoming: None,
             swallow_release: false,
+            region_ready: Instant::now(),
             link_targets: HashMap::new(),
             amount: 0.0,
             last_cursor: None,
@@ -707,8 +712,12 @@ impl Dock {
         let hovering = self.cursor.is_some() && !dragging && self.incoming.is_none();
         let mut moving = false;
 
+        let grow = hovering && now >= self.region_ready;
+        if hovering && !grow {
+            moving = true;
+        }
         if self.cfg.dock.highlight == Highlight::Magnify {
-            moving |= approach(&mut self.amount, if hovering { 1.0 } else { 0.0 }, k, 0.002);
+            moving |= approach(&mut self.amount, if grow { 1.0 } else { 0.0 }, k, 0.002);
         } else {
             self.amount = 0.0;
         }
@@ -748,7 +757,7 @@ impl Dock {
             plate.1 = end - plate.0;
         }
 
-        let hovered = if hovering {
+        let hovered = if grow {
             let shown = self.shown_layout();
             self.cursor.and_then(|c| shown.hit(c, &self.metrics))
         } else {
@@ -1293,7 +1302,13 @@ impl Dock {
             }
             self.tracking = true;
         }
-        self.expanded = true;
+        if !self.expanded {
+            // Widen the input region first: Windows applies it a frame or
+            // two after the visuals, so growing at once clips the icons.
+            self.expanded = true;
+            self.update_region();
+            self.region_ready = Instant::now() + REGION_DELAY;
+        }
         self.cursor = Some(pos);
         self.last_cursor = Some(pos);
         self.render();
