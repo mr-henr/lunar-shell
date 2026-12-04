@@ -83,6 +83,9 @@ pub struct DockConfig {
     pub previews: bool,
     /// Hover time before the previews appear, in milliseconds.
     pub preview_delay_ms: u32,
+    /// Middle-click on a preview closes its window (the close button
+    /// always does).
+    pub preview_middle_click_close: bool,
 }
 
 impl Default for DockConfig {
@@ -105,6 +108,7 @@ impl Default for DockConfig {
             highlight: Highlight::Magnify,
             previews: true,
             preview_delay_ms: 450,
+            preview_middle_click_close: false,
         }
     }
 }

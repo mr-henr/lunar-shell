@@ -78,7 +78,11 @@ All notable changes to this project are documented here. The format follows
   use the program's own description. `dock.labels` turns it off.
 - Window previews: hovering a dock icon whose app has windows shows a live
   thumbnail (drawn by DWM) and the title of each, above or beside the icon.
-  Click one to switch to it, middle-click to close it. `dock.previews` and
+  Click one to switch to it, or the × on the hovered card to close it.
+  While open, the panel switches apps only after the pointer rests 300 ms
+  on another icon, so crossing icons on the way to it does not. Optional
+  middle-click close (`dock.preview_middle_click_close`, off) needs the
+  pointer to rest on the card first. `dock.previews` and
   `dock.preview_delay_ms` configure it.
 - Dock highlight styles: `dock.highlight` picks `magnify` (default),
   `lift`, `glow` or `none`.

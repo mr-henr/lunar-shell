@@ -55,6 +55,8 @@ const TIMER_HOVER: usize = 3;
 const TIMER_SHRINK: usize = 4;
 /// Hover time before window previews appear.
 const TIMER_PREVIEW: usize = 5;
+/// Rest on another icon before open previews switch to it.
+const PREVIEW_SWITCH_MS: u32 = 300;
 const HOVER_POLL_MS: u32 = 40;
 const REFRESH_DELAY_MS: u32 = 60;
 const WATCH_INTERVAL_MS: u32 = 2000;
@@ -1355,12 +1357,11 @@ impl Dock {
             let _ = KillTimer(Some(self.hwnd), TIMER_PREVIEW);
         }
         if self.preview_hover.is_some() {
-            if self.previews_open.is_some() {
-                self.make_preview_request();
-            } else {
-                unsafe {
-                    SetTimer(Some(self.hwnd), TIMER_PREVIEW, self.cfg.dock.preview_delay_ms.max(1), None);
-                }
+            // With previews open, switch only once the pointer rests on the
+            // new icon: crossing icons on the way to the panel must not.
+            let delay = if self.previews_open.is_some() { PREVIEW_SWITCH_MS } else { self.cfg.dock.preview_delay_ms };
+            unsafe {
+                SetTimer(Some(self.hwnd), TIMER_PREVIEW, delay.max(1), None);
             }
         }
     }

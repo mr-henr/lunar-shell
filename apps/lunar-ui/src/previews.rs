@@ -1,6 +1,6 @@
 //! Window previews: hovering a dock icon whose app has windows shows a live
 //! thumbnail of each (drawn by DWM) with its title. Click one to switch to
-//! it, middle-click to close it.
+//! it; the close button on the hovered card closes it.
 
 use lunar_core::config::DockPosition;
 use shell_win::thumbnail::Thumbnail;
@@ -21,6 +21,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::UI::Composition::{ContainerVisual, SpriteVisual};
 
 const TEXT_FONT: &str = "Segoe UI Variable Text";
+const ICON_FONT: &str = "Segoe MDL2 Assets";
+const GLYPH_CLOSE: char = '\u{E711}';
+/// Close button size, in logical pixels; it sits at the end of the title
+/// row, where DWM draws no thumbnail over it.
+const CLOSE: f32 = 20.0;
+/// A card must be under the pointer this long before a middle-click closes it.
+const MIDDLE_ARM: Duration = Duration::from_millis(400);
 /// Thumbnail box, padding, gap between cards and title height, in logical pixels.
 const THUMB: (f32, f32) = (200.0, 124.0);
 const PAD: f32 = 10.0;
@@ -70,8 +77,13 @@ pub struct Previews {
     bounds: RECT,
     /// Last time the pointer was on the icon or the previews.
     kept: Instant,
-    /// Set after a click switched or closed a window: the dock should refresh.
+    /// Set when a click switched or closed a window: the dock should refresh.
     acted: bool,
+    close_bg: Rounded,
+    close_glyph: SpriteVisual,
+    /// Since when the hovered card has been under the pointer.
+    hovered_since: Instant,
+    middle_click_close: bool,
 }
 
 impl Previews {
@@ -87,6 +99,11 @@ impl Previews {
         win.root.Children()?.InsertAtTop(&layer)?;
         let highlight = Rounded::filled(c, &layer, argb(34, 255, 255, 255))?;
         highlight.visual.SetOpacity(0.0)?;
+        let close_bg = Rounded::filled(c, &layer, argb(200, 196, 43, 28))?;
+        close_bg.visual.SetOpacity(0.0)?;
+        let close_glyph = c.CreateSpriteVisual()?;
+        layer.Children()?.InsertAtTop(&close_glyph)?;
+        close_glyph.SetOpacity(0.0)?;
         Ok(Self {
             hwnd,
             comp,
@@ -101,6 +118,10 @@ impl Previews {
             bounds: RECT::default(),
             kept: Instant::now(),
             acted: false,
+            close_bg,
+            close_glyph,
+            hovered_since: Instant::now(),
+            middle_click_close: false,
         })
     }
 
@@ -109,6 +130,10 @@ impl Previews {
     }
 
     /// The app whose windows are shown, if any.
+    pub fn set_middle_click_close(&mut self, on: bool) {
+        self.middle_click_close = on;
+    }
+
     pub fn key(&self) -> Option<&str> {
         self.key.as_deref()
     }
@@ -179,7 +204,7 @@ impl Previews {
                     size: 12.5 * s,
                     weight: Weight::Regular,
                     color: argb(235, 255, 255, 255),
-                    max_width: tw,
+                    max_width: tw - (CLOSE + GAP) * s * 2.0,
                 },
             )?;
             title.SetBrush(&img.brush)?;
@@ -194,6 +219,8 @@ impl Previews {
         self.key = Some(req.key);
         self.hovered = None;
         self.highlight.visual.SetOpacity(0.0)?;
+        self.close_bg.visual.SetOpacity(0.0)?;
+        self.close_glyph.SetOpacity(0.0)?;
         self.kept = Instant::now();
         unsafe {
             let _ =
@@ -263,21 +290,61 @@ impl Previews {
             .position(|c| x >= c.rect.0 && x < c.rect.0 + c.rect.2 && y >= c.rect.1 && y < c.rect.1 + c.rect.3)
     }
 
+    /// The close button of card `i`, in client pixels: x, y, size.
+    fn close_rect(&self, i: usize) -> Option<(f32, f32, f32)> {
+        let (x, y, _, _) = self.cards.get(i)?.rect;
+        let s = self.scale;
+        let size = CLOSE * s;
+        let (pad, gap) = (PAD * s, GAP * s);
+        let (tw, th, title_h) = (THUMB.0 * s, THUMB.1 * s, TITLE_H * s);
+        Some((x + pad + tw - size, y + pad + th + gap + (title_h - size) / 2.0, size))
+    }
+
+    fn on_close_button(&self, (px, py): (i32, i32)) -> Option<usize> {
+        let i = self.hovered?;
+        let (x, y, size) = self.close_rect(i)?;
+        let (px, py) = (px as f32, py as f32);
+        (px >= x && px < x + size && py >= y && py < y + size).then_some(i)
+    }
+
     fn set_hovered(&mut self, i: Option<usize>) {
         if i == self.hovered {
             return;
         }
         self.hovered = i;
+        self.hovered_since = Instant::now();
         let s = self.scale;
-        match i.and_then(|i| self.cards.get(i)) {
-            Some(card) => {
-                let (x, y, w, h) = card.rect;
+        match i.and_then(|i| self.cards.get(i).map(|c| (i, c.rect))) {
+            Some((i, (x, y, w, h))) => {
                 let inset = 2.0 * s;
                 let _ = self.highlight.set_rect(x + inset, y + inset, w - inset * 2.0, h - inset * 2.0, 10.0 * s);
                 let _ = self.highlight.visual.SetOpacity(1.0);
+                if let Some((cx, cy, size)) = self.close_rect(i) {
+                    let _ = self.close_bg.set_rect(cx, cy, size, size, 6.0 * s);
+                    let _ = self.close_bg.visual.SetOpacity(1.0);
+                    let style = TextStyle {
+                        font: ICON_FONT,
+                        size: 10.0 * s,
+                        weight: Weight::Regular,
+                        color: argb(255, 255, 255, 255),
+                        max_width: size,
+                    };
+                    if let Ok(img) = self.comp.graphics.text(&GLYPH_CLOSE.to_string(), &style) {
+                        let _ = self.close_glyph.SetBrush(&img.brush);
+                        let _ = self.close_glyph.SetSize(Vector2 { x: img.width, y: img.height });
+                        let _ = self.close_glyph.SetOffset(Vector3 {
+                            x: (cx + (size - img.width) / 2.0).round(),
+                            y: (cy + (size - img.height) / 2.0).round(),
+                            z: 0.0,
+                        });
+                        let _ = self.close_glyph.SetOpacity(1.0);
+                    }
+                }
             }
             None => {
                 let _ = self.highlight.visual.SetOpacity(0.0);
+                let _ = self.close_bg.visual.SetOpacity(0.0);
+                let _ = self.close_glyph.SetOpacity(0.0);
             }
         }
     }
@@ -290,16 +357,26 @@ impl Previews {
                 self.set_hovered(i);
             }
             WM_LBUTTONUP | WM_MBUTTONUP => {
-                if let Some(card) = self.card_at(point()).and_then(|i| self.cards.get(i)) {
-                    let window = card.window;
-                    if msg == WM_LBUTTONUP {
-                        windows_list::activate(window);
-                    } else {
-                        windows_list::close(window);
-                    }
-                    self.acted = true;
-                    self.hide();
+                let pt = point();
+                let Some(i) = self.card_at(pt) else { return Some(LRESULT(0)) };
+                let window = self.cards[i].window;
+                let close = if msg == WM_LBUTTONUP {
+                    self.on_close_button(pt).is_some()
+                } else {
+                    // Only on a card the pointer has rested on, so a pass
+                    // over the panel cannot close a window by accident.
+                    self.middle_click_close && self.hovered == Some(i) && self.hovered_since.elapsed() >= MIDDLE_ARM
+                };
+                if close {
+                    log::info!("previews: closing a window");
+                    windows_list::close(window);
+                } else if msg == WM_LBUTTONUP {
+                    windows_list::activate(window);
+                } else {
+                    return Some(LRESULT(0));
                 }
+                self.acted = true;
+                self.hide();
             }
             // Polling only drives `keep_alive`, which runs after each message.
             WM_TIMER if wparam.0 == TIMER_POLL => {}

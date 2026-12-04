@@ -290,6 +290,7 @@ impl App {
             self.cfg_mtime = mtime(&config::config_path());
         }
         let fullscreen = self.dock.is_fullscreen();
+        self.previews.set_middle_click_close(self.cfg.dock.preview_middle_click_close);
         if let Some(request) = self.dock.take_preview_request() {
             self.previews.show(request);
         }
