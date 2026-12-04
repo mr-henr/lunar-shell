@@ -34,6 +34,7 @@ version 1 files get `dock.reserve_space = false` and `shell.win_key =
 | `edge_light` | number | `0.35` | 0 to 1 | Brightness of the 1 px edge light |
 | `reserve_space` | bool | `false` | | Keep maximized windows off the dock. By default the dock floats over windows, which fill the screen to the bottom edge |
 | `animation_ms` | integer | `110` | 0 to 1000 | Animation duration; `0` disables animations |
+| `labels` | bool | `true` | | Show the app name beside the icon under the cursor. Unnamed pinned apps and running apps use the program's own description (for example "Google Chrome") |
 
 ## `[topbar]`
 
@@ -87,13 +88,16 @@ brings the playing app to the front.
 | `exclude_extensions` | list | `tmp`, `temp`, `lnk`, `ini`, `db`, `log` | File extensions skipped, without the dot |
 | `max_results` | integer | `8` | Rows shown (1 to 20) |
 | `max_indexed` | integer | `200000` | Upper bound on indexed files and folders, to cap memory use |
+| `web_search` | bool | `true` | Offer a web search for the typed text as the last row |
+| `search_url` | string | `"https://www.google.com/search?q={query}"` | Search address; `{query}` is replaced by the encoded text. Only `http` and `https` addresses are used, for example `"https://duckduckgo.com/?q={query}"` or `"https://www.bing.com/search?q={query}"` |
+| `recent_files` | bool | `true` | With an empty search box, show the files and folders opened recently (from Windows' Recent items) after the most used apps; while typing, rank them higher |
 | `width` | number | `640` | Panel width in logical pixels |
 | `tint` | string | `"#14161B"` | Glass tint color |
 | `tint_opacity` | number | `0.62` | Tint opacity over the blur |
 | `corner_radius` | number | `16` | Panel corner radius |
 
 Query prefixes: `a:` apps, `s:` settings, `p:` folders, `f:` files, `v:`
-clipboard history, `=` calculator. Example that keeps files out of normal searches and indexes a
+clipboard history, `=` calculator, `w:` web search only. Example that keeps files out of normal searches and indexes a
 projects folder:
 
 ```toml

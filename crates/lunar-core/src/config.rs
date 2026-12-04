@@ -60,6 +60,8 @@ pub struct DockConfig {
     pub reserve_space: bool,
     /// Animation duration in milliseconds.
     pub animation_ms: u32,
+    /// Show the app name above the icon under the cursor.
+    pub labels: bool,
 }
 
 impl Default for DockConfig {
@@ -78,6 +80,7 @@ impl Default for DockConfig {
             edge_light: 0.35,
             reserve_space: false,
             animation_ms: 110,
+            labels: true,
         }
     }
 }
@@ -262,6 +265,13 @@ pub struct LauncherConfig {
     pub max_results: usize,
     /// Upper bound on indexed files and folders, to cap memory use.
     pub max_indexed: usize,
+    /// Offer a web search for the query as the last row.
+    pub web_search: bool,
+    /// Search address; `{query}` is replaced by the typed text.
+    pub search_url: String,
+    /// Show recently opened files (from Windows' Recent items) when the
+    /// search box is empty, and rank them higher while typing.
+    pub recent_files: bool,
     pub width: f32,
     pub tint: String,
     pub tint_opacity: f32,
@@ -291,6 +301,9 @@ impl Default for LauncherConfig {
             exclude_extensions: ["tmp", "temp", "lnk", "ini", "db", "log"].map(String::from).to_vec(),
             max_results: 8,
             max_indexed: 200_000,
+            web_search: true,
+            search_url: "https://www.google.com/search?q={query}".into(),
+            recent_files: true,
             width: 640.0,
             tint: "#14161B".into(),
             tint_opacity: 0.62,

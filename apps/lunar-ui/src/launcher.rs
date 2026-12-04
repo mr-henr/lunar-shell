@@ -8,10 +8,12 @@
 use lunar_core::clipboard::{age, ClipContent, ClipHistory};
 use lunar_core::config::{self, ClipboardConfig, LauncherConfig};
 use lunar_core::i18n::{tr, Lang, Text};
-use lunar_core::launcher::{app_keywords, parse_query, search, settings_entries, Entry, History, Kind};
+use lunar_core::launcher::{
+    app_keywords, is_excluded, is_web_url, parse_query, search, settings_entries, web_search_url, Entry, History, Kind,
+};
 use lunar_core::{calc, files};
 use shell_win::clipboard::{Captured, WM_CLIPBOARDUPDATE};
-use shell_win::{apps, clipboard, icons, launch, windows_list};
+use shell_win::{apps, clipboard, icons, launch, recent, windows_list};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -44,6 +46,8 @@ use windows::UI::Composition::{
 pub const WM_LAUNCHER_APPS: u32 = WM_APP + 10;
 /// A worker thread finished indexing files (`lparam`: `Box<Vec<Entry>>`).
 pub const WM_LAUNCHER_FILES: u32 = WM_APP + 11;
+/// Posted by the recent items reader with a `Box<Vec<Entry>>`.
+pub const WM_LAUNCHER_RECENT: u32 = WM_APP + 12;
 
 /// While open, how often the launcher checks that it still has the focus.
 const TIMER_FOCUS: usize = 20;
@@ -53,12 +57,16 @@ const FOCUS_GRACE: Duration = Duration::from_millis(1000);
 
 const APPS_TTL: Duration = Duration::from_secs(120);
 const FILES_TTL: Duration = Duration::from_secs(300);
+/// Recent items read from Windows, and the bonus they get while typing.
+const RECENT_MAX: usize = 40;
+const RECENT_BOOST: u32 = 80;
 
 const TEXT_FONT: &str = "Segoe UI Variable Text";
 const ICON_FONT: &str = "Segoe MDL2 Assets";
 const GLYPH_SEARCH: char = '\u{E721}';
 const GLYPH_SETTINGS: char = '\u{E713}';
 const GLYPH_CALC: char = '\u{E8EF}';
+const GLYPH_WEB: char = '\u{E774}';
 
 // Layout in device-independent pixels; multiplied by the DPI scale.
 const PAD: f32 = 12.0;
@@ -161,6 +169,9 @@ pub struct Launcher {
     apps_loading: bool,
     files_at: Option<Instant>,
     files_loading: bool,
+    /// Recently opened files and folders, newest first.
+    recent: Vec<Entry>,
+    recent_loading: bool,
     history: History,
     icons: HashMap<String, Option<Icon>>,
     chip_zones: Vec<(f32, f32, f32, f32)>,
@@ -208,6 +219,8 @@ impl Launcher {
             apps_loading: false,
             files_at: None,
             files_loading: false,
+            recent: Vec::new(),
+            recent_loading: false,
             history: History::load(&config::history_path()),
             icons: HashMap::new(),
             chip_zones: Vec::new(),
@@ -322,6 +335,7 @@ impl Launcher {
         self.selected = 0;
         self.load_apps();
         self.load_files();
+        self.load_recent();
         self.update_results();
         self.place_window();
         self.render();
@@ -440,6 +454,51 @@ impl Launcher {
         });
     }
 
+    /// Re-reads the recent items each time the launcher opens: Windows
+    /// updates them as files are opened anywhere.
+    fn load_recent(&mut self) {
+        if !self.cfg.recent_files || self.recent_loading {
+            return;
+        }
+        self.recent_loading = true;
+        let (dirs, exts) = (self.cfg.exclude_dirs.clone(), self.cfg.exclude_extensions.clone());
+        let target = self.hwnd.0 as isize;
+        std::thread::spawn(move || {
+            let entries: Vec<Entry> = recent::list(RECENT_MAX)
+                .into_iter()
+                .filter(|i| !is_excluded(&i.path, &dirs, &exts))
+                .map(|i| {
+                    let (parent, name) = i.path.rsplit_once('\\').unwrap_or(("", i.path.as_str()));
+                    Entry {
+                        kind: if i.is_dir { Kind::Folders } else { Kind::Files },
+                        name: name.to_string(),
+                        subtitle: parent.to_string(),
+                        target: i.path.clone(),
+                        keywords: String::new(),
+                    }
+                })
+                .collect();
+            post_box(target, WM_LAUNCHER_RECENT, entries);
+        });
+    }
+
+    /// The web search row for `text`, when enabled and the address is a web one.
+    fn web_row(&self, text: &str) -> Option<ResultItem> {
+        if !self.cfg.web_search || text.is_empty() || !is_web_url(&self.cfg.search_url) {
+            return None;
+        }
+        let url = web_search_url(&self.cfg.search_url, text);
+        let host = url.split("://").nth(1).and_then(|r| r.split(['/', '?']).next()).unwrap_or("");
+        let host = host.strip_prefix("www.").unwrap_or(host);
+        Some(ResultItem {
+            kind: Kind::Web,
+            name: text.to_string(),
+            subtitle: format!("{}  ·  {host}", tr(self.lang, Text::SearchWeb)),
+            target: url,
+            clip: None,
+        })
+    }
+
     fn update_results(&mut self) {
         let mut q = parse_query(&self.query);
         if q.kind.is_none() {
@@ -451,6 +510,13 @@ impl Launcher {
             self.selected = self.selected.min(self.results.len().saturating_sub(1));
             return;
         }
+        if q.kind == Some(Kind::Web) {
+            self.results = self.web_row(&q.text).into_iter().collect();
+            self.selected = 0;
+            return;
+        }
+        let web = if q.kind.is_none() { self.web_row(&q.text) } else { None };
+        let limit = limit.saturating_sub(usize::from(web.is_some()));
         let defaults = &self.cfg.default_kinds;
         let mut out = Vec::new();
 
@@ -458,7 +524,7 @@ impl Launcher {
             Some(k) => k == Kind::Calculator,
             None => defaults.contains(&Kind::Calculator),
         };
-        if calc_allowed && !q.text.is_empty() {
+        if calc_allowed && limit > 0 && !q.text.is_empty() {
             if let Some(value) = calc::evaluate(&q.text) {
                 let shown = calc::format(value);
                 out.push(ResultItem {
@@ -477,18 +543,47 @@ impl Launcher {
                 search(list, &q, defaults, &self.history, limit).into_iter().map(|h| (h.score, &list[h.index])),
             );
         }
+        let recent = self.cfg.recent_files;
+        let is_recent = |target: &str| recent && self.recent.iter().any(|r| r.target == target);
         if !q.text.is_empty() {
-            hits.extend(
-                search(&self.files, &q, defaults, &self.history, limit)
-                    .into_iter()
-                    .map(|h| (h.score, &self.files[h.index])),
-            );
+            let lists: &[&Vec<Entry>] = if recent { &[&self.files, &self.recent] } else { &[&self.files] };
+            for list in lists {
+                hits.extend(search(list, &q, defaults, &self.history, limit).into_iter().map(|h| {
+                    let e = &list[h.index];
+                    (h.score + if is_recent(&e.target) { RECENT_BOOST } else { 0 }, e)
+                }));
+            }
         }
         hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.len().cmp(&b.1.name.len())));
-        for (_, e) in hits.into_iter().take(limit.saturating_sub(out.len())) {
-            let subtitle = if e.subtitle.is_empty() { e.kind.label(self.lang).to_string() } else { e.subtitle.clone() };
+        let mut seen: Vec<&str> = Vec::new();
+        hits.retain(|(_, e)| {
+            let fresh = !seen.contains(&e.target.as_str());
+            seen.push(&e.target);
+            fresh
+        });
+        // With nothing typed: the most used apps, then recent files.
+        let mut shown: Vec<(&Entry, bool)> = Vec::new();
+        if q.text.is_empty() && recent && !self.recent.is_empty() {
+            let wanted = |k: Kind| match q.kind {
+                Some(only) => k == only,
+                None => defaults.contains(&k),
+            };
+            let recent_rows: Vec<&Entry> = self.recent.iter().filter(|e| wanted(e.kind)).collect();
+            let apps_room = if recent_rows.is_empty() { limit } else { limit / 2 };
+            shown.extend(hits.iter().take(apps_room).map(|(_, e)| (*e, false)));
+            shown.extend(recent_rows.into_iter().map(|e| (e, true)));
+        } else {
+            shown.extend(hits.iter().map(|(_, e)| (*e, is_recent(&e.target))));
+        }
+        for (e, was_recent) in shown.into_iter().take(limit.saturating_sub(out.len())) {
+            let mut subtitle =
+                if e.subtitle.is_empty() { e.kind.label(self.lang).to_string() } else { e.subtitle.clone() };
+            if was_recent {
+                subtitle = format!("{}  ·  {subtitle}", tr(self.lang, Text::Recent));
+            }
             out.push(ResultItem { kind: e.kind, name: e.name.clone(), subtitle, target: e.target.clone(), clip: None });
         }
+        out.extend(web);
         self.results = out;
         self.selected = self.selected.min(self.results.len().saturating_sub(1));
     }
@@ -502,6 +597,7 @@ impl Launcher {
             Kind::Apps => item.target.clone(),
             Kind::Settings => "#settings".into(),
             Kind::Calculator => "#calc".into(),
+            Kind::Web => "#web".into(),
             Kind::Folders => "#folder".into(),
             Kind::Files => {
                 let ext = item.target.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
@@ -534,6 +630,7 @@ impl Launcher {
             Kind::Settings => glyph(GLYPH_SETTINGS),
             Kind::Clipboard => None,
             Kind::Calculator => glyph(GLYPH_CALC),
+            Kind::Web => glyph(GLYPH_WEB),
             Kind::Apps => icons::for_shell_item(&item.target, 64)
                 .or_else(|| icons::for_path(&item.target))
                 .and_then(|p| g.image_brush(p.width, p.height, &p.bgra, px).ok().map(Icon::Image)),
@@ -834,6 +931,13 @@ impl Launcher {
                 clipboard::set_text(self.hwnd, &item.target);
                 return;
             }
+            Kind::Web => {
+                // Not recorded: searches are not things to rank.
+                if !launch::open(&item.target, None) {
+                    log::warn!("launcher: could not open the web search");
+                }
+                return;
+            }
             Kind::Files | Kind::Folders if reveal => launch::show_in_folder(&item.target),
             _ => launch::open(&item.target, None),
         };
@@ -1075,6 +1179,9 @@ impl Launcher {
             Err(e) => log::error!("launcher visuals: {e}"),
         }
         self.icons.clear();
+        if !self.cfg.recent_files {
+            self.recent.clear();
+        }
         if reindex {
             self.files_at = None;
             self.load_files();
@@ -1120,6 +1227,15 @@ impl Launcher {
                     let _ = KillTimer(Some(self.hwnd), TIMER_PASTE);
                 }
                 clipboard::paste();
+            }
+            WM_LAUNCHER_RECENT => {
+                // SAFETY: posted by `post_box` with a leaked `Box<Vec<Entry>>`.
+                self.recent = *unsafe { Box::from_raw(lparam.0 as *mut Vec<Entry>) };
+                self.recent_loading = false;
+                if self.visible {
+                    self.update_results();
+                    self.render();
+                }
             }
             WM_LAUNCHER_APPS | WM_LAUNCHER_FILES => {
                 // SAFETY: posted by `post_box` with a leaked `Box<Vec<Entry>>`.

@@ -21,6 +21,7 @@ pub mod launch;
 pub mod media;
 pub mod notifications;
 pub mod radios;
+pub mod recent;
 pub mod sysinfo;
 pub mod taskbar;
 pub mod weather;

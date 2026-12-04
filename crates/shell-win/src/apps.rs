@@ -74,3 +74,38 @@ pub fn enumerate() -> Vec<InstalledApp> {
     }
     out
 }
+
+/// The "File description" of an executable (e.g. "Google Chrome" for
+/// `chrome.exe`), in the first language its version resource lists.
+pub fn exe_description(path: &str) -> Option<String> {
+    use windows::core::HSTRING;
+    use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
+    let file = HSTRING::from(path);
+    let size = unsafe { GetFileVersionInfoSizeW(&file, None) };
+    if size == 0 {
+        return None;
+    }
+    let mut data = vec![0u8; size as usize];
+    unsafe { GetFileVersionInfoW(&file, None, size, data.as_mut_ptr() as *mut _) }.ok()?;
+    let query = |sub: &str| -> Option<(*const u8, u32)> {
+        let sub = HSTRING::from(sub);
+        let mut ptr = std::ptr::null_mut();
+        let mut len = 0u32;
+        unsafe { VerQueryValueW(data.as_ptr() as *const _, &sub, &mut ptr, &mut len) }
+            .as_bool()
+            .then_some((ptr as *const u8, len))
+            .filter(|(p, l)| !p.is_null() && *l > 0)
+    };
+    let (ptr, len) = query(r"\VarFileInfo\Translation")?;
+    if len < 4 {
+        return None;
+    }
+    // SAFETY: VerQueryValueW points into `data`, at least `len` bytes.
+    let (lang, page) =
+        unsafe { (std::ptr::read_unaligned(ptr as *const u16), std::ptr::read_unaligned(ptr.add(2) as *const u16)) };
+    let (ptr, len) = query(&format!(r"\StringFileInfo\{lang:04x}{page:04x}\FileDescription"))?;
+    // SAFETY: a string value: `len` UTF-16 units, NUL included.
+    let units = unsafe { std::slice::from_raw_parts(ptr as *const u16, len as usize) };
+    let text = String::from_utf16_lossy(units).trim_end_matches('\0').trim().to_string();
+    (!text.is_empty()).then_some(text)
+}

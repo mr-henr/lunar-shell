@@ -94,6 +94,11 @@ Win32 popup window (WS_EX_NOREDIRECTIONBITMAP)
 - While hovered, a 40 ms timer double-checks the cursor position, because leave
   notifications can be lost when the window region changes. The timer stops as
   soon as the mouse leaves, so it costs nothing at rest.
+- The app name under the cursor is drawn by DirectWrite into a cached
+  surface and placed beside the magnified icon, away from the screen edge.
+  The window is thicker by the label's room (a text line on a bottom dock,
+  up to 240 px on a side dock); that band is outside the resting input
+  region and does not count as hovering the dock.
 
 ## Top bar
 
@@ -158,8 +163,16 @@ Windows key tap ─► keyboard hook ─► WM_APP+1 ─► App ─► Launcher:
 - **Ranking.** `nucleo-matcher` scores the query against names and keywords,
   plus a weight per kind (apps before settings, folders and files), a prefix
   bonus, and a history boost that grows with the log of the launch count.
-- **Filters.** A query prefix (`a:`, `s:`, `p:`, `f:`, `=`) or a chip restricts
-  the search to one kind; otherwise `default_kinds` applies.
+- **Filters.** A query prefix (`a:`, `s:`, `p:`, `f:`, `v:`, `=`, `w:`) or a
+  chip restricts the search to one kind; otherwise `default_kinds` applies.
+- **Recent files.** Each time the launcher opens, a worker thread reads the
+  newest shortcuts in the user's Recent items folder (`shell_win::recent`,
+  `IShellLinkW` without resolving moved targets, network paths skipped).
+  They fill the empty-query view after the most used apps and get a fixed
+  bonus while typing.
+- **Web search.** `lunar_core::launcher::web_search_url` percent-encodes the
+  query into `search_url`; the row is offered last, and only for http and
+  https addresses, so the setting cannot launch local programs.
 - **Window.** A topmost popup that, unlike the dock, takes focus. A window
   region matches the panel so clicks outside reach the window below, which
   deactivates and closes the launcher. Icons are cached per app and per file

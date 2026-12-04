@@ -33,21 +33,21 @@ replacing them. Lunar takes a different path:
 
 ## Status
 
-Lunar is in **pre-alpha**. Phases 0 to 3 (foundation, dock, top bar and
-launcher, dynamic island and control center) are implemented and phase 4
-(productivity) is in progress; see the [roadmap](docs/roadmap.md).
+Lunar is in **pre-alpha**. Phases 0 to 4 (foundation, dock, top bar and
+launcher, dynamic island and control center, productivity) are implemented;
+see the [roadmap](docs/roadmap.md).
 
 | Feature | State |
 | --- | --- |
 | Glass dock with macOS-style magnification (bottom, left or right) | Implemented |
-| Pinned apps, running apps, window cycling, running indicators | Implemented |
+| Pinned apps, running apps, window cycling, running indicators, app names on hover | Implemented |
 | Hide native taskbar, reserve screen space, survive Explorer restarts | Implemented |
 | Stay above windows, hide during full-screen apps | Implemented |
 | Windows key capture (Start, nothing, or Lunar launcher) | Implemented |
 | Supervisor with crash recovery and autostart | Implemented |
 | Live-reloaded `config.toml`, English and Portuguese (Brazil) interface | Implemented |
 | Top bar: clock, date, CPU and RAM, Quick Settings and notifications | Implemented |
-| Launcher on the Windows key: apps, settings, folders, files, calculator, type filters and exclusions | Implemented |
+| Launcher on the Windows key: apps, settings, folders, files, recent files, calculator, web search, type filters and exclusions | Implemented |
 | Dynamic island: now playing from any app, media controls, volume | Implemented |
 | Control center: Wi-Fi, Bluetooth, volume and brightness | Implemented |
 | Notifications in the dynamic island | Implemented |

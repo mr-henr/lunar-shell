@@ -33,21 +33,21 @@ menu Iniciar nativos, em vez de substituí-los. O Lunar segue outro caminho:
 
 ## Situação
 
-O Lunar está em **pré-alfa**. As Fases 0 a 3 (fundação, dock, barra superior e
-launcher, ilha dinâmica e central de controle) estão implementadas e a Fase 4
-(produtividade) está em andamento; veja o [roadmap](docs/roadmap.md).
+O Lunar está em **pré-alfa**. As Fases 0 a 4 (fundação, dock, barra superior e
+launcher, ilha dinâmica e central de controle, produtividade) estão
+implementadas; veja o [roadmap](docs/roadmap.md).
 
 | Recurso | Situação |
 | --- | --- |
 | Dock de vidro com ampliação estilo macOS (embaixo, à esquerda ou à direita) | Pronto |
-| Apps fixados, apps abertos, alternância de janelas, indicadores | Pronto |
+| Apps fixados, apps abertos, alternância de janelas, indicadores, nome do app ao passar o mouse | Pronto |
 | Esconder a barra nativa, reservar espaço na tela, sobreviver ao reinício do Explorer | Pronto |
 | Ficar acima das janelas e se esconder em apps de tela cheia | Pronto |
 | Captura da tecla Windows (Iniciar, nada ou launcher do Lunar) | Pronto |
 | Supervisor com recuperação de falhas e início automático | Pronto |
 | `config.toml` com recarga ao vivo, interface em inglês e português (Brasil) | Pronto |
 | Barra superior: relógio, data, CPU e RAM, Configurações rápidas e notificações | Pronto |
-| Launcher na tecla Windows: apps, configurações, pastas, arquivos, calculadora, filtros por tipo e exclusões | Pronto |
+| Launcher na tecla Windows: apps, configurações, pastas, arquivos, arquivos recentes, calculadora, pesquisa na web, filtros por tipo e exclusões | Pronto |
 | Ilha dinâmica: o que está tocando em qualquer app, controles de mídia, volume | Pronto |
 | Central de controle: Wi-Fi, Bluetooth, volume e brilho | Pronto |
 | Notificações na ilha dinâmica | Implementado |

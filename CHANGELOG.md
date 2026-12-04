@@ -73,6 +73,16 @@ All notable changes to this project are documented here. The format follows
   top bar), a task list, a quick note and a three-column kanban board.
   Everything is saved to `%APPDATA%\Lunar\widgets.toml`. Configured in
   `[widgets]`.
+- Dock labels: the app name appears beside the icon under the cursor, on
+  the side away from the screen edge. Running apps and unnamed pinned apps
+  use the program's own description. `dock.labels` turns it off.
+- Launcher web search: the last row searches the web for the typed text
+  (`w:` searches only the web). The address is set with
+  `launcher.search_url`; only http and https addresses are used.
+- Launcher recent files: with an empty search box, the files and folders
+  opened recently in any app (Windows' Recent items) follow the most used
+  apps, and they rank higher while typing. `launcher.recent_files` turns it
+  off.
 - English and Portuguese (Brazil) interface, following the Windows language or
   set with `shell.language`.
 

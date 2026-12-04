@@ -20,11 +20,14 @@ pub enum Kind {
     Calculator,
     /// Clipboard history. Only searched with its prefix, its chip or Win+V.
     Clipboard,
+    /// Search the web for the query. Offered as the last row, or alone
+    /// with its prefix.
+    Web,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 6] =
-        [Kind::Apps, Kind::Settings, Kind::Folders, Kind::Files, Kind::Calculator, Kind::Clipboard];
+    pub const ALL: [Kind; 7] =
+        [Kind::Apps, Kind::Settings, Kind::Folders, Kind::Files, Kind::Calculator, Kind::Clipboard, Kind::Web];
 
     /// Kinds searched by default: everything but the clipboard history.
     pub const SEARCH: [Kind; 5] = [Kind::Apps, Kind::Settings, Kind::Folders, Kind::Files, Kind::Calculator];
@@ -36,7 +39,7 @@ impl Kind {
             Kind::Apps => 120,
             Kind::Settings => 60,
             Kind::Folders => 30,
-            Kind::Files | Kind::Clipboard => 0,
+            Kind::Files | Kind::Clipboard | Kind::Web => 0,
         }
     }
 
@@ -54,6 +57,8 @@ impl Kind {
             (Kind::Calculator, Lang::PtBr) => "Calculadora",
             (Kind::Clipboard, Lang::En) => "Clipboard",
             (Kind::Clipboard, Lang::PtBr) => "Área de transferência",
+            (Kind::Web, Lang::En) => "Web",
+            (Kind::Web, Lang::PtBr) => "Web",
         }
     }
 
@@ -66,6 +71,7 @@ impl Kind {
             Kind::Files => "f:",
             Kind::Calculator => "=",
             Kind::Clipboard => "v:",
+            Kind::Web => "w:",
         }
     }
 }
@@ -100,6 +106,31 @@ pub fn parse_query(raw: &str) -> Query {
         }
     }
     Query { kind: None, text: raw.trim().to_string() }
+}
+
+/// The address that searches the web for `text`: `{query}` in `template`
+/// is replaced by the text, percent-encoded (spaces as `+`).
+pub fn web_search_url(template: &str, text: &str) -> String {
+    let mut q = String::new();
+    for b in text.trim().bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => q.push(b as char),
+            b' ' => q.push('+'),
+            _ => q.push_str(&format!("%{b:02X}")),
+        }
+    }
+    if template.contains("{query}") {
+        template.replace("{query}", &q)
+    } else {
+        format!("{template}{q}")
+    }
+}
+
+/// Whether `url` may be opened as a web search: http or https only, so a
+/// setting cannot turn the row into a launcher for local programs.
+pub fn is_web_url(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    lower.starts_with("https://") || lower.starts_with("http://")
 }
 
 /// How often each target was opened. Saved between sessions.
@@ -508,5 +539,21 @@ mod tests {
         let entries = vec![entry(Kind::Settings, "Configurações de Rede")];
         let hits = search(&entries, &parse_query("configuracoes"), &Kind::ALL, &History::default(), 5);
         assert_eq!(hits.len(), 1);
+    }
+
+    #[test]
+    fn web_search_urls() {
+        let t = "https://www.google.com/search?q={query}";
+        assert_eq!(web_search_url(t, " rust lang "), "https://www.google.com/search?q=rust+lang");
+        assert_eq!(web_search_url(t, "a&b=c/ç"), "https://www.google.com/search?q=a%26b%3Dc%2F%C3%A7");
+        assert_eq!(web_search_url("https://duckduckgo.com/?q=", "x y"), "https://duckduckgo.com/?q=x+y");
+        assert!(is_web_url("HTTPS://example.com"));
+        assert!(!is_web_url("file:///C:/Windows/System32/cmd.exe"));
+        assert!(!is_web_url("C:\\Windows\\notepad.exe"));
+    }
+
+    #[test]
+    fn web_prefix() {
+        assert_eq!(parse_query("w: rust").kind, Some(Kind::Web));
     }
 }

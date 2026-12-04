@@ -6,10 +6,12 @@ use lunar_core::i18n::{tr, Lang, Text};
 use lunar_core::layout::{self, DockLayout, DockMetrics};
 use shell_win::appbar::{AppBar, Edge};
 use shell_win::windows_list::{self, AppWindow};
-use shell_win::{icons, keyboard, launch, taskbar};
+use shell_win::{apps, icons, keyboard, launch, taskbar};
 use std::collections::HashMap;
 use std::rc::Rc;
 use ui_kit::glass::{Glass, GlassStyle};
+use ui_kit::rounded::Rounded;
+use ui_kit::surface::{TextStyle, Weight};
 use ui_kit::{anim, argb, Composition, Vector2, Vector3, WindowRoot};
 use windows::core::{h, Interface, Result};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
@@ -27,7 +29,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MF_SEPARATOR, MF_STRING, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE,
     TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP,
 };
-use windows::UI::Composition::{CompositionBrush, ContainerVisual, ImplicitAnimationCollection, SpriteVisual, Visual};
+use windows::UI::Composition::{
+    CompositionBrush, CompositionSurfaceBrush, ContainerVisual, ImplicitAnimationCollection, SpriteVisual, Visual,
+};
 
 /// Posted by the keyboard hook when the Windows key is tapped alone.
 pub const WM_WINKEY: u32 = WM_APP + 1;
@@ -56,6 +60,39 @@ const CMD_RELOAD: usize = 11;
 const CMD_QUIT: usize = 12;
 
 const DOT: f32 = 5.0;
+
+const LABEL_FONT: &str = "Segoe UI Variable Text";
+/// Label text size, horizontal and vertical padding, and gap to the icon,
+/// in logical pixels.
+const LABEL_SIZE: f32 = 13.0;
+const LABEL_PAD: (f32, f32) = (10.0, 5.0);
+const LABEL_GAP: f32 = 6.0;
+/// Widest label on a side dock, in logical pixels.
+const LABEL_MAX_WIDTH: f32 = 240.0;
+
+/// The app name shown next to the icon under the cursor.
+struct Label {
+    bg: Rounded,
+    text: SpriteVisual,
+}
+
+impl Label {
+    /// Created on top of everything else in the window.
+    fn new(comp: &Composition, win: &WindowRoot) -> Result<Self> {
+        let c = &comp.compositor;
+        let bg = Rounded::filled(c, &win.root, argb(215, 28, 30, 36))?;
+        let text = c.CreateSpriteVisual()?;
+        win.root.Children()?.InsertAtTop(&text)?;
+        let label = Self { bg, text };
+        label.hide()?;
+        Ok(label)
+    }
+
+    fn hide(&self) -> Result<()> {
+        self.bg.visual.SetOpacity(0.0)?;
+        self.text.SetOpacity(0.0)
+    }
+}
 const DOT_ACTIVE: f32 = 14.0;
 
 struct Item {
@@ -90,6 +127,11 @@ pub struct Dock {
     /// Set when the user asked to reload the settings from the menu.
     reload_requested: bool,
     glass: Glass,
+    label: Label,
+    /// Rendered app names: brush, width and height.
+    label_cache: HashMap<String, (CompositionSurfaceBrush, f32, f32)>,
+    /// Extra window thickness, beyond the magnified icons, for the label.
+    label_room: f32,
     divider: SpriteVisual,
     icons_layer: ContainerVisual,
     item_anim: ImplicitAnimationCollection,
@@ -129,6 +171,7 @@ impl Dock {
         ui_kit::backdrop::enable(hwnd);
         let win = comp.attach(hwnd)?;
         let (glass, divider, icons_layer, item_anim) = Self::create_layers(&comp, &win, &cfg)?;
+        let label = Label::new(&comp, &win)?;
         let dock = Self {
             hwnd,
             cfg,
@@ -138,6 +181,9 @@ impl Dock {
             saved: None,
             reload_requested: false,
             glass,
+            label,
+            label_cache: HashMap::new(),
+            label_room: 0.0,
             divider,
             icons_layer,
             item_anim,
@@ -297,7 +343,12 @@ impl Dock {
             range: d.magnify_range,
         };
         let margin = (d.margin * s).round() as i32;
-        let thick = self.metrics.thickness().ceil() as i32;
+        self.label_room = match (d.labels, d.position.is_vertical()) {
+            (false, _) => 0.0,
+            (true, false) => ((LABEL_SIZE * 1.4 + LABEL_PAD.1 * 2.0 + LABEL_GAP) * s).ceil(),
+            (true, true) => ((LABEL_MAX_WIDTH + LABEL_GAP) * s).ceil(),
+        };
+        let thick = (self.metrics.thickness() + self.label_room).ceil() as i32;
         let reserve = (self.plate_thickness() as i32) + margin;
         let mon = Self::monitor_rect();
         let edge = edge_of(d.position);
@@ -407,19 +458,24 @@ impl Dock {
         let mut fresh: Vec<ItemSpec> = Vec::new();
         for p in &pinned {
             let key = p.path.to_lowercase();
-            let name = p.name.clone().unwrap_or_else(|| file_stem(&p.path));
             match take_old(&key) {
                 Some(mut it) => {
+                    // A running app that was just pinned keeps its name
+                    // unless the settings give one.
+                    if let Some(name) = &p.name {
+                        it.name = name.clone();
+                    } else if !it.pinned {
+                        it.name = app_name(&p.path);
+                    }
                     it.pinned = true;
                     it.args = p.args.clone();
-                    it.name = name;
                     next.push(it);
                 }
                 None => fresh.push(ItemSpec {
                     key,
                     path: p.path.clone(),
                     args: p.args.clone(),
-                    name,
+                    name: p.name.clone().unwrap_or_else(|| app_name(&p.path)),
                     pinned: true,
                     hwnd: None,
                 }),
@@ -443,7 +499,7 @@ impl Dock {
                         key: key.clone(),
                         path: first.exe_path.clone(),
                         args: None,
-                        name: first.title.clone(),
+                        name: apps::exe_description(&first.exe_path).unwrap_or_else(|| first.title.clone()),
                         pinned: false,
                         hwnd: Some(first.handle()),
                     });
@@ -532,6 +588,8 @@ impl Dock {
             it.dot.SetOpacity(if it.windows.is_empty() { 0.0 } else { 1.0 })?;
         }
 
+        self.render_label(&l)?;
+
         // Thin divider between pinned and running-only apps.
         let split = self.items.iter().position(|i| !i.pinned);
         match split {
@@ -552,6 +610,60 @@ impl Dock {
 
         self.update_region();
         Ok(())
+    }
+
+    fn label_image(&mut self, name: &str) -> Result<(CompositionSurfaceBrush, f32, f32)> {
+        if let Some(found) = self.label_cache.get(name) {
+            return Ok(found.clone());
+        }
+        let s = self.dpi_scale();
+        let max_width = if self.vertical() { LABEL_MAX_WIDTH - LABEL_PAD.0 * 2.0 } else { 320.0 } * s;
+        let img = self.comp.graphics.text(
+            name,
+            &TextStyle {
+                font: LABEL_FONT,
+                size: LABEL_SIZE * s,
+                weight: Weight::Regular,
+                color: argb(240, 255, 255, 255),
+                max_width,
+            },
+        )?;
+        let entry = (img.brush, img.width, img.height);
+        self.label_cache.insert(name.to_string(), entry.clone());
+        Ok(entry)
+    }
+
+    /// Shows the name of the icon under the cursor beside it, on the side
+    /// away from the screen edge.
+    fn render_label(&mut self, l: &DockLayout) -> Result<()> {
+        let hovered = if self.cfg.dock.labels { self.cursor.and_then(|c| l.hit(c, &self.metrics)) } else { None };
+        let Some(i) = hovered.filter(|&i| !self.items[i].name.is_empty()) else {
+            return self.label.hide();
+        };
+        let name = self.items[i].name.clone();
+        let (brush, w, h) = self.label_image(&name)?;
+        let s = self.dpi_scale();
+        let (pad_x, pad_y, gap) = (LABEL_PAD.0 * s, LABEL_PAD.1 * s, LABEL_GAP * s);
+        let (bw, bh) = ((w + pad_x * 2.0).round(), (h + pad_y * 2.0).round());
+        let lay = &l.items[i];
+        let m = self.metrics;
+        let t = self.thickness;
+        // Distance from the screen-side edge of the window to the icon's far side.
+        let reach = m.padding + m.icon * lay.scale;
+        let (along, across) = if self.vertical() { (bh, bw) } else { (bw, bh) };
+        let main = (lay.center - along / 2.0).min(self.axis_len - along).max(0.0).round();
+        let cross = match self.cfg.dock.position {
+            DockPosition::Bottom | DockPosition::Right => t - reach - gap - across,
+            DockPosition::Left => reach + gap,
+        }
+        .round();
+        let (x, y) = self.to_window(main, cross);
+        self.label.bg.set_rect(x, y, bw, bh, (bh / 2.0).min(10.0 * s))?;
+        self.label.text.SetBrush(&brush)?;
+        self.label.text.SetSize(Vector2 { x: w, y: h })?;
+        self.label.text.SetOffset(Vector3 { x: x + pad_x, y: y + pad_y, z: 0.0 })?;
+        self.label.bg.visual.SetOpacity(1.0)?;
+        self.label.text.SetOpacity(1.0)
     }
 
     /// Limits mouse input to the dock so clicks elsewhere reach the windows
@@ -601,7 +713,14 @@ impl Dock {
     pub fn on_mouse_move(&mut self, pt: (i32, i32)) {
         let pos = self.main_axis(pt);
         let l = self.current_layout();
-        if pos < l.plate_start || pos > l.plate_start + l.plate_length {
+        // Distance from the screen edge: the label band above the magnified
+        // icons does not count as the dock.
+        let depth = match self.cfg.dock.position {
+            DockPosition::Bottom => self.thickness - pt.1 as f32,
+            DockPosition::Right => self.thickness - pt.0 as f32,
+            DockPosition::Left => pt.0 as f32,
+        };
+        if pos < l.plate_start || pos > l.plate_start + l.plate_length || depth > self.metrics.thickness() {
             self.on_mouse_leave();
             return;
         }
@@ -890,9 +1009,14 @@ impl Dock {
                 self.divider = divider;
                 self.icons_layer = layer;
                 self.item_anim = anim;
+                match Label::new(&self.comp, &self.win) {
+                    Ok(label) => self.label = label,
+                    Err(e) => log::error!("could not rebuild the label: {e}"),
+                }
             }
             Err(e) => log::error!("could not rebuild visuals: {e}"),
         }
+        self.label_cache.clear();
         self.items.clear();
         self.icon_cache.clear();
         self.last_region = (0, 0, 0, 0);
@@ -939,6 +1063,12 @@ fn covers_monitor(hwnd: HWND, mon: RECT) -> bool {
         return false;
     }
     rc.left <= mon.left && rc.top <= mon.top && rc.right >= mon.right && rc.bottom >= mon.bottom
+}
+
+/// What to call a pinned app with no name in the settings: the program's
+/// own description, else its file name.
+fn app_name(path: &str) -> String {
+    apps::exe_description(path).unwrap_or_else(|| file_stem(path))
 }
 
 fn file_stem(path: &str) -> String {
