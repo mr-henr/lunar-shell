@@ -72,6 +72,8 @@ const LABEL_MAX_WIDTH: f32 = 240.0;
 
 /// The app name shown next to the icon under the cursor.
 struct Label {
+    /// A light hairline around the pill, so it stands out on dark windows.
+    border: Rounded,
     bg: Rounded,
     text: SpriteVisual,
 }
@@ -80,15 +82,17 @@ impl Label {
     /// Created on top of everything else in the window.
     fn new(comp: &Composition, win: &WindowRoot) -> Result<Self> {
         let c = &comp.compositor;
-        let bg = Rounded::filled(c, &win.root, argb(215, 28, 30, 36))?;
+        let border = Rounded::filled(c, &win.root, argb(110, 255, 255, 255))?;
+        let bg = Rounded::filled(c, &win.root, argb(240, 52, 54, 62))?;
         let text = c.CreateSpriteVisual()?;
         win.root.Children()?.InsertAtTop(&text)?;
-        let label = Self { bg, text };
+        let label = Self { border, bg, text };
         label.hide()?;
         Ok(label)
     }
 
     fn hide(&self) -> Result<()> {
+        self.border.visual.SetOpacity(0.0)?;
         self.bg.visual.SetOpacity(0.0)?;
         self.text.SetOpacity(0.0)
     }
@@ -658,10 +662,14 @@ impl Dock {
         }
         .round();
         let (x, y) = self.to_window(main, cross);
-        self.label.bg.set_rect(x, y, bw, bh, (bh / 2.0).min(10.0 * s))?;
+        let radius = (bh / 2.0).min(10.0 * s);
+        let line = s.round().max(1.0);
+        self.label.border.set_rect(x - line, y - line, bw + line * 2.0, bh + line * 2.0, radius + line)?;
+        self.label.bg.set_rect(x, y, bw, bh, radius)?;
         self.label.text.SetBrush(&brush)?;
         self.label.text.SetSize(Vector2 { x: w, y: h })?;
         self.label.text.SetOffset(Vector3 { x: x + pad_x, y: y + pad_y, z: 0.0 })?;
+        self.label.border.visual.SetOpacity(1.0)?;
         self.label.bg.visual.SetOpacity(1.0)?;
         self.label.text.SetOpacity(1.0)
     }

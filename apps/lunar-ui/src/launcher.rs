@@ -237,6 +237,8 @@ impl Launcher {
         // Warm the catalogs so the first Win press is instant.
         launcher.load_apps();
         launcher.load_files();
+        // Ready before the first open, so the list does not jump when they arrive.
+        launcher.load_recent();
         Ok(launcher)
     }
 

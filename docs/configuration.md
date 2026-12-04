@@ -90,7 +90,7 @@ brings the playing app to the front.
 | `max_indexed` | integer | `200000` | Upper bound on indexed files and folders, to cap memory use |
 | `web_search` | bool | `true` | Offer a web search for the typed text as the last row |
 | `search_url` | string | `"https://www.google.com/search?q={query}"` | Search address; `{query}` is replaced by the encoded text. Only `http` and `https` addresses are used, for example `"https://duckduckgo.com/?q={query}"` or `"https://www.bing.com/search?q={query}"` |
-| `recent_files` | bool | `true` | With an empty search box, show the files and folders opened recently (from Windows' Recent items) after the most used apps; while typing, rank them higher |
+| `recent_files` | bool | `true` | With an empty search box, show the files and folders opened recently (from Windows' Recent items) after the most used apps; while typing, rank them higher. `exclude_dirs` and `exclude_extensions` apply here too, so with the default `AppData` exclusion files opened from there do not show up |
 | `width` | number | `640` | Panel width in logical pixels |
 | `tint` | string | `"#14161B"` | Glass tint color |
 | `tint_opacity` | number | `0.62` | Tint opacity over the blur |
