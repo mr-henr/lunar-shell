@@ -97,7 +97,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
-- Esc or switching windows (Alt+Tab) during a dock drag cancels it.
+- Esc or switching windows (Alt+Tab) during a dock drag cancels it, and
+  the button release that follows is not taken as a click.
 - A pin made from a shortcut (`.lnk`) matches the program the shortcut
   starts, so its windows show under the pin instead of as a second icon.
 - Dock magnification is smooth and consistent with a fast pointer: plate

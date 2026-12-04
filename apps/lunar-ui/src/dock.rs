@@ -193,6 +193,8 @@ pub struct Dock {
     label_room: f32,
     press: Option<Press>,
     incoming: Option<Incoming>,
+    /// A drag was cancelled with the button still down: its release is not a click.
+    swallow_release: bool,
     /// Targets of pinned shortcuts, by lowercase shortcut path.
     link_targets: HashMap<String, Option<String>>,
     /// Magnification strength now, 0 to 1; eases in and out on hover.
@@ -264,6 +266,7 @@ impl Dock {
             label_room: 0.0,
             press: None,
             incoming: None,
+            swallow_release: false,
             link_targets: HashMap::new(),
             amount: 0.0,
             last_cursor: None,
@@ -1048,6 +1051,7 @@ impl Dock {
     }
 
     pub fn on_press(&mut self, pt: (i32, i32)) {
+        self.swallow_release = false;
         let Some(index) = self.hit(pt) else { return };
         // Clears the "pressed since" bit, so only a press during the drag counts.
         unsafe {
@@ -1109,6 +1113,7 @@ impl Dock {
             return;
         }
         log::info!("dock: drag cancelled");
+        self.swallow_release = true;
         unsafe {
             let _ = ReleaseCapture();
         }
@@ -1117,6 +1122,9 @@ impl Dock {
     }
 
     pub fn on_release(&mut self, pt: (i32, i32)) {
+        if std::mem::take(&mut self.swallow_release) {
+            return;
+        }
         if self.drag_cancelled() {
             self.cancel_drag();
             return;
