@@ -164,6 +164,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Faster file search in the launcher: a literal prefilter over pre-folded
+  names, narrowed from the previous result while the query grows, and a
+  short typing debounce on large indexes.
+- The file index stores each folder path once, and closing the launcher
+  frees its results, row images, file-type icons and clipboard thumbnails.
 - Lower memory use: the launcher's file index stores paths in one compact
   buffer, and clipboard history keeps image data within a fixed budget
   (48 MB), dropping the oldest unpinned images first.

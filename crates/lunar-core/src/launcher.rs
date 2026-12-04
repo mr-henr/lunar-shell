@@ -6,6 +6,7 @@ use crate::i18n::Lang;
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Matcher, Utf32Str};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -174,28 +175,32 @@ pub struct Hit {
 /// Ranks `entries` for `query`. With an empty query it returns the most used
 /// entries. `default_kinds` applies when the query has no kind prefix.
 pub fn search(entries: &[Entry], query: &Query, default_kinds: &[Kind], history: &History, limit: usize) -> Vec<Hit> {
-    search_by(entries.len(), |i| entries[i].view(), query, default_kinds, history, limit)
+    search_by(0..entries.len(), |i| entries[i].view(), query, default_kinds, history, limit)
 }
 
 /// A borrowed view of an entry, so large lists can store entries compactly
 /// (see [`crate::files::FileIndex`]) and still be searched.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct EntryView<'a> {
     pub kind: Kind,
     pub name: &'a str,
     pub keywords: &'a str,
-    pub target: &'a str,
+    /// Borrowed for plain entries; built on demand for compact lists.
+    pub target: Cow<'a, str>,
 }
 
 impl Entry {
     pub fn view(&self) -> EntryView<'_> {
-        EntryView { kind: self.kind, name: &self.name, keywords: &self.keywords, target: &self.target }
+        EntryView { kind: self.kind, name: &self.name, keywords: &self.keywords, target: Cow::Borrowed(&self.target) }
     }
 }
 
 /// [`search`] over `n` entries read through `get`.
+///
+/// `indices` selects the entries to consider, so a caller can pass a
+/// prefiltered subset (see [`crate::files::FileIndex::candidates`]).
 pub fn search_by<'a>(
-    n: usize,
+    indices: impl IntoIterator<Item = usize>,
     get: impl Fn(usize) -> EntryView<'a>,
     query: &Query,
     default_kinds: &[Kind],
@@ -206,21 +211,23 @@ pub fn search_by<'a>(
         Some(only) => k == only,
         None => default_kinds.contains(&k),
     };
-    let mut hits: Vec<Hit> = Vec::new();
+    // Each hit keeps its name length for the tie-break.
+    let mut hits: Vec<(Hit, usize)> = Vec::new();
 
     if query.text.is_empty() {
-        hits = (0..n)
+        hits = indices
+            .into_iter()
             .map(|i| (i, get(i)))
             .filter(|(_, e)| allowed(e.kind) && e.kind == Kind::Apps)
-            .map(|(i, e)| Hit { index: i, score: history.boost(e.target) })
-            .filter(|h| h.score > 0)
+            .map(|(i, e)| (Hit { index: i, score: history.boost(&e.target) }, e.name.len()))
+            .filter(|(h, _)| h.score > 0)
             .collect();
     } else {
         let pattern = Pattern::parse(&query.text, CaseMatching::Ignore, Normalization::Smart);
         let mut matcher = Matcher::new(nucleo_matcher::Config::DEFAULT);
         let mut buf = Vec::new();
         let q = Folded::query(&query.text);
-        for i in 0..n {
+        for i in indices {
             let e = get(i);
             if !allowed(e.kind) {
                 continue;
@@ -245,13 +252,27 @@ pub fn search_by<'a>(
             }
             let literal = literal.unwrap_or(0);
             let literal = if files { literal / 2 } else { literal };
-            let score = fuzzy.unwrap_or(0) + literal + e.kind.weight() + history.boost(e.target);
-            hits.push(Hit { index: i, score });
+            let score = fuzzy.unwrap_or(0) + literal + e.kind.weight() + history.boost(&e.target);
+            hits.push((Hit { index: i, score }, e.name.len()));
         }
     }
-    hits.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| get(a.index).name.len().cmp(&get(b.index).name.len())));
+    hits.sort_by(|a, b| b.0.score.cmp(&a.0.score).then_with(|| a.1.cmp(&b.1)));
     hits.truncate(limit);
-    hits
+    hits.into_iter().map(|(h, _)| h).collect()
+}
+
+/// The query's words as compared literally (see [`fold`]).
+pub fn query_words(text: &str) -> Vec<String> {
+    text.split_whitespace().map(fold).filter(|w| !w.is_empty()).collect()
+}
+
+/// True if folded `name` contains every word of `words`. Every literal
+/// match passes this test, so it can skip most of a large list cheaply
+/// before the full scoring. `buf` is reused between calls.
+pub fn may_contain(name: &str, words: &[String], buf: &mut String) -> bool {
+    buf.clear();
+    fold_into(name, buf);
+    words.iter().all(|w| buf.contains(w.as_str()))
 }
 
 /// Text reduced for literal comparison: lower case, accents removed, and
@@ -270,26 +291,37 @@ impl Folded {
 
     /// The query keeps its own word breaks only (no camelCase split).
     fn query(text: &str) -> Self {
-        let words: Vec<String> = text.split_whitespace().map(fold).filter(|w| !w.is_empty()).collect();
+        let words = query_words(text);
         Self { joined: words.concat(), words }
     }
 }
 
 pub(crate) fn fold(text: &str) -> String {
-    text.chars()
-        .flat_map(char::to_lowercase)
-        .map(|c| match c {
-            'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
-            'é' | 'è' | 'ê' | 'ë' => 'e',
-            'í' | 'ì' | 'î' | 'ï' => 'i',
-            'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
-            'ú' | 'ù' | 'û' | 'ü' => 'u',
-            'ç' => 'c',
-            'ñ' => 'n',
-            c => c,
-        })
-        .filter(|c| c.is_alphanumeric())
-        .collect()
+    let mut out = String::with_capacity(text.len());
+    fold_into(text, &mut out);
+    out
+}
+
+fn fold_into(text: &str, out: &mut String) {
+    if text.is_ascii() {
+        out.extend(text.bytes().filter(u8::is_ascii_alphanumeric).map(|b| b.to_ascii_lowercase() as char));
+        return;
+    }
+    out.extend(
+        text.chars()
+            .flat_map(char::to_lowercase)
+            .map(|c| match c {
+                'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
+                'é' | 'è' | 'ê' | 'ë' => 'e',
+                'í' | 'ì' | 'î' | 'ï' => 'i',
+                'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
+                'ú' | 'ù' | 'û' | 'ü' => 'u',
+                'ç' => 'c',
+                'ñ' => 'n',
+                c => c,
+            })
+            .filter(|c| c.is_alphanumeric()),
+    );
 }
 
 fn split_words(text: &str) -> Vec<String> {

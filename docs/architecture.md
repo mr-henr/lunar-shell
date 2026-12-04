@@ -205,11 +205,20 @@ Windows key tap ─► keyboard hook ─► WM_APP+1 ─► App ─► Launcher:
   extension.
 - **File index.** The configured roots are walked once in the background
   (`lunar_core::files`), skipping excluded folders and extensions, and kept
-  in memory as a compact `FileIndex`: every path lives in one shared string
-  buffer and each item stores only offsets into it, so a large home folder
-  costs a few megabytes instead of three heap strings per file. Search runs
-  over borrowed views (`search_by`) and only the shown results are turned
-  into full entries. A faster index read from the NTFS master file table was tried
+  in memory as a compact `FileIndex`: each folder path is stored once and
+  each item keeps only its name and the number of its folder, so a large
+  home folder costs a few megabytes. Full paths are built only for the
+  items that reach scoring.
+- **Search cost.** A file search first runs a literal prefilter
+  (`FileIndex::candidates`): the item's name, folded to lower case without
+  accents, must contain every query word, which every literal match does.
+  While the query only grows, the next prefilter runs over the previous
+  candidates instead of the whole index. Full fuzzy scoring (`search_by`)
+  then runs on the few items left. With a large index, typing is debounced
+  (90 ms), and keys that act on the results run a waiting search first.
+- **Closing.** Hiding the panel frees the results, the row images, the
+  prefilter, file-type icons and clipboard thumbnails; app icons stay
+  cached so the next opening is instant. A faster index read from the NTFS master file table was tried
   and dropped: reading a volume needs administrator rights, and the
   elevated helper it required was flagged by Microsoft Defender as a
   persistence behavior, while a plain walk of the user folders took about

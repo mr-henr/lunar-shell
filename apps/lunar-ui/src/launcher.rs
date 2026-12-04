@@ -11,8 +11,8 @@ use lunar_core::config::{self, ClipboardConfig, LauncherConfig};
 use lunar_core::files::{self, FileIndex};
 use lunar_core::i18n::{tr, Lang, Text};
 use lunar_core::launcher::{
-    app_keywords, is_excluded, is_web_url, parse_query, search, search_by, settings_entries, web_search_url, Entry,
-    History, Kind,
+    app_keywords, is_excluded, is_web_url, parse_query, query_words, search, search_by, settings_entries,
+    web_search_url, Entry, History, Kind,
 };
 use shell_win::clipboard::{Captured, WM_CLIPBOARDUPDATE};
 use shell_win::{apps, clipboard, icons, launch, recent, windows_list};
@@ -86,6 +86,12 @@ const CLIPBOARD_CHIP: usize = 5;
 /// Delay between giving the focus back and pressing Ctrl+V.
 const TIMER_PASTE: usize = 21;
 const PASTE_DELAY_MS: u32 = 90;
+/// Typing waits this long before searching a large file index, so a burst
+/// of keys costs one search instead of one per key.
+const TIMER_SEARCH: usize = 22;
+const SEARCH_DEBOUNCE_MS: u32 = 90;
+/// Indexes smaller than this are searched on every key.
+const DEBOUNCE_ABOVE: usize = 20_000;
 const GLYPH_CLIP_TEXT: char = '\u{E8C8}';
 /// Side of the square thumbnail made for copied images, in pixels.
 const THUMB_PX: u32 = 64;
@@ -187,6 +193,11 @@ pub struct Launcher {
     clip_thumbs: HashMap<u64, CompositionSurfaceBrush>,
     /// Window that had the focus before the launcher opened; pasting goes there.
     previous: HWND,
+    /// A search is waiting for typing to pause.
+    search_pending: bool,
+    /// The last file prefilter: its query and the matching items, reused
+    /// while the query only grows.
+    file_candidates: Option<(String, Vec<u32>)>,
 }
 
 impl Launcher {
@@ -235,6 +246,8 @@ impl Launcher {
             clip_cfg,
             clip_thumbs: HashMap::new(),
             previous: HWND::default(),
+            search_pending: false,
+            file_candidates: None,
         };
         launcher.watch_clipboard();
         // Warm the catalogs so the first Win press is instant.
@@ -363,8 +376,26 @@ impl Launcher {
         self.visible = false;
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_FOCUS);
+            let _ = KillTimer(Some(self.hwnd), TIMER_SEARCH);
             let _ = ShowWindow(self.hwnd, SW_HIDE);
         }
+        self.release();
+    }
+
+    /// Frees what only an open panel needs: the results and their row
+    /// images, the search state, file-type icons and clipboard thumbnails.
+    /// App icons stay cached, since the next opening shows them at once.
+    fn release(&mut self) {
+        self.search_pending = false;
+        self.file_candidates = None;
+        self.query = String::new();
+        self.results = Vec::new();
+        self.selected = 0;
+        let apps = &self.apps;
+        self.icons.retain(|key, _| apps.iter().any(|a| &a.target == key));
+        self.icons.shrink_to_fit();
+        self.clip_thumbs = HashMap::new();
+        self.render();
     }
 
     /// Closes the panel once another window has the focus. Activation
@@ -558,14 +589,37 @@ impl Launcher {
         let recent = self.cfg.recent_files;
         let is_recent = |target: &str| recent && self.recent.iter().any(|r| r.target == target);
         let boost = |target: &str| if is_recent(target) { RECENT_BOOST } else { 0 };
-        if !q.text.is_empty() {
+        let files_wanted = match q.kind {
+            Some(k) => matches!(k, Kind::Files | Kind::Folders),
+            None => defaults.iter().any(|k| matches!(k, Kind::Files | Kind::Folders)),
+        };
+        if !q.text.is_empty() && files_wanted && !self.files.is_empty() {
+            // A cheap literal prefilter first, narrowed from the previous
+            // one while the query only grows; then full scoring on the few
+            // items left.
+            let words = query_words(&q.text);
+            let within = match &self.file_candidates {
+                Some((prev, list)) if q.text.starts_with(prev.as_str()) => Some(list.as_slice()),
+                _ => None,
+            };
+            let candidates = self.files.candidates(&words, within);
             let files = &self.files;
             found.extend(
-                search_by(files.len(), |i| files.view(i), &q, defaults, &self.history, limit).into_iter().map(|h| {
+                search_by(
+                    candidates.iter().map(|&i| i as usize),
+                    |i| files.view(i),
+                    &q,
+                    defaults,
+                    &self.history,
+                    limit,
+                )
+                .into_iter()
+                .map(|h| {
                     let e = files.entry(h.index);
                     (h.score + boost(&e.target), Cow::Owned(e))
                 }),
             );
+            self.file_candidates = Some((q.text.clone(), candidates));
             if recent {
                 found.extend(search(&self.recent, &q, defaults, &self.history, limit).into_iter().map(|h| {
                     let e = &self.recent[h.index];
@@ -766,6 +820,12 @@ impl Launcher {
             row.icon.SetIsVisible(visible)?;
             row.name.SetIsVisible(visible)?;
             row.subtitle.SetIsVisible(visible)?;
+            if !visible {
+                // Drop the unused rows' text and icon surfaces.
+                for sprite in [&row.icon, &row.name, &row.subtitle] {
+                    sprite.SetBrush(None::<&windows::UI::Composition::CompositionBrush>)?;
+                }
+            }
         }
         for (i, item) in results.iter().enumerate().take(self.v.rows.len()) {
             let y = self.rows_top + i as f32 * row_h;
@@ -826,6 +886,16 @@ impl Launcher {
     fn set_query(&mut self, query: String) {
         self.query = query;
         self.selected = 0;
+        if !self.query.is_empty() && self.files.len() > DEBOUNCE_ABOVE && !self.showing_clipboard() {
+            // Show the typed text now; the results follow when typing pauses.
+            self.search_pending = true;
+            unsafe {
+                SetTimer(Some(self.hwnd), TIMER_SEARCH, SEARCH_DEBOUNCE_MS, None);
+            }
+            self.render();
+            return;
+        }
+        self.search_pending = false;
         self.update_results();
         self.render();
     }
@@ -870,6 +940,20 @@ impl Launcher {
         }
     }
 
+    /// Runs a search that is waiting for typing to pause, so keys that act
+    /// on the results (Enter, arrows, clicks) see the current query.
+    fn flush_search(&mut self) {
+        if !self.search_pending {
+            return;
+        }
+        self.search_pending = false;
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), TIMER_SEARCH);
+        }
+        self.update_results();
+        self.render();
+    }
+
     fn move_selection(&mut self, delta: isize) {
         let n = self.results.len();
         if n == 0 {
@@ -887,6 +971,11 @@ impl Launcher {
     }
 
     fn on_key(&mut self, vk: u16) -> bool {
+        let acts_on_results =
+            [VK_RETURN.0, VK_UP.0, VK_DOWN.0, VK_PRIOR.0, VK_NEXT.0, VK_HOME.0, VK_END.0, VK_DELETE.0];
+        if acts_on_results.contains(&vk) {
+            self.flush_search();
+        }
         let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
         let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
         match vk {
@@ -996,6 +1085,7 @@ impl Launcher {
     }
 
     fn on_click(&mut self, pt: (i32, i32)) {
+        self.flush_search();
         let (x, y) = (pt.0 as f32, pt.1 as f32);
         if let Some(i) = self.chip_zones.iter().position(|&(x0, y0, x1, y1)| x >= x0 && x <= x1 && y >= y0 && y <= y1) {
             self.chip = i;
@@ -1238,6 +1328,7 @@ impl Launcher {
                 return None;
             }
             WM_TIMER if wparam.0 == TIMER_FOCUS => self.check_focus(),
+            WM_TIMER if wparam.0 == TIMER_SEARCH => self.flush_search(),
             WM_MOUSEMOVE => self.on_mouse_move(point(lparam)),
             WM_LBUTTONDOWN => {}
             WM_LBUTTONUP => self.on_click(point(lparam)),
@@ -1266,6 +1357,7 @@ impl Launcher {
                 } else {
                     // SAFETY: posted by `post_box` with a leaked `Box<FileIndex>`.
                     self.files = *unsafe { Box::from_raw(lparam.0 as *mut FileIndex) };
+                    self.file_candidates = None;
                     self.files_at = Some(Instant::now());
                     self.files_loading = false;
                 }

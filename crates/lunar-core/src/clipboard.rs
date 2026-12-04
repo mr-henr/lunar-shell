@@ -310,7 +310,8 @@ mod tests {
     #[test]
     fn image_memory_is_bounded() {
         let mut h = ClipHistory::default();
-        let big = |n: u8| ClipContent::Image { width: 2000, height: 2000, bgra: vec![n; 2000 * 2000 * 4], hash: n as u64 };
+        let big =
+            |n: u8| ClipContent::Image { width: 2000, height: 2000, bgra: vec![n; 2000 * 2000 * 4], hash: n as u64 };
         for n in 0..5 {
             h.push(big(n), n as u64, 200);
         }
