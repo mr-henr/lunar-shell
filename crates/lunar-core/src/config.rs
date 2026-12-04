@@ -326,6 +326,29 @@ pub struct PinnedApp {
     pub name: Option<String>,
 }
 
+impl PinnedApp {
+    /// Whether windows grouped under `app_key` (a lowercase executable
+    /// path) belong to this pin. Besides the same path, a Windows stub such
+    /// as `C:\Windows\System32\notepad.exe` or an app execution alias in
+    /// `...\Microsoft\WindowsApps` matches the packaged app it starts
+    /// (`...\WindowsApps\Microsoft.WindowsNotepad_...\Notepad.exe`).
+    pub fn matches(&self, app_key: &str) -> bool {
+        let pinned = self.path.replace('/', "\\").to_lowercase();
+        if pinned == app_key {
+            return true;
+        }
+        let file = |p: &str| p.rsplit('\\').next().unwrap_or("").to_string();
+        let stub = pinned.starts_with(&windows_dir()) || pinned.contains("\\microsoft\\windowsapps\\");
+        stub && pinned.ends_with(".exe") && app_key.contains("\\windowsapps\\") && file(&pinned) == file(app_key)
+    }
+}
+
+/// Lowercase Windows folder with a trailing backslash.
+fn windows_dir() -> String {
+    let dir = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()).to_lowercase();
+    format!("{}\\", dir.trim_end_matches('\\'))
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -581,5 +604,17 @@ mod tests {
         assert!(!cfg.migrate());
         assert!(cfg.dock.reserve_space);
         assert_eq!(cfg.shell.win_key, WinKeyAction::Start);
+    }
+
+    #[test]
+    fn pinned_stubs_match_packaged_apps() {
+        let pin = |p: &str| PinnedApp { path: p.into(), args: None, name: None };
+        let store = r"c:\program files\windowsapps\microsoft.windowsnotepad_11.2410.21.0_x64__8wekyb3d8bbwe\notepad\notepad.exe";
+        assert!(pin(r"C:\Windows\System32\notepad.exe").matches(store));
+        assert!(pin(r"C:\Users\ana\AppData\Local\Microsoft\WindowsApps\notepad.exe").matches(store));
+        assert!(pin(r"C:\Windows\System32\notepad.exe").matches(r"c:\windows\system32\notepad.exe"));
+        assert!(!pin(r"C:\Windows\System32\notepad.exe").matches(r"c:\tools\notepad.exe"));
+        assert!(!pin(r"D:\Apps\notepad.exe").matches(store));
+        assert!(!pin(r"C:\Windows\System32\calc.exe").matches(store));
     }
 }

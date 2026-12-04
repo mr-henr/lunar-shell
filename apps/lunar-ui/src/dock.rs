@@ -499,9 +499,15 @@ impl Dock {
         let windows = windows_list::enumerate();
         let mut groups: Vec<(String, Vec<AppWindow>)> = Vec::new();
         for w in windows {
-            match groups.iter_mut().find(|(k, _)| *k == w.app_key) {
+            // Windows of a pinned app group under the pin, even when the
+            // pin is a stub that starts a packaged app elsewhere.
+            let key = match self.cfg.pinned.iter().find(|p| p.matches(&w.app_key)) {
+                Some(p) => p.path.to_lowercase(),
+                None => w.app_key.clone(),
+            };
+            match groups.iter_mut().find(|(k, _)| *k == key) {
                 Some((_, list)) => list.push(w),
-                None => groups.push((w.app_key.clone(), vec![w])),
+                None => groups.push((key, vec![w])),
             }
         }
 

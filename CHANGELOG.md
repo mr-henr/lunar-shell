@@ -95,6 +95,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- A pinned Windows stub such as `C:\Windows\System32\notepad.exe` now
+  matches the packaged app it starts (Notepad, Paint), so clicking the pin
+  focuses the open window instead of starting a new one, and no second
+  icon appears.
 - Win + V and Win + W no longer also count as a lone Windows key tap when
   the letter is released first, which opened the launcher over (and closed)
   the clipboard history or the widgets. The hook's decisions now live in
