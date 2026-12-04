@@ -22,6 +22,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
 /// Unassigned virtual key used as the mask.
 const MASK_KEY: u16 = 0xE8;
 
+/// Marks keys that Lunar itself sends (`dwExtraInfo`), so the hook skips
+/// only those. Other injected keys are handled like typed ones: over remote
+/// desktop tools (RDP, AnyDesk, ...) every key arrives injected.
+pub const LUNAR_INPUT_TAG: usize = 0x4C55_4E41; // "LUNA"
+
 static HOOK: AtomicIsize = AtomicIsize::new(0);
 static TARGET: AtomicIsize = AtomicIsize::new(0);
 static MESSAGE: AtomicU32 = AtomicU32::new(0);
@@ -65,7 +70,14 @@ fn notify(kind: usize) {
 fn send_mask() {
     let key = |flags| INPUT {
         r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(MASK_KEY), dwFlags: flags, ..Default::default() } },
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VIRTUAL_KEY(MASK_KEY),
+                dwFlags: flags,
+                dwExtraInfo: LUNAR_INPUT_TAG,
+                ..Default::default()
+            },
+        },
     };
     let inputs = [key(Default::default()), key(KEYEVENTF_KEYUP)];
     unsafe {
@@ -76,13 +88,13 @@ fn send_mask() {
 unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 {
         let info = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
-        let injected = info.flags.0 & LLKHF_INJECTED.0 != 0;
+        let ours = info.flags.0 & LLKHF_INJECTED.0 != 0 && info.dwExtraInfo == LUNAR_INPUT_TAG;
         let vk = info.vkCode as u16;
         let is_win = vk == VK_LWIN.0 || vk == VK_RWIN.0;
         let msg = wparam.0 as u32;
         let down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
         let up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
-        if !injected {
+        if !ours {
             if SWALLOWED.load(Ordering::Relaxed) && u32::from(vk) == SWALLOWED_VK.load(Ordering::Relaxed) {
                 // Repeat and release of a swallowed Win+<key>.
                 if up {
@@ -159,8 +171,8 @@ pub fn uninstall() {
 }
 
 /// Presses `Win + key` (for example `A` for Quick Settings, `N` for the
-/// notification center). The hook ignores injected keys, so this does not
-/// trigger the launcher.
+/// notification center). The keys are tagged as Lunar's, so the hook does
+/// not take them.
 pub fn send_win_combo(key: u16) {
     let k = |vk: u16, up: bool| INPUT {
         r#type: INPUT_KEYBOARD,
@@ -168,6 +180,7 @@ pub fn send_win_combo(key: u16) {
             ki: KEYBDINPUT {
                 wVk: VIRTUAL_KEY(vk),
                 dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() },
+                dwExtraInfo: LUNAR_INPUT_TAG,
                 ..Default::default()
             },
         },

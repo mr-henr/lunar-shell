@@ -278,6 +278,7 @@ pub fn paste() {
             ki: KEYBDINPUT {
                 wVk: VIRTUAL_KEY(vk),
                 dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() },
+                dwExtraInfo: crate::keyboard::LUNAR_INPUT_TAG,
                 ..Default::default()
             },
         },

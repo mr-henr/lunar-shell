@@ -78,6 +78,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The Windows key, Win + V and Win + W now work over remote access tools
+  (RDP, AnyDesk), which deliver every key as injected input; only the keys
+  Lunar sends itself are ignored by the keyboard hook.
 - A notification arriving while Lunar was still starting could be skipped;
   only notifications created before Lunar started are now ignored.
 - Notifications whose sender has no listener logo now show the app's shell
