@@ -70,6 +70,14 @@ parent is gone (Explorer restarted, so it re-attaches). It pauses the player
 whenever nothing can be seen. On close it asks Windows to repaint the
 static wallpaper.
 
+**Animated styles.** `aurora` and `gradient` are built from composition
+brushes (radial and linear gradients) whose offsets or rotation run as
+key-frame animations inside DWM, so there is no render loop in Lunar. Their
+`AnimationController`s are paused whenever the video would be paused
+(desktop hidden, battery saver), and the media player is not even created
+for them. Colors are derived from the accent with
+`lunar_core::theme::rotate_hue`.
+
 **Light wallpapers.** Instead of a custom file format, Lunar makes a light
 copy of a heavy video: `lunar_core::wallpaper::plan` (unit tested) decides
 whether the source exceeds the monitor or 30 fps and picks the size (just

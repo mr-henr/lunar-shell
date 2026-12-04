@@ -72,11 +72,27 @@ pub enum WallpaperFit {
     Center,
 }
 
+/// What the live wallpaper shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WallpaperStyle {
+    /// The video in `video`.
+    #[default]
+    Video,
+    /// Soft glowing color clouds drifting slowly, in the accent's hues.
+    Aurora,
+    /// A slowly turning two-color gradient from the accent.
+    Gradient,
+}
+
 /// Live video wallpaper behind the desktop icons.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WallpaperConfig {
     pub enabled: bool,
+    pub style: WallpaperStyle,
+    /// Animation speed of the animated styles (0.25 to 4.0).
+    pub speed: f32,
     /// Path to a video file (MP4, MKV, WebM, ...), decoded by the GPU.
     pub video: String,
     pub fit: WallpaperFit,
@@ -93,6 +109,8 @@ impl Default for WallpaperConfig {
     fn default() -> Self {
         Self {
             enabled: false,
+            style: WallpaperStyle::Video,
+            speed: 1.0,
             video: String::new(),
             fit: WallpaperFit::Fill,
             pause_when_covered: true,
@@ -237,11 +255,15 @@ pub struct ThemeConfig {
     /// clearer, higher is more solid (0.2 to 2.0). Multiplies each
     /// surface's own `tint_opacity`.
     pub glass: f32,
+    /// Glass color for every surface: "default" keeps each surface's own
+    /// `tint`; a preset ("graphite", "midnight", "plum", "forest",
+    /// "espresso") or "#RRGGBB" colors them all.
+    pub tint: String,
 }
 
 impl Default for ThemeConfig {
     fn default() -> Self {
-        Self { accent: "auto".into(), glass: 1.0 }
+        Self { accent: "auto".into(), glass: 1.0, tint: "default".into() }
     }
 }
 
@@ -616,6 +638,8 @@ impl Config {
 
     /// Clamps values to safe ranges so the layout never breaks.
     pub fn sanitize(&mut self) {
+        self.wallpaper.speed =
+            if self.wallpaper.speed.is_finite() { self.wallpaper.speed.clamp(0.25, 4.0) } else { 1.0 };
         self.theme.glass = if self.theme.glass.is_finite() { self.theme.glass.clamp(0.2, 2.0) } else { 1.0 };
         let d = &mut self.dock;
         d.icon_size = d.icon_size.clamp(16.0, 256.0);

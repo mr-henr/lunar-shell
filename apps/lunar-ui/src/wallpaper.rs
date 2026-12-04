@@ -3,12 +3,13 @@
 //! composition surface). It pauses while nothing of the desktop can be
 //! seen, so at rest it costs nothing.
 
-use lunar_core::config::{WallpaperConfig, WallpaperFit};
+use lunar_core::config::{WallpaperConfig, WallpaperFit, WallpaperStyle};
+use lunar_core::theme::rotate_hue;
 use shell_win::{desktop, monitors};
 use std::rc::Rc;
-use ui_kit::{Composition, Vector2, WindowRoot};
-use windows::core::{Result, HSTRING};
-use windows::Foundation::{Size, Uri};
+use ui_kit::{argb, Composition, Vector2, Vector3, WindowRoot};
+use windows::core::{h, Result, HSTRING};
+use windows::Foundation::{Size, TimeSpan as Duration, Uri};
 use windows::Media::Core::MediaSource;
 use windows::Media::Playback::{MediaPlayer, MediaPlayerSurface};
 use windows::Win32::Foundation::{HWND, POINT};
@@ -17,7 +18,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetParent, GetWindowLongPtrW, IsWindow, KillTimer, SetParent, SetTimer, SetWindowLongPtrW, SetWindowPos,
     ShowWindow, GWL_STYLE, HWND_TOP, SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE, WS_CHILD, WS_POPUP,
 };
-use windows::UI::Composition::{CompositionStretch, CompositionSurfaceBrush, SpriteVisual};
+use windows::UI::Composition::{
+    AnimationController, AnimationIterationBehavior, CompositionStretch, CompositionSurfaceBrush, ContainerVisual,
+    SpriteVisual,
+};
 
 const TIMER_CHECK: usize = 1;
 /// Posted by the encoder thread with a `Box<(String, PathBuf)>`: the
@@ -27,17 +31,28 @@ pub const WM_WALLPAPER_LIGHT: u32 = windows::Win32::UI::WindowsAndMessaging::WM_
 /// (Explorer restarted).
 const CHECK_MS: u32 = 1000;
 
+/// Monitor size, style, speed (percent) and accent an animation was built for.
+type BuildKey = (i32, i32, WallpaperStyle, u32, (u8, u8, u8));
+
 pub struct Wallpaper {
     hwnd: HWND,
     comp: Rc<Composition>,
     _win: WindowRoot,
     visual: SpriteVisual,
-    player: MediaPlayer,
+    /// Only exists for the video style: Media Foundation is not loaded
+    /// for the animated ones.
+    player: Option<MediaPlayer>,
     surface: Option<MediaPlayerSurface>,
     brush: Option<CompositionSurfaceBrush>,
     cfg: WallpaperConfig,
     parent: Option<HWND>,
     playing: bool,
+    /// Holds the animated styles' visuals.
+    layer: ContainerVisual,
+    /// Running animations of an animated style, paused with the wallpaper.
+    animations: Vec<AnimationController>,
+    /// The (width, height, style, speed, accent) the animation was built for.
+    built: Option<BuildKey>,
 }
 
 impl Wallpaper {
@@ -46,21 +61,23 @@ impl Wallpaper {
         let visual = comp.compositor.CreateSpriteVisual()?;
         visual.SetRelativeSizeAdjustment(Vector2 { x: 1.0, y: 1.0 })?;
         win.root.Children()?.InsertAtTop(&visual)?;
-        let player = MediaPlayer::new()?;
-        player.SetIsMuted(true)?;
-        player.SetIsLoopingEnabled(true)?;
-        player.SetAutoPlay(false)?;
+        let layer = comp.compositor.CreateContainerVisual()?;
+        layer.SetRelativeSizeAdjustment(Vector2 { x: 1.0, y: 1.0 })?;
+        win.root.Children()?.InsertAtTop(&layer)?;
         let mut w = Self {
             hwnd,
             comp,
             _win: win,
             visual,
-            player,
+            player: None,
             surface: None,
             brush: None,
             cfg,
             parent: None,
             playing: false,
+            layer,
+            animations: Vec::new(),
+            built: None,
         };
         w.load()?;
         w.attach();
@@ -75,19 +92,45 @@ impl Wallpaper {
         self.hwnd
     }
 
+    /// The video player, created on first use.
+    fn player(&mut self) -> Result<MediaPlayer> {
+        if let Some(p) = &self.player {
+            return Ok(p.clone());
+        }
+        let player = MediaPlayer::new()?;
+        player.SetIsMuted(true)?;
+        player.SetIsLoopingEnabled(true)?;
+        player.SetAutoPlay(false)?;
+        self.player = Some(player.clone());
+        Ok(player)
+    }
+
+    /// Closes the video player and lets go of its surface.
+    fn drop_player(&mut self) {
+        if let Some(p) = self.player.take() {
+            let _ = p.Pause();
+            let _ = p.Close();
+        }
+        self.brush = None;
+        self.surface = None;
+        let _ = self.visual.SetBrush(None::<&windows::UI::Composition::CompositionBrush>);
+    }
+
     fn load(&mut self) -> Result<()> {
-        let path = self.cfg.video.trim();
-        if path.is_empty() || !std::path::Path::new(path).is_file() {
-            log::warn!("wallpaper: video not found: {path:?}");
-            self.player.SetSource(None)?;
+        let path = self.cfg.video.trim().to_string();
+        if self.cfg.style != WallpaperStyle::Video || path.is_empty() || !std::path::Path::new(&path).is_file() {
+            if self.cfg.style == WallpaperStyle::Video {
+                log::warn!("wallpaper: video not found: {path:?}");
+            }
+            self.drop_player();
             return Ok(());
         }
         let uri = Uri::CreateUri(&HSTRING::from(format!("file:///{}", path.replace('\\', "/"))))?;
-        self.player.SetSource(&MediaSource::CreateFromUri(&uri)?)?;
+        self.player()?.SetSource(&MediaSource::CreateFromUri(&uri)?)?;
         log::info!("wallpaper: playing {path}");
         if self.cfg.optimize {
             let mon = monitors::chosen().rect;
-            spawn_light(self.hwnd, path.to_string(), (mon.right - mon.left) as u32, (mon.bottom - mon.top) as u32);
+            spawn_light(self.hwnd, path.clone(), (mon.right - mon.left) as u32, (mon.bottom - mon.top) as u32);
         }
         Ok(())
     }
@@ -97,15 +140,16 @@ impl Wallpaper {
         if source != self.cfg.video.trim() {
             return;
         }
+        let Some(player) = self.player.clone() else { return };
         let uri = format!("file:///{}", light.to_string_lossy().replace('\\', "/"));
         let result = Uri::CreateUri(&HSTRING::from(uri))
             .and_then(|u| MediaSource::CreateFromUri(&u))
-            .and_then(|m| self.player.SetSource(&m));
+            .and_then(|m| player.SetSource(&m));
         match result {
             Ok(()) => {
                 log::info!("wallpaper: playing the light copy {}", light.display());
                 if self.playing {
-                    let _ = self.player.Play();
+                    let _ = player.Play();
                 }
             }
             Err(e) => log::warn!("wallpaper: light copy not playable: {e}"),
@@ -142,22 +186,117 @@ impl Wallpaper {
             let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
         }
         self.parent = Some(host.parent);
-        if let Err(e) = self.bind_surface(w, h) {
-            log::error!("wallpaper surface: {e}");
+        let video = self.cfg.style == WallpaperStyle::Video;
+        let _ = self.visual.SetIsVisible(video);
+        let _ = self.layer.SetIsVisible(!video);
+        let result = if video { self.bind_surface(w, h) } else { self.build_animated(w, h) };
+        if let Err(e) = result {
+            log::error!("wallpaper: {e}");
         }
         log::info!("wallpaper: attached behind the desktop icons ({}x{})", w, h);
     }
 
     fn bind_surface(&mut self, w: i32, h: i32) -> Result<()> {
-        self.player.SetSurfaceSize(Size { Width: w as f32, Height: h as f32 })?;
+        let Some(player) = self.player.clone() else { return Ok(()) };
+        player.SetSurfaceSize(Size { Width: w as f32, Height: h as f32 })?;
         if self.surface.is_none() {
-            let surface = self.player.GetSurface(&self.comp.compositor)?;
+            let surface = player.GetSurface(&self.comp.compositor)?;
             let brush = self.comp.compositor.CreateSurfaceBrushWithSurface(&surface.CompositionSurface()?)?;
             brush.SetStretch(self.stretch())?;
             self.visual.SetBrush(&brush)?;
             self.surface = Some(surface);
             self.brush = Some(brush);
         }
+        Ok(())
+    }
+
+    /// Builds the animated style for a `w`×`h` monitor. Everything moves in
+    /// the system compositor through key-frame animations, so the Lunar
+    /// process does no work per frame; colors come from the accent.
+    fn build_animated(&mut self, w: i32, h: i32) -> Result<()> {
+        let accent = crate::theme::accent_rgb();
+        let key = (w, h, self.cfg.style, (self.cfg.speed * 100.0) as u32, accent);
+        if self.built == Some(key) {
+            return Ok(());
+        }
+        self.layer.Children()?.RemoveAll()?;
+        self.animations.clear();
+        self.playing = false;
+        let c = &self.comp.compositor;
+        let (w, h) = (w as f32, h as f32);
+        let seconds = |base: f32| Duration { duration: (base / self.cfg.speed * 10_000_000.0) as i64 };
+        let color = |(r, g, b): (u8, u8, u8), a: u8| argb(a, r, g, b);
+        let dim = |(r, g, b): (u8, u8, u8), k: f32| ((r as f32 * k) as u8, (g as f32 * k) as u8, (b as f32 * k) as u8);
+        let base = c.CreateSpriteVisual()?;
+        base.SetRelativeSizeAdjustment(Vector2 { x: 1.0, y: 1.0 })?;
+        base.SetBrush(&c.CreateColorBrushWithColor(argb(255, 10, 12, 18))?)?;
+        self.layer.Children()?.InsertAtTop(&base)?;
+        match self.cfg.style {
+            WallpaperStyle::Aurora => {
+                // Three soft clouds drifting on slow, different loops.
+                let clouds = [
+                    (accent, 46.0, [(-0.15, -0.20), (0.25, -0.05), (0.05, 0.25), (-0.20, 0.05)]),
+                    (rotate_hue(accent, 55.0), 61.0, [(0.45, 0.30), (0.20, 0.05), (0.55, -0.10), (0.30, 0.35)]),
+                    (rotate_hue(accent, -65.0), 53.0, [(0.10, 0.50), (0.45, 0.45), (0.25, 0.20), (-0.05, 0.40)]),
+                ];
+                for (rgb, period, path) in clouds {
+                    let brush = c.CreateRadialGradientBrush()?;
+                    let stops = brush.ColorStops()?;
+                    stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, color(rgb, 150))?)?;
+                    stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.55, color(rgb, 55))?)?;
+                    stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, color(rgb, 0))?)?;
+                    let cloud = c.CreateSpriteVisual()?;
+                    cloud.SetSize(Vector2 { x: w * 0.9, y: h * 1.1 })?;
+                    cloud.SetBrush(&brush)?;
+                    self.layer.Children()?.InsertAtTop(&cloud)?;
+                    let anim = c.CreateVector3KeyFrameAnimation()?;
+                    let n = path.len() as f32;
+                    for (k, (px, py)) in path.iter().chain(path.first()).enumerate() {
+                        anim.InsertKeyFrame(k as f32 / n, Vector3 { x: px * w, y: py * h, z: 0.0 })?;
+                    }
+                    anim.SetDuration(seconds(period))?;
+                    anim.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+                    cloud.StartAnimation(h!("Offset"), &anim)?;
+                    if let Ok(ctl) = cloud.TryGetAnimationController(h!("Offset")) {
+                        self.animations.push(ctl);
+                    }
+                }
+            }
+            WallpaperStyle::Gradient | WallpaperStyle::Video => {
+                // Two colors from the accent, slowly turning.
+                let brush = c.CreateLinearGradientBrush()?;
+                brush.SetStartPoint(Vector2 { x: 0.0, y: 0.0 })?;
+                brush.SetEndPoint(Vector2 { x: 1.0, y: 1.0 })?;
+                let stops = brush.ColorStops()?;
+                stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, color(dim(accent, 0.55), 255))?)?;
+                stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(
+                    1.0,
+                    color(dim(rotate_hue(accent, 70.0), 0.35), 255),
+                )?)?;
+                // Scaled up around the center so the corners stay covered
+                // while it turns.
+                brush.SetCenterPoint(Vector2 { x: 0.5, y: 0.5 })?;
+                brush.SetScale(Vector2 { x: 1.6, y: 1.6 })?;
+                let plate = c.CreateSpriteVisual()?;
+                plate.SetRelativeSizeAdjustment(Vector2 { x: 1.0, y: 1.0 })?;
+                plate.SetBrush(&brush)?;
+                self.layer.Children()?.InsertAtTop(&plate)?;
+                let anim = c.CreateScalarKeyFrameAnimation()?;
+                anim.InsertKeyFrameWithEasingFunction(0.0, 0.0, &c.CreateLinearEasingFunction()?)?;
+                anim.InsertKeyFrameWithEasingFunction(1.0, 360.0, &c.CreateLinearEasingFunction()?)?;
+                anim.SetDuration(seconds(90.0))?;
+                anim.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+                brush.StartAnimation(h!("RotationAngleInDegrees"), &anim)?;
+                if let Ok(ctl) = brush.TryGetAnimationController(h!("RotationAngleInDegrees")) {
+                    self.animations.push(ctl);
+                }
+            }
+        }
+        // Start paused; `check` resumes it when the desktop can be seen.
+        for ctl in &self.animations {
+            let _ = ctl.Pause();
+        }
+        self.built = Some(key);
         Ok(())
     }
 
@@ -181,7 +320,18 @@ impl Wallpaper {
         if play == self.playing {
             return;
         }
-        let result = if play { self.player.Play() } else { self.player.Pause() };
+        if self.cfg.style != WallpaperStyle::Video {
+            for ctl in &self.animations {
+                let _ = if play { ctl.Resume() } else { ctl.Pause() };
+            }
+            self.playing = play;
+            return;
+        }
+        let Some(player) = self.player.clone() else {
+            self.playing = play;
+            return;
+        };
+        let result = if play { player.Play() } else { player.Pause() };
         match result {
             Ok(()) => {
                 self.playing = play;
@@ -192,10 +342,14 @@ impl Wallpaper {
     }
 
     pub fn apply_config(&mut self, cfg: WallpaperConfig) {
-        let reload = cfg.video != self.cfg.video;
+        let reload = cfg.video != self.cfg.video || cfg.style != self.cfg.style;
         self.cfg = cfg;
         if reload {
             self.playing = false;
+            // A style change starts from a clean slate.
+            let _ = self.layer.Children().and_then(|c| c.RemoveAll());
+            self.animations.clear();
+            self.built = None;
             if let Err(e) = self.load() {
                 log::error!("wallpaper: {e}");
             }
@@ -235,8 +389,7 @@ impl Wallpaper {
             let _ = KillTimer(Some(self.hwnd), TIMER_CHECK);
             let _ = ShowWindow(self.hwnd, SW_HIDE);
         }
-        let _ = self.player.Pause();
-        let _ = self.player.Close();
+        self.drop_player();
         desktop::repaint_wallpaper();
     }
 }

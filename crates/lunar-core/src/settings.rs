@@ -104,6 +104,18 @@ pub const SECTIONS: &[Section] = &[
         rows: &[
             number("theme.glass", w("Glass strength", "Intensidade do vidro"), 0.2, 2.0, 0.1),
             choice(
+                "theme.tint",
+                w("Glass color", "Cor do vidro"),
+                &[
+                    ("default", w("Default", "Padrão")),
+                    ("graphite", w("Graphite", "Grafite")),
+                    ("midnight", w("Midnight", "Meia-noite")),
+                    ("plum", w("Plum", "Ameixa")),
+                    ("forest", w("Forest", "Floresta")),
+                    ("espresso", w("Espresso", "Café")),
+                ],
+            ),
+            choice(
                 "theme.accent",
                 w("Accent color", "Cor de destaque"),
                 &[
@@ -191,7 +203,17 @@ pub const SECTIONS: &[Section] = &[
     Section {
         title: w("Wallpaper", "Papel de parede"),
         rows: &[
-            toggle("wallpaper.enabled", w("Video wallpaper", "Papel de parede em vídeo")),
+            toggle("wallpaper.enabled", w("Live wallpaper", "Papel de parede animado")),
+            choice(
+                "wallpaper.style",
+                w("Style", "Estilo"),
+                &[
+                    ("video", w("Video", "Vídeo")),
+                    ("aurora", w("Aurora", "Aurora")),
+                    ("gradient", w("Gradient", "Gradiente")),
+                ],
+            ),
+            number("wallpaper.speed", w("Animation speed", "Velocidade da animação"), 0.25, 4.0, 0.25),
             choice(
                 "wallpaper.fit",
                 w("Fit", "Ajuste"),

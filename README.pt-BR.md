@@ -33,8 +33,9 @@ menu Iniciar nativos, em vez de substituí-los. O Lunar segue outro caminho:
 
 ## Situação
 
-O Lunar está em **pré-alfa**. As Fases 0 a 4 (fundação, dock, barra superior e
-launcher, ilha dinâmica e central de controle, produtividade) estão
+O Lunar está em **pré-alfa**. As Fases 0 a 5 (fundação, dock, barra superior e
+launcher, ilha dinâmica e central de controle, produtividade, papel de
+parede e temas) estão
 implementadas; veja o [roadmap](docs/roadmap.md).
 
 | Recurso | Situação |
@@ -57,10 +58,10 @@ implementadas; veja o [roadmap](docs/roadmap.md).
 | Histórico da área de transferência no Win + V: textos, imagens e arquivos, busca, fixar e colar | Implementado |
 | Conversor radial de arquivos no Ctrl + arrastar: imagens para PNG, JPG, PDF, ICO, BMP, TIFF; áudio e vídeo para MP3, M4A, WAV, FLAC, MP4, WMV | Implementado |
 | Widgets no Win + W ou na barra superior: clima, pomodoro, tarefas, nota rápida, quadro kanban | Implementado |
-| Temas: cor de destaque do Windows ou personalizada, uma opção de transparência do vidro para todas as superfícies | Pronto |
-| Papel de parede em vídeo atrás dos ícones da área de trabalho, decodificado pela GPU, pausado quando coberto ou na economia de bateria | Pronto |
+| Temas: cor de destaque do Windows ou personalizada, cores de vidro prontas e uma opção de transparência para todas as superfícies | Pronto |
+| Papel de parede animado atrás dos ícones: vídeo decodificado pela GPU, ou estilos aurora e gradiente desenhados pelo compositor; pausado quando coberto ou na economia de bateria | Pronto |
 | Janela de configurações: as opções mais usadas como chaves, escolhas e botões de − e +, aplicadas na hora | Pronto |
-| Ícones próprios da bandeja, papéis de parede com shader | Planejado |
+| Ícones próprios da bandeja, instalador, atualização automática | Planejado |
 
 ## Primeiros passos
 

@@ -14,28 +14,45 @@ use windows_core::{Interface, Weak};
 thread_local! {
     /// Theme glass strength: multiplies every tint's alpha.
     static STRENGTH: Cell<f32> = const { Cell::new(1.0) };
+    /// Theme glass color replacing every plate's own tint color.
+    static OVERRIDE: Cell<Option<(u8, u8, u8)>> = const { Cell::new(None) };
     /// Live tint brushes with their designed color, so a strength change
     /// reaches every plate at once. Weak: a dropped plate is not kept.
     static TINTS: RefCell<Vec<(Weak<CompositionColorBrush>, Color)>> = const { RefCell::new(Vec::new()) };
 }
 
-fn scaled(c: Color, strength: f32) -> Color {
-    Color { A: (c.A as f32 * strength).round().clamp(0.0, 255.0) as u8, ..c }
+/// A plate's designed tint as the theme shows it: recolored by the theme
+/// color, if any, with the alpha scaled by the glass strength.
+fn themed(c: Color) -> Color {
+    let strength = STRENGTH.with(|s| s.get());
+    let (r, g, b) = OVERRIDE.with(|o| o.get()).unwrap_or((c.R, c.G, c.B));
+    Color { A: (c.A as f32 * strength).round().clamp(0.0, 255.0) as u8, R: r, G: g, B: b }
+}
+
+fn retint() {
+    TINTS.with(|t| {
+        t.borrow_mut().retain(|(weak, base)| match weak.upgrade() {
+            Some(brush) => {
+                let _ = brush.SetColor(themed(*base));
+                true
+            }
+            None => false,
+        })
+    });
+}
+
+/// Sets one glass color for every plate (`None` keeps their own) and
+/// re-tints every live plate.
+pub fn set_glass_color(rgb: Option<(u8, u8, u8)>) {
+    OVERRIDE.with(|o| o.set(rgb));
+    retint();
 }
 
 /// Sets the theme's glass strength (1.0 as designed) and re-tints every
 /// live plate.
 pub fn set_glass_strength(strength: f32) {
     STRENGTH.with(|s| s.set(strength));
-    TINTS.with(|t| {
-        t.borrow_mut().retain(|(weak, base)| match weak.upgrade() {
-            Some(brush) => {
-                let _ = brush.SetColor(scaled(*base, strength));
-                true
-            }
-            None => false,
-        })
-    });
+    retint();
 }
 
 pub struct GlassStyle {
@@ -65,7 +82,7 @@ impl Glass {
 
         // 2. Color tint over the blur.
         let tint = c.CreateSpriteVisual()?;
-        let brush = c.CreateColorBrushWithColor(scaled(style.tint, STRENGTH.with(|s| s.get())))?;
+        let brush = c.CreateColorBrushWithColor(themed(style.tint))?;
         if let Ok(weak) = brush.downgrade() {
             TINTS.with(|t| {
                 let mut list = t.borrow_mut();

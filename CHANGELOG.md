@@ -8,6 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Animated wallpapers (`[wallpaper] style = "aurora"` or `"gradient"`):
+  colors from the accent, moved by key-frame animations in the system
+  compositor, so the Lunar process does no per-frame work; paused like the
+  video when the desktop is hidden. Media Foundation is only loaded for the
+  video style.
+- Glass color for every surface (`[theme] tint`): five presets or any
+  color, applied live; chosen in the settings window with the accent and
+  the glass strength.
 - Settings window (dock menu *Settings…* or "Lunar settings" in the
   launcher): sections for general, appearance, dock, top bar and island,
   launcher and clipboard, wallpaper, widgets and converter. Toggles,

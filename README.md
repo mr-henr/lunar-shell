@@ -33,8 +33,9 @@ replacing them. Lunar takes a different path:
 
 ## Status
 
-Lunar is in **pre-alpha**. Phases 0 to 4 (foundation, dock, top bar and
-launcher, dynamic island and control center, productivity) are implemented;
+Lunar is in **pre-alpha**. Phases 0 to 5 (foundation, dock, top bar and
+launcher, dynamic island and control center, productivity, wallpaper and
+themes) are implemented;
 see the [roadmap](docs/roadmap.md).
 
 | Feature | State |
@@ -57,10 +58,10 @@ see the [roadmap](docs/roadmap.md).
 | Clipboard history on Win + V: text, images and files, search, pin, paste | Implemented |
 | Radial file converter on Ctrl + drag: images to PNG, JPG, PDF, ICO, BMP, TIFF; audio and video to MP3, M4A, WAV, FLAC, MP4, WMV | Implemented |
 | Widgets on Win + W or the top bar: weather, pomodoro, tasks, quick note, kanban board | Implemented |
-| Themes: Windows or custom accent color, one glass transparency setting for every surface | Implemented |
-| Live video wallpaper behind the desktop icons, decoded by the GPU, paused while covered or on battery saver | Implemented |
+| Themes: Windows or custom accent color, glass color presets and one transparency setting for every surface | Implemented |
+| Live wallpaper behind the desktop icons: video decoded by the GPU, or animated aurora and gradient styles drawn by the compositor; paused while covered or on battery saver | Implemented |
 | Settings window: every common option as toggles, choices and steppers, applied live | Implemented |
-| Own tray icons, shader wallpapers | Planned |
+| Own tray icons, installer, auto-update | Planned |
 
 ## Getting started
 

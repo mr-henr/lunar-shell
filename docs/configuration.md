@@ -31,15 +31,18 @@ Look shared by every surface. Changes apply live.
 | Key | Type | Default | Range | Description |
 | --- | --- | --- | --- | --- |
 | `accent` | `"auto"` \| `"#RRGGBB"` | `"auto"` | | Accent for toggles, sliders, the converter's hover and the kanban "doing" column. `auto` follows the Windows accent color (very dark accents are lifted for contrast); an invalid value falls back to blue `#4C8DFF` |
+| `tint` | `"default"` \| preset \| `"#RRGGBB"` | `"default"` | | Glass color for every surface. `default` keeps each surface's own `tint`; presets are `graphite`, `midnight`, `plum`, `forest` and `espresso` |
 | `glass` | number | `1.0` | 0.2 to 2.0 | Glass tint strength for every surface: lower is clearer, higher is more solid. Multiplies each surface's own `tint_opacity`. The blur itself comes from Windows and does not change |
 
 ## `[wallpaper]`
 
-Live video wallpaper behind the desktop icons. Off by default.
+Live wallpaper behind the desktop icons. Off by default.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `enabled` | bool | `false` | Show the video wallpaper |
+| `enabled` | bool | `false` | Show the live wallpaper |
+| `style` | `"video"` \| `"aurora"` \| `"gradient"` | `"video"` | `video` plays `video`; `aurora` shows soft color clouds drifting slowly; `gradient` a slowly turning two-color gradient. The animated styles take their colors from the accent and run entirely in the system compositor |
+| `speed` | number | `1.0` | Speed of the animated styles, 0.25 to 4.0 |
 | `video` | string | `""` | Full path to a video file (MP4, MKV, WebM, anything Windows plays). It loops, muted, decoded by the GPU |
 | `fit` | `"fill"` \| `"fit"` \| `"stretch"` \| `"center"` | `"fill"` | Fill crops to cover the monitor, fit shows the whole video, stretch ignores the aspect ratio, center keeps the original size |
 | `pause_when_covered` | bool | `true` | Pause while a maximized or full-screen window hides the desktop on that monitor |
