@@ -188,6 +188,7 @@ pub const SECTIONS: &[Section] = &[
             toggle("topbar.tray_icons", w("App icons (tray)", "Ícones dos apps (bandeja)")),
             toggle("island.enabled", w("Dynamic island", "Ilha dinâmica")),
             toggle("island.show_media", w("Now playing", "Tocando agora")),
+            toggle("island.lyrics", w("Synced lyrics (LRCLIB)", "Letras sincronizadas (LRCLIB)")),
             toggle("island.show_notifications", w("Notifications", "Notificações")),
         ],
     },

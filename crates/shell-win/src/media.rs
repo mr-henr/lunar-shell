@@ -8,7 +8,7 @@
 use std::collections::VecDeque;
 use std::hash::{Hash, Hasher};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use windows::Foundation::TypedEventHandler;
 use windows::Graphics::Imaging::{
     BitmapAlphaMode, BitmapBounds, BitmapDecoder, BitmapInterpolationMode, BitmapPixelFormat, BitmapTransform,
@@ -23,10 +23,13 @@ use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
-/// Square artwork, premultiplied BGRA.
+/// Artwork, premultiplied BGRA: square for music, 16:9 for a video
+/// thumbnail.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Artwork {
+    /// Width in pixels.
     pub size: u32,
+    pub height: u32,
     pub bgra: Vec<u8>,
     /// Changes when the picture changes; lets the UI skip re-uploading it.
     pub key: u64,
@@ -47,9 +50,34 @@ pub struct MediaInfo {
     pub can_previous: bool,
     pub can_next: bool,
     pub artwork: Option<Artwork>,
+    /// Playback position when read, in milliseconds (0 when unknown).
+    pub position_ms: u64,
+    /// Track length in milliseconds, 0 when the player does not say.
+    pub duration_ms: u64,
+    /// When `position_ms` was read.
+    pub read_at: Option<Instant>,
 }
 
 impl MediaInfo {
+    /// The position now, moving on from the last reading while playing.
+    pub fn position_now(&self) -> u64 {
+        let moved = match (self.playing, self.read_at) {
+            (true, Some(at)) => at.elapsed().as_millis() as u64,
+            _ => 0,
+        };
+        let pos = self.position_ms + moved;
+        if self.duration_ms > 0 {
+            pos.min(self.duration_ms)
+        } else {
+            pos
+        }
+    }
+
+    /// The artwork is a wide video thumbnail.
+    pub fn is_video(&self) -> bool {
+        self.artwork.as_ref().is_some_and(|a| a.size > a.height)
+    }
+
     /// Readable name of the playing app.
     pub fn app_name(&self) -> String {
         if !self.app_display.is_empty() {
@@ -68,6 +96,8 @@ pub enum Command {
     PlayPause,
     Next,
     Previous,
+    /// Jump to a position, in milliseconds.
+    Seek(u64),
     Quit,
 }
 
@@ -111,12 +141,14 @@ struct Watched {
     app_id: String,
     props_token: i64,
     playback_token: i64,
+    timeline_token: i64,
 }
 
 impl Watched {
     fn stop(self) {
         let _ = self.session.RemoveMediaPropertiesChanged(self.props_token);
         let _ = self.session.RemovePlaybackInfoChanged(self.playback_token);
+        let _ = self.session.RemoveTimelinePropertiesChanged(self.timeline_token);
     }
 }
 
@@ -177,6 +209,12 @@ fn run(rx: Receiver<Command>, tx: Sender<Command>, hwnd: isize, msg: u32) -> win
                     post(hwnd, msg, info);
                 }
             }
+            Command::Seek(ms) => {
+                let Some(w) = watched.as_ref() else { continue };
+                if let Err(e) = w.session.TryChangePlaybackPositionAsync(ms as i64 * 10_000).and_then(|o| o.join()) {
+                    log::debug!("media seek failed: {e}");
+                }
+            }
             Command::PlayPause | Command::Next | Command::Previous => {
                 let Some(w) = watched.as_ref() else { continue };
                 let op = match command {
@@ -212,7 +250,14 @@ fn watch(session: Session, app_id: String, tx: &Sender<Command>) -> Option<Watch
             Ok(())
         }))
         .ok()?;
-    Some(Watched { session, app_id, props_token, playback_token })
+    let c = tx.clone();
+    let timeline_token = session
+        .TimelinePropertiesChanged(&TypedEventHandler::new(move |_, _| {
+            let _ = c.send(Command::Refresh);
+            Ok(())
+        }))
+        .ok()?;
+    Some(Watched { session, app_id, props_token, playback_token, timeline_token })
 }
 
 fn read(session: &Session, previous: Option<&MediaInfo>) -> Option<MediaInfo> {
@@ -230,35 +275,78 @@ fn read(session: &Session, previous: Option<&MediaInfo>) -> Option<MediaInfo> {
         can_previous: controls.IsPreviousEnabled().unwrap_or(false),
         can_next: controls.IsNextEnabled().unwrap_or(false),
         artwork: None,
+        position_ms: 0,
+        duration_ms: 0,
+        read_at: None,
     };
     if info.title.is_empty() && info.artist.is_empty() {
         return None;
+    }
+    if let Ok(t) = session.GetTimelineProperties() {
+        let ms = |span: windows::Foundation::TimeSpan| (span.duration.max(0) / 10_000) as u64;
+        let start = t.StartTime().map(ms).unwrap_or(0);
+        let end = t.EndTime().map(ms).unwrap_or(0);
+        let mut position = t.Position().map(ms).unwrap_or(0).saturating_sub(start);
+        // Players report the position at their last update; move it on
+        // to now while playing (LastUpdatedTime: 100 ns ticks since 1601).
+        if info.playing {
+            if let Ok(updated) = t.LastUpdatedTime() {
+                const EPOCH_1601_TO_1970_MS: i64 = 11_644_473_600_000;
+                let updated_ms = updated.universal_time / 10_000 - EPOCH_1601_TO_1970_MS;
+                let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+                let behind = now_ms - updated_ms;
+                if updated.universal_time > 0 && (0..6 * 3600 * 1000).contains(&behind) {
+                    position += behind as u64;
+                }
+            }
+        }
+        info.duration_ms = end.saturating_sub(start);
+        info.position_ms = if info.duration_ms > 0 { position.min(info.duration_ms) } else { position };
+        info.read_at = Some(Instant::now());
     }
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     (&info.title, &info.artist, &info.album, &info.app_id).hash(&mut hasher);
     let key = hasher.finish();
     info.artwork = match previous.and_then(|p| p.artwork.as_ref()) {
         Some(art) if art.key == key => Some(art.clone()),
-        _ => props.Thumbnail().ok().and_then(|t| decode(&t, ARTWORK_PX, key)),
+        _ => props.Thumbnail().ok().and_then(|t| decode_art(&t, key)),
     };
     Some(info)
 }
 
-/// Decodes the thumbnail and crops it to a centered square of `size` pixels.
+/// Decodes media artwork: wide pictures (video thumbnails) stay 16:9,
+/// everything else becomes a square.
+fn decode_art(reference: &IRandomAccessStreamReference, key: u64) -> Option<Artwork> {
+    let stream = reference.OpenReadAsync().ok()?.join().ok()?;
+    let decoder = BitmapDecoder::CreateAsync(&stream).ok()?.join().ok()?;
+    let (w, h) = (decoder.OrientedPixelWidth().ok()?, decoder.OrientedPixelHeight().ok()?);
+    if h > 0 && w as f32 / h as f32 >= 1.5 {
+        crop(&decoder, ARTWORK_PX * 16 / 9, ARTWORK_PX, key)
+    } else {
+        crop(&decoder, ARTWORK_PX, ARTWORK_PX, key)
+    }
+}
+
+/// Decodes the picture and crops it to a centered square of `size` pixels.
 pub(crate) fn decode(reference: &IRandomAccessStreamReference, size: u32, key: u64) -> Option<Artwork> {
     let stream = reference.OpenReadAsync().ok()?.join().ok()?;
     let decoder = BitmapDecoder::CreateAsync(&stream).ok()?.join().ok()?;
+    crop(&decoder, size, size, key)
+}
+
+/// Scales the picture to cover `out_w` × `out_h` and crops the center.
+fn crop(decoder: &BitmapDecoder, out_w: u32, out_h: u32, key: u64) -> Option<Artwork> {
     let (w, h) = (decoder.OrientedPixelWidth().ok()?, decoder.OrientedPixelHeight().ok()?);
     if w == 0 || h == 0 {
         return None;
     }
-    let scale = size as f32 / w.min(h) as f32;
-    let (sw, sh) = (((w as f32 * scale).round() as u32).max(size), ((h as f32 * scale).round() as u32).max(size));
+    let scale = (out_w as f32 / w as f32).max(out_h as f32 / h as f32);
+    let (sw, sh) = (((w as f32 * scale).round() as u32).max(out_w), ((h as f32 * scale).round() as u32).max(out_h));
     let transform = BitmapTransform::new().ok()?;
     transform.SetScaledWidth(sw).ok()?;
     transform.SetScaledHeight(sh).ok()?;
     transform.SetInterpolationMode(BitmapInterpolationMode::Fant).ok()?;
-    transform.SetBounds(BitmapBounds { X: (sw - size) / 2, Y: (sh - size) / 2, Width: size, Height: size }).ok()?;
+    transform.SetBounds(BitmapBounds { X: (sw - out_w) / 2, Y: (sh - out_h) / 2, Width: out_w, Height: out_h }).ok()?;
     let data = decoder
         .GetPixelDataTransformedAsync(
             BitmapPixelFormat::Bgra8,
@@ -271,7 +359,7 @@ pub(crate) fn decode(reference: &IRandomAccessStreamReference, size: u32, key: u
         .join()
         .ok()?;
     let bgra = data.DetachPixelData().ok()?.to_vec();
-    (bgra.len() == (size * size * 4) as usize).then_some(Artwork { size, bgra, key })
+    (bgra.len() == (out_w * out_h * 4) as usize).then_some(Artwork { size: out_w, height: out_h, bgra, key })
 }
 
 fn post(hwnd: isize, msg: u32, info: Option<MediaInfo>) {

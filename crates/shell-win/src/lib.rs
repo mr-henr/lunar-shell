@@ -21,6 +21,7 @@ pub mod frames;
 pub mod icons;
 pub mod keyboard;
 pub mod launch;
+pub mod lyrics;
 pub mod media;
 pub mod monitors;
 pub mod notifications;

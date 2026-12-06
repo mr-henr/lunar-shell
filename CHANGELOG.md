@@ -8,6 +8,20 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- *Integrated with Windows* (`[theme] follow_windows`): light or dark glass
+  and text, the system accent and solid glass when transparency effects
+  are off, all followed live. Lunar always respects Windows' animation
+  effects (nothing animates when they are off, including the wallpaper)
+  and high contrast (opaque glass).
+- Smart dock hiding (`[dock] hide_when_covered`, on by default): the dock
+  stays on a clear desktop and slides away only while a window overlaps
+  it; event driven, with no extra polling.
+- Media card: elapsed and remaining time with a progress bar you can
+  click to seek, 16:9 thumbnails for videos, double-click to pin it open,
+  and synced lyrics from LRCLIB (`[island] lyrics`), looked up only when
+  the card opens and cached on disk.
+- The live wallpaper also pauses on battery at 20% or less.
+
 - Tray icons in the top bar (`[topbar] tray_icons`, experimental, off by
   default): Lunar hosts a `Shell_TrayWnd` next to Explorer's, shows the
   icons apps add with `Shell_NotifyIcon` and sends their clicks the way the

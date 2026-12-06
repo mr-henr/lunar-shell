@@ -374,6 +374,9 @@ pub struct IslandConfig {
     pub expanded_width: f32,
     /// Volume change per mouse-wheel notch over the island, 0 to 1.
     pub volume_step: f32,
+    /// Show synced lyrics from LRCLIB in the media card. Looked up only
+    /// when the card opens, and cached.
+    pub lyrics: bool,
 }
 
 impl Default for IslandConfig {
@@ -388,6 +391,7 @@ impl Default for IslandConfig {
             tint_opacity: 0.86,
             expanded_width: 380.0,
             volume_step: 0.02,
+            lyrics: true,
         }
     }
 }

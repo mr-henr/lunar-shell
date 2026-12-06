@@ -61,14 +61,14 @@ impl Drop for Handle {
 }
 
 /// HTTPS GET with WinHTTP. Only `https://host/path?query` URLs.
-fn get_winhttp(url: &str) -> windows::core::Result<String> {
+pub(crate) fn get_winhttp(url: &str) -> windows::core::Result<String> {
     let rest = url.strip_prefix("https://").ok_or_else(windows::core::Error::empty)?;
     let (host, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
     let host = HSTRING::from(host);
     let path = HSTRING::from(if path.is_empty() { "/" } else { path });
     unsafe {
         let session = Handle::new(WinHttpOpen(
-            w!("LunarShell/0.1"),
+            w!("LunarShell/0.1 (+https://github.com/mr-henr/lunar-shell)"),
             WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
             PCWSTR::null(),
             PCWSTR::null(),
@@ -125,9 +125,12 @@ fn get_winhttp(url: &str) -> windows::core::Result<String> {
     }
 }
 
-fn get_winrt(url: &str) -> windows::core::Result<String> {
+pub(crate) fn get_winrt(url: &str) -> windows::core::Result<String> {
     let client = HttpClient::new()?;
-    let _ = client.DefaultRequestHeaders()?.UserAgent()?.TryParseAdd(&HSTRING::from("LunarShell/0.1"));
+    let _ = client
+        .DefaultRequestHeaders()?
+        .UserAgent()?
+        .TryParseAdd(&HSTRING::from("LunarShell/0.1 (+https://github.com/mr-henr/lunar-shell)"));
     let uri = Uri::CreateUri(&HSTRING::from(url))?;
     Ok(client.GetStringAsync(&uri)?.join()?.to_string_lossy())
 }

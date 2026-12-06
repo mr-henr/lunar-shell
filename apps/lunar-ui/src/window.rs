@@ -139,7 +139,10 @@ fn create_island(comp: &Rc<Composition>, cfg: &Config) -> Option<Island> {
         }
     };
     match Island::new(hwnd, comp.clone(), cfg.island.clone(), bar_height(cfg)) {
-        Ok(island) => Some(island),
+        Ok(mut island) => {
+            island.set_lang(resolve_lang(cfg));
+            Some(island)
+        }
         Err(e) => {
             log::error!("island: {e}");
             unsafe {
@@ -438,7 +441,10 @@ impl App {
             (false, None) => {}
         }
         match (cfg.island.enabled, self.island.as_mut()) {
-            (true, Some(island)) => island.apply_config(cfg.island.clone(), bar_height(&cfg)),
+            (true, Some(island)) => {
+                island.set_lang(lang);
+                island.apply_config(cfg.island.clone(), bar_height(&cfg));
+            }
             (true, None) => self.island = create_island(&self.comp, &cfg),
             (false, Some(_)) => self.close_island(),
             (false, None) => {}

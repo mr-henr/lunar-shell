@@ -235,7 +235,7 @@ fn tomato() -> Artwork {
             bgra[i + 3] = (a * 255.0) as u8;
         }
     }
-    Artwork { size: N, bgra, key: 0x70_6d_64_72 }
+    Artwork { size: N, height: N, bgra, key: 0x70_6d_64_72 }
 }
 
 fn times(cfg: &WidgetsConfig) -> PomodoroTimes {

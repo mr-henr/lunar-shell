@@ -33,6 +33,13 @@ Look shared by every surface. Changes apply live.
 | `accent` | `"auto"` \| `"#RRGGBB"` | `"auto"` | | Accent for toggles, sliders, the converter's hover and the kanban "doing" column. `auto` follows the Windows accent color (very dark accents are lifted for contrast); an invalid value falls back to blue `#4C8DFF` |
 | `tint` | `"default"` \| preset \| `"#RRGGBB"` | `"default"` | | Glass color for every surface. `default` keeps each surface's own `tint`; presets are `graphite`, `midnight`, `plum`, `forest` and `espresso` |
 | `glass` | number | `1.0` | 0.2 to 2.0 | Glass tint strength for every surface: lower is clearer, higher is more solid. Multiplies each surface's own `tint_opacity`. The blur itself comes from Windows and does not change |
+| `follow_windows` | bool | `false` | | *Integrated with Windows*: light or dark glass and text follow the Windows app mode, the accent follows the system accent and turning transparency effects off makes the glass solid. Overrides `accent`, `tint` and `glass` while on; follows changes live |
+
+Whatever `follow_windows` says, Lunar always respects two Windows settings:
+when **animation effects** are off (Settings > Accessibility > Visual
+effects, or *Animate controls and elements inside windows* in Performance
+Options) nothing in Lunar animates and the live wallpaper holds a still
+frame; a **high contrast** theme makes every glass surface opaque.
 
 ## `[wallpaper]`
 
@@ -62,7 +69,8 @@ turned off or Lunar quits, the normal Windows wallpaper is repainted.
 | `shape` | `"pill"` \| `"rounded"` \| `"square"` | `"rounded"` | | Glass outline: fully round ends, corners rounded by `corner_radius`, or square |
 | `stretch` | bool | `false` | | The glass spans the whole screen edge, like a taskbar; the icons stay centered |
 | `divider` | bool | `true` | | Thin line between pinned and running-only apps |
-| `autohide` | bool | `false` | | Slide the dock off screen when not in use; touching the screen edge brings it back. Screen space is never reserved while it is on |
+| `hide_when_covered` | bool | `true` | | Smart hiding: the dock stays on a clear desktop and slides away only while a window overlaps it (maximized, full screen, or a small window moved onto it); windows elsewhere on the screen never hide it. Touching the screen edge brings it back; it returns by itself when nothing overlaps. Screen space is not reserved while it is on |
+| `autohide` | bool | `false` | | Always slide the dock off screen when the pointer leaves, even on a clear desktop; touching the screen edge brings it back. Screen space is never reserved while it is on. Takes precedence over `hide_when_covered` |
 | `autohide_delay_ms` | integer | `700` | 0 to 5000 | Wait after the pointer leaves before hiding |
 | `this_display_only` | bool | `false` | | Show only windows on the dock's monitor. Apps whose windows are all on other monitors leave the dock; pinned apps stay without the running dot. The dock updates when a window is dragged to another monitor |
 | `icon_size` | number | `48` | 16 to 256 | Icon size at rest, in logical pixels |
@@ -114,6 +122,28 @@ previous, play/pause and next buttons on hover, and briefly shows the volume
 when it changes. Scrolling over it changes the volume. Clicking the artwork
 brings the playing app to the front.
 
+The media card shows the artwork (a 16:9 thumbnail for videos), title,
+artist, a progress bar with elapsed and remaining time (click it to seek)
+and, with `lyrics`, the line being sung in bold with the next one dimmed.
+Double-click the card to pin it open; double-click again to release it.
+
+**Lyrics** come from [LRCLIB](https://lrclib.net), a free, community-run
+database that needs no account or key. They are looked up only when the
+card opens, once per song, and kept in `%LOCALAPPDATA%\Lunar\lyrics`
+(a "not found" is asked again after three days). Limitations:
+
+- Only what the player reports is sent: title, artist, album and length.
+  Video titles are cleaned up ("Artist - Song (Official Video)") before
+  the lookup, but uncommon titles may not match.
+- Timing follows the position the player reports to Windows. Most players
+  report it; a few report none, and then the card shows no progress bar
+  and the lyrics cannot follow the song.
+- Songs missing from LRCLIB, or present only without timing, show a
+  message (or the first plain line) instead of synced lines.
+- Video subtitles are not available: Windows media controls do not expose
+  them, so the card shows the thumbnail and, when LRCLIB has the song,
+  its lyrics.
+
 | Key | Type | Default | Range | Description |
 | --- | --- | --- | --- | --- |
 | `enabled` | bool | `true` | | Show the island |
@@ -123,6 +153,7 @@ brings the playing app to the front.
 | `tint_opacity` | number | `0.86` | 0 to 1 | Plate opacity over the blur |
 | `expanded_width` | number | `380` | 300 to 640 | Width of the media card |
 | `volume_step` | number | `0.02` | 0.005 to 0.2 | Volume change per wheel notch |
+| `lyrics` | bool | `true` | | Synced lyrics from LRCLIB in the media card (the button in the card hides them for the session) |
 | `show_notifications` | bool | `true` | | Show new notifications from other apps (Windows asks once for access; older builds need the registration in the development guide) |
 | `notification_seconds` | number | `5` | 1 to 30 | How long a notification stays; hovering keeps it |
 

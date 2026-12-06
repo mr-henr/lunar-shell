@@ -7,10 +7,13 @@
 //! the content while it morphs.
 
 use lunar_core::config::{self, IslandConfig};
+use lunar_core::i18n::Lang;
+use lunar_core::lyrics::{self, Lyrics, Query};
 use shell_win::audio::Volume;
 use shell_win::media::{Command, MediaInfo, MediaService};
 use shell_win::notifications::{Access, Event, NotificationService, Toast};
 use shell_win::{launch, windows_list};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Instant;
 use ui_kit::glass::{Glass, GlassStyle};
@@ -22,13 +25,14 @@ use windows::Foundation::TimeSpan;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{CreateRectRgn, CreateRoundRectRgn, SetWindowRgn};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetWindowRect, KillTimer, SetTimer, SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE,
     SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, WM_APP, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
     WM_RBUTTONUP, WM_TIMER,
 };
 use windows::UI::Composition::{
-    AnimationIterationBehavior, CompositionSurfaceBrush, Compositor, ContainerVisual, SpriteVisual,
+    AnimationIterationBehavior, CompositionStretch, CompositionSurfaceBrush, Compositor, ContainerVisual, SpriteVisual,
 };
 
 /// New media state from the media thread (`lparam`: `Box<Option<MediaInfo>>`).
@@ -37,12 +41,19 @@ pub const WM_ISLAND_MEDIA: u32 = WM_APP + 20;
 pub const WM_ISLAND_VOLUME: u32 = WM_APP + 21;
 /// Notification event (`lparam`: `Box<Event>`).
 pub const WM_ISLAND_NOTIFY: u32 = WM_APP + 22;
+/// Lyrics found (`lparam`: `Box<(u64, Option<Lyrics>)>`).
+pub const WM_ISLAND_LYRICS: u32 = WM_APP + 23;
 
 const TIMER_POLL: usize = 30;
 const TIMER_EXPAND: usize = 31;
 const TIMER_SETTLE: usize = 32;
 const TIMER_VOLUME: usize = 33;
 const TIMER_NOTIFY: usize = 34;
+/// Moves the progress bar and the lyrics while the card is open.
+const TIMER_PROGRESS: usize = 35;
+const PROGRESS_MS: u32 = 150;
+/// Lyrics kept in memory (the disk cache keeps everything).
+const LYRICS_MEMORY: usize = 32;
 const POLL_MS: u32 = 50;
 const EXPAND_DELAY_MS: u32 = 140;
 const MORPH_MS: u32 = 300;
@@ -56,11 +67,20 @@ const GLYPH_PLAY: char = '\u{E768}';
 const GLYPH_PAUSE: char = '\u{E769}';
 const GLYPH_NEXT: char = '\u{E893}';
 const GLYPH_MUTE: char = '\u{E74F}';
+const GLYPH_PIN: char = '\u{E718}';
+const GLYPH_LYRICS: char = '\u{E8E4}';
 const GLYPH_VOLUME: [char; 4] = ['\u{E992}', '\u{E993}', '\u{E994}', '\u{E995}'];
 
-// Sizes in logical pixels.
-const EXPANDED_H: f32 = 164.0;
-const ART: f32 = 96.0;
+// Sizes in logical pixels. The media card, top to bottom: header (art,
+// title, artist), progress row, controls, lyrics (optional), volume.
+const CARD_M: f32 = 16.0;
+const ART: f32 = 64.0;
+const PROGRESS_ROW: f32 = 16.0;
+const CONTROLS_ROW: f32 = 44.0;
+const LYRICS_H: f32 = 54.0;
+const VOLUME_ROW: f32 = 24.0;
+/// The card without lyrics.
+const EXPANDED_H: f32 = CARD_M + ART + 12.0 + PROGRESS_ROW + 4.0 + CONTROLS_ROW + 4.0 + VOLUME_ROW + 12.0;
 const VOLUME_W: f32 = 236.0;
 const COMPACT_TITLE_MAX: f32 = 200.0;
 const NOTIFY_H: f32 = 72.0;
@@ -80,6 +100,8 @@ enum Mode {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Button {
+    Lyrics,
+    Seek,
     Previous,
     PlayPause,
     Next,
@@ -108,6 +130,14 @@ struct ExpandedLayer {
     title: SpriteVisual,
     artist: SpriteVisual,
     app: SpriteVisual,
+    pin: SpriteVisual,
+    elapsed: SpriteVisual,
+    remaining: SpriteVisual,
+    bar_track: Rounded,
+    bar_fill: Rounded,
+    lyrics_btn: SpriteVisual,
+    line_now: SpriteVisual,
+    line_next: SpriteVisual,
     prev: SpriteVisual,
     play: SpriteVisual,
     next: SpriteVisual,
@@ -159,6 +189,37 @@ pub struct Island {
     buttons: Vec<(f32, f32, f32, f32, Button)>,
     outside_since: Option<Instant>,
     polling: bool,
+    lang: Lang,
+    /// Double-clicked open: stays open when the pointer leaves.
+    pinned: bool,
+    last_click: Option<(Instant, f32, f32)>,
+    /// The lyrics area is open (the button in the card toggles it).
+    show_lyrics: bool,
+    lyrics_key: u64,
+    lyrics: LyricsState,
+    lyrics_memory: HashMap<u64, Option<Lyrics>>,
+    /// Line drawn now, to redraw only when it changes.
+    lyric_drawn: Option<Option<usize>>,
+    /// Second drawn in the time labels.
+    second_drawn: Option<(u64, u64)>,
+    /// Progress bar track in plate coordinates (x, y, width, height).
+    bar: (f32, f32, f32, f32),
+    progress_running: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum LyricsState {
+    Idle,
+    Loading,
+    Ready(Lyrics),
+    Missing,
+}
+
+fn words(lang: Lang, en: &'static str, pt: &'static str) -> &'static str {
+    match lang {
+        Lang::En => en,
+        Lang::PtBr => pt,
+    }
 }
 
 impl Island {
@@ -200,6 +261,14 @@ impl Island {
             title: sprite(&root)?,
             artist: sprite(&root)?,
             app: sprite(&root)?,
+            pin: sprite(&root)?,
+            elapsed: sprite(&root)?,
+            remaining: sprite(&root)?,
+            bar_track: Rounded::new(c, &root)?,
+            bar_fill: Rounded::new(c, &root)?,
+            lyrics_btn: sprite(&root)?,
+            line_now: sprite(&root)?,
+            line_next: sprite(&root)?,
             prev: sprite(&root)?,
             play: sprite(&root)?,
             next: sprite(&root)?,
@@ -212,6 +281,9 @@ impl Island {
         expanded.vol_track.visual.SetBrush(&c.CreateColorBrushWithColor(crate::theme::ink(60))?)?;
         expanded.vol_fill.visual.SetBrush(&c.CreateColorBrushWithColor(crate::theme::ink(240))?)?;
         expanded.vol_fill.visual.SetImplicitAnimations(&anim::implicit(c, 120, &[], &["Size"])?)?;
+        expanded.bar_track.visual.SetBrush(&c.CreateColorBrushWithColor(crate::theme::ink(60))?)?;
+        expanded.bar_fill.visual.SetBrush(&c.CreateColorBrushWithColor(crate::theme::ink(235))?)?;
+        expanded.line_now.SetImplicitAnimations(&anim::implicit_scalar(c, 160, &["Opacity"])?)?;
 
         let root = layer(&glass.visual)?;
         let icon = sprite(&root)?;
@@ -263,7 +335,19 @@ impl Island {
             buttons: Vec::new(),
             outside_since: None,
             polling: false,
+            lang: Lang::En,
+            pinned: false,
+            last_click: None,
+            show_lyrics: true,
+            lyrics_key: 0,
+            lyrics: LyricsState::Idle,
+            lyrics_memory: HashMap::new(),
+            lyric_drawn: None,
+            second_drawn: None,
+            bar: (0.0, 0.0, 0.0, 0.0),
+            progress_running: false,
         };
+        island.show_lyrics = island.cfg.lyrics;
         island.start_services();
         island.layout_window();
         Ok(island)
@@ -316,7 +400,7 @@ impl Island {
         let s = self.scale;
         let mon = crate::dock::Dock::monitor_rect();
         let w = (self.cfg.expanded_width * s).ceil() as i32 + 2;
-        let h = ((self.top() + EXPANDED_H) * s).ceil() as i32 + 2;
+        let h = ((self.top() + EXPANDED_H + LYRICS_H) * s).ceil() as i32 + 2;
         let x = mon.left + (mon.right - mon.left - w) / 2;
         self.win_w = w as f32;
         unsafe {
@@ -370,8 +454,23 @@ impl Island {
             Mode::Compact => (self.compact_w, self.compact_height() * s),
             Mode::Volume => (VOLUME_W * s, self.compact_height() * s),
             Mode::Notification => (self.cfg.expanded_width * s, NOTIFY_H * s),
-            Mode::Expanded => (self.cfg.expanded_width * s, EXPANDED_H * s),
+            Mode::Expanded => (self.cfg.expanded_width * s, self.card_height() * s),
         }
+    }
+
+    /// Lyrics are on in the settings and in the card.
+    fn lyrics_open(&self) -> bool {
+        self.cfg.lyrics && self.show_lyrics
+    }
+
+    /// Height of the media card, in logical pixels.
+    fn card_height(&self) -> f32 {
+        EXPANDED_H + if self.lyrics_open() { LYRICS_H } else { 0.0 }
+    }
+
+    /// Top of the volume row, in logical pixels.
+    fn volume_row_top(&self) -> f32 {
+        CARD_M + ART + 12.0 + PROGRESS_ROW + 4.0 + CONTROLS_ROW + 4.0 + if self.lyrics_open() { LYRICS_H } else { 0.0 }
     }
 
     fn apply_mode(&mut self, force: bool) {
@@ -404,6 +503,12 @@ impl Island {
         self.volume_layer.root.SetOpacity(if self.mode == Mode::Volume { 1.0 } else { 0.0 })?;
         self.notify_layer.root.SetOpacity(if self.mode == Mode::Notification { 1.0 } else { 0.0 })?;
         self.set_bars_playing(self.mode == Mode::Compact && self.media.as_ref().is_some_and(|m| m.playing))?;
+        if self.mode == Mode::Expanded {
+            self.ensure_lyrics();
+            self.start_progress();
+        } else {
+            self.stop_progress();
+        }
 
         if self.mode == Mode::Hidden {
             unsafe {
@@ -480,7 +585,14 @@ impl Island {
         if key != self.art_key {
             self.art_key = key;
             self.art_brush = match &media.artwork {
-                Some(a) => Some(self.comp.graphics.image_brush(a.size, a.size, &a.bgra, (96.0 * s) as u32)?),
+                Some(a) => {
+                    let out_h = (ART * s) as u32;
+                    let out_w = out_h * a.size / a.height.max(1);
+                    let brush = self.comp.graphics.image_brush_sized(a.size, a.height, &a.bgra, out_w, out_h)?;
+                    // The compact pill shows a square: crop wide thumbnails.
+                    brush.SetStretch(CompositionStretch::UniformToFill)?;
+                    Some(brush)
+                }
                 None => None,
             };
         }
@@ -520,13 +632,14 @@ impl Island {
         }
         self.compact_w = (bars_x + 3.0 * bw + 2.0 * gap + 14.0 * s).ceil();
 
-        // Expanded: big art left, text and controls right.
+        // Expanded: header (art, title, artist, app), progress, controls.
         let ew = self.cfg.expanded_width * s;
-        let m = 18.0 * s;
-        let big = ART * s;
-        self.expanded.art.set_rect(m, m, big, big, 14.0 * s)?;
-        let col = m + big + 16.0 * s;
-        let col_w = ew - col - m;
+        let m = CARD_M * s;
+        let art_h = ART * s;
+        let art_w = if media.is_video() { (art_h * 16.0 / 9.0).round() } else { art_h };
+        self.expanded.art.set_rect(m, m, art_w, art_h, 10.0 * s)?;
+        let col = m + art_w + 14.0 * s;
+        let col_w = ew - col - m - 18.0 * s;
         let (_, t1) =
             self.text(&self.expanded.title, &media.title, Style(TEXT_FONT, 15.0, Weight::SemiBold, 245), col_w)?;
         self.expanded.title.SetOffset(Vector3 { x: col, y: m + 2.0 * s, z: 0.0 })?;
@@ -539,27 +652,59 @@ impl Island {
         self.expanded.artist.SetOffset(Vector3 { x: col, y: m + 2.0 * s + t1 + 1.0 * s, z: 0.0 })?;
         self.text(&self.expanded.app, &media.app_name(), Style(TEXT_FONT, 11.0, Weight::Regular, 120), col_w)?;
         self.expanded.app.SetOffset(Vector3 { x: col, y: m + 4.0 * s + t1 + t2, z: 0.0 })?;
+        let (pw, _) = self.text(
+            &self.expanded.pin,
+            &GLYPH_PIN.to_string(),
+            Style(ICON_FONT, 11.0, Weight::Regular, 200),
+            30.0 * s,
+        )?;
+        self.expanded.pin.SetOffset(Vector3 { x: (ew - m - pw).round(), y: m, z: 0.0 })?;
+        self.expanded.pin.SetIsVisible(self.pinned)?;
 
         self.buttons.retain(|b| b.4 == Button::VolumeTrack);
-        self.buttons.push((m, m, m + big, m + big, Button::Source));
+        self.buttons.push((m, m, m + art_w, m + art_h, Button::Source));
+
+        // Progress: elapsed, bar, remaining.
+        let row = m + art_h + 12.0 * s;
+        let cy = row + PROGRESS_ROW * s / 2.0;
+        let label_w = 44.0 * s;
+        let th = 4.0 * s;
+        let bx = m + label_w;
+        let bw = ew - 2.0 * m - 2.0 * label_w;
+        self.bar = (bx, (cy - th / 2.0).round(), bw, th);
+        self.expanded.bar_track.set_rect(bx, self.bar.1, bw, th, th / 2.0)?;
+        let has_timeline = media.duration_ms > 0;
+        for v in [&self.expanded.bar_track.visual, &self.expanded.bar_fill.visual] {
+            v.SetIsVisible(has_timeline)?;
+        }
+        self.expanded.elapsed.SetIsVisible(has_timeline)?;
+        self.expanded.remaining.SetIsVisible(has_timeline)?;
+        if has_timeline {
+            self.buttons.push((bx - 4.0 * s, cy - 9.0 * s, bx + bw + 4.0 * s, cy + 9.0 * s, Button::Seek));
+        }
+        self.second_drawn = None;
+
+        // Controls: lyrics toggle on the left, transport in the middle.
+        let row = row + PROGRESS_ROW * s + 4.0 * s;
+        let row_center = row + CONTROLS_ROW * s / 2.0;
+        let slot = 56.0 * s;
+        let mid = ew / 2.0;
         let glyphs = [
-            (&self.expanded.prev, GLYPH_PREV, media.can_previous, Button::Previous, 16.0),
+            (&self.expanded.prev, GLYPH_PREV, media.can_previous, Button::Previous, 16.0, mid - slot),
             (
                 &self.expanded.play,
                 if media.playing { GLYPH_PAUSE } else { GLYPH_PLAY },
                 media.can_play_pause,
                 Button::PlayPause,
                 22.0,
+                mid,
             ),
-            (&self.expanded.next, GLYPH_NEXT, media.can_next, Button::Next, 16.0),
+            (&self.expanded.next, GLYPH_NEXT, media.can_next, Button::Next, 16.0, mid + slot),
         ];
-        let slot = col_w / 3.0;
-        let row_center = m + big - 16.0 * s;
-        for (i, (sprite, glyph, enabled, button, size)) in glyphs.into_iter().enumerate() {
+        for (sprite, glyph, enabled, button, size, cx) in glyphs {
             let alpha = if enabled { 240 } else { 70 };
             let (gw, gh) =
                 self.text(sprite, &glyph.to_string(), Style(ICON_FONT, size, Weight::Regular, alpha), 64.0 * s)?;
-            let cx = col + slot * (i as f32 + 0.5);
             sprite.SetOffset(Vector3 { x: (cx - gw / 2.0).round(), y: (row_center - gh / 2.0).round(), z: 0.0 })?;
             if enabled {
                 self.buttons.push((
@@ -571,7 +716,220 @@ impl Island {
                 ));
             }
         }
+        let lyrics_btn = &self.expanded.lyrics_btn;
+        lyrics_btn.SetIsVisible(self.cfg.lyrics)?;
+        if self.cfg.lyrics {
+            let alpha = if self.show_lyrics { 240 } else { 110 };
+            let (gw, gh) = self.text(
+                lyrics_btn,
+                &GLYPH_LYRICS.to_string(),
+                Style(ICON_FONT, 15.0, Weight::Regular, alpha),
+                40.0 * s,
+            )?;
+            let cx = m + 14.0 * s;
+            lyrics_btn.SetOffset(Vector3 { x: (cx - gw / 2.0).round(), y: (row_center - gh / 2.0).round(), z: 0.0 })?;
+            self.buttons.push((
+                cx - 20.0 * s,
+                row_center - 20.0 * s,
+                cx + 20.0 * s,
+                row_center + 20.0 * s,
+                Button::Lyrics,
+            ));
+        }
+        self.lyric_drawn = None;
+        self.render_card_volume()?;
+        self.update_progress();
         Ok(())
+    }
+
+    // -------------------------------------------------- progress and lyrics
+
+    fn start_progress(&mut self) {
+        if !self.progress_running {
+            self.progress_running = true;
+            unsafe {
+                SetTimer(Some(self.hwnd), TIMER_PROGRESS, PROGRESS_MS, None);
+            }
+        }
+        self.update_progress();
+    }
+
+    fn stop_progress(&mut self) {
+        if self.progress_running {
+            self.progress_running = false;
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), TIMER_PROGRESS);
+            }
+        }
+    }
+
+    /// Moves the bar, the time labels and the lyric line to the position
+    /// now. Redraws text only when the second or the line changes.
+    fn update_progress(&mut self) {
+        if let Err(e) = self.try_update_progress() {
+            log::debug!("island progress: {e}");
+        }
+    }
+
+    fn try_update_progress(&mut self) -> Result<()> {
+        let Some(media) = self.media.as_ref() else { return Ok(()) };
+        let pos = media.position_now();
+        let dur = media.duration_ms;
+        if dur > 0 {
+            let s = self.scale;
+            let (bx, by, bw, th) = self.bar;
+            let fill = (bw * pos as f32 / dur as f32).clamp(th, bw);
+            self.expanded.bar_fill.set_rect(bx, by, fill, th, th / 2.0)?;
+            let seconds = (pos / 1000, dur.saturating_sub(pos) / 1000);
+            if self.second_drawn != Some(seconds) {
+                self.second_drawn = Some(seconds);
+                let ew = self.cfg.expanded_width * s;
+                let m = CARD_M * s;
+                let style = Style(TEXT_FONT, 11.0, Weight::SemiBold, 170);
+                let (_, eh) = self.text(&self.expanded.elapsed, &lyrics::clock(pos), style, 44.0 * s)?;
+                let remaining = format!("-{}", lyrics::clock(dur.saturating_sub(pos)));
+                let (rw, _) = self.text(&self.expanded.remaining, &remaining, style, 44.0 * s)?;
+                let cy = by + th / 2.0;
+                self.expanded.elapsed.SetOffset(Vector3 { x: m, y: (cy - eh / 2.0).round(), z: 0.0 })?;
+                self.expanded.remaining.SetOffset(Vector3 {
+                    x: (ew - m - rw).round(),
+                    y: (cy - eh / 2.0).round(),
+                    z: 0.0,
+                })?;
+            }
+        }
+        let line = match &self.lyrics {
+            LyricsState::Ready(l) if l.synced() => lyrics::current(&l.lines, pos),
+            _ => None,
+        };
+        if self.lyric_drawn != Some(line) {
+            self.lyric_drawn = Some(line);
+            self.render_lyrics(line)?;
+        }
+        Ok(())
+    }
+
+    /// Draws the lyrics area: the line sung now in bold, the next one dim.
+    fn render_lyrics(&self, line: Option<usize>) -> Result<()> {
+        let e = &self.expanded;
+        let open = self.lyrics_open();
+        e.line_now.SetIsVisible(open)?;
+        e.line_next.SetIsVisible(open)?;
+        if !open {
+            return Ok(());
+        }
+        let s = self.scale;
+        let ew = self.cfg.expanded_width * s;
+        let m = CARD_M * s;
+        let max = ew - 2.0 * m;
+        let lang = self.lang;
+        let (now, next): (String, String) = match &self.lyrics {
+            LyricsState::Idle | LyricsState::Loading => {
+                (words(lang, "Looking for lyrics…", "Procurando a letra…").into(), String::new())
+            }
+            LyricsState::Missing => (
+                words(lang, "No lyrics found", "Letra não encontrada").into(),
+                words(lang, "Lyrics come from LRCLIB", "As letras vêm do LRCLIB").into(),
+            ),
+            LyricsState::Ready(l) if l.instrumental => {
+                (words(lang, "Instrumental", "Instrumental").into(), String::new())
+            }
+            LyricsState::Ready(l) if l.synced() => {
+                let text =
+                    |i: usize| l.lines.get(i).map(|x| if x.text.is_empty() { "♪".to_string() } else { x.text.clone() });
+                match line {
+                    None => ("♪".into(), text(0).unwrap_or_default()),
+                    Some(i) => (text(i).unwrap_or_default(), text(i + 1).unwrap_or_default()),
+                }
+            }
+            LyricsState::Ready(l) => (
+                words(lang, "Lyrics without timing", "Letra sem sincronização").into(),
+                l.plain.lines().find(|x| !x.trim().is_empty()).unwrap_or_default().to_string(),
+            ),
+        };
+        let synced = matches!(&self.lyrics, LyricsState::Ready(l) if l.synced());
+        let top = (CARD_M + ART + 12.0 + PROGRESS_ROW + 4.0 + CONTROLS_ROW) * s;
+        let now_style = if synced {
+            Style(TEXT_FONT, 15.5, Weight::SemiBold, 250)
+        } else {
+            Style(TEXT_FONT, 13.0, Weight::Regular, 170)
+        };
+        let (_, nh) = self.text(&e.line_now, &now, now_style, max)?;
+        e.line_now.SetOffset(Vector3 { x: m, y: top.round(), z: 0.0 })?;
+        self.text(&e.line_next, &next, Style(TEXT_FONT, 13.0, Weight::Regular, 115), max)?;
+        e.line_next.SetOffset(Vector3 { x: m, y: (top + nh + 3.0 * s).round(), z: 0.0 })?;
+        Ok(())
+    }
+
+    /// Looks the playing track's lyrics up when the card is open: from
+    /// memory, else on a background thread (disk cache, then LRCLIB).
+    fn ensure_lyrics(&mut self) {
+        if !self.lyrics_open() {
+            return;
+        }
+        let Some(m) = self.media.as_ref() else { return };
+        let Some(query) = Query::from_player(&m.title, &m.artist, &m.album, m.duration_ms) else {
+            if self.lyrics != LyricsState::Missing {
+                self.lyrics_key = 0;
+                self.set_lyrics(LyricsState::Missing);
+            }
+            return;
+        };
+        let key = query.key();
+        if key == self.lyrics_key {
+            return;
+        }
+        self.lyrics_key = key;
+        match self.lyrics_memory.get(&key).cloned() {
+            Some(found) => self.set_lyrics(found.map_or(LyricsState::Missing, LyricsState::Ready)),
+            None => {
+                self.set_lyrics(LyricsState::Loading);
+                shell_win::lyrics::fetch(self.hwnd, WM_ISLAND_LYRICS, query);
+            }
+        }
+    }
+
+    fn on_lyrics(&mut self, key: u64, found: Option<Lyrics>) {
+        if self.lyrics_memory.len() >= LYRICS_MEMORY {
+            self.lyrics_memory.clear();
+        }
+        self.lyrics_memory.insert(key, found.clone());
+        if key == self.lyrics_key {
+            self.set_lyrics(found.map_or(LyricsState::Missing, LyricsState::Ready));
+        }
+    }
+
+    fn set_lyrics(&mut self, state: LyricsState) {
+        self.lyrics = state;
+        self.lyric_drawn = None;
+        self.update_progress();
+    }
+
+    /// Opens or closes the lyrics area; the card grows or shrinks.
+    fn toggle_lyrics(&mut self) {
+        self.show_lyrics = !self.show_lyrics;
+        self.render_media();
+        self.render_lyrics(None).ok();
+        self.ensure_lyrics();
+        self.apply_mode(true);
+    }
+
+    fn set_pinned(&mut self, pinned: bool) {
+        self.pinned = pinned;
+        let _ = self.expanded.pin.SetIsVisible(pinned);
+        if pinned {
+            self.want_expanded = true;
+            self.apply_mode(false);
+        }
+    }
+
+    /// Language of the card's own words.
+    pub fn set_lang(&mut self, lang: Lang) {
+        if lang != self.lang {
+            self.lang = lang;
+            self.lyric_drawn = None;
+            self.update_progress();
+        }
     }
 
     /// Equalizer bars dance while music plays (animated by the compositor).
@@ -579,7 +937,7 @@ impl Island {
         let c = &self.comp.compositor;
         for (i, bar) in self.compact.bars.iter().enumerate() {
             bar.StopAnimation(h!("Scale"))?;
-            if playing {
+            if playing && crate::theme::animations() {
                 let a = c.CreateVector3KeyFrameAnimation()?;
                 let lo = Vector3 { x: 1.0, y: 0.3, z: 1.0 };
                 let hi = Vector3 { x: 1.0, y: 1.0, z: 1.0 };
@@ -608,10 +966,8 @@ impl Island {
     fn render_card_volume(&mut self) -> Result<()> {
         let s = self.scale;
         let ew = self.cfg.expanded_width * s;
-        let m = 18.0 * s;
-        let row = m + ART * s + 12.0 * s;
-        let row_h = (EXPANDED_H * s - m) - row;
-        let cy = row + row_h / 2.0;
+        let m = CARD_M * s;
+        let cy = (self.volume_row_top() + VOLUME_ROW / 2.0) * s;
         let e = &self.expanded;
         let (gw, gh) = self.text(
             &e.vol_icon,
@@ -706,7 +1062,7 @@ impl Island {
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_EXPAND);
         }
-        if self.want_expanded {
+        if self.want_expanded && !self.pinned {
             let since = *self.outside_since.get_or_insert_with(Instant::now);
             if since.elapsed().as_millis() < COLLAPSE_AFTER_MS {
                 return;
@@ -748,6 +1104,25 @@ impl Island {
             self.next_toast();
             return;
         }
+        let (px, py) = (x - self.plate.0, y - self.plate.1);
+        let hit = (self.mode == Mode::Expanded)
+            .then(|| self.buttons.iter().find(|(x0, y0, x1, y1, _)| px >= *x0 && px <= *x1 && py >= *y0 && py <= *y1))
+            .flatten()
+            .copied();
+        // A double-click outside the buttons pins the card open (or unpins it).
+        if hit.is_none() && self.media.is_some() {
+            let limit = unsafe { GetDoubleClickTime() } as u128;
+            let near = |(t, cx, cy): (Instant, f32, f32)| {
+                t.elapsed().as_millis() <= limit
+                    && (cx - x).abs() < 8.0 * self.scale
+                    && (cy - y).abs() < 8.0 * self.scale
+            };
+            if self.last_click.take().is_some_and(near) {
+                self.set_pinned(!self.pinned);
+                return;
+            }
+            self.last_click = Some((Instant::now(), x, y));
+        }
         if self.mode != Mode::Expanded {
             if self.media.is_some() {
                 self.want_expanded = true;
@@ -755,12 +1130,7 @@ impl Island {
             }
             return;
         }
-        let (px, py) = (x - self.plate.0, y - self.plate.1);
-        let Some(&(x0, _, x1, _, button)) =
-            self.buttons.iter().find(|(x0, y0, x1, y1, _)| px >= *x0 && px <= *x1 && py >= *y0 && py <= *y1)
-        else {
-            return;
-        };
+        let Some((x0, _, x1, _, button)) = hit else { return };
         let send = |c| {
             if let Some(m) = &self.media_service {
                 m.send(c);
@@ -771,6 +1141,20 @@ impl Island {
             Button::PlayPause => send(Command::PlayPause),
             Button::Next => send(Command::Next),
             Button::Source => self.activate_source(),
+            Button::Lyrics => self.toggle_lyrics(),
+            Button::Seek => {
+                if let Some(m) = self.media.as_mut().filter(|m| m.duration_ms > 0) {
+                    let at = ((px - self.bar.0) / self.bar.2.max(1.0)).clamp(0.0, 1.0);
+                    let ms = (at as f64 * m.duration_ms as f64) as u64;
+                    // Show it at once; the player confirms through the timeline.
+                    m.position_ms = ms;
+                    m.read_at = Some(Instant::now());
+                    if let Some(service) = &self.media_service {
+                        service.send(Command::Seek(ms));
+                    }
+                    self.update_progress();
+                }
+            }
             Button::VolumeTrack => {
                 let track = (x1 - x0 - 12.0 * self.scale).max(1.0);
                 let level = ((px - x0 - 6.0 * self.scale) / track).clamp(0.0, 1.0);
@@ -922,9 +1306,22 @@ impl Island {
 
     fn on_media(&mut self, media: Option<MediaInfo>) {
         let had = self.media.is_some();
+        // Only the timeline moved: no need to redraw the whole card.
+        let strip = |m: &MediaInfo| MediaInfo { position_ms: 0, read_at: None, ..m.clone() };
+        if let (Some(old), Some(new)) = (self.media.as_ref(), media.as_ref()) {
+            if strip(old) == strip(new) {
+                self.media = media;
+                self.update_progress();
+                return;
+            }
+        }
         self.media = media;
         if self.media.is_none() {
             self.want_expanded = false;
+            self.pinned = false;
+        }
+        if self.mode == Mode::Expanded {
+            self.ensure_lyrics();
         }
         self.render_media();
         // The compact width depends on the title: re-apply even in the same mode.
@@ -943,6 +1340,9 @@ impl Island {
 
     pub fn apply_config(&mut self, cfg: IslandConfig, bar_height: f32) {
         let restart_volume = cfg.show_volume != self.cfg.show_volume;
+        if cfg.lyrics != self.cfg.lyrics {
+            self.show_lyrics = cfg.lyrics;
+        }
         self.cfg = cfg;
         self.bar_height = bar_height;
         match Self::make_glass(&self.comp.compositor, &self.cfg) {
@@ -993,6 +1393,11 @@ impl Island {
                 }
                 self.next_toast();
             }
+            WM_ISLAND_LYRICS => {
+                // SAFETY: posted by the lyrics thread with a leaked box.
+                let (key, found) = *unsafe { Box::from_raw(lparam.0 as *mut (u64, Option<Lyrics>)) };
+                self.on_lyrics(key, found);
+            }
             WM_ISLAND_VOLUME => self.on_volume(wparam.0 as f32 / 1000.0, lparam.0 != 0),
             WM_MOUSEMOVE => self.on_mouse_move(),
             WM_LBUTTONUP => {
@@ -1003,6 +1408,7 @@ impl Island {
             WM_MOUSEWHEEL => self.on_wheel(((wparam.0 >> 16) & 0xFFFF) as u16 as i16),
             WM_TIMER => match wparam.0 {
                 TIMER_POLL => self.poll(),
+                TIMER_PROGRESS => self.update_progress(),
                 TIMER_EXPAND => {
                     unsafe {
                         let _ = KillTimer(Some(self.hwnd), TIMER_EXPAND);
@@ -1042,7 +1448,7 @@ impl Island {
 
     pub fn shutdown(&mut self) {
         unsafe {
-            for t in [TIMER_POLL, TIMER_EXPAND, TIMER_SETTLE, TIMER_VOLUME, TIMER_NOTIFY] {
+            for t in [TIMER_POLL, TIMER_EXPAND, TIMER_SETTLE, TIMER_VOLUME, TIMER_NOTIFY, TIMER_PROGRESS] {
                 let _ = KillTimer(Some(self.hwnd), t);
             }
         }

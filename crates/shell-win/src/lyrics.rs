@@ -1,0 +1,126 @@
+//! Fetches synced lyrics from LRCLIB on a background thread, with a disk
+//! cache in `%LOCALAPPDATA%\Lunar\lyrics` so a song is asked for once.
+//!
+//! Results are posted to a window as `Box<(u64, Option<Lyrics>)>` in the
+//! `lparam`: the query key and what was found (None: nothing or offline).
+
+use lunar_core::lyrics::{from_cache, parse_record, pick_search, to_cache, Lyrics, Query};
+use std::path::PathBuf;
+use std::time::{Duration, SystemTime};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+
+/// A cached "not found" is asked again after this long: LRCLIB fills
+/// missing tracks over time.
+const MISS_TTL: Duration = Duration::from_secs(3 * 24 * 3600);
+
+fn cache_dir() -> PathBuf {
+    std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("Lunar")
+        .join("lyrics")
+}
+
+fn cache_file(key: u64) -> PathBuf {
+    cache_dir().join(format!("{key:016x}.lrc"))
+}
+
+/// Reads the disk cache. `Some(None)` is a recent cached miss.
+fn cached(key: u64) -> Option<Option<Lyrics>> {
+    let path = cache_file(key);
+    let text = std::fs::read_to_string(&path).ok()?;
+    let hit = from_cache(&text)?;
+    if hit.is_none() {
+        let age = std::fs::metadata(&path).and_then(|m| m.modified()).ok()?;
+        if SystemTime::now().duration_since(age).unwrap_or_default() > MISS_TTL {
+            return None;
+        }
+    }
+    Some(hit)
+}
+
+fn store(key: u64, lyrics: Option<&Lyrics>) {
+    let _ = std::fs::create_dir_all(cache_dir());
+    let _ = std::fs::write(cache_file(key), to_cache(lyrics));
+}
+
+enum Answer {
+    Found(String),
+    NotFound,
+    Failed,
+}
+
+fn get(url: &str) -> Answer {
+    match crate::weather::get_winhttp(url) {
+        Ok(body) => Answer::Found(body),
+        Err(e) if e.message().contains("HTTP 404") => Answer::NotFound,
+        Err(e) if e.message().starts_with("HTTP ") => {
+            log::debug!("lyrics: {}", e.message());
+            Answer::Failed
+        }
+        Err(_) => match crate::weather::get_winrt(url) {
+            Ok(body) => Answer::Found(body),
+            Err(e) => {
+                log::debug!("lyrics: {:#010x}", e.code().0);
+                Answer::Failed
+            }
+        },
+    }
+}
+
+/// Looks LRCLIB up: the exact record first, then a search.
+fn lookup(query: &Query) -> Result<Option<Lyrics>, ()> {
+    match get(&query.get_url()) {
+        Answer::Found(body) => {
+            if let Some(l) = parse_record(&body) {
+                return Ok(Some(l));
+            }
+        }
+        Answer::NotFound => {}
+        Answer::Failed => return Err(()),
+    }
+    match get(&query.search_url()) {
+        Answer::Found(body) => Ok(pick_search(&body, query.duration_s)),
+        Answer::NotFound => Ok(None),
+        Answer::Failed => Err(()),
+    }
+}
+
+/// Finds lyrics for `query` and posts them to `hwnd` as `msg`.
+pub fn fetch(hwnd: HWND, msg: u32, query: Query) {
+    let target = hwnd.0 as isize;
+    let spawned = std::thread::Builder::new().name("lunar-lyrics".into()).spawn(move || {
+        let key = query.key();
+        let found = match cached(key) {
+            Some(hit) => hit,
+            None => match lookup(&query) {
+                Ok(found) => {
+                    store(key, found.as_ref());
+                    found
+                }
+                // Offline or LRCLIB busy: not cached, tried again next time.
+                Err(()) => None,
+            },
+        };
+        log::debug!(
+            "lyrics for {:?}: {}",
+            query.title,
+            match &found {
+                Some(l) if l.synced() => "synced",
+                Some(l) if l.instrumental => "instrumental",
+                Some(_) => "plain",
+                None => "none",
+            }
+        );
+        let raw = Box::into_raw(Box::new((key, found)));
+        let posted = unsafe { PostMessageW(Some(HWND(target as *mut _)), msg, WPARAM(0), LPARAM(raw as isize)) };
+        if posted.is_err() {
+            // SAFETY: not queued, so still owned here.
+            drop(unsafe { Box::from_raw(raw) });
+        }
+    });
+    if let Err(e) = spawned {
+        log::warn!("lyrics thread not started: {e}");
+    }
+}

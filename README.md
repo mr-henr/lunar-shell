@@ -53,6 +53,9 @@ see the [roadmap](docs/roadmap.md).
 | Top bar: clock, date, CPU and RAM, Quick Settings and notifications | Implemented |
 | Launcher on the Windows key: apps, settings, folders, files, recent files, calculator, web search, type filters and exclusions; optional extra hotkey | Implemented |
 | Dynamic island: now playing from any app, media controls, volume | Implemented |
+| Media card: progress bar with seeking, synced lyrics (LRCLIB), video thumbnails, double-click to pin | Implemented |
+| Integrated with Windows: light or dark mode, accent, transparency, animation effects and high contrast followed live | Implemented |
+| Smart dock hiding: hides only while a window overlaps it | Implemented |
 | Control center: Wi-Fi, Bluetooth, volume and brightness | Implemented |
 | Notifications in the dynamic island | Implemented |
 | Clipboard history on Win + V: text, images and files, search, pin, paste | Implemented |

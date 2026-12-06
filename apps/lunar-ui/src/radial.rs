@@ -376,6 +376,7 @@ impl Radial {
     fn notice(&mut self, title: String, body: String, icon_of: Option<&str>, reveal: Option<String>) -> u32 {
         let icon = icon_of.and_then(icons::for_path).filter(|p| p.width == p.height).map(|p| Artwork {
             size: p.width,
+            height: p.height,
             bgra: p.bgra,
             key: 0,
         });

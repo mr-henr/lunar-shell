@@ -39,6 +39,27 @@ strength re-tints every live plate in place, without rebuilding visuals,
 and dropped plates are pruned. The Windows accent is read from
 `UISettings` at startup, on settings reload and on `WM_SETTINGCHANGE`.
 
+**Integrated with Windows.** `shell_win::prefs` reads the app mode (light
+or dark), transparency effects, animation effects (`UISettings` and
+`SPI_GETCLIENTAREAANIMATION`) and high contrast. `lunar_core::theme::resolve`
+turns `[theme]` and those preferences into one `Look` (accent, ink color,
+glass color and strength, animations; unit tested). On `WM_SETTINGCHANGE`
+the preferences are read again and, only when the look changed, every
+surface is redrawn. Text uses `theme::ink`, dark on light glass.
+
+**Motion.** `ui_kit::anim` remembers every implicit animation collection
+by weak reference, so turning animations off empties them all in place
+(and on refills them) without rebuilding visuals. The dock's own easing
+becomes instant, the equalizer bars stop and the wallpaper pauses.
+
+**Smart dock hiding.** With `hide_when_covered`, a WinEvent hook
+(`EVENT_OBJECT_DESTROY` to `EVENT_OBJECT_LOCATIONCHANGE`, out of context,
+skipping Lunar's own windows) posts at most one pending message to the
+dock when any top-level window moves, resizes, appears or closes; the dock
+waits 120 ms for the burst to settle and asks `desktop::overlaps` whether a
+visible, uncloaked, non-tool window of another app intersects its resting
+plate. Nothing polls beyond the existing 2 s watch timer.
+
 ## Tray icons
 
 `shell_win::tray` creates a window of class `Shell_TrayWnd`, kept topmost
@@ -252,7 +273,19 @@ compositor key-frame animations, so a playing track costs no CPU in Lunar.
   property and playback events, coalesces bursts, decodes the artwork with
   `BitmapDecoder` into a 192 px square and posts the result to the UI thread
   only when something visible changed. Play/pause, next and previous go back
-  through a channel.
+  through a channel. Timeline properties (position, length, last update)
+  are read with the rest; the card extrapolates the position from the
+  reading time, so the progress bar moves without asking the player again.
+  Wide thumbnails are kept 16:9 for videos. Seeking uses
+  `TryChangePlaybackPositionAsync`.
+- **Lyrics** (`lunar_core::lyrics`, `shell_win::lyrics`). When the card
+  opens, the track becomes a `Query` (video titles cleaned up, length
+  rounded to the LRCLIB ±2 s tolerance) whose stable key looks in memory,
+  then in the disk cache on a worker thread, then asks LRCLIB
+  (`/api/get`, falling back to `/api/search`) over WinHTTP with an
+  identifying User-Agent. LRC parsing and line lookup are pure and unit
+  tested. While open, a 150 ms timer moves the bar and redraws text only
+  when the second or the sung line changes.
 - **Volume** (`shell_win::audio`). `IAudioEndpointVolume` on the default
   playback device, with an `IAudioEndpointVolumeCallback` that posts every
   change (from any app or the keyboard) to the island.

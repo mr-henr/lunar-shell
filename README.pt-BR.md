@@ -53,6 +53,9 @@ implementadas; veja o [roadmap](docs/roadmap.md).
 | Barra superior: relógio, data, CPU e RAM, Configurações rápidas e notificações | Pronto |
 | Launcher na tecla Windows: apps, configurações, pastas, arquivos, arquivos recentes, calculadora, pesquisa na web, filtros por tipo e exclusões; atalho extra opcional | Pronto |
 | Ilha dinâmica: o que está tocando em qualquer app, controles de mídia, volume | Pronto |
+| Cartão de mídia: barra de progresso com avanço, letras sincronizadas (LRCLIB), miniaturas de vídeo, duplo clique para fixar | Pronto |
+| Integrado ao Windows: modo claro ou escuro, cor de destaque, transparência, efeitos de animação e alto contraste seguidos ao vivo | Pronto |
+| Dock que se esconde de forma inteligente: só quando uma janela a cobre | Pronto |
 | Central de controle: Wi-Fi, Bluetooth, volume e brilho | Pronto |
 | Notificações na ilha dinâmica | Implementado |
 | Histórico da área de transferência no Win + V: textos, imagens e arquivos, busca, fixar e colar | Implementado |

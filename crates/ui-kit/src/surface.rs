@@ -186,8 +186,20 @@ impl Graphics {
     /// Creates a brush from premultiplied BGRA pixels, resampled to `size` x
     /// `size` pixels with a high-quality filter.
     pub fn image_brush(&self, width: u32, height: u32, bgra: &[u8], size: u32) -> Result<CompositionSurfaceBrush> {
-        let size = size.max(1);
-        let brush = self.draw(size, size, |dc, x, y| unsafe {
+        self.image_brush_sized(width, height, bgra, size, size)
+    }
+
+    /// Like [`Self::image_brush`], drawn at `out_w` × `out_h` pixels.
+    pub fn image_brush_sized(
+        &self,
+        width: u32,
+        height: u32,
+        bgra: &[u8],
+        out_w: u32,
+        out_h: u32,
+    ) -> Result<CompositionSurfaceBrush> {
+        let (out_w, out_h) = (out_w.max(1), out_h.max(1));
+        let brush = self.draw(out_w, out_h, |dc, x, y| unsafe {
             let props = D2D1_BITMAP_PROPERTIES1 {
                 pixelFormat: D2D1_PIXEL_FORMAT {
                     format: DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -200,7 +212,7 @@ impl Graphics {
             };
             let bitmap =
                 dc.CreateBitmap(D2D_SIZE_U { width, height }, Some(bgra.as_ptr() as *const _), width * 4, &props)?;
-            let dest = D2D_RECT_F { left: x, top: y, right: x + size as f32, bottom: y + size as f32 };
+            let dest = D2D_RECT_F { left: x, top: y, right: x + out_w as f32, bottom: y + out_h as f32 };
             dc.DrawBitmap(&bitmap, Some(&dest), 1.0, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None);
             Ok(())
         })?;
