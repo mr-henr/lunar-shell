@@ -187,6 +187,10 @@ pub struct DockConfig {
     pub autohide: bool,
     /// Wait after the pointer leaves before hiding, in milliseconds.
     pub autohide_delay_ms: u32,
+    /// Hide only while a window overlaps the dock (maximized, full screen
+    /// or moved onto it); on a clear desktop the dock stays. Has no effect
+    /// when `autohide` is on, which hides it whenever the pointer leaves.
+    pub hide_when_covered: bool,
     /// Show only windows on the dock's own monitor; apps whose windows are
     /// all elsewhere leave the dock (pinned ones stay, without the dot).
     pub this_display_only: bool,
@@ -220,6 +224,7 @@ impl Default for DockConfig {
             divider: true,
             autohide: false,
             autohide_delay_ms: 700,
+            hide_when_covered: true,
             this_display_only: false,
         }
     }
@@ -259,11 +264,15 @@ pub struct ThemeConfig {
     /// `tint`; a preset ("graphite", "midnight", "plum", "forest",
     /// "espresso") or "#RRGGBB" colors them all.
     pub tint: String,
+    /// "Integrated with Windows": follow the system's light or dark mode,
+    /// accent color and transparency effects, ignoring `accent`, `tint` and
+    /// `glass`.
+    pub follow_windows: bool,
 }
 
 impl Default for ThemeConfig {
     fn default() -> Self {
-        Self { accent: "auto".into(), glass: 1.0, tint: "default".into() }
+        Self { accent: "auto".into(), glass: 1.0, tint: "default".into(), follow_windows: false }
     }
 }
 

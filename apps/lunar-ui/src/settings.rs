@@ -237,7 +237,7 @@ impl SettingsWindow {
         let (w, h) = self.size();
         let (w, h) = (w as f32, h as f32);
         let lang = self.lang;
-        let white = |a: u8| argb(a, 255, 255, 255);
+        let white = crate::theme::ink;
         let accent = crate::theme::accent;
         self.used = (0, 0);
         self.hits.clear();
@@ -288,7 +288,7 @@ impl SettingsWindow {
                     self.rect(r, th / 2.0, if on { accent(235) } else { white(40) })?;
                     let k = 16.0 * s;
                     let kx = if on { r.0 + tw - k - 3.0 * s } else { r.0 + 3.0 * s };
-                    self.rect((kx, r.1 + (th - k) / 2.0, k, k), k / 2.0, white(245))?;
+                    self.rect((kx, r.1 + (th - k) / 2.0, k, k), k / 2.0, argb(245, 255, 255, 255))?;
                     self.hits.push((r, Hit::Toggle(i)));
                 }
                 Control::Choice(options) => {

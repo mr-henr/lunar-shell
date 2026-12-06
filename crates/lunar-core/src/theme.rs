@@ -96,6 +96,64 @@ pub fn rotate_hue((r, g, b): (u8, u8, u8), degrees: f32) -> (u8, u8, u8) {
     (to(r1), to(g1), to(b1))
 }
 
+/// What Windows reports about the user's look and motion preferences.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct System {
+    pub light: bool,
+    pub transparency: bool,
+    pub animations: bool,
+    pub high_contrast: bool,
+    pub accent: Option<(u8, u8, u8)>,
+}
+
+/// The look every surface uses, resolved from `[theme]` and the system.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Look {
+    pub accent: (u8, u8, u8),
+    /// Text and icons are dark (on light glass).
+    pub dark_ink: bool,
+    /// One glass color for every surface, or each surface's own.
+    pub tint: Option<(u8, u8, u8)>,
+    /// Multiplies every glass tint's alpha; large values make it opaque.
+    pub glass: f32,
+    pub animations: bool,
+}
+
+/// Glass colors of the Windows-integrated look.
+const LIGHT_GLASS: (u8, u8, u8) = (0xF3, 0xF3, 0xF3);
+const DARK_GLASS: (u8, u8, u8) = (0x20, 0x20, 0x20);
+/// Glass strength that makes any tint fully opaque.
+const OPAQUE: f32 = 50.0;
+
+/// Resolves the look. Animations always follow Windows, so a user who
+/// turned them off gets none anywhere; high contrast always makes the
+/// glass opaque.
+pub fn resolve(cfg: &crate::config::ThemeConfig, sys: &System) -> Look {
+    let mut look = if cfg.follow_windows {
+        Look {
+            accent: sys.accent.map(readable).unwrap_or(DEFAULT_ACCENT),
+            dark_ink: sys.light,
+            tint: Some(if sys.light { LIGHT_GLASS } else { DARK_GLASS }),
+            // Windows' own surfaces are more solid than Lunar's default glass.
+            glass: if sys.transparency { 2.2 } else { OPAQUE },
+            animations: sys.animations,
+        }
+    } else {
+        Look {
+            accent: resolve_accent(&cfg.accent, sys.accent),
+            dark_ink: false,
+            tint: resolve_tint(&cfg.tint),
+            glass: cfg.glass,
+            animations: sys.animations,
+        }
+    };
+    if sys.high_contrast {
+        look.glass = OPAQUE;
+        look.tint = Some(if look.dark_ink { (255, 255, 255) } else { (0, 0, 0) });
+    }
+    look
+}
+
 /// A glass tint alpha scaled by the theme's glass strength (1.0 keeps it).
 pub fn scale_alpha(alpha: u8, strength: f32) -> u8 {
     (alpha as f32 * strength).round().clamp(0.0, 255.0) as u8
@@ -136,6 +194,35 @@ mod tests {
         assert_eq!(rotate_hue((255, 0, 0), -120.0), (0, 0, 255));
         assert_eq!(rotate_hue((128, 128, 128), 90.0), (128, 128, 128));
         assert_eq!(rotate_hue((76, 141, 255), 360.0), (76, 141, 255));
+    }
+
+    fn sys(light: bool, transparency: bool) -> System {
+        System { light, transparency, animations: true, high_contrast: false, accent: Some((0, 120, 215)) }
+    }
+
+    #[test]
+    fn integrated_look_follows_windows() {
+        let cfg = crate::config::ThemeConfig { follow_windows: true, ..Default::default() };
+        let light = resolve(&cfg, &sys(true, true));
+        assert!(light.dark_ink);
+        assert_eq!(light.tint, Some(LIGHT_GLASS));
+        assert_eq!(light.accent, (0, 120, 215));
+        let solid = resolve(&cfg, &sys(false, false));
+        assert!(!solid.dark_ink);
+        assert_eq!(scale_alpha(90, solid.glass), 255, "no transparency means opaque glass");
+    }
+
+    #[test]
+    fn own_look_and_system_overrides() {
+        let cfg = crate::config::ThemeConfig { tint: "plum".into(), glass: 0.5, ..Default::default() };
+        let mut s = sys(true, true);
+        s.animations = false;
+        let look = resolve(&cfg, &s);
+        assert!(!look.dark_ink, "Lunar's own look stays dark");
+        assert_eq!(look.glass, 0.5);
+        assert!(!look.animations, "animations always follow Windows");
+        s.high_contrast = true;
+        assert_eq!(scale_alpha(10, resolve(&cfg, &s).glass), 255);
     }
 
     #[test]

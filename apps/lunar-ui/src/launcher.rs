@@ -284,14 +284,14 @@ impl Launcher {
             Ok(s)
         };
 
-        let highlight = Pill::new(c, argb(34, 255, 255, 255))?;
+        let highlight = Pill::new(c, crate::theme::ink(34))?;
         highlight.visual.SetImplicitAnimations(&anim::implicit(c, 90, &["Offset"], &[])?)?;
         layer.InsertAtTop(&highlight.visual)?;
 
         let search_icon = sprite()?;
         let query = sprite()?;
         let caret = sprite()?;
-        caret.SetBrush(&c.CreateColorBrushWithColor(argb(230, 255, 255, 255))?)?;
+        caret.SetBrush(&c.CreateColorBrushWithColor(crate::theme::ink(230))?)?;
         let blink = c.CreateScalarKeyFrameAnimation()?;
         blink.InsertKeyFrame(0.0, 1.0)?;
         blink.InsertKeyFrame(0.48, 1.0)?;
@@ -304,12 +304,12 @@ impl Launcher {
 
         let mut chips = Vec::new();
         for _ in CHIPS {
-            let pill = Pill::new(c, argb(18, 255, 255, 255))?;
+            let pill = Pill::new(c, crate::theme::ink(18))?;
             layer.InsertAtTop(&pill.visual)?;
             chips.push((pill, sprite()?));
         }
         let separator = sprite()?;
-        separator.SetBrush(&c.CreateColorBrushWithColor(argb(28, 255, 255, 255))?)?;
+        separator.SetBrush(&c.CreateColorBrushWithColor(crate::theme::ink(28))?)?;
 
         let mut rows = Vec::new();
         for _ in 0..cfg.max_results {
@@ -702,7 +702,7 @@ impl Launcher {
                 font: ICON_FONT,
                 size: 20.0 * s,
                 weight: Weight::Regular,
-                color: argb(235, 255, 255, 255),
+                color: crate::theme::ink(235),
                 max_width: 64.0 * s,
             };
             g.text(&ch.to_string(), &style).ok().map(|t| Icon::Glyph(t.brush, t.width, t.height))
@@ -745,7 +745,7 @@ impl Launcher {
                 font: TEXT_FONT,
                 size: size * self.scale,
                 weight,
-                color: argb(alpha, 255, 255, 255),
+                color: crate::theme::ink(alpha),
                 max_width: max,
             },
         )?;
@@ -767,7 +767,7 @@ impl Launcher {
             font: ICON_FONT,
             size: 16.0 * s,
             weight: Weight::Regular,
-            color: argb(170, 255, 255, 255),
+            color: crate::theme::ink(170),
             max_width: 40.0 * s,
         };
         let glyph = self.comp.graphics.text(&GLYPH_SEARCH.to_string(), &icon_style)?;
@@ -806,7 +806,7 @@ impl Launcher {
             let (pill, sprite) = &self.v.chips[i];
             let (tw, th) = self.text(sprite, label, 12.5, Weight::SemiBold, if active { 245 } else { 175 }, w / 3.0)?;
             let cw = tw + 24.0 * s;
-            pill.set_color(&c, argb(if active { 64 } else { 16 }, 255, 255, 255))?;
+            pill.set_color(&c, crate::theme::ink(if active { 64 } else { 16 }))?;
             pill.set_rect(x, chip_y, cw, chip_h, chip_h / 2.0)?;
             at(sprite, x + 12.0 * s, chip_y + (chip_h - th) / 2.0)?;
             self.chip_zones.push((x, chip_y, x + cw, chip_y + chip_h));
@@ -1204,7 +1204,7 @@ impl Launcher {
                     font: ICON_FONT,
                     size: 20.0 * s,
                     weight: Weight::Regular,
-                    color: argb(235, 255, 255, 255),
+                    color: crate::theme::ink(235),
                     max_width: 64.0 * s,
                 };
                 let icon =

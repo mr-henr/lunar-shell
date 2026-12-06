@@ -24,6 +24,7 @@ pub mod launch;
 pub mod media;
 pub mod monitors;
 pub mod notifications;
+pub mod prefs;
 pub mod radios;
 pub mod recent;
 pub mod sysinfo;

@@ -67,7 +67,7 @@ fn accent() -> Color {
 }
 
 fn card_color() -> Color {
-    argb(16, 255, 255, 255)
+    crate::theme::ink(16)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -759,7 +759,7 @@ impl Widgets {
                 font,
                 size: size * self.scale,
                 weight,
-                color: argb(alpha, 255, 255, 255),
+                color: crate::theme::ink(alpha),
                 max_width: max_w.max(1.0),
             };
             let img = match wrap {
@@ -814,7 +814,7 @@ impl Widgets {
         let s = self.scale;
         let h = FIELD_H * s;
         let focused = self.field == which;
-        let bg = if focused { argb(40, 255, 255, 255) } else { argb(20, 255, 255, 255) };
+        let bg = if focused { crate::theme::ink(40) } else { crate::theme::ink(20) };
         self.rect(x, y, w, h, 8.0 * s, bg)?;
         if focused {
             // Accent underline marks the field being typed in.
@@ -919,9 +919,9 @@ impl Widgets {
         // Progress.
         let by = y + p + 22.0 * s + th;
         let bw = max;
-        self.rect(x + p, by, bw, 4.0 * s, 2.0 * s, argb(40, 255, 255, 255))?;
+        self.rect(x + p, by, bw, 4.0 * s, 2.0 * s, crate::theme::ink(40))?;
         let done = (self.pomodoro.progress(now).clamp(0.0, 1.0) * bw).max(4.0 * s);
-        self.rect(x + p, by, done, 4.0 * s, 2.0 * s, argb(235, 255, 255, 255))?;
+        self.rect(x + p, by, done, 4.0 * s, 2.0 * s, crate::theme::ink(235))?;
         // Buttons.
         let d = 30.0 * s;
         let bt = y + h - p - d;
@@ -933,7 +933,7 @@ impl Widgets {
         ];
         for (i, (glyph, hit, primary)) in buttons.into_iter().enumerate() {
             let bx = x + p + i as f32 * (d + 8.0 * s);
-            let color = if primary { argb(230, 255, 255, 255) } else { argb(30, 255, 255, 255) };
+            let color = if primary { crate::theme::ink(230) } else { crate::theme::ink(30) };
             self.rect(bx, bt, d, d, d / 2.0, color)?;
             let alpha = 240;
             let style = if primary {
@@ -1045,7 +1045,7 @@ impl Widgets {
         let (_, bh) = self.text_box(&text, style, max, Some(body_max), -10_000.0, -10_000.0)?;
         let body_h = bh.max(36.0 * s);
         let h = p + 20.0 * s + 8.0 * s + body_h + p;
-        let color = if focused { argb(26, 255, 255, 255) } else { card_color() };
+        let color = if focused { crate::theme::ink(26) } else { card_color() };
         self.rect(x, y, w, h, 14.0 * s, color)?;
         if focused {
             self.rect(x + p, y + h - 3.0 * s, w - 2.0 * p, 2.0 * s, 1.0 * s, accent())?;
@@ -1088,7 +1088,7 @@ impl Widgets {
             let mut ry = cy + 20.0 * s;
             for c in cards {
                 let color = match col {
-                    Column::Todo => argb(26, 255, 255, 255),
+                    Column::Todo => crate::theme::ink(26),
                     Column::Doing => crate::theme::accent(70),
                     Column::Done => argb(50, 87, 200, 140),
                 };

@@ -47,6 +47,9 @@ pub const WM_DOCK_DROP: u32 = WM_APP + 4;
 pub const WM_DOCK_FRAME: u32 = WM_APP + 5;
 /// A window finished moving (see `monitors::watch_moves`).
 pub const WM_DOCK_MOVED: u32 = WM_APP + 6;
+/// A window of another app moved, resized, appeared or closed (see
+/// `desktop::watch_layout`); checked for overlap with the dock.
+pub const WM_DOCK_LAYOUT: u32 = WM_APP + 7;
 
 const TIMER_REFRESH: usize = 1;
 pub const TIMER_WATCH: usize = 2;
@@ -60,6 +63,9 @@ const TIMER_PREVIEW: usize = 5;
 const PREVIEW_SWITCH_MS: u32 = 300;
 /// Hides the dock a moment after the pointer leaves, with `autohide`.
 const TIMER_AUTOHIDE: usize = 6;
+/// Checks whether a window overlaps the dock once window changes settle.
+const TIMER_COVER: usize = 7;
+const COVER_SETTLE_MS: u32 = 120;
 /// Width of the strip at the screen edge that brings a hidden dock back.
 const REVEAL_STRIP: i32 = 2;
 const HOVER_POLL_MS: u32 = 40;
@@ -215,6 +221,8 @@ pub struct Dock {
     /// How hidden the dock is now, 0 (shown) to 1 (off screen), and the goal.
     hidden: f32,
     hide_goal: bool,
+    /// A window overlaps the dock (with `hide_when_covered`).
+    covered: bool,
     /// App with windows under the pointer, for the previews.
     preview_hover: Option<String>,
     /// Previews to show, for the app to pick up.
@@ -303,6 +311,7 @@ impl Dock {
             radius: 0.0,
             hidden: 0.0,
             hide_goal: false,
+            covered: false,
             preview_hover: None,
             preview_request: None,
             previews_open: None,
@@ -357,7 +366,7 @@ impl Dock {
 
         let divider = c.CreateSpriteVisual()?;
         // Light enough to read on dark glass too.
-        divider.SetBrush(&c.CreateColorBrushWithColor(argb(150, 255, 255, 255))?)?;
+        divider.SetBrush(&c.CreateColorBrushWithColor(crate::theme::ink(150))?)?;
         divider.SetImplicitAnimations(&anim::implicit(c, 0, &["Offset"], &[])?)?;
 
         let icons_layer = c.CreateContainerVisual()?;
@@ -419,6 +428,11 @@ impl Dock {
         } else {
             monitors::stop_watching_moves();
         }
+        if self.cfg.dock.hide_when_covered && !self.cfg.dock.autohide {
+            shell_win::desktop::watch_layout(self.hwnd, WM_DOCK_LAYOUT);
+        } else {
+            shell_win::desktop::stop_watching_layout();
+        }
         if self.cfg.shell.hide_taskbar {
             taskbar::hide();
             taskbar::start_guard();
@@ -463,10 +477,12 @@ impl Dock {
             let _ = KillTimer(Some(self.hwnd), TIMER_SHRINK);
             let _ = KillTimer(Some(self.hwnd), TIMER_PREVIEW);
             let _ = KillTimer(Some(self.hwnd), TIMER_AUTOHIDE);
+            let _ = KillTimer(Some(self.hwnd), TIMER_COVER);
             let _ = UnregisterHotKey(Some(self.hwnd), HOTKEY_EMERGENCY);
             let _ = UnregisterHotKey(Some(self.hwnd), HOTKEY_LAUNCHER);
         }
         keyboard::uninstall();
+        shell_win::desktop::stop_watching_layout();
         dragdrop::revoke(self.hwnd);
         if let Some(mut bar) = self.appbar.take() {
             bar.remove();
@@ -529,7 +545,7 @@ impl Dock {
         let _ = self.glass.set_corner_radius(self.radius);
         // A hidden dock comes back when the pointer touches the screen edge,
         // so the window must reach it; the margin becomes an empty band.
-        let autohide = d.autohide;
+        let autohide = d.autohide || d.hide_when_covered;
         self.gap = if autohide { margin as f32 } else { 0.0 };
         let margin = if autohide { 0 } else { margin };
         let content = (self.metrics.thickness() + self.lift_px + self.label_room).ceil() as i32;
@@ -593,7 +609,7 @@ impl Dock {
         visual.SetSize(Vector2 { x: self.metrics.icon, y: self.metrics.icon })?;
         visual.SetImplicitAnimations(&self.item_anim)?;
         let dot = c.CreateSpriteVisual()?;
-        dot.SetBrush(&c.CreateColorBrushWithColor(argb(220, 255, 255, 255))?)?;
+        dot.SetBrush(&c.CreateColorBrushWithColor(crate::theme::ink(220))?)?;
         dot.SetSize(Vector2 { x: DOT, y: DOT })?;
         dot.SetImplicitAnimations(&self.item_anim)?;
         let geometry = c.CreateRoundedRectangleGeometry()?;
@@ -763,7 +779,8 @@ impl Dock {
         let now = Instant::now();
         let dt = (now - self.last_frame).as_secs_f32().min(0.05);
         self.last_frame = now;
-        let tau = self.cfg.dock.animation_ms as f32 / 1000.0 / 3.0;
+        // No motion at all when Windows' animation effects are off.
+        let tau = if crate::theme::animations() { self.cfg.dock.animation_ms as f32 / 1000.0 / 3.0 } else { 0.0 };
         let ease = |tau: f32| if tau <= 0.0 { 1.0 } else { 1.0 - (-dt / tau).exp() };
         let k = ease(tau);
         let dragging = self.press.as_ref().is_some_and(|p| p.dragging);
@@ -835,7 +852,7 @@ impl Dock {
             }
         }
         moving |= approach(&mut self.glow_alpha, if glow_target.is_some() { 1.0 } else { 0.0 }, k, 0.002);
-        let hide = self.cfg.dock.autohide && self.hide_goal && !hovering && !dragging;
+        let hide = self.hides() && self.hide_goal && !hovering && !dragging;
         moving |= approach(&mut self.hidden, if hide { 1.0 } else { 0.0 }, ease(tau * 1.5), 0.001);
         moving
     }
@@ -1042,7 +1059,7 @@ impl Dock {
                 font: LABEL_FONT,
                 size: LABEL_SIZE * s,
                 weight: Weight::Regular,
-                color: argb(240, 255, 255, 255),
+                color: crate::theme::ink(240),
                 max_width,
             },
         )?;
@@ -1564,8 +1581,14 @@ impl Dock {
         self.shown_layout().hit(self.main_axis(pt), &self.metrics)
     }
 
+    /// The dock may slide away now: always with `autohide`, or while a
+    /// window overlaps it with `hide_when_covered`.
+    fn hides(&self) -> bool {
+        self.cfg.dock.autohide || self.covered
+    }
+
     fn schedule_autohide(&self) {
-        if self.cfg.dock.autohide {
+        if self.hides() {
             unsafe {
                 SetTimer(Some(self.hwnd), TIMER_AUTOHIDE, self.cfg.dock.autohide_delay_ms.max(1), None);
             }
@@ -1713,7 +1736,7 @@ impl Dock {
                 let busy = self.press.is_some() || self.incoming.is_some() || self.previews_open.is_some();
                 if busy {
                     self.schedule_autohide();
-                } else if self.cursor.is_none() {
+                } else if self.cursor.is_none() && self.hides() {
                     self.hide_goal = true;
                     self.render();
                 }
@@ -1733,8 +1756,15 @@ impl Dock {
                     self.update_region();
                 }
             }
+            TIMER_COVER => {
+                unsafe {
+                    let _ = KillTimer(Some(self.hwnd), TIMER_COVER);
+                }
+                self.update_covered();
+            }
             TIMER_WATCH => {
                 self.update_fullscreen();
+                self.update_covered();
                 // Explorer sometimes brings its taskbar back (updates, restarts).
                 if self.taskbar_hidden && taskbar::any_visible() {
                     taskbar::hide();
@@ -1808,6 +1838,71 @@ impl Dock {
     }
 
     /// A window was moved or resized by the user.
+    /// A window of another app changed (see `WM_DOCK_LAYOUT`).
+    pub fn on_layout_changed(&mut self) {
+        shell_win::desktop::layout_handled();
+        self.settle_cover();
+    }
+
+    /// Checks for overlap shortly, once a burst of window changes (a drag,
+    /// a maximize animation) settles.
+    fn settle_cover(&self) {
+        if self.cfg.dock.hide_when_covered && !self.cfg.dock.autohide {
+            unsafe {
+                SetTimer(Some(self.hwnd), TIMER_COVER, COVER_SETTLE_MS, None);
+            }
+        }
+    }
+
+    /// The dock's resting plate, with the band to the screen edge, in
+    /// screen coordinates.
+    fn plate_screen_rect(&self) -> RECT {
+        let rest = layout::compute(self.items.len(), &self.metrics, self.axis_len, None);
+        let (mut start, mut end) =
+            (rest.plate_start.floor() as i32, (rest.plate_start + rest.plate_length).ceil() as i32);
+        if self.cfg.dock.stretch {
+            (start, end) = (0, self.axis_len.ceil() as i32);
+        }
+        let t = self.thickness as i32;
+        let gap = self.gap as i32;
+        let pt = self.plate_thickness().ceil() as i32;
+        let (c0, c1) = match self.cfg.dock.position {
+            DockPosition::Left => (0, gap + pt),
+            _ => (t - pt, t + gap),
+        };
+        let mut win = RECT::default();
+        unsafe {
+            let _ = GetWindowRect(self.hwnd, &mut win);
+        }
+        if self.vertical() {
+            RECT { left: win.left + c0, top: win.top + start, right: win.left + c1, bottom: win.top + end }
+        } else {
+            RECT { left: win.left + start, top: win.top + c0, right: win.left + end, bottom: win.top + c1 }
+        }
+    }
+
+    /// Hides the dock while a window overlaps it and brings it back when
+    /// none does (with `hide_when_covered`).
+    fn update_covered(&mut self) {
+        let smart = self.cfg.dock.hide_when_covered && !self.cfg.dock.autohide;
+        let now = smart && !self.fullscreen && shell_win::desktop::overlaps(self.plate_screen_rect());
+        if now == self.covered {
+            return;
+        }
+        self.covered = now;
+        log::debug!("dock {}", if now { "covered: hiding" } else { "uncovered: showing" });
+        if now {
+            self.schedule_autohide();
+        } else if !self.cfg.dock.autohide {
+            self.hide_goal = false;
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), TIMER_AUTOHIDE);
+            }
+            self.update_region();
+            self.render();
+        }
+    }
+
     pub fn on_window_moved(&mut self) {
         if self.cfg.dock.this_display_only {
             self.schedule_refresh();
@@ -1818,6 +1913,7 @@ impl Dock {
     pub fn on_registered_message(&mut self, msg: u32, _wparam: WPARAM) -> Option<()> {
         if msg == self.shell_msg && msg != 0 {
             self.update_fullscreen();
+            self.settle_cover();
             self.schedule_refresh();
             return Some(());
         }
@@ -1873,6 +1969,8 @@ impl Dock {
         if !self.cfg.dock.autohide {
             self.hide_goal = false;
         }
+        self.covered = false;
+        self.update_covered();
         self.schedule_autohide();
         self.render();
     }

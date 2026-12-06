@@ -6,7 +6,9 @@
 //! process stays small and idle when nothing moves.
 
 use crate::control::ControlCenter;
-use crate::dock::{Dock, TIMER_WATCH, WM_APPBAR, WM_DOCK_DROP, WM_DOCK_FRAME, WM_DOCK_MOVED, WM_WINKEY};
+use crate::dock::{
+    Dock, TIMER_WATCH, WM_APPBAR, WM_DOCK_DROP, WM_DOCK_FRAME, WM_DOCK_LAYOUT, WM_DOCK_MOVED, WM_WINKEY,
+};
 use crate::island::Island;
 use crate::launcher::Launcher;
 use crate::previews::Previews;
@@ -283,6 +285,7 @@ impl App {
             WM_CAPTURECHANGED => d.on_capture_lost(),
             WM_DOCK_FRAME => d.on_frame(),
             WM_DOCK_MOVED => d.on_window_moved(),
+            WM_DOCK_LAYOUT => d.on_layout_changed(),
             WM_DOCK_DROP => {
                 let Some(kind) = DropKind::from_wparam(wparam) else { return Some(LRESULT(REFUSE)) };
                 // SAFETY: sent synchronously by the drop target with a
@@ -317,8 +320,9 @@ impl App {
             WM_APPBAR => d.on_appbar_notify(wparam.0 as u32, lparam),
             WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SETTINGCHANGE => {
                 if msg == WM_SETTINGCHANGE {
-                    // The Windows accent color may have changed.
-                    crate::theme::refresh_accent();
+                    // Light or dark mode, the accent, transparency or
+                    // animations may have changed: redrawn after the message.
+                    crate::theme::refresh();
                 }
                 d.on_display_change();
             }
@@ -330,7 +334,7 @@ impl App {
     /// Work that follows any message: settings changed by a surface, and
     /// hiding the top bar with the dock while a full-screen app runs.
     fn after_message(&mut self) {
-        if self.dock.take_reload_request() || self.settings.take_changed() {
+        if self.dock.take_reload_request() | self.settings.take_changed() | crate::theme::take_changed() {
             self.reload();
         }
         if self.dock.take_settings_request() | self.launcher.take_settings_request() {

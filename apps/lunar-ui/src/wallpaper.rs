@@ -312,7 +312,9 @@ impl Wallpaper {
         }
         let hidden = self.parent.is_none()
             || (self.cfg.pause_when_covered && desktop::covered(monitors::chosen().rect))
-            || (self.cfg.pause_on_battery_saver && desktop::battery_saver());
+            || (self.cfg.pause_on_battery_saver && desktop::battery_saver())
+            // Windows' animation effects off: a still frame, no motion.
+            || !crate::theme::animations();
         self.set_playing(!hidden);
     }
 

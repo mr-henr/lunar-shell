@@ -185,7 +185,7 @@ impl TopBar {
         let s = self.scale;
         let img = self.comp.graphics.text(
             text,
-            &TextStyle { font, size: size * s, weight, color: argb(alpha, 255, 255, 255), max_width: self.width / 3.0 },
+            &TextStyle { font, size: size * s, weight, color: crate::theme::ink(alpha), max_width: self.width / 3.0 },
         )?;
         sprite.SetBrush(&img.brush)?;
         sprite.SetSize(Vector2 { x: img.width, y: img.height })?;

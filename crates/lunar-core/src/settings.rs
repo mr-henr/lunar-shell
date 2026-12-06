@@ -102,6 +102,7 @@ pub const SECTIONS: &[Section] = &[
     Section {
         title: w("Appearance", "Aparência"),
         rows: &[
+            toggle("theme.follow_windows", w("Integrated with Windows", "Integrado ao Windows")),
             number("theme.glass", w("Glass strength", "Intensidade do vidro"), 0.2, 2.0, 0.1),
             choice(
                 "theme.tint",
@@ -171,7 +172,8 @@ pub const SECTIONS: &[Section] = &[
             toggle("dock.previews", w("Window previews", "Miniaturas das janelas")),
             toggle("dock.divider", w("Divider", "Separador")),
             toggle("dock.stretch", w("Full-width bar", "Barra na largura toda")),
-            toggle("dock.autohide", w("Hide automatically", "Esconder automaticamente")),
+            toggle("dock.hide_when_covered", w("Hide when a window covers it", "Esconder quando uma janela cobrir")),
+            toggle("dock.autohide", w("Always hide automatically", "Sempre esconder automaticamente")),
             toggle("dock.reserve_space", w("Reserve screen space", "Reservar espaço na tela")),
             toggle("dock.this_display_only", w("Only windows on this monitor", "Só janelas deste monitor")),
         ],

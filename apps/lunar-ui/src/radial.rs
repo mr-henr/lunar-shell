@@ -127,10 +127,10 @@ impl Radial {
         };
         let mut slots = Vec::new();
         for _ in 0..MAX_SLOTS {
-            let bg = Rounded::filled(c, &layer, argb(20, 255, 255, 255))?;
+            let bg = Rounded::filled(c, &layer, crate::theme::ink(20))?;
             slots.push(Slot { bg, label: sprite()? });
         }
-        let hub = Rounded::filled(c, &layer, argb(26, 255, 255, 255))?;
+        let hub = Rounded::filled(c, &layer, crate::theme::ink(26))?;
         let (hub_icon, hub_text) = (sprite()?, sprite()?);
 
         dragdrop::register(hwnd, WM_RADIAL_DROP)?;
@@ -401,7 +401,7 @@ impl Radial {
                 font,
                 size: size * self.scale,
                 weight: if font == TEXT_FONT { Weight::SemiBold } else { Weight::Regular },
-                color: argb(alpha, 255, 255, 255),
+                color: crate::theme::ink(alpha),
                 max_width: self.radius,
             },
         )?;
@@ -433,7 +433,7 @@ impl Radial {
             }
             let (cx, cy) = ring.center_of(i);
             let (x, y) = (half + cx, half + cy);
-            let color = if self.hover == Some(i) { crate::theme::accent(235) } else { argb(22, 255, 255, 255) };
+            let color = if self.hover == Some(i) { crate::theme::accent(235) } else { crate::theme::ink(22) };
             slot.bg.set_color(&self.comp.compositor, color)?;
             slot.bg.set_rect(x - d / 2.0, y - d / 2.0, d, d, d / 2.0)?;
             let (lw, lh) = self.text(&slot.label, self.targets[i].label(), TEXT_FONT, 13.0, 245)?;

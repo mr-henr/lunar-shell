@@ -189,7 +189,7 @@ impl Island {
         let mut bars = Vec::new();
         for _ in 0..3 {
             let b = sprite(&root)?;
-            b.SetBrush(&c.CreateColorBrushWithColor(argb(235, 255, 255, 255))?)?;
+            b.SetBrush(&c.CreateColorBrushWithColor(crate::theme::ink(235))?)?;
             bars.push(b);
         }
         let compact = CompactLayer { root, art, title, bars };
@@ -209,16 +209,16 @@ impl Island {
             vol_pct: sprite(&root)?,
             root,
         };
-        expanded.vol_track.visual.SetBrush(&c.CreateColorBrushWithColor(argb(60, 255, 255, 255))?)?;
-        expanded.vol_fill.visual.SetBrush(&c.CreateColorBrushWithColor(argb(240, 255, 255, 255))?)?;
+        expanded.vol_track.visual.SetBrush(&c.CreateColorBrushWithColor(crate::theme::ink(60))?)?;
+        expanded.vol_fill.visual.SetBrush(&c.CreateColorBrushWithColor(crate::theme::ink(240))?)?;
         expanded.vol_fill.visual.SetImplicitAnimations(&anim::implicit(c, 120, &[], &["Size"])?)?;
 
         let root = layer(&glass.visual)?;
         let icon = sprite(&root)?;
         let track = Rounded::new(c, &root)?;
-        track.visual.SetBrush(&c.CreateColorBrushWithColor(argb(60, 255, 255, 255))?)?;
+        track.visual.SetBrush(&c.CreateColorBrushWithColor(crate::theme::ink(60))?)?;
         let fill = Rounded::new(c, &root)?;
-        fill.visual.SetBrush(&c.CreateColorBrushWithColor(argb(240, 255, 255, 255))?)?;
+        fill.visual.SetBrush(&c.CreateColorBrushWithColor(crate::theme::ink(240))?)?;
         fill.visual.SetImplicitAnimations(&anim::implicit(c, 120, &[], &["Size"])?)?;
         let percent = sprite(&root)?;
         let volume_layer = VolumeLayer { root, icon, track, fill, percent };
@@ -455,7 +455,7 @@ impl Island {
                 font,
                 size: size * self.scale,
                 weight,
-                color: argb(alpha, 255, 255, 255),
+                color: crate::theme::ink(alpha),
                 max_width: max.max(1.0),
             },
         )?;
@@ -484,7 +484,7 @@ impl Island {
                 None => None,
             };
         }
-        let placeholder = c.CreateColorBrushWithColor(argb(50, 255, 255, 255))?;
+        let placeholder = c.CreateColorBrushWithColor(crate::theme::ink(50))?;
         for art in [&self.compact.art.visual, &self.expanded.art.visual] {
             match &self.art_brush {
                 Some(b) => art.SetBrush(b)?,
@@ -902,9 +902,7 @@ impl Island {
                 let brush = self.comp.graphics.image_brush(pw, ph, &bgra, icon as u32)?;
                 n.icon.visual.SetBrush(&brush)?;
             }
-            None => {
-                n.icon.visual.SetBrush(&self.comp.compositor.CreateColorBrushWithColor(argb(50, 255, 255, 255))?)?
-            }
+            None => n.icon.visual.SetBrush(&self.comp.compositor.CreateColorBrushWithColor(crate::theme::ink(50))?)?,
         }
         n.icon.set_rect(m, (h - icon) / 2.0, icon, icon, 10.0 * s)?;
         let x = m + icon + 12.0 * s;

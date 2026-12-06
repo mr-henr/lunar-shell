@@ -133,14 +133,14 @@ impl ControlCenter {
             Ok(v)
         };
         let tile = || -> Result<Tile> {
-            let bg = Rounded::filled(c, &layer, argb(22, 255, 255, 255))?;
+            let bg = Rounded::filled(c, &layer, crate::theme::ink(22))?;
             bg.visual.SetImplicitAnimations(&anim::implicit_scalar(c, 150, &["Opacity"])?)?;
             Ok(Tile { bg, icon: sprite()?, label: sprite()?, sub: sprite()? })
         };
         let slider = || -> Result<Slider> {
             let icon = sprite()?;
-            let track = Rounded::filled(c, &layer, argb(50, 255, 255, 255))?;
-            let fill = Rounded::filled(c, &layer, argb(245, 255, 255, 255))?;
+            let track = Rounded::filled(c, &layer, crate::theme::ink(50))?;
+            let fill = Rounded::filled(c, &layer, crate::theme::ink(245))?;
             Ok(Slider { icon, track, fill, value: sprite()? })
         };
         let (wifi, bluetooth) = (tile()?, tile()?);
@@ -294,7 +294,7 @@ impl ControlCenter {
                 font,
                 size: size * self.scale,
                 weight,
-                color: argb(alpha, 255, 255, 255),
+                color: crate::theme::ink(alpha),
                 max_width: max.max(1.0),
             },
         )?;
@@ -350,8 +350,8 @@ impl ControlCenter {
             let x = pad + i as f32 * (tile_w + 10.0 * s);
             let color = match on {
                 Some(true) => accent(),
-                Some(false) => argb(26, 255, 255, 255),
-                None => argb(12, 255, 255, 255),
+                Some(false) => crate::theme::ink(26),
+                None => crate::theme::ink(12),
             };
             tile.bg.set_color(&self.comp.compositor, color)?;
             tile.bg.set_rect(x, pad, tile_w, tile_h, 14.0 * s)?;

@@ -97,7 +97,7 @@ impl Previews {
         let layer = c.CreateContainerVisual()?;
         layer.SetRelativeSizeAdjustment(Vector2 { x: 1.0, y: 1.0 })?;
         win.root.Children()?.InsertAtTop(&layer)?;
-        let highlight = Rounded::filled(c, &layer, argb(34, 255, 255, 255))?;
+        let highlight = Rounded::filled(c, &layer, crate::theme::ink(34))?;
         highlight.visual.SetOpacity(0.0)?;
         let close_bg = Rounded::filled(c, &layer, argb(200, 196, 43, 28))?;
         close_bg.visual.SetOpacity(0.0)?;
@@ -204,7 +204,7 @@ impl Previews {
                     font: TEXT_FONT,
                     size: 12.5 * s,
                     weight: Weight::Regular,
-                    color: if win.minimized { argb(150, 255, 255, 255) } else { argb(235, 255, 255, 255) },
+                    color: if win.minimized { crate::theme::ink(150) } else { crate::theme::ink(235) },
                     max_width: tw - (CLOSE + GAP) * s * 2.0,
                 },
             )?;
