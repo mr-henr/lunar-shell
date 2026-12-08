@@ -17,6 +17,7 @@ pub mod convert;
 pub mod desktop;
 pub mod drag;
 pub mod dragdrop;
+pub mod focus;
 pub mod frames;
 pub mod icons;
 pub mod keyboard;

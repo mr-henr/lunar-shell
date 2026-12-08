@@ -23,6 +23,8 @@ version 1 files get `dock.reserve_space = false` and `shell.win_key =
 | `win_key` | `"launcher"` \| `"start"` \| `"none"` | `"launcher"` | What tapping the Windows key does: open the Lunar launcher, the native Start menu, or nothing. `Win + <key>` shortcuts always keep working |
 | `language` | `"auto"` \| `"en"` \| `"pt-BR"` | `"auto"` | Interface language. `auto` follows the Windows display language |
 | `display` | integer | `0` | Monitor for the dock, top bar and island. `0` is the primary monitor; `1`, `2`, ... count monitors from left to right (then top to bottom). A monitor that is not connected falls back to the primary one |
+| `respect_do_not_disturb` | bool | `true` | Hold notifications from other apps in the island while Windows' Do Not Disturb, presentation mode or a full-screen game is on. They stay in the Windows notification center. Lunar's own notices (a finished conversion, a timer) still show. Do Not Disturb is detected on Windows 11; on Windows 10, Focus Assist is detected only through its full-screen and presentation rules |
+| `game_mode` | bool | `true` | While a full-screen game (or another full-screen app) is in front, Lunar lowers its CPU priority and asks Windows to run it in efficiency mode (EcoQoS). Its surfaces are already hidden and the wallpaper paused meanwhile |
 
 ## `[theme]`
 

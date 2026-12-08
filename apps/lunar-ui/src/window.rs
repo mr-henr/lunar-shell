@@ -209,6 +209,10 @@ struct App {
     radial: Option<Radial>,
     widgets: Widgets,
     previews: Previews,
+    /// Do Not Disturb and game state last seen.
+    quiet: shell_win::focus::Quiet,
+    /// Lunar runs at low priority while a game plays.
+    background: bool,
 }
 
 impl App {
@@ -302,6 +306,7 @@ impl App {
                 d.on_timer(wparam.0);
                 if wparam.0 == TIMER_WATCH {
                     self.check_config_file();
+                    self.check_quiet();
                 }
             }
             WM_HOTKEY => {
@@ -407,6 +412,25 @@ impl App {
             self.controls.hide();
         }
         self.widgets.toggle();
+    }
+
+    /// Follows Do Not Disturb and full-screen games (every watch tick, 2 s).
+    fn check_quiet(&mut self) {
+        let q = shell_win::focus::read();
+        let hold = self.cfg.shell.respect_do_not_disturb && q.hold_notifications();
+        if let Some(island) = self.island.as_mut() {
+            island.set_quiet(hold);
+        }
+        let background = self.cfg.shell.game_mode && q.game;
+        if background != self.background {
+            self.background = background;
+            log::info!("game mode {}", if background { "on: yielding the CPU" } else { "off" });
+            shell_win::focus::set_background_mode(background);
+        }
+        if q != self.quiet {
+            log::debug!("quiet state: {q:?}");
+            self.quiet = q;
+        }
     }
 
     fn check_config_file(&mut self) {
@@ -697,6 +721,8 @@ pub fn run() -> Result<i32> {
         radial,
         widgets,
         previews,
+        quiet: shell_win::focus::Quiet::default(),
+        background: false,
     };
     APP.with(|a| *a.borrow_mut() = Some(app));
     with_app(|app| app.dock.show());

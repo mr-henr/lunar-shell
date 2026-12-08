@@ -56,6 +56,7 @@ implementadas; veja o [roadmap](docs/roadmap.md).
 | Cartão de mídia: barra de progresso com avanço, letras sincronizadas (LRCLIB), miniaturas de vídeo, duplo clique para fixar | Pronto |
 | Integrado ao Windows: modo claro ou escuro, cor de destaque, transparência, efeitos de animação e alto contraste seguidos ao vivo | Pronto |
 | Dock que se esconde de forma inteligente: só quando uma janela a cobre | Pronto |
+| Respeita o Não incomodar; modo jogo libera a CPU para jogos em tela cheia | Pronto |
 | Central de controle: Wi-Fi, Bluetooth, volume e brilho | Pronto |
 | Notificações na ilha dinâmica | Implementado |
 | Histórico da área de transferência no Win + V: textos, imagens e arquivos, busca, fixar e colar | Implementado |

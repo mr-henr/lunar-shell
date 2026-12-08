@@ -190,6 +190,8 @@ pub struct Island {
     outside_since: Option<Instant>,
     polling: bool,
     lang: Lang,
+    /// Notifications from other apps are held.
+    quiet: bool,
     /// Double-clicked open: stays open when the pointer leaves.
     pinned: bool,
     last_click: Option<(Instant, f32, f32)>,
@@ -336,6 +338,7 @@ impl Island {
             outside_since: None,
             polling: false,
             lang: Lang::En,
+            quiet: false,
             pinned: false,
             last_click: None,
             show_lyrics: true,
@@ -1221,6 +1224,10 @@ impl Island {
                 log::info!("island: notifications off ({other:?})");
                 self.notifications = None;
             }
+            Event::Arrived(_) if self.quiet => {
+                // Do Not Disturb: Windows keeps it in the notification center.
+                log::debug!("island: notification held (do not disturb)");
+            }
             Event::Arrived(toast) => {
                 self.toasts.push_back(toast);
                 if self.toasts.len() == 1 {
@@ -1237,6 +1244,12 @@ impl Island {
         }
     }
 
+    /// Holds notifications from other apps (Do Not Disturb, presentation
+    /// or a game); Lunar's own notices, which the user asked for, still show.
+    pub fn set_quiet(&mut self, quiet: bool) {
+        self.quiet = quiet;
+    }
+
     /// Removes notices from Lunar itself that are out of date.
     pub fn retract_local(&mut self, ids: Vec<u32>) {
         self.on_notification(Event::Removed(ids));
@@ -1244,7 +1257,11 @@ impl Island {
 
     /// Queues a notice from Lunar itself (for example a finished conversion).
     pub fn notify_local(&mut self, toast: Toast) {
+        // Asked for by the user (a finished conversion, a timer): shown even
+        // while notifications from other apps are held.
+        let quiet = std::mem::replace(&mut self.quiet, false);
         self.on_notification(Event::Arrived(toast));
+        self.quiet = quiet;
     }
 
     /// Shows the first queued notification, or returns to the usual mode.

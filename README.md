@@ -56,6 +56,7 @@ see the [roadmap](docs/roadmap.md).
 | Media card: progress bar with seeking, synced lyrics (LRCLIB), video thumbnails, double-click to pin | Implemented |
 | Integrated with Windows: light or dark mode, accent, transparency, animation effects and high contrast followed live | Implemented |
 | Smart dock hiding: hides only while a window overlaps it | Implemented |
+| Respects Do Not Disturb; game mode yields the CPU to full-screen games | Implemented |
 | Control center: Wi-Fi, Bluetooth, volume and brightness | Implemented |
 | Notifications in the dynamic island | Implemented |
 | Clipboard history on Win + V: text, images and files, search, pin, paste | Implemented |

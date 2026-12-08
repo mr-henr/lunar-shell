@@ -8,6 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Do Not Disturb (`[shell] respect_do_not_disturb`, on by default): the
+  island holds notifications from other apps while Do Not Disturb,
+  presentation mode or a full-screen game is on; Lunar's own notices
+  still show.
+- Game mode (`[shell] game_mode`, on by default): while a full-screen game
+  runs, Lunar drops to below-normal CPU priority and efficiency mode
+  (EcoQoS), and returns to normal afterwards.
+
 - *Integrated with Windows* (`[theme] follow_windows`): light or dark glass
   and text, the system accent and solid glass when transparency effects
   are off, all followed live. Lunar always respects Windows' animation

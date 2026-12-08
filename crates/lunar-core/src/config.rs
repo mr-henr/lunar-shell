@@ -241,11 +241,24 @@ pub struct ShellConfig {
     /// Monitor for the dock, top bar and island: 0 is the primary one,
     /// 1, 2, ... count monitors from left to right.
     pub display: u32,
+    /// Hold the island's notifications while Windows' Do Not Disturb, a
+    /// presentation or a full-screen game is on.
+    pub respect_do_not_disturb: bool,
+    /// While a full-screen game runs, Lunar lowers its CPU priority and
+    /// asks Windows for efficiency mode (EcoQoS).
+    pub game_mode: bool,
 }
 
 impl Default for ShellConfig {
     fn default() -> Self {
-        Self { hide_taskbar: true, win_key: WinKeyAction::Launcher, language: LanguageSetting::Auto, display: 0 }
+        Self {
+            hide_taskbar: true,
+            win_key: WinKeyAction::Launcher,
+            language: LanguageSetting::Auto,
+            display: 0,
+            respect_do_not_disturb: true,
+            game_mode: true,
+        }
     }
 }
 

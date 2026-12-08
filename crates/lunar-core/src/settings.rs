@@ -87,6 +87,8 @@ pub const SECTIONS: &[Section] = &[
                 ],
             ),
             toggle("shell.hide_taskbar", w("Hide the Windows taskbar", "Esconder a barra do Windows")),
+            toggle("shell.respect_do_not_disturb", w("Respect Do Not Disturb", "Respeitar o Não incomodar")),
+            toggle("shell.game_mode", w("Game mode: yield the PC to games", "Modo jogo: liberar o PC para jogos")),
             choice(
                 "shell.win_key",
                 w("Windows key opens", "A tecla Windows abre"),

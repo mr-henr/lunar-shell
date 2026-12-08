@@ -60,6 +60,17 @@ waits 120 ms for the burst to settle and asks `desktop::overlaps` whether a
 visible, uncloaked, non-tool window of another app intersects its resting
 plate. Nothing polls beyond the existing 2 s watch timer.
 
+## Do Not Disturb and game mode
+
+`shell_win::focus::read` combines `SHQueryUserNotificationState` (presentation
+mode, Direct3D exclusive full screen, a busy full-screen app) with Windows
+11's `NOC_GLOBAL_SETTING_TOASTS_ENABLED` notification setting, which is 0
+while Do Not Disturb is on. The UI reads it on the dock's 2 s watch timer:
+one shell call and one registry value. The island drops notifications
+from other apps while quiet (Windows keeps them in its notification
+center); during a game `set_background_mode` sets `BELOW_NORMAL_PRIORITY_CLASS`
+and EcoQoS execution-speed throttling, and restores both afterwards.
+
 ## Tray icons
 
 `shell_win::tray` creates a window of class `Shell_TrayWnd`, kept topmost
