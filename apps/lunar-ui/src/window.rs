@@ -451,6 +451,19 @@ impl App {
             Step::Diagnostics => {
                 crate::diagnostics::write_report_to(&config::log_dir());
             }
+            Step::Notify => {
+                if let Some(island) = self.island.as_mut() {
+                    island.notify_local(shell_win::notifications::Toast {
+                        id: u32::MAX,
+                        app_name: "Lunar".into(),
+                        app_id: String::new(),
+                        title: "Lunar".into(),
+                        body: "Smoke test notice".into(),
+                        icon: None,
+                        reveal: None,
+                    });
+                }
+            }
             Step::Finish => {
                 if let Some(smoke) = &self.smoke {
                     smoke.report();

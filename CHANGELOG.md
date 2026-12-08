@@ -10,9 +10,10 @@ All notable changes to this project are documented here. The format follows
 
 - License: GNU GPL version 3 (GPL-3.0-only), in `LICENSE`, the crate
   manifests, the installer (shown before installing) and the portable zip.
-- CI smoke job captures the screen at each step (launcher, settings,
-  control center, widgets, idle) and keeps the pictures in the artifact and
-  the job log.
+- CI smoke job captures the screen at each step (launcher with a typed
+  query, settings, control center, widgets, an island notice, idle) in
+  three scenarios (dark English, light Portuguese, dock on the left) and
+  keeps the pictures in the artifact and the job log.
 
 - `lunar-ui --smoke <seconds>` self-test, run by CI on a GitHub Windows
   runner after every push, with Lunar's own memory and idle CPU in the job

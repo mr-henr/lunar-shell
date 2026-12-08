@@ -1,6 +1,7 @@
 //! `lunar-ui --smoke <seconds>`: a self-test for CI on a real Windows
 //! desktop. Lunar starts as usual, opens and closes every surface on a
-//! schedule, writes a diagnostics report, then sits idle and measures its
+//! schedule, writes a diagnostics report, shows a notice in the island,
+//! then sits idle and measures its
 //! own memory and CPU before exiting. The result goes to
 //! `%LOCALAPPDATA%\Lunar\logs\smoke.txt`.
 
@@ -10,7 +11,7 @@ use std::time::Instant;
 /// Ticks once a second on the dock window.
 pub const TIMER_SMOKE: usize = 42;
 /// Seconds of steps before the idle measurement starts.
-const STEPS_END: u32 = 16;
+const STEPS_END: u32 = 19;
 
 /// What the smoke run asks the app to do at a tick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,6 +26,7 @@ pub enum Step {
     ShowWidgets,
     HideWidgets,
     Diagnostics,
+    Notify,
     StartIdle,
     Finish,
 }
@@ -52,15 +54,17 @@ impl Smoke {
         self.tick += 1;
         self.peak_private = self.peak_private.max(process_usage().private);
         match self.tick {
+            // The launcher stays open longer: the CI script types a query.
             2 => Step::ShowLauncher,
-            4 => Step::HideLauncher,
-            5 => Step::ShowSettings,
-            7 => Step::HideSettings,
-            8 => Step::ShowControls,
-            10 => Step::HideControls,
-            11 => Step::ShowWidgets,
-            13 => Step::HideWidgets,
-            14 => Step::Diagnostics,
+            5 => Step::HideLauncher,
+            6 => Step::ShowSettings,
+            8 => Step::HideSettings,
+            9 => Step::ShowControls,
+            11 => Step::HideControls,
+            12 => Step::ShowWidgets,
+            14 => Step::HideWidgets,
+            15 => Step::Diagnostics,
+            16 => Step::Notify,
             STEPS_END => {
                 self.idle_from = Some((Instant::now(), process_usage()));
                 Step::StartIdle

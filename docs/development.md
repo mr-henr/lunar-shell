@@ -48,8 +48,11 @@ for the rest of the run, and exits. It records its own private memory
 runner after every push (job *Smoke test on a Windows desktop*): the job
 fails on a panic, a fatal error, a timeout or a non-zero exit, shows the
 measurements in its summary and uploads the logs. The job runs
-[`.github/scripts/smoke.ps1`](../.github/scripts/smoke.ps1), which also
-captures the screen at start, with each surface open and when idle; the
+[`.github/scripts/smoke.ps1`](../.github/scripts/smoke.ps1) three times:
+dark mode in English, light mode in Portuguese (*Integrated with Windows*
+on) and the dock on the left. Each run captures the screen at start, with
+each surface open (the launcher also with a typed query), with a notice in
+the island and when idle; the
 JPEGs go into `logs\shots` in the artifact and are printed to the job log
 as base64 between `SHOT-BEGIN` and `SHOT-END`, so the look on a real
 Windows desktop can be checked from the log alone. It proves Lunar starts

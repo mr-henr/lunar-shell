@@ -1,13 +1,15 @@
-# Runs `lunar-ui --smoke`, captures the screen after each step and checks
-# the result. Used by the smoke job in ci.yml.
+# Runs `lunar-ui --smoke` once per scenario (theme, language, dock side),
+# captures the screen after each step and checks the result. Used by the
+# smoke job in ci.yml.
 #
-# Screenshots are saved as JPEG next to the logs (uploaded as an artifact)
+# Screenshots are saved as JPEG under logs\shots (uploaded as an artifact)
 # and also printed to the job log as base64 between SHOT-BEGIN and SHOT-END
 # markers, so they can be read back from the log alone.
 
 param(
     [string]$Exe = 'target/release/lunar-ui.exe',
-    [int]$Seconds = 45
+    [int]$Seconds = 45,
+    [string[]]$Scenarios = @('dark-en', 'light-pt', 'left-pt')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -17,8 +19,27 @@ Add-Type -AssemblyName System.Windows.Forms
 $logs = Join-Path $env:LOCALAPPDATA 'Lunar\logs'
 $shots = Join-Path $logs 'shots'
 New-Item -ItemType Directory -Force -Path $shots | Out-Null
+$cfgDir = Join-Path $env:APPDATA 'Lunar'
+New-Item -ItemType Directory -Force -Path $cfgDir | Out-Null
 $log = Join-Path $logs 'ui.log'
-$skip = if (Test-Path $log) { (Get-Content $log).Count } else { 0 }
+$summary = @()
+
+# What each scenario changes: Windows app mode and Lunar's config.toml.
+$setup = @{
+    'dark-en'  = @{ Light = 0; Config = "[shell]`nlanguage = `"en`"`n" }
+    'light-pt' = @{ Light = 1; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nfollow_windows = true`n" }
+    'left-pt'  = @{ Light = 0; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nfollow_windows = true`n[dock]`nposition = `"left`"`n" }
+}
+
+# Steps worth a picture, and the name of the shot.
+$wanted = [ordered]@{
+    'ShowLauncher' = '2-launcher'
+    'ShowSettings' = '3-settings'
+    'ShowControls' = '4-controls'
+    'ShowWidgets'  = '5-widgets'
+    'Notify'       = '6-island'
+    'StartIdle'    = '7-idle'
+}
 
 function Save-Screen([string]$name) {
     $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
@@ -29,64 +50,76 @@ function Save-Screen([string]$name) {
     $codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' }
     $params = New-Object System.Drawing.Imaging.EncoderParameters 1
     $params.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality), 85L
-    $path = Join-Path $shots "$name.jpg"
-    $bmp.Save($path, $codec, $params)
+    $bmp.Save((Join-Path $shots "$name.jpg"), $codec, $params)
     $bmp.Dispose()
     Write-Host "captured $name ($($b.Width)x$($b.Height))"
 }
 
-# Steps worth a picture, and the name of the shot.
-$wanted = @{
-    'ShowLauncher' = '2-launcher'
-    'ShowSettings' = '3-settings'
-    'ShowControls' = '4-controls'
-    'ShowWidgets'  = '5-widgets'
-    'StartIdle'    = '6-idle'
-}
+function Invoke-Scenario([string]$name) {
+    Write-Host "=== scenario $name ==="
+    $s = $setup[$name]
+    $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+    New-Item -Force -Path $key -ErrorAction SilentlyContinue | Out-Null
+    Set-ItemProperty -Path $key -Name AppsUseLightTheme -Value $s.Light -Type DWord
+    Set-ItemProperty -Path $key -Name SystemUsesLightTheme -Value $s.Light -Type DWord
+    Set-Content -Path (Join-Path $cfgDir 'config.toml') -Value $s.Config -Encoding utf8NoBOM
+    Remove-Item -ErrorAction SilentlyContinue (Join-Path $logs 'smoke.txt')
+    $skip = if (Test-Path $log) { (Get-Content $log).Count } else { 0 }
 
-$p = Start-Process $Exe -ArgumentList '--smoke', "$Seconds" -PassThru
-$null = $p.Handle
-Start-Sleep -Seconds 1
-Save-Screen '1-start'
+    $p = Start-Process $Exe -ArgumentList '--smoke', "$Seconds" -PassThru
+    $null = $p.Handle
+    Start-Sleep -Seconds 1
+    Save-Screen "$name-1-start"
 
-$seen = @{}
-$deadline = (Get-Date).AddSeconds(180)
-while (-not $p.HasExited) {
-    if ((Get-Date) -gt $deadline) { $p.Kill(); throw 'smoke run timed out' }
-    if (Test-Path $log) {
-        $lines = Get-Content $log | Select-Object -Skip $skip
-        foreach ($line in $lines) {
-            if ($line -match 'smoke step: (\w+)') {
-                $step = $Matches[1]
-                if ($wanted.ContainsKey($step) -and -not $seen.ContainsKey($step)) {
-                    $seen[$step] = $true
-                    # Let the open animation finish.
-                    Start-Sleep -Milliseconds 800
-                    Save-Screen $wanted[$step]
+    $seen = @{}
+    $deadline = (Get-Date).AddSeconds(180)
+    while (-not $p.HasExited) {
+        if ((Get-Date) -gt $deadline) { $p.Kill(); throw "$name`: smoke run timed out" }
+        if (Test-Path $log) {
+            foreach ($line in (Get-Content $log | Select-Object -Skip $skip)) {
+                if ($line -match 'smoke step: (\w+)') {
+                    $step = $Matches[1]
+                    if ($wanted.Contains($step) -and -not $seen.ContainsKey($step)) {
+                        $seen[$step] = $true
+                        # Let the open animation finish.
+                        Start-Sleep -Milliseconds 800
+                        Save-Screen "$name-$($wanted[$step])"
+                        if ($step -eq 'ShowLauncher') {
+                            # The launcher has focus: type a query and show the results.
+                            [System.Windows.Forms.SendKeys]::SendWait('note')
+                            Start-Sleep -Milliseconds 900
+                            Save-Screen "$name-2b-launcher-query"
+                        }
+                    }
                 }
             }
         }
+        Start-Sleep -Milliseconds 150
     }
-    Start-Sleep -Milliseconds 150
+    $p.WaitForExit()
+
+    $lines = Get-Content $log | Select-Object -Skip $skip
+    $lines
+    $report = Join-Path $logs 'smoke.txt'
+    if (-not (Test-Path $report)) { throw "$name`: no smoke report" }
+    $script:summary += "### $name`n`n``````text`n$(Get-Content -Raw $report)``````"
+    if ($lines | Select-String -Pattern 'panic|fatal error' -Quiet) { throw "$name`: errors in the log" }
+    if ($p.ExitCode -ne 0) { throw "$name`: exit code $($p.ExitCode)" }
 }
-$p.WaitForExit()
 
-Get-Content $log | Select-Object -Skip $skip
-
-foreach ($f in Get-ChildItem $shots -Filter *.jpg | Sort-Object Name) {
-    $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($f.FullName))
-    Write-Host "SHOT-BEGIN $($f.BaseName)"
-    for ($i = 0; $i -lt $b64.Length; $i += 8000) {
-        Write-Host $b64.Substring($i, [Math]::Min(8000, $b64.Length - $i))
+try {
+    foreach ($name in $Scenarios) { Invoke-Scenario $name }
+}
+finally {
+    foreach ($f in Get-ChildItem $shots -Filter *.jpg | Sort-Object Name) {
+        $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($f.FullName))
+        Write-Host "SHOT-BEGIN $($f.BaseName)"
+        for ($i = 0; $i -lt $b64.Length; $i += 8000) {
+            Write-Host $b64.Substring($i, [Math]::Min(8000, $b64.Length - $i))
+        }
+        Write-Host "SHOT-END $($f.BaseName)"
     }
-    Write-Host "SHOT-END $($f.BaseName)"
+    if ($env:GITHUB_STEP_SUMMARY -and $summary.Count -gt 0) {
+        "## Smoke test (Lunar UI alone)`n`n$($summary -join "`n`n")" | Out-File -Append $env:GITHUB_STEP_SUMMARY
+    }
 }
-
-$report = Join-Path $logs 'smoke.txt'
-if (-not (Test-Path $report)) { throw 'no smoke report' }
-$text = Get-Content -Raw $report
-if ($env:GITHUB_STEP_SUMMARY) {
-    "## Smoke test (Lunar UI alone)`n`n``````text`n$text``````" | Out-File -Append $env:GITHUB_STEP_SUMMARY
-}
-if (Select-String -Path $log -Pattern 'panic|fatal error' -Quiet) { throw 'errors in the log' }
-if ($p.ExitCode -ne 0) { throw "exit code $($p.ExitCode)" }
