@@ -44,6 +44,7 @@ fn recompute(prefs: shell_win::prefs::Prefs) {
     ui_kit::glass::set_glass_strength(look.glass);
     ui_kit::anim::set_animations(look.animations);
     ui_kit::ink::set_dark(look.dark_ink);
+    shell_win::menus::set_dark(!look.dark_ink);
 }
 
 /// Reads the Windows preferences again after a system change. Returns

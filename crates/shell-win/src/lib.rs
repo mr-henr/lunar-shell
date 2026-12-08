@@ -24,6 +24,7 @@ pub mod keyboard;
 pub mod launch;
 pub mod lyrics;
 pub mod media;
+pub mod menus;
 pub mod monitors;
 pub mod notifications;
 pub mod prefs;

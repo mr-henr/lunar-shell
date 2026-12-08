@@ -27,7 +27,7 @@ use windows::UI::Composition::{CompositionSurfaceBrush, ContainerVisual, SpriteV
 
 const FONT: &str = "Segoe UI Variable Text";
 const WIDTH: f32 = 780.0;
-const SIDE: f32 = 210.0;
+const SIDE: f32 = 220.0;
 const PAD: f32 = 20.0;
 const HEADER_H: f32 = 60.0;
 const ROW_H: f32 = 40.0;
@@ -264,14 +264,22 @@ impl SettingsWindow {
         let pad = PAD * s;
         self.text("Lunar", 18.0, true, white(245), pad, 18.0 * s)?;
         let label = |words: &Words| words.get(lang);
+        // The longest section name must fit the sidebar in any font: Windows
+        // 10 has no Segoe UI Variable, and plain Segoe UI is wider.
+        let room = (SIDE - 20.0 - 2.0 * 12.0) * s;
+        let mut widest = 0.0f32;
+        for section in SECTIONS {
+            widest = widest.max(self.measure(label(&section.title), 13.5, true, white(235))?.0);
+        }
+        let size = if widest > room { (13.5 * room / widest).max(11.0) } else { 13.5 };
         for (i, section) in SECTIONS.iter().enumerate() {
             let y = HEADER_H * s + i as f32 * SECTION_H * s;
             let r = (10.0 * s, y, (SIDE - 20.0) * s, (SECTION_H - 4.0) * s);
             if i == self.section {
                 self.rect(r, 8.0 * s, accent(70))?;
             }
-            let (_, th) = self.measure(label(&section.title), 13.5, i == self.section, white(235))?;
-            self.text(label(&section.title), 13.5, i == self.section, white(235), 22.0 * s, y + (r.3 - th) / 2.0)?;
+            let (_, th) = self.measure(label(&section.title), size, i == self.section, white(235))?;
+            self.text(label(&section.title), size, i == self.section, white(235), 22.0 * s, y + (r.3 - th) / 2.0)?;
             self.hits.push((r, Hit::Section(i)));
         }
         self.rect((SIDE * s, 16.0 * s, 1.0 * s, h - 32.0 * s), 0.0, white(22))?;

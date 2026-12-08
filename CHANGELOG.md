@@ -191,6 +191,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Settings: section names fit the sidebar on Windows 10, where plain
+  Segoe UI is wider than Segoe UI Variable (found on a real Windows 10 PC).
+- The dock's right-click menu follows dark mode instead of staying light.
 - The dock steps aside while the settings window covers it (with "Hide
   when a window covers it"), like it does for other apps' windows.
 - Lunar's own notices in the island show Lunar's icon instead of an empty
