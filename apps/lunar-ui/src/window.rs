@@ -367,7 +367,7 @@ impl App {
             self.launcher.hide();
             self.controls.hide();
             self.widgets.hide();
-            self.settings.show();
+            self.settings.show(Some(self.dock.footprint()));
         }
         if let Some(cfg) = self.dock.take_saved_config() {
             self.cfg = cfg;
@@ -442,7 +442,7 @@ impl App {
         match step {
             Step::ShowLauncher => self.launcher.show(),
             Step::HideLauncher => self.launcher.hide(),
-            Step::ShowSettings => self.settings.show(),
+            Step::ShowSettings => self.settings.show(Some(self.dock.footprint())),
             Step::HideSettings => self.settings.hide(),
             Step::ShowControls => self.controls.show(),
             Step::HideControls => self.controls.hide(),

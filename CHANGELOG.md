@@ -190,6 +190,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The settings window opens clear of the dock; on a screen too short for
+  that (such as 1024 x 768) it goes above the dock instead of under it, so
+  its footer links stay visible. Found in the CI screenshots.
 - Lyrics: a lookup that failed because the PC was offline (or LRCLIB was
   busy) is no longer remembered as "not found" for the session; the next
   time the card opens it asks again.

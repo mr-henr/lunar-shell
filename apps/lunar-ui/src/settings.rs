@@ -20,8 +20,8 @@ use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_ESCAPE, VK_UP};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowRect, SetWindowPos, ShowWindow, HTCAPTION, HWND_TOP, SWP_NOACTIVATE, SW_HIDE, SW_SHOW, WM_KEYDOWN,
-    WM_LBUTTONUP, WM_NCHITTEST,
+    GetWindowRect, SetWindowPos, ShowWindow, HTCAPTION, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SW_HIDE, SW_SHOW,
+    WM_KEYDOWN, WM_LBUTTONUP, WM_NCHITTEST,
 };
 use windows::UI::Composition::{CompositionSurfaceBrush, ContainerVisual, SpriteVisual};
 
@@ -123,17 +123,25 @@ impl SettingsWindow {
         std::mem::take(&mut self.changed)
     }
 
-    pub fn show(&mut self) {
+    /// Opens the window centred on the chosen monitor, clear of `dock` (the
+    /// dock's rectangle on screen) when there is room; on a screen too short
+    /// for that it stays centred and goes above the dock instead.
+    pub fn show(&mut self, dock: Option<RECT>) {
         let dpi = unsafe { GetDpiForWindow(self.hwnd) };
         self.scale = if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 };
         let (w, h) = self.size();
         let work = shell_win::monitors::chosen().work;
-        let x = work.left + ((work.right - work.left) - w) / 2;
-        let y = work.top + ((work.bottom - work.top) - h).max(0) / 2;
+        let margin = (12.0 * self.scale) as i32;
+        let free = dock.map_or(work, |d| beside(work, d, margin));
+        let fits = free.right - free.left >= w && free.bottom - free.top >= h;
+        let area = if fits { free } else { work };
+        let x = area.left + ((area.right - area.left) - w) / 2;
+        let y = area.top + ((area.bottom - area.top) - h).max(0) / 2;
+        let z = if fits { HWND_NOTOPMOST } else { HWND_TOPMOST };
         unsafe {
             let r = (32.0 * self.scale) as i32;
             SetWindowRgn(self.hwnd, Some(CreateRoundRectRgn(0, 0, w + 1, h + 1, r, r)), true);
-            let _ = SetWindowPos(self.hwnd, Some(HWND_TOP), x, y, w, h, SWP_NOACTIVATE);
+            let _ = SetWindowPos(self.hwnd, Some(z), x, y, w, h, SWP_NOACTIVATE);
         }
         let _ = self.glass.set_bounds(0.0, 0.0, w as f32, h as f32);
         self.render();
@@ -459,5 +467,51 @@ impl SettingsWindow {
             _ => return None,
         }
         Some(LRESULT(0))
+    }
+}
+
+/// The part of `work` left over beside `dock`, on the side away from the
+/// screen edge the dock sits on, minus `margin`.
+fn beside(work: RECT, dock: RECT, margin: i32) -> RECT {
+    let mut r = work;
+    let (cx, cy) = ((dock.left + dock.right) / 2, (dock.top + dock.bottom) / 2);
+    let (wx, wy) = ((work.left + work.right) / 2, (work.top + work.bottom) / 2);
+    let wide = dock.right - dock.left >= dock.bottom - dock.top;
+    if wide && cy > wy {
+        r.bottom = r.bottom.min(dock.top - margin);
+    } else if wide {
+        r.top = r.top.max(dock.bottom + margin);
+    } else if cx < wx {
+        r.left = r.left.max(dock.right + margin);
+    } else {
+        r.right = r.right.min(dock.left - margin);
+    }
+    r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
+        RECT { left, top, right, bottom }
+    }
+
+    #[test]
+    fn beside_a_bottom_dock_ends_above_it() {
+        let r = beside(rect(0, 32, 1024, 768), rect(420, 690, 600, 760), 12);
+        assert_eq!(r, rect(0, 32, 1024, 678));
+    }
+
+    #[test]
+    fn beside_a_left_dock_starts_right_of_it() {
+        let r = beside(rect(0, 32, 1920, 1080), rect(8, 300, 80, 700), 12);
+        assert_eq!(r, rect(92, 32, 1920, 1080));
+    }
+
+    #[test]
+    fn beside_a_right_dock_ends_left_of_it() {
+        let r = beside(rect(0, 32, 1920, 1080), rect(1840, 300, 1912, 700), 12);
+        assert_eq!(r, rect(0, 32, 1828, 1080));
     }
 }

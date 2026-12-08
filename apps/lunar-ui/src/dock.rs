@@ -1854,6 +1854,12 @@ impl Dock {
         }
     }
 
+    /// Where the dock rests on screen, for windows that should open
+    /// beside it rather than under it.
+    pub fn footprint(&self) -> RECT {
+        self.plate_screen_rect()
+    }
+
     /// The dock's resting plate, with the band to the screen edge, in
     /// screen coordinates.
     fn plate_screen_rect(&self) -> RECT {
