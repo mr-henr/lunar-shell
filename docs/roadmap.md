@@ -28,6 +28,16 @@ auto-update come after that. The path to the first stable release:
 
 ## Next up
 
+Integration and media (done, pending validation on hardware):
+
+- *Integrated with Windows*: light or dark mode, accent, transparency,
+  animation effects and high contrast followed live
+- Smart dock hiding: the dock hides only while a window overlaps it
+- Media card with progress, seeking, pinning and synced lyrics (LRCLIB)
+- Do Not Disturb respected by the island; game mode yields the CPU to
+  full-screen games
+- Windows 10: explicit Segoe UI fallback; the Windows build in the log
+
 Phase 2:
 
 - Done, pending validation on hardware: tray icons of other apps in the top

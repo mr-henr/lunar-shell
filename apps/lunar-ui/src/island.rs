@@ -41,7 +41,7 @@ pub const WM_ISLAND_MEDIA: u32 = WM_APP + 20;
 pub const WM_ISLAND_VOLUME: u32 = WM_APP + 21;
 /// Notification event (`lparam`: `Box<Event>`).
 pub const WM_ISLAND_NOTIFY: u32 = WM_APP + 22;
-/// Lyrics found (`lparam`: `Box<(u64, Option<Lyrics>)>`).
+/// Lyrics found (`lparam`: `Box<shell_win::lyrics::Found>`).
 pub const WM_ISLAND_LYRICS: u32 = WM_APP + 23;
 
 const TIMER_POLL: usize = 30;
@@ -892,13 +892,20 @@ impl Island {
         }
     }
 
-    fn on_lyrics(&mut self, key: u64, found: Option<Lyrics>) {
-        if self.lyrics_memory.len() >= LYRICS_MEMORY {
-            self.lyrics_memory.clear();
+    fn on_lyrics(&mut self, found: shell_win::lyrics::Found) {
+        let shell_win::lyrics::Found { key, lyrics, settled } = found;
+        if settled {
+            if self.lyrics_memory.len() >= LYRICS_MEMORY {
+                self.lyrics_memory.clear();
+            }
+            self.lyrics_memory.insert(key, lyrics.clone());
         }
-        self.lyrics_memory.insert(key, found.clone());
         if key == self.lyrics_key {
-            self.set_lyrics(found.map_or(LyricsState::Missing, LyricsState::Ready));
+            if !settled {
+                // Offline: the next time the card opens asks again.
+                self.lyrics_key = 0;
+            }
+            self.set_lyrics(lyrics.map_or(LyricsState::Missing, LyricsState::Ready));
         }
     }
 
@@ -1412,8 +1419,8 @@ impl Island {
             }
             WM_ISLAND_LYRICS => {
                 // SAFETY: posted by the lyrics thread with a leaked box.
-                let (key, found) = *unsafe { Box::from_raw(lparam.0 as *mut (u64, Option<Lyrics>)) };
-                self.on_lyrics(key, found);
+                let found = *unsafe { Box::from_raw(lparam.0 as *mut shell_win::lyrics::Found) };
+                self.on_lyrics(found);
             }
             WM_ISLAND_VOLUME => self.on_volume(wparam.0 as f32 / 1000.0, lparam.0 != 0),
             WM_MOUSEMOVE => self.on_mouse_move(),

@@ -1,8 +1,7 @@
 //! Fetches synced lyrics from LRCLIB on a background thread, with a disk
 //! cache in `%LOCALAPPDATA%\Lunar\lyrics` so a song is asked for once.
 //!
-//! Results are posted to a window as `Box<(u64, Option<Lyrics>)>` in the
-//! `lparam`: the query key and what was found (None: nothing or offline).
+//! Results are posted to a window as a `Box<Found>` in the `lparam`.
 
 use lunar_core::lyrics::{from_cache, parse_record, pick_search, to_cache, Lyrics, Query};
 use std::path::PathBuf;
@@ -87,20 +86,30 @@ fn lookup(query: &Query) -> Result<Option<Lyrics>, ()> {
     }
 }
 
+/// A finished lookup.
+pub struct Found {
+    /// The query's key.
+    pub key: u64,
+    /// The lyrics; None when LRCLIB has nothing or the lookup failed.
+    pub lyrics: Option<Lyrics>,
+    /// False when offline or LRCLIB failed: worth asking again later.
+    pub settled: bool,
+}
+
 /// Finds lyrics for `query` and posts them to `hwnd` as `msg`.
 pub fn fetch(hwnd: HWND, msg: u32, query: Query) {
     let target = hwnd.0 as isize;
     let spawned = std::thread::Builder::new().name("lunar-lyrics".into()).spawn(move || {
         let key = query.key();
-        let found = match cached(key) {
-            Some(hit) => hit,
+        let (found, settled) = match cached(key) {
+            Some(hit) => (hit, true),
             None => match lookup(&query) {
                 Ok(found) => {
                     store(key, found.as_ref());
-                    found
+                    (found, true)
                 }
                 // Offline or LRCLIB busy: not cached, tried again next time.
-                Err(()) => None,
+                Err(()) => (None, false),
             },
         };
         log::debug!(
@@ -113,7 +122,7 @@ pub fn fetch(hwnd: HWND, msg: u32, query: Query) {
                 None => "none",
             }
         );
-        let raw = Box::into_raw(Box::new((key, found)));
+        let raw = Box::into_raw(Box::new(Found { key, lyrics: found, settled }));
         let posted = unsafe { PostMessageW(Some(HWND(target as *mut _)), msg, WPARAM(0), LPARAM(raw as isize)) };
         if posted.is_err() {
             // SAFETY: not queued, so still owned here.

@@ -175,6 +175,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Lyrics: a lookup that failed because the PC was offline (or LRCLIB was
+  busy) is no longer remembered as "not found" for the session; the next
+  time the card opens it asks again.
 - Windows 10: text asked for in Segoe UI Variable (Windows 11 only) now
   falls back to Segoe UI explicitly instead of whatever DirectWrite picks.
 - Text-colored line art (equalizer bars, sliders, progress bars, dock dots,
