@@ -12,7 +12,7 @@ use lunar_core::files::{self, FileIndex};
 use lunar_core::i18n::{tr, Lang, Text};
 use lunar_core::launcher::{
     app_keywords, is_excluded, is_web_url, parse_query, query_words, search, search_by, settings_entries,
-    web_search_url, Entry, History, Kind, LUNAR_SETTINGS,
+    web_search_url, Entry, History, Kind, LUNAR_DIAGNOSTICS, LUNAR_SETTINGS,
 };
 use shell_win::clipboard::{Captured, WM_CLIPBOARDUPDATE};
 use shell_win::{apps, clipboard, icons, launch, recent, windows_list};
@@ -1045,6 +1045,10 @@ impl Launcher {
         self.hide();
         if item.target == LUNAR_SETTINGS {
             self.settings_requested = true;
+            return;
+        }
+        if item.target == LUNAR_DIAGNOSTICS {
+            crate::diagnostics::write_report();
             return;
         }
         let ok = match item.kind {

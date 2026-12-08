@@ -408,6 +408,8 @@ pub fn is_excluded(path: &str, exclude_dirs: &[String], exclude_extensions: &[St
 /// Windows settings pages, searchable in English and Portuguese.
 /// Launcher target that opens Lunar's own settings window.
 pub const LUNAR_SETTINGS: &str = "lunar:settings";
+/// Target of the "Lunar diagnostics report" entry.
+pub const LUNAR_DIAGNOSTICS: &str = "lunar:diagnostics";
 
 pub fn settings_entries(lang: Lang) -> Vec<Entry> {
     const PAGES: &[(&str, &str, &str, &str)] = &[
@@ -464,6 +466,12 @@ pub fn settings_entries(lang: Lang) -> Vec<Entry> {
             "Configurações do Lunar",
             LUNAR_SETTINGS,
             "dock theme tema wallpaper papel de parede preferences preferencias",
+        ),
+        (
+            "Lunar diagnostics report",
+            "Relatório de diagnóstico do Lunar",
+            LUNAR_DIAGNOSTICS,
+            "bug problema erro error log logs suporte support",
         ),
     ];
     PAGES
