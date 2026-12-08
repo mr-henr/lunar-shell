@@ -41,7 +41,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
       - run: cargo build --release --workspace
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: lunar-shell-windows-x64
           path: |
@@ -61,7 +61,7 @@ jobs:
       - name: Run lunar-ui --smoke, capture the screen and check it
         shell: pwsh
         run: ./.github/scripts/smoke.ps1 -Exe target/release/lunar-ui.exe -Seconds 45
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: smoke-logs
