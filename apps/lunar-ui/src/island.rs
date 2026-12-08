@@ -1297,12 +1297,15 @@ impl Island {
         let icon = 40.0 * s;
         let n = &self.notify_layer;
         // The listener's logo is missing for many desktop apps: fall back to
-        // the icon the shell shows for the sender's app id.
+        // the icon the shell shows for the sender's app id. Lunar's own
+        // notices (no app id) show Lunar's icon.
         let fallback = || {
-            (!t.app_id.is_empty())
-                .then(|| shell_win::icons::for_shell_item(&format!("shell:AppsFolder\\{}", t.app_id), 64))
-                .flatten()
-                .map(|p| (p.width, p.height, p.bgra))
+            if t.app_id.is_empty() {
+                std::env::current_exe().ok().and_then(|p| shell_win::icons::for_path(&p.to_string_lossy()))
+            } else {
+                shell_win::icons::for_shell_item(&format!("shell:AppsFolder\\{}", t.app_id), 64)
+            }
+            .map(|p| (p.width, p.height, p.bgra))
         };
         let pixels = t.icon.as_ref().map(|a| (a.size, a.size, a.bgra.clone())).or_else(fallback);
         match pixels {

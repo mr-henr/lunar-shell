@@ -223,6 +223,9 @@ pub struct Dock {
     hide_goal: bool,
     /// A window overlaps the dock (with `hide_when_covered`).
     covered: bool,
+    /// A Lunar window open over the dock's area (the settings window),
+    /// which the desktop check skips as Lunar's own.
+    own_cover: Option<RECT>,
     /// App with windows under the pointer, for the previews.
     preview_hover: Option<String>,
     /// Previews to show, for the app to pick up.
@@ -312,6 +315,7 @@ impl Dock {
             hidden: 0.0,
             hide_goal: false,
             covered: false,
+            own_cover: None,
             preview_hover: None,
             preview_request: None,
             previews_open: None,
@@ -1891,7 +1895,9 @@ impl Dock {
     /// none does (with `hide_when_covered`).
     fn update_covered(&mut self) {
         let smart = self.cfg.dock.hide_when_covered && !self.cfg.dock.autohide;
-        let now = smart && !self.fullscreen && shell_win::desktop::overlaps(self.plate_screen_rect());
+        let plate = self.plate_screen_rect();
+        let own = self.own_cover.is_some_and(|r| intersects(r, plate));
+        let now = smart && !self.fullscreen && (own || shell_win::desktop::overlaps(plate));
         if now == self.covered {
             return;
         }
@@ -1906,6 +1912,15 @@ impl Dock {
             }
             self.update_region();
             self.render();
+        }
+    }
+
+    /// Tells the dock that one of Lunar's own windows covers `rect`, or
+    /// none does, so it can step aside like it does for other windows.
+    pub fn set_own_cover(&mut self, rect: Option<RECT>) {
+        if rect != self.own_cover {
+            self.own_cover = rect;
+            self.update_covered();
         }
     }
 
@@ -2030,4 +2045,8 @@ fn app_name(path: &str) -> String {
 
 fn file_stem(path: &str) -> String {
     std::path::Path::new(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string())
+}
+
+fn intersects(a: RECT, b: RECT) -> bool {
+    a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
 }

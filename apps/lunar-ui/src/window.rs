@@ -360,6 +360,7 @@ impl App {
     /// Work that follows any message: settings changed by a surface, and
     /// hiding the top bar with the dock while a full-screen app runs.
     fn after_message(&mut self) {
+        self.dock.set_own_cover(self.settings.open_rect());
         if self.dock.take_reload_request() | self.settings.take_changed() | crate::theme::take_changed() {
             self.reload();
         }

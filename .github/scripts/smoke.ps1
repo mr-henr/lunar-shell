@@ -66,6 +66,10 @@ function Invoke-Scenario([string]$name) {
     Remove-Item -ErrorAction SilentlyContinue (Join-Path $logs 'smoke.txt')
     $skip = if (Test-Path $log) { (Get-Content $log).Count } else { 0 }
 
+    # A clean desktop: the runner's console would cover the dock.
+    (New-Object -ComObject Shell.Application).MinimizeAll()
+    Start-Sleep -Milliseconds 500
+
     $p = Start-Process $Exe -ArgumentList '--smoke', "$Seconds" -PassThru
     $null = $p.Handle
     Start-Sleep -Seconds 1

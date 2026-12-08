@@ -62,6 +62,8 @@ pub struct SettingsWindow {
     section: usize,
     scale: f32,
     visible: bool,
+    /// Where the window was placed, in screen coordinates.
+    placed: RECT,
     changed: bool,
 }
 
@@ -97,6 +99,7 @@ impl SettingsWindow {
             section: 0,
             scale: 1.0,
             visible: false,
+            placed: RECT::default(),
             changed: false,
         })
     }
@@ -143,6 +146,7 @@ impl SettingsWindow {
             SetWindowRgn(self.hwnd, Some(CreateRoundRectRgn(0, 0, w + 1, h + 1, r, r)), true);
             let _ = SetWindowPos(self.hwnd, Some(z), x, y, w, h, SWP_NOACTIVATE);
         }
+        self.placed = RECT { left: x, top: y, right: x + w, bottom: y + h };
         let _ = self.glass.set_bounds(0.0, 0.0, w as f32, h as f32);
         self.render();
         self.visible = true;
@@ -150,6 +154,11 @@ impl SettingsWindow {
             let _ = ShowWindow(self.hwnd, SW_SHOW);
         }
         windows_list::force_foreground(self.hwnd);
+    }
+
+    /// The window's rectangle on screen while it is open.
+    pub fn open_rect(&self) -> Option<RECT> {
+        self.visible.then_some(self.placed)
     }
 
     /// Closes the window and frees its text images.
