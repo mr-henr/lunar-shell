@@ -47,7 +47,12 @@ for the rest of the run, and exits. It records its own private memory
 `%LOCALAPPDATA%\Lunar\logs\smoke.txt`. CI runs it on a GitHub Windows
 runner after every push (job *Smoke test on a Windows desktop*): the job
 fails on a panic, a fatal error, a timeout or a non-zero exit, shows the
-measurements in its summary and uploads the logs. It proves Lunar starts
+measurements in its summary and uploads the logs. The job runs
+[`.github/scripts/smoke.ps1`](../.github/scripts/smoke.ps1), which also
+captures the screen at start, with each surface open and when idle; the
+JPEGs go into `logs\shots` in the artifact and are printed to the job log
+as base64 between `SHOT-BEGIN` and `SHOT-END`, so the look on a real
+Windows desktop can be checked from the log alone. It proves Lunar starts
 and closes cleanly on a real Windows desktop; it does not replace testing
 on hardware (no real GPU, apps, media or notifications there).
 

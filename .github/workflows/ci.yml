@@ -58,20 +58,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release -p lunar-ui
-      - name: Run lunar-ui --smoke and check it
+      - name: Run lunar-ui --smoke, capture the screen and check it
         shell: pwsh
-        run: |
-          $p = Start-Process target/release/lunar-ui.exe -ArgumentList '--smoke', '45' -PassThru
-          $null = $p.Handle
-          if (-not $p.WaitForExit(180000)) { $p.Kill(); throw 'smoke run timed out' }
-          $logs = Join-Path $env:LOCALAPPDATA 'Lunar\logs'
-          Get-Content (Join-Path $logs 'ui.log')
-          $report = Join-Path $logs 'smoke.txt'
-          if (-not (Test-Path $report)) { throw 'no smoke report' }
-          $text = Get-Content -Raw $report
-          "## Smoke test (Lunar UI alone)`n`n``````text`n$text``````" | Out-File -Append $env:GITHUB_STEP_SUMMARY
-          if (Select-String -Path (Join-Path $logs 'ui.log') -Pattern 'panic|fatal error' -Quiet) { throw 'errors in the log' }
-          if ($p.ExitCode -ne 0) { throw "exit code $($p.ExitCode)" }
+        run: ./.github/scripts/smoke.ps1 -Exe target/release/lunar-ui.exe -Seconds 45
       - uses: actions/upload-artifact@v4
         if: always()
         with:
