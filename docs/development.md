@@ -37,6 +37,20 @@ cargo clippy --workspace --target x86_64-pc-windows-gnu -- -D warnings
 cargo build --release --target x86_64-pc-windows-gnu   # needs mingw-w64
 ```
 
+## Smoke test on Windows
+
+`lunar-ui --smoke <seconds>` starts Lunar as usual, then on a schedule
+opens and closes the launcher, the settings window, the control center and
+the widgets, writes a diagnostics report into the log folder, stays idle
+for the rest of the run, and exits. It records its own private memory
+(now and peak), working set and idle CPU in
+`%LOCALAPPDATA%\Lunar\logs\smoke.txt`. CI runs it on a GitHub Windows
+runner after every push (job *Smoke test on a Windows desktop*): the job
+fails on a panic, a fatal error, a timeout or a non-zero exit, shows the
+measurements in its summary and uploads the logs. It proves Lunar starts
+and closes cleanly on a real Windows desktop; it does not replace testing
+on hardware (no real GPU, apps, media or notifications there).
+
 ## Recovering during development
 
 If you stop `lunar-ui` with a debugger, the native taskbar stays hidden. Run

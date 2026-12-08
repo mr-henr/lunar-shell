@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `lunar-ui --smoke <seconds>` self-test, run by CI on a GitHub Windows
+  runner after every push, with Lunar's own memory and idle CPU in the job
+  summary. The diagnostics report is also offered by the launcher.
+
 - Diagnostics report (settings window > *Diagnostics report…*): one text
   file on the Desktop with the Windows version, the look and attention
   state Lunar sees, the monitors, `config.toml` and the last 300 lines of
