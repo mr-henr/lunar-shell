@@ -32,12 +32,12 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, LoadCursorW, PostMessageW,
-    PostQuitMessage, RegisterClassW, TranslateMessage, CS_DBLCLKS, IDC_ARROW, MA_ACTIVATE, MA_NOACTIVATE, MSG,
-    WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION,
-    WM_HOTKEY, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
-    WM_QUERYENDSESSION, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_EX_APPWINDOW,
-    WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, KillTimer, LoadCursorW,
+    PostMessageW, PostQuitMessage, RegisterClassW, SetTimer, TranslateMessage, CS_DBLCLKS, IDC_ARROW, MA_ACTIVATE,
+    MA_NOACTIVATE, MSG, WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
+    WM_ENDSESSION, WM_HOTKEY, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE,
+    WM_MOUSEMOVE, WM_QUERYENDSESSION, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW,
+    WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 /// Not exported by the `windows` crate under this feature set.
@@ -195,6 +195,10 @@ fn create_radial(comp: &Rc<Composition>, cfg: &Config, lang: Lang) -> Option<Rad
 }
 
 /// Every surface of the shell plus the settings they share.
+/// Reads the Windows look again after a settings broadcast (dock timer).
+const TIMER_THEME: usize = 41;
+const THEME_RECHECK_MS: u32 = 600;
+
 struct App {
     comp: Rc<Composition>,
     cfg: Config,
@@ -302,6 +306,12 @@ impl App {
             }
             WM_MBUTTONUP => d.on_click(lparam_point(lparam), true),
             WM_RBUTTONUP => d.on_context_menu(lparam_point(lparam)),
+            WM_TIMER if wparam.0 == TIMER_THEME => {
+                unsafe {
+                    let _ = KillTimer(Some(d.hwnd()), TIMER_THEME);
+                }
+                crate::theme::refresh();
+            }
             WM_TIMER => {
                 d.on_timer(wparam.0);
                 if wparam.0 == TIMER_WATCH {
@@ -330,7 +340,12 @@ impl App {
                 if msg == WM_SETTINGCHANGE {
                     // Light or dark mode, the accent, transparency or
                     // animations may have changed: redrawn after the message.
+                    // Some values settle a moment after the broadcast:
+                    // read them again shortly.
                     crate::theme::refresh();
+                    unsafe {
+                        SetTimer(Some(d.hwnd()), TIMER_THEME, THEME_RECHECK_MS, None);
+                    }
                 }
                 d.on_display_change();
             }
