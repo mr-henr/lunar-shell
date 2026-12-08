@@ -47,7 +47,7 @@ jobs:
           $v = "${{ steps.version.outputs.value }}"
           $dir = "target\portable\lunar-shell"
           New-Item -ItemType Directory -Force $dir | Out-Null
-          Copy-Item target\release\lunar.exe, target\release\lunar-ui.exe, README.md, README.pt-BR.md $dir
+          Copy-Item target\release\lunar.exe, target\release\lunar-ui.exe, README.md, README.pt-BR.md, LICENSE $dir
           Copy-Item -Recurse packaging, scripts $dir
           Compress-Archive -Path $dir -DestinationPath "target\installer\LunarShell-$v-portable.zip" -Force
           Get-ChildItem target\installer\* | Get-FileHash -Algorithm SHA256 |

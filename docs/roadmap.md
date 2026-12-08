@@ -23,7 +23,7 @@ auto-update come after that. The path to the first stable release:
    alone in each state).
 2. Fix what that finds, then one week of daily use without freezes, crashes
    or memory growth (the phase 1 exit criterion).
-3. Decide the license (today all rights reserved).
+3. Done: the license is GPL-3.0-only (decided December 2026).
 4. Tag `v1.0.0`; the release workflow publishes the installer.
 
 ## Next up

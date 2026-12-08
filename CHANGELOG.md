@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- License: GNU GPL version 3 (GPL-3.0-only), in `LICENSE`, the crate
+  manifests, the installer (shown before installing) and the portable zip.
+
 - `lunar-ui --smoke <seconds>` self-test, run by CI on a GitHub Windows
   runner after every push, with Lunar's own memory and idle CPU in the job
   summary. The diagnostics report is also offered by the launcher.

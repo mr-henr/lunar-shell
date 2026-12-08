@@ -189,5 +189,7 @@ docs/             architecture, roadmap, configuration, development guides
 
 ## License
 
-The license has not been chosen yet. Until it is, all rights are reserved by the
-project owner.
+Lunar Shell is free software, licensed under the
+[GNU General Public License version 3](LICENSE) (GPL-3.0-only). You may use,
+study, share and change it; anyone who distributes a modified version must
+publish its source under the same license. Copyright © 2026 Flavio Henrique.

@@ -36,6 +36,7 @@ OutputBaseFilename=LunarShell-Setup-{#AppVersion}
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
+LicenseFile=..\LICENSE
 UninstallDisplayName={#AppName}
 UninstallDisplayIcon={app}\lunar-ui.exe
 ; Close a running Lunar before replacing its files (graceful, through the
@@ -63,6 +64,7 @@ Source: "..\packaging\*"; DestDir: "{app}\packaging"; Flags: ignoreversion recur
 Source: "..\scripts\*"; DestDir: "{app}\scripts"; Flags: ignoreversion recursesubdirs
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.pt-BR.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{userprograms}\{#AppName}"; Filename: "{app}\lunar.exe"; WorkingDir: "{app}"

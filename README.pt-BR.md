@@ -157,5 +157,8 @@ docs/             arquitetura, roadmap, configuração, guia de desenvolvimento
 
 ## Licença
 
-A licença ainda não foi escolhida. Até lá, todos os direitos são reservados ao
-dono do projeto.
+O Lunar Shell é software livre, sob a
+[Licença Pública Geral GNU versão 3](LICENSE) (GPL-3.0-only). Você pode usar,
+estudar, compartilhar e modificar; quem distribuir uma versão modificada
+precisa publicar o código dela sob a mesma licença. Copyright © 2026 Flavio
+Henrique.
