@@ -4,10 +4,13 @@
 //! Usage:
 //!   lunar-ui                   start the shell surfaces
 //!   lunar-ui --restore-taskbar gives the native taskbar back and exits
+//!   lunar-ui --smoke <seconds>  starts, exercises every surface, measures
+//!                               itself and exits (used by CI on Windows)
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(windows)]
 mod control;
+#[cfg(windows)]
 mod diagnostics;
 #[cfg(windows)]
 mod dock;
@@ -21,6 +24,8 @@ mod previews;
 mod radial;
 #[cfg(windows)]
 mod settings;
+#[cfg(windows)]
+mod smoke;
 #[cfg(windows)]
 mod theme;
 #[cfg(windows)]

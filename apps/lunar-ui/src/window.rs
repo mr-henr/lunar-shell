@@ -217,6 +217,8 @@ struct App {
     quiet: shell_win::focus::Quiet,
     /// Lunar runs at low priority while a game plays.
     background: bool,
+    /// `--smoke` self-test in progress.
+    smoke: Option<crate::smoke::Smoke>,
 }
 
 impl App {
@@ -306,6 +308,7 @@ impl App {
             }
             WM_MBUTTONUP => d.on_click(lparam_point(lparam), true),
             WM_RBUTTONUP => d.on_context_menu(lparam_point(lparam)),
+            WM_TIMER if wparam.0 == crate::smoke::TIMER_SMOKE => self.smoke_tick(),
             WM_TIMER if wparam.0 == TIMER_THEME => {
                 unsafe {
                     let _ = KillTimer(Some(d.hwnd()), TIMER_THEME);
@@ -427,6 +430,38 @@ impl App {
             self.controls.hide();
         }
         self.widgets.toggle();
+    }
+
+    /// One second of the `--smoke` self-test.
+    fn smoke_tick(&mut self) {
+        use crate::smoke::Step;
+        let Some(step) = self.smoke.as_mut().map(|s| s.next()) else { return };
+        if step != Step::Nothing {
+            log::info!("smoke step: {step:?}");
+        }
+        match step {
+            Step::ShowLauncher => self.launcher.show(),
+            Step::HideLauncher => self.launcher.hide(),
+            Step::ShowSettings => self.settings.show(),
+            Step::HideSettings => self.settings.hide(),
+            Step::ShowControls => self.controls.show(),
+            Step::HideControls => self.controls.hide(),
+            Step::ShowWidgets => self.widgets.show(),
+            Step::HideWidgets => self.widgets.hide(),
+            Step::Diagnostics => {
+                crate::diagnostics::write_report_to(&config::log_dir());
+            }
+            Step::Finish => {
+                if let Some(smoke) = &self.smoke {
+                    smoke.report();
+                }
+                unsafe {
+                    let _ = KillTimer(Some(self.dock.hwnd()), crate::smoke::TIMER_SMOKE);
+                }
+                request_exit(self.dock.hwnd(), 0, "smoke run finished");
+            }
+            Step::Nothing | Step::StartIdle => {}
+        }
     }
 
     /// Follows Do Not Disturb and full-screen games (every watch tick, 2 s).
@@ -739,9 +774,18 @@ pub fn run() -> Result<i32> {
         previews,
         quiet: shell_win::focus::Quiet::default(),
         background: false,
+        smoke: crate::smoke::Smoke::from_args(),
     };
     APP.with(|a| *a.borrow_mut() = Some(app));
-    with_app(|app| app.dock.show());
+    with_app(|app| {
+        app.dock.show();
+        if app.smoke.is_some() {
+            log::info!("smoke run started");
+            unsafe {
+                SetTimer(Some(app.dock.hwnd()), crate::smoke::TIMER_SMOKE, 1000, None);
+            }
+        }
+    });
 
     let mut msg = MSG::default();
     while unsafe { GetMessageW(&mut msg, None, 0, 0) }.as_bool() {

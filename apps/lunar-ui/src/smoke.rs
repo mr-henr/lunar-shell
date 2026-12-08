@@ -1,0 +1,102 @@
+//! `lunar-ui --smoke <seconds>`: a self-test for CI on a real Windows
+//! desktop. Lunar starts as usual, opens and closes every surface on a
+//! schedule, writes a diagnostics report, then sits idle and measures its
+//! own memory and CPU before exiting. The result goes to
+//! `%LOCALAPPDATA%\Lunar\logs\smoke.txt`.
+
+use shell_win::sysinfo::{process_usage, processor_count, ProcessUsage};
+use std::time::Instant;
+
+/// Ticks once a second on the dock window.
+pub const TIMER_SMOKE: usize = 42;
+/// Seconds of steps before the idle measurement starts.
+const STEPS_END: u32 = 16;
+
+/// What the smoke run asks the app to do at a tick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Nothing,
+    ShowLauncher,
+    HideLauncher,
+    ShowSettings,
+    HideSettings,
+    ShowControls,
+    HideControls,
+    ShowWidgets,
+    HideWidgets,
+    Diagnostics,
+    StartIdle,
+    Finish,
+}
+
+pub struct Smoke {
+    seconds: u32,
+    tick: u32,
+    started: Instant,
+    idle_from: Option<(Instant, ProcessUsage)>,
+    peak_private: u64,
+}
+
+impl Smoke {
+    /// The `--smoke` argument, if present: run length in seconds (at least
+    /// enough for the steps and 10 s of idle).
+    pub fn from_args() -> Option<Self> {
+        let args: Vec<String> = std::env::args().collect();
+        let i = args.iter().position(|a| a == "--smoke")?;
+        let seconds = args.get(i + 1).and_then(|s| s.parse().ok()).unwrap_or(45u32).max(STEPS_END + 10);
+        Some(Self { seconds, tick: 0, started: Instant::now(), idle_from: None, peak_private: 0 })
+    }
+
+    /// Advances one second and says what to do now.
+    pub fn next(&mut self) -> Step {
+        self.tick += 1;
+        self.peak_private = self.peak_private.max(process_usage().private);
+        match self.tick {
+            2 => Step::ShowLauncher,
+            4 => Step::HideLauncher,
+            5 => Step::ShowSettings,
+            7 => Step::HideSettings,
+            8 => Step::ShowControls,
+            10 => Step::HideControls,
+            11 => Step::ShowWidgets,
+            13 => Step::HideWidgets,
+            14 => Step::Diagnostics,
+            STEPS_END => {
+                self.idle_from = Some((Instant::now(), process_usage()));
+                Step::StartIdle
+            }
+            t if t >= self.seconds => Step::Finish,
+            _ => Step::Nothing,
+        }
+    }
+
+    /// Writes the measurements to `smoke.txt` and the log; returns the text.
+    pub fn report(&self) -> String {
+        let now = process_usage();
+        let mb = |b: u64| b as f64 / (1024.0 * 1024.0);
+        let (idle_s, cpu_core, cpu_machine) = match self.idle_from {
+            Some((at, before)) => {
+                let wall = at.elapsed().as_secs_f64().max(0.001);
+                let cpu = (now.cpu_time.saturating_sub(before.cpu_time)) as f64 / 1e7;
+                let core = cpu / wall * 100.0;
+                (wall, core, core / processor_count() as f64)
+            }
+            None => (0.0, 0.0, 0.0),
+        };
+        let text = format!(
+            "windows={}\nrun_seconds={:.1}\nidle_seconds={idle_s:.1}\nprivate_mb={:.1}\npeak_private_mb={:.1}\n\
+             working_set_mb={:.1}\nidle_cpu_percent_of_one_core={cpu_core:.2}\nidle_cpu_percent_of_machine={cpu_machine:.3}\n",
+            shell_win::sysinfo::os_description(),
+            self.started.elapsed().as_secs_f64(),
+            mb(now.private),
+            mb(self.peak_private.max(now.private)),
+            mb(now.working_set),
+        );
+        let path = lunar_core::config::log_dir().join("smoke.txt");
+        if let Err(e) = std::fs::write(&path, &text) {
+            log::error!("smoke report not written: {e}");
+        }
+        log::info!("smoke run finished:\n{text}");
+        text
+    }
+}

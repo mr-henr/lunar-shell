@@ -17,8 +17,16 @@ fn read_tail(path: &std::path::Path) -> String {
     }
 }
 
-/// Writes the report and opens it. Returns its path.
+/// Writes the report to the Desktop and opens it. Returns its path.
 pub fn write_report() -> Option<std::path::PathBuf> {
+    let dir = desktop::desktop_folder().unwrap_or_else(config::log_dir);
+    let path = write_report_to(&dir)?;
+    shell_win::launch::open(&path.to_string_lossy(), None);
+    Some(path)
+}
+
+/// Writes the report into `dir` without opening it. Returns its path.
+pub fn write_report_to(dir: &std::path::Path) -> Option<std::path::PathBuf> {
     let (y, mo, d, h, mi) = sysinfo::local_now();
     let monitors = monitors::list()
         .iter()
@@ -53,12 +61,10 @@ pub fn write_report() -> Option<std::path::PathBuf> {
         ("supervisor.log (end)", read_tail(&logs.join("supervisor.log"))),
     ];
     let text = report("Lunar Shell diagnostics", &sections);
-    let dir = desktop::desktop_folder().unwrap_or_else(|| logs.clone());
     let path = dir.join(file_name(y, mo, d, h, mi));
     match std::fs::write(&path, text) {
         Ok(()) => {
             log::info!("diagnostics report written to {}", path.display());
-            shell_win::launch::open(&path.to_string_lossy(), None);
             Some(path)
         }
         Err(e) => {

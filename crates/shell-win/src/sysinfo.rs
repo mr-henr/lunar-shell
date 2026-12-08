@@ -141,3 +141,41 @@ pub fn local_now() -> (u16, u16, u16, u16, u16) {
     let t = unsafe { GetLocalTime() };
     (t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute)
 }
+
+/// This process's own usage: memory now and CPU time so far.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ProcessUsage {
+    /// Private bytes (commit charge), in bytes.
+    pub private: u64,
+    /// Working set, in bytes.
+    pub working_set: u64,
+    /// Kernel plus user CPU time, in 100 ns units.
+    pub cpu_time: u64,
+}
+
+/// Reads [`ProcessUsage`] for the current process.
+pub fn process_usage() -> ProcessUsage {
+    use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX};
+    use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+    let mut usage = ProcessUsage::default();
+    unsafe {
+        let process = GetCurrentProcess();
+        let mut m =
+            PROCESS_MEMORY_COUNTERS_EX { cb: size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32, ..Default::default() };
+        if GetProcessMemoryInfo(process, &mut m as *mut _ as *mut _, m.cb).is_ok() {
+            usage.private = m.PrivateUsage as u64;
+            usage.working_set = m.WorkingSetSize as u64;
+        }
+        let (mut created, mut exited, mut kernel, mut user) =
+            (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+        if GetProcessTimes(process, &mut created, &mut exited, &mut kernel, &mut user).is_ok() {
+            usage.cpu_time = ft(kernel) + ft(user);
+        }
+    }
+    usage
+}
+
+/// Number of logical processors, for CPU percentages of the whole machine.
+pub fn processor_count() -> u32 {
+    std::thread::available_parallelism().map(|n| n.get() as u32).unwrap_or(1)
+}
