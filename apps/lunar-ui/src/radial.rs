@@ -127,10 +127,10 @@ impl Radial {
         };
         let mut slots = Vec::new();
         for _ in 0..MAX_SLOTS {
-            let bg = Rounded::filled(c, &layer, crate::theme::ink(20))?;
+            let bg = Rounded::filled_ink(c, &layer, 20)?;
             slots.push(Slot { bg, label: sprite()? });
         }
-        let hub = Rounded::filled(c, &layer, crate::theme::ink(26))?;
+        let hub = Rounded::filled_ink(c, &layer, 26)?;
         let (hub_icon, hub_text) = (sprite()?, sprite()?);
 
         dragdrop::register(hwnd, WM_RADIAL_DROP)?;

@@ -133,14 +133,14 @@ impl ControlCenter {
             Ok(v)
         };
         let tile = || -> Result<Tile> {
-            let bg = Rounded::filled(c, &layer, crate::theme::ink(22))?;
+            let bg = Rounded::filled_ink(c, &layer, 22)?;
             bg.visual.SetImplicitAnimations(&anim::implicit_scalar(c, 150, &["Opacity"])?)?;
             Ok(Tile { bg, icon: sprite()?, label: sprite()?, sub: sprite()? })
         };
         let slider = || -> Result<Slider> {
             let icon = sprite()?;
-            let track = Rounded::filled(c, &layer, crate::theme::ink(50))?;
-            let fill = Rounded::filled(c, &layer, crate::theme::ink(245))?;
+            let track = Rounded::filled_ink(c, &layer, 50)?;
+            let fill = Rounded::filled_ink(c, &layer, 245)?;
             Ok(Slider { icon, track, fill, value: sprite()? })
         };
         let (wifi, bluetooth) = (tile()?, tile()?);

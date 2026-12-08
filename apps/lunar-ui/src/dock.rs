@@ -366,7 +366,7 @@ impl Dock {
 
         let divider = c.CreateSpriteVisual()?;
         // Light enough to read on dark glass too.
-        divider.SetBrush(&c.CreateColorBrushWithColor(crate::theme::ink(150))?)?;
+        divider.SetBrush(&ui_kit::ink::brush(c, 150)?)?;
         divider.SetImplicitAnimations(&anim::implicit(c, 0, &["Offset"], &[])?)?;
 
         let icons_layer = c.CreateContainerVisual()?;
@@ -609,7 +609,7 @@ impl Dock {
         visual.SetSize(Vector2 { x: self.metrics.icon, y: self.metrics.icon })?;
         visual.SetImplicitAnimations(&self.item_anim)?;
         let dot = c.CreateSpriteVisual()?;
-        dot.SetBrush(&c.CreateColorBrushWithColor(crate::theme::ink(220))?)?;
+        dot.SetBrush(&ui_kit::ink::brush(c, 220)?)?;
         dot.SetSize(Vector2 { x: DOT, y: DOT })?;
         dot.SetImplicitAnimations(&self.item_anim)?;
         let geometry = c.CreateRoundedRectangleGeometry()?;

@@ -97,7 +97,7 @@ impl Previews {
         let layer = c.CreateContainerVisual()?;
         layer.SetRelativeSizeAdjustment(Vector2 { x: 1.0, y: 1.0 })?;
         win.root.Children()?.InsertAtTop(&layer)?;
-        let highlight = Rounded::filled(c, &layer, crate::theme::ink(34))?;
+        let highlight = Rounded::filled_ink(c, &layer, 34)?;
         highlight.visual.SetOpacity(0.0)?;
         let close_bg = Rounded::filled(c, &layer, argb(200, 196, 43, 28))?;
         close_bg.visual.SetOpacity(0.0)?;

@@ -43,6 +43,7 @@ fn recompute(prefs: shell_win::prefs::Prefs) {
     ui_kit::glass::set_glass_color(look.tint);
     ui_kit::glass::set_glass_strength(look.glass);
     ui_kit::anim::set_animations(look.animations);
+    ui_kit::ink::set_dark(look.dark_ink);
 }
 
 /// Reads the Windows preferences again after a system change. Returns
@@ -79,16 +80,7 @@ pub fn accent(alpha: u8) -> Color {
 /// The text and icon color with `alpha`: white on dark glass, near black
 /// on light glass.
 pub fn ink(alpha: u8) -> Color {
-    if dark_ink() {
-        argb(alpha, 0x1A, 0x1A, 0x1A)
-    } else {
-        argb(alpha, 255, 255, 255)
-    }
-}
-
-/// Text and icons are dark.
-pub fn dark_ink() -> bool {
-    LOOK.with(|l| l.get().dark_ink)
+    ui_kit::ink::color(alpha)
 }
 
 /// Animations are allowed (Windows' animation effects are on).

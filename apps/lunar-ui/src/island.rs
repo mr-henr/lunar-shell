@@ -252,7 +252,7 @@ impl Island {
         let mut bars = Vec::new();
         for _ in 0..3 {
             let b = sprite(&root)?;
-            b.SetBrush(&c.CreateColorBrushWithColor(crate::theme::ink(235))?)?;
+            b.SetBrush(&ui_kit::ink::brush(c, 235)?)?;
             bars.push(b);
         }
         let compact = CompactLayer { root, art, title, bars };
@@ -280,19 +280,19 @@ impl Island {
             vol_pct: sprite(&root)?,
             root,
         };
-        expanded.vol_track.visual.SetBrush(&c.CreateColorBrushWithColor(crate::theme::ink(60))?)?;
-        expanded.vol_fill.visual.SetBrush(&c.CreateColorBrushWithColor(crate::theme::ink(240))?)?;
+        expanded.vol_track.visual.SetBrush(&ui_kit::ink::brush(c, 60)?)?;
+        expanded.vol_fill.visual.SetBrush(&ui_kit::ink::brush(c, 240)?)?;
         expanded.vol_fill.visual.SetImplicitAnimations(&anim::implicit(c, 120, &[], &["Size"])?)?;
-        expanded.bar_track.visual.SetBrush(&c.CreateColorBrushWithColor(crate::theme::ink(60))?)?;
-        expanded.bar_fill.visual.SetBrush(&c.CreateColorBrushWithColor(crate::theme::ink(235))?)?;
+        expanded.bar_track.visual.SetBrush(&ui_kit::ink::brush(c, 60)?)?;
+        expanded.bar_fill.visual.SetBrush(&ui_kit::ink::brush(c, 235)?)?;
         expanded.line_now.SetImplicitAnimations(&anim::implicit_scalar(c, 160, &["Opacity"])?)?;
 
         let root = layer(&glass.visual)?;
         let icon = sprite(&root)?;
         let track = Rounded::new(c, &root)?;
-        track.visual.SetBrush(&c.CreateColorBrushWithColor(crate::theme::ink(60))?)?;
+        track.visual.SetBrush(&ui_kit::ink::brush(c, 60)?)?;
         let fill = Rounded::new(c, &root)?;
-        fill.visual.SetBrush(&c.CreateColorBrushWithColor(crate::theme::ink(240))?)?;
+        fill.visual.SetBrush(&ui_kit::ink::brush(c, 240)?)?;
         fill.visual.SetImplicitAnimations(&anim::implicit(c, 120, &[], &["Size"])?)?;
         let percent = sprite(&root)?;
         let volume_layer = VolumeLayer { root, icon, track, fill, percent };

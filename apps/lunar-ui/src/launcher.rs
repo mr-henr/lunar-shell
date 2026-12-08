@@ -118,9 +118,10 @@ struct Pill {
 }
 
 impl Pill {
-    fn new(c: &Compositor, color: Color) -> Result<Self> {
+    /// A pill in the ink color (follows light and dark changes).
+    fn new(c: &Compositor, alpha: u8) -> Result<Self> {
         let visual = c.CreateSpriteVisual()?;
-        visual.SetBrush(&c.CreateColorBrushWithColor(color)?)?;
+        visual.SetBrush(&ui_kit::ink::brush(c, alpha)?)?;
         let geometry = c.CreateRoundedRectangleGeometry()?;
         visual.SetClip(&c.CreateGeometricClipWithGeometry(&geometry)?)?;
         Ok(Self { visual, geometry })
@@ -284,14 +285,14 @@ impl Launcher {
             Ok(s)
         };
 
-        let highlight = Pill::new(c, crate::theme::ink(34))?;
+        let highlight = Pill::new(c, 34)?;
         highlight.visual.SetImplicitAnimations(&anim::implicit(c, 90, &["Offset"], &[])?)?;
         layer.InsertAtTop(&highlight.visual)?;
 
         let search_icon = sprite()?;
         let query = sprite()?;
         let caret = sprite()?;
-        caret.SetBrush(&c.CreateColorBrushWithColor(crate::theme::ink(230))?)?;
+        caret.SetBrush(&ui_kit::ink::brush(c, 230)?)?;
         let blink = c.CreateScalarKeyFrameAnimation()?;
         blink.InsertKeyFrame(0.0, 1.0)?;
         blink.InsertKeyFrame(0.48, 1.0)?;
@@ -304,12 +305,12 @@ impl Launcher {
 
         let mut chips = Vec::new();
         for _ in CHIPS {
-            let pill = Pill::new(c, crate::theme::ink(18))?;
+            let pill = Pill::new(c, 18)?;
             layer.InsertAtTop(&pill.visual)?;
             chips.push((pill, sprite()?));
         }
         let separator = sprite()?;
-        separator.SetBrush(&c.CreateColorBrushWithColor(crate::theme::ink(28))?)?;
+        separator.SetBrush(&ui_kit::ink::brush(c, 28)?)?;
 
         let mut rows = Vec::new();
         for _ in 0..cfg.max_results {

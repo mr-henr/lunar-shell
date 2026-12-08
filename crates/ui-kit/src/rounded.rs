@@ -27,6 +27,13 @@ impl Rounded {
         Ok(r)
     }
 
+    /// Filled with the ink color, following light and dark changes.
+    pub fn filled_ink(c: &Compositor, parent: &ContainerVisual, alpha: u8) -> Result<Self> {
+        let r = Self::new(c, parent)?;
+        r.visual.SetBrush(&crate::ink::brush(c, alpha)?)?;
+        Ok(r)
+    }
+
     pub fn set_rect(&self, x: f32, y: f32, w: f32, h: f32, radius: f32) -> Result<()> {
         self.visual.SetOffset(Vector3 { x, y, z: 0.0 })?;
         self.visual.SetSize(Vector2 { x: w, y: h })?;
