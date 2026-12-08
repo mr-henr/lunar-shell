@@ -178,6 +178,7 @@ pub const SECTIONS: &[Section] = &[
             toggle("dock.autohide", w("Always hide automatically", "Sempre esconder automaticamente")),
             toggle("dock.reserve_space", w("Reserve screen space", "Reservar espaço na tela")),
             toggle("dock.this_display_only", w("Only windows on this monitor", "Só janelas deste monitor")),
+            toggle("dock.power_button", w("Windows button with power options", "Botão Windows com opções de energia")),
         ],
     },
     Section {

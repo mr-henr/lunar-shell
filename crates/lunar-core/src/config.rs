@@ -207,6 +207,9 @@ pub struct DockConfig {
     /// Show only windows on the dock's own monitor; apps whose windows are
     /// all elsewhere leave the dock (pinned ones stay, without the dot).
     pub this_display_only: bool,
+    /// A Windows button at the start of the dock with the power options
+    /// (lock, sign out, sleep, hibernate, restart, shut down).
+    pub power_button: bool,
 }
 
 impl Default for DockConfig {
@@ -239,6 +242,7 @@ impl Default for DockConfig {
             autohide_delay_ms: 700,
             hide_when_covered: true,
             this_display_only: false,
+            power_button: true,
         }
     }
 }

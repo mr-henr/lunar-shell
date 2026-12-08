@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Power button at the start of the dock (`[dock] power_button`, on by
+  default, also in Settings > Dock): lock, sign out, sleep, hibernate,
+  restart and shut down, like the Start menu.
 - `[shell] renderer = "software"` draws Lunar's surfaces with WARP instead of
   the graphics driver, which keeps the driver's shader compiler (about 70 MB
   with Intel graphics) out of the process.

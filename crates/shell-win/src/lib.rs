@@ -27,6 +27,7 @@ pub mod media;
 pub mod menus;
 pub mod monitors;
 pub mod notifications;
+pub mod power;
 pub mod prefs;
 pub mod radios;
 pub mod recent;

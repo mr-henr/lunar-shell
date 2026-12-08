@@ -31,7 +31,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowRect,
     IsZoomed, KillTimer, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TrackPopupMenu, HWND_TOPMOST,
     MF_SEPARATOR, MF_STRING, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE,
-    TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP,
+    TPM_BOTTOMALIGN, TPM_LEFTBUTTON, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP,
 };
 use windows::UI::Composition::{
     CompositionBrush, CompositionSurfaceBrush, ContainerVisual, ImplicitAnimationCollection, SpriteVisual, Visual,
@@ -84,6 +84,8 @@ const CMD_EDIT_CONFIG: usize = 10;
 const CMD_RELOAD: usize = 11;
 const CMD_SETTINGS: usize = 13;
 const CMD_QUIT: usize = 12;
+/// Power menu entries: this plus their index in `power::available()`.
+const CMD_POWER: usize = 100;
 
 const DOT: f32 = 5.0;
 
@@ -159,6 +161,39 @@ const GLOW_FOLLOW: f32 = 0.03;
 const REGION_DELAY: std::time::Duration = std::time::Duration::from_millis(35);
 
 /// Moves `value` toward `goal` by `k` (0 to 1), snapping when close.
+/// The dock item that opens the power menu (`dock.power_button`).
+const POWER_KEY: &str = "lunar:power";
+
+/// The power button's icon: a rounded tile in `tile` color holding a 2 x 2
+/// grid of white panes, as premultiplied BGRA pixels, `size` x `size`.
+fn power_icon(size: u32, tile: (u8, u8, u8)) -> Vec<u8> {
+    let n = size.max(8) as f32;
+    let radius = n * 0.22;
+    let (inner, gap) = (n * 0.46, n * 0.04);
+    let pane = (inner - gap) / 2.0;
+    let start = (n - inner) / 2.0;
+    let mut px = Vec::with_capacity((size * size * 4) as usize);
+    for y in 0..size {
+        for x in 0..size {
+            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+            // Distance outside the rounded tile, for a soft edge.
+            let qx = (fx - n / 2.0).abs() - (n / 2.0 - radius);
+            let qy = (fy - n / 2.0).abs() - (n / 2.0 - radius);
+            let outside = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - radius;
+            let a = (0.5 - outside).clamp(0.0, 1.0);
+            let in_pane = |v: f32| {
+                let t = v - start;
+                (0.0..pane).contains(&t) || (pane + gap..inner).contains(&t)
+            };
+            let white = in_pane(fx) && in_pane(fy);
+            let (r, g, b) = if white { (255, 255, 255) } else { tile };
+            let pm = |c: u8| (c as f32 * a).round() as u8;
+            px.extend_from_slice(&[pm(b), pm(g), pm(r), (a * 255.0).round() as u8]);
+        }
+    }
+    px
+}
+
 fn approach(value: &mut f32, goal: f32, k: f32, epsilon: f32) -> bool {
     *value += (goal - *value) * k;
     if (goal - *value).abs() < epsilon {
@@ -590,6 +625,17 @@ impl Dock {
         if let Some(b) = self.icon_cache.get(key) {
             return Some(b.clone());
         }
+        if key == POWER_KEY {
+            let size = (self.metrics.icon * self.metrics.max_scale).ceil() as u32;
+            let (r, g, b) = crate::theme::accent_rgb();
+            let pixels = power_icon(size, (r, g, b));
+            let brush: Option<CompositionBrush> =
+                self.comp.graphics.image_brush(size, size, &pixels, size).and_then(|b| b.cast()).ok();
+            if let Some(b) = &brush {
+                self.icon_cache.insert(key.to_string(), b.clone());
+            }
+            return brush;
+        }
         let pixels =
             (!path.is_empty()).then(|| icons::for_path(path)).flatten().or_else(|| hwnd.and_then(icons::for_window));
         let size = (self.metrics.icon * self.metrics.max_scale).ceil() as u32;
@@ -687,6 +733,7 @@ impl Dock {
         let mut old: Vec<Item> = std::mem::take(&mut self.items);
         let previous_order: Vec<String> = old.iter().map(|i| i.key.clone()).collect();
         let mut next: Vec<Item> = Vec::new();
+        let power_old = old.iter().position(|i| i.key == POWER_KEY).map(|i| old.remove(i));
         let mut take_old = |key: &str| old.iter().position(|i| i.key == key).map(|i| old.remove(i));
 
         let pinned = self.cfg.pinned.clone();
@@ -757,6 +804,32 @@ impl Dock {
 
         for it in &mut next {
             it.windows = groups.iter().find(|(k, _)| *k == it.key).map(|(_, l)| l.clone()).unwrap_or_default();
+        }
+        // The power button leads the dock, before the pins.
+        let power = match (self.cfg.dock.power_button, power_old) {
+            (true, Some(mut it)) => {
+                it.name = tr(self.lang, Text::PowerButton).to_string();
+                Some(it)
+            }
+            (true, None) => self
+                .new_item(ItemSpec {
+                    key: POWER_KEY.to_string(),
+                    path: String::new(),
+                    args: None,
+                    name: tr(self.lang, Text::PowerButton).to_string(),
+                    pinned: true,
+                    hwnd: None,
+                })
+                .map_err(|e| log::warn!("could not create the power button: {e}"))
+                .ok(),
+            (false, Some(it)) => {
+                self.drop_item(&it);
+                None
+            }
+            (false, None) => None,
+        };
+        if let Some(it) = power {
+            next.insert(0, it);
         }
         self.items = next;
     }
@@ -1314,6 +1387,9 @@ impl Dock {
         if p.index >= n {
             return;
         }
+        if self.items[p.index].key == POWER_KEY {
+            return;
+        }
         let to = layout::slot_at(n, &self.metrics, self.axis_len, p.main);
         let pulled_out = p.depth > self.metrics.thickness() + PULL_OUT * self.dpi_scale();
         let outcome = layout::drag_outcome(self.pinned_count(), p.index, to, pulled_out);
@@ -1385,7 +1461,9 @@ impl Dock {
                     self.settle();
                     return REFUSE;
                 };
-                let mut at = at.min(self.cfg.pinned.len());
+                // Slots count the power button; the pinned list does not.
+                let lead = usize::from(self.items.first().is_some_and(|i| i.key == POWER_KEY));
+                let mut at = at.saturating_sub(lead).min(self.cfg.pinned.len());
                 for path in incoming.paths {
                     let path = path.to_string_lossy().into_owned();
                     if self.cfg.pinned.iter().any(|a| a.path.eq_ignore_ascii_case(&path)) {
@@ -1612,6 +1690,10 @@ impl Dock {
     pub fn on_click(&mut self, pt: (i32, i32), middle: bool) {
         let Some(i) = self.hit(pt) else { return };
         let it = &self.items[i];
+        if it.key == POWER_KEY {
+            self.power_menu();
+            return;
+        }
         if middle || it.windows.is_empty() {
             if !it.path.is_empty() {
                 launch::open(&it.path, it.args.as_deref());
@@ -1640,7 +1722,7 @@ impl Dock {
                 let _ = AppendMenuW(menu, MF_STRING, id, windows::core::PCWSTR(t.as_ptr()));
             }
         };
-        if let Some(i) = target {
+        if let Some(i) = target.filter(|&i| self.items[i].key != POWER_KEY) {
             let it = &self.items[i];
             add(CMD_PIN, tr(self.lang, if it.pinned { Text::Unpin } else { Text::Pin }));
             if !it.path.is_empty() {
@@ -1680,6 +1762,54 @@ impl Dock {
         self.run_command(cmd, target);
     }
 
+    /// The power options under the power button, like the Start menu's.
+    fn power_menu(&mut self) {
+        use shell_win::power::Action;
+        let Ok(menu) = (unsafe { CreatePopupMenu() }) else {
+            return;
+        };
+        let actions = shell_win::power::available();
+        let mut separated = false;
+        for (n, action) in actions.iter().enumerate() {
+            let text = match action {
+                Action::Lock => Text::Lock,
+                Action::SignOut => Text::SignOut,
+                Action::Sleep => Text::Sleep,
+                Action::Hibernate => Text::Hibernate,
+                Action::Restart => Text::Restart,
+                Action::ShutDown => Text::ShutDown,
+            };
+            let t = wide(tr(self.lang, text));
+            unsafe {
+                // A line between the session actions and the power ones.
+                if !separated && !matches!(action, Action::Lock | Action::SignOut) {
+                    separated = true;
+                    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+                }
+                let _ = AppendMenuW(menu, MF_STRING, CMD_POWER + n, windows::core::PCWSTR(t.as_ptr()));
+            }
+        }
+        let mut cursor = POINT::default();
+        let cmd = unsafe {
+            let _ = GetCursorPos(&mut cursor);
+            let _ = SetForegroundWindow(self.hwnd);
+            let r = TrackPopupMenu(
+                menu,
+                TPM_RETURNCMD | TPM_LEFTBUTTON | TPM_BOTTOMALIGN,
+                cursor.x,
+                cursor.y,
+                None,
+                self.hwnd,
+                None,
+            );
+            let _ = DestroyMenu(menu);
+            r.0 as usize
+        };
+        if let Some(action) = cmd.checked_sub(CMD_POWER).and_then(|i| actions.get(i)) {
+            shell_win::power::run(*action);
+        }
+    }
+
     fn run_command(&mut self, cmd: usize, target: Option<usize>) {
         match (cmd, target) {
             (CMD_PIN, Some(i)) => self.toggle_pin(i),
@@ -1704,6 +1834,9 @@ impl Dock {
 
     fn toggle_pin(&mut self, i: usize) {
         let it = &self.items[i];
+        if it.key == POWER_KEY {
+            return;
+        }
         if it.pinned {
             let key = it.key.clone();
             self.cfg.pinned.retain(|p| p.path.to_lowercase() != key);
@@ -2064,4 +2197,28 @@ fn file_stem(path: &str) -> String {
 
 fn intersects(a: RECT, b: RECT) -> bool {
     a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn power_icon_is_a_rounded_tile_with_white_panes() {
+        let size = 48u32;
+        let px = power_icon(size, (0, 120, 212));
+        assert_eq!(px.len(), (size * size * 4) as usize);
+        let at = |x: u32, y: u32| {
+            let i = ((y * size + x) * 4) as usize;
+            [px[i], px[i + 1], px[i + 2], px[i + 3]]
+        };
+        // The corner is outside the rounded tile.
+        assert_eq!(at(0, 0)[3], 0);
+        // Inside the tile, away from the panes: the tile color.
+        assert_eq!(at(size / 2, 3), [212, 120, 0, 255]);
+        // Inside the top-left pane: white.
+        assert_eq!(at(size * 3 / 10, size * 3 / 10), [255, 255, 255, 255]);
+        // The gap between panes keeps the tile color.
+        assert_eq!(at(size / 2, size * 3 / 10), [212, 120, 0, 255]);
+    }
 }

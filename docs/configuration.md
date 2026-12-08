@@ -76,6 +76,7 @@ turned off or Lunar quits, the normal Windows wallpaper is repainted.
 | `autohide` | bool | `false` | | Always slide the dock off screen when the pointer leaves, even on a clear desktop; touching the screen edge brings it back. Screen space is never reserved while it is on. Takes precedence over `hide_when_covered` |
 | `autohide_delay_ms` | integer | `700` | 0 to 5000 | Wait after the pointer leaves before hiding |
 | `this_display_only` | bool | `false` | | Show only windows on the dock's monitor. Apps whose windows are all on other monitors leave the dock; pinned apps stay without the running dot. The dock updates when a window is dragged to another monitor |
+| `power_button` | bool | `true` | A button at the start of the dock (a tile in the accent color) that opens the power options: lock, sign out, sleep, hibernate (where Windows allows them), restart and shut down |
 | `icon_size` | number | `48` | 16 to 256 | Icon size at rest, in logical pixels |
 | `spacing` | number | `6` | 0 to 64 | Gap between icons |
 | `padding` | number | `8` | 0 to 64 | Gap between plate edge and icons |
