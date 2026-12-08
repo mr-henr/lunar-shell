@@ -175,6 +175,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Windows 10: text asked for in Segoe UI Variable (Windows 11 only) now
+  falls back to Segoe UI explicitly instead of whatever DirectWrite picks.
+- Text-colored line art (equalizer bars, sliders, progress bars, dock dots,
+  launcher pills) follows light and dark mode live, without a restart.
+- The log records the Windows version and build at startup.
 - Auto-hide no longer flickers when the pointer rests on the screen edge
   under a revealed dock: the edge band counts as part of the dock.
 - The dock divider is easier to see on light and busy wallpapers.
