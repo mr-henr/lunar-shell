@@ -42,6 +42,7 @@ enum Hit {
     Choice(usize, usize),
     Step(usize, bool),
     OpenFile,
+    Diagnostics,
 }
 
 pub struct SettingsWindow {
@@ -349,6 +350,14 @@ impl SettingsWindow {
         let fy = h - (FOOTER_H - 10.0) * s;
         self.text(more, 13.0, false, accent(255), x0, fy)?;
         self.hits.push(((x0, fy, mw, mh), Hit::OpenFile));
+        let report = match lang {
+            Lang::En => "Diagnostics report…",
+            Lang::PtBr => "Relatório de diagnóstico…",
+        };
+        let (rw, rh) = self.measure(report, 13.0, false, white(190))?;
+        let rx = x0 + mw + 28.0 * s;
+        self.text(report, 13.0, false, white(190), rx, fy)?;
+        self.hits.push(((rx, fy, rw, rh), Hit::Diagnostics));
         self.end()
     }
 
@@ -387,6 +396,9 @@ impl SettingsWindow {
             }
             Hit::OpenFile => {
                 launch::open(&config::config_path().to_string_lossy(), None);
+            }
+            Hit::Diagnostics => {
+                crate::diagnostics::write_report();
             }
             Hit::Toggle(i) => {
                 let row = &rows[i];

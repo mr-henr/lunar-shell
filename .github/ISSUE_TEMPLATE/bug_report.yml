@@ -35,5 +35,7 @@ body:
     id: logs
     attributes:
       label: Logs
-      description: Relevant lines from %LOCALAPPDATA%\Lunar\logs
+      description: >-
+        Attach the diagnostics report (Settings window > "Diagnostics report…",
+        saved on the Desktop) or paste relevant lines from %LOCALAPPDATA%\Lunar\logs
       render: text

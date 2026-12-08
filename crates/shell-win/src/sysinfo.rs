@@ -135,3 +135,9 @@ pub fn os_description() -> String {
     let name = if build >= 22000 { "Windows 11" } else { "Windows 10" };
     format!("{name} {release} (build {build}.{ubr})")
 }
+
+/// Local date and time as (year, month, day, hour, minute).
+pub fn local_now() -> (u16, u16, u16, u16, u16) {
+    let t = unsafe { GetLocalTime() };
+    (t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute)
+}

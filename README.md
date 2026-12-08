@@ -116,6 +116,10 @@ Settings live in `%APPDATA%\Lunar\config.toml` and are created on first run.
 Changes are applied live. Right-click the dock and choose **Edit settings** to
 open the file. See [docs/configuration.md](docs/configuration.md) for every option.
 
+To report a problem, use **Diagnostics report…** in the settings window: it
+saves a text file on the Desktop with the Windows version, the preferences
+Lunar sees, the monitors, `config.toml` and the end of the logs.
+
 ```toml
 [shell]
 hide_taskbar = true

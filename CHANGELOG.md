@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Diagnostics report (settings window > *Diagnostics report…*): one text
+  file on the Desktop with the Windows version, the look and attention
+  state Lunar sees, the monitors, `config.toml` and the last 300 lines of
+  both logs, for bug reports.
+
 - Do Not Disturb (`[shell] respect_do_not_disturb`, on by default): the
   island holds notifications from other apps while Do Not Disturb,
   presentation mode or a full-screen game is on; Lunar's own notices

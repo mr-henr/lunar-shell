@@ -279,3 +279,15 @@ pub fn stop_watching_layout() {
     }
     LAYOUT_PENDING.store(false, Ordering::Release);
 }
+
+/// The user's Desktop folder (follows OneDrive or a moved Desktop).
+pub fn desktop_folder() -> Option<std::path::PathBuf> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{FOLDERID_Desktop, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
+    unsafe {
+        let p = SHGetKnownFolderPath(&FOLDERID_Desktop, KF_FLAG_DEFAULT, None).ok()?;
+        let path = p.to_string().ok().map(std::path::PathBuf::from);
+        CoTaskMemFree(Some(p.0 as *const _));
+        path
+    }
+}

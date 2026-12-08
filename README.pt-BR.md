@@ -118,7 +118,10 @@ execução. As mudanças valem na hora. Clique com o botão direito na dock e
 escolha **Editar configurações** para abrir o arquivo. Veja todas as opções em
 [docs/configuration.md](docs/configuration.md).
 
-Os logs ficam em `%LOCALAPPDATA%\Lunar\logs`.
+Os logs ficam em `%LOCALAPPDATA%\Lunar\logs`. Para relatar um problema, use
+**Relatório de diagnóstico…** na janela de configurações: ele salva na Área de
+Trabalho um arquivo de texto com a versão do Windows, as preferências que o
+Lunar enxerga, os monitores, o `config.toml` e o fim dos logs.
 
 O idioma da interface segue o Windows; para fixar um, use
 `language = "pt-BR"` ou `language = "en"` na seção `[shell]`.

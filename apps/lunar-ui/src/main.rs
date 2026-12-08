@@ -8,6 +8,7 @@
 
 #[cfg(windows)]
 mod control;
+mod diagnostics;
 #[cfg(windows)]
 mod dock;
 #[cfg(windows)]
