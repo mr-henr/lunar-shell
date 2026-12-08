@@ -738,7 +738,9 @@ pub fn run() -> Result<i32> {
     ] {
         register_class(class)?;
     }
-    let comp = Rc::new(Composition::new()?);
+    let software = cfg.shell.renderer == config::Renderer::Software;
+    log::info!("renderer: {}", if software { "software (WARP)" } else { "gpu" });
+    let comp = Rc::new(Composition::with_renderer(software)?);
 
     let dock_hwnd = create_window(CLASS_DOCK, w!("Lunar Dock"), surface_style())?;
     DOCK_HWND.with(|h| h.set(dock_hwnd.0 as isize));

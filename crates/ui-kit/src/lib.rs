@@ -36,6 +36,12 @@ impl Composition {
     /// Sets up composition for the calling thread. Call once per UI thread,
     /// before creating any [`WindowRoot`].
     pub fn new() -> Result<Self> {
+        Self::with_renderer(false)
+    }
+
+    /// Like [`Self::new`]; `software` draws surfaces with WARP instead of
+    /// the graphics driver.
+    pub fn with_renderer(software: bool) -> Result<Self> {
         let queue = unsafe {
             CreateDispatcherQueueController(DispatcherQueueOptions {
                 dwSize: size_of::<DispatcherQueueOptions>() as u32,
@@ -44,7 +50,7 @@ impl Composition {
             })?
         };
         let compositor = Compositor::new()?;
-        let graphics = surface::Graphics::new(&compositor)?;
+        let graphics = surface::Graphics::new(&compositor, software)?;
         Ok(Self { _queue: queue, compositor, graphics })
     }
 

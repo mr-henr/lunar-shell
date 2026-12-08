@@ -90,8 +90,12 @@ fn d3d_device(kind: D3D_DRIVER_TYPE) -> Result<ID3D11Device> {
 }
 
 impl Graphics {
-    pub fn new(compositor: &Compositor) -> Result<Self> {
-        let d3d = d3d_device(D3D_DRIVER_TYPE_HARDWARE).or_else(|_| d3d_device(D3D_DRIVER_TYPE_WARP))?;
+    pub fn new(compositor: &Compositor, software: bool) -> Result<Self> {
+        let d3d = if software {
+            d3d_device(D3D_DRIVER_TYPE_WARP)?
+        } else {
+            d3d_device(D3D_DRIVER_TYPE_HARDWARE).or_else(|_| d3d_device(D3D_DRIVER_TYPE_WARP))?
+        };
         let dxgi: IDXGIDevice = d3d.cast()?;
         let factory: ID2D1Factory1 = unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)? };
         let d2d = unsafe { factory.CreateDevice(&dxgi)? };

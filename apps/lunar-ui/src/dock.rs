@@ -266,6 +266,8 @@ pub struct Dock {
     taskbar_hidden: bool,
     /// Input region spans the whole window thickness (while magnified).
     expanded: bool,
+    /// The last render left something still moving.
+    animating: bool,
     /// A full-screen app is in the foreground; the dock is hidden.
     fullscreen: bool,
     last_region: (i32, i32, i32, i32),
@@ -341,6 +343,7 @@ impl Dock {
             tracking: false,
             taskbar_hidden: false,
             expanded: false,
+            animating: false,
             fullscreen: false,
             last_region: (0, 0, 0, 0),
             appbar: None,
@@ -918,6 +921,7 @@ impl Dock {
 
     fn try_render(&mut self) -> Result<()> {
         let moving = self.advance();
+        self.animating = moving;
         if moving {
             self.clock.start();
         } else {
@@ -1755,7 +1759,9 @@ impl Dock {
                 unsafe {
                     let _ = KillTimer(Some(self.hwnd), TIMER_SHRINK);
                 }
-                if self.cursor.is_none() && self.press.is_none() && self.incoming.is_none() {
+                // Still sliding back: the region must not clip the plate yet;
+                // the render that comes to rest shrinks it.
+                if self.cursor.is_none() && self.press.is_none() && self.incoming.is_none() && !self.animating {
                     self.expanded = false;
                     self.update_region();
                 }
@@ -1921,6 +1927,15 @@ impl Dock {
         if rect != self.own_cover {
             self.own_cover = rect;
             self.update_covered();
+            // Lunar's own window opened on purpose: step aside now rather
+            // than after the autohide delay.
+            if self.covered && rect.is_some() && self.cursor.is_none() {
+                unsafe {
+                    let _ = KillTimer(Some(self.hwnd), TIMER_AUTOHIDE);
+                }
+                self.hide_goal = true;
+                self.render();
+            }
         }
     }
 

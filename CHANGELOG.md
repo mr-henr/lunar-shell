@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `[shell] renderer = "software"` draws Lunar's surfaces with WARP instead of
+  the graphics driver, which keeps the driver's shader compiler (about 70 MB
+  with Intel graphics) out of the process.
 - License: GNU GPL version 3 (GPL-3.0-only), in `LICENSE`, the crate
   manifests, the installer (shown before installing) and the portable zip.
 - CI smoke job captures the screen at each step (launcher with a typed
@@ -191,6 +194,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Dock animations run at the display's refresh rate on a still screen.
+  The frame clock waited on `DwmFlush`, which on a real Windows 10 PC
+  returned about once a second while nothing else moved, so the dock slid
+  away in visible steps (recorded frame by frame).
+- The dock's glass is no longer clipped to a square while it shrinks back
+  from magnification.
+- The dock steps aside at once when the settings window opens over it.
+- Game mode no longer starts for a maximized window that Windows reports
+  as "busy" while the native taskbar is hidden.
 - Settings: section names fit the sidebar on Windows 10, where plain
   Segoe UI is wider than Segoe UI Variable (found on a real Windows 10 PC).
 - The dock's right-click menu follows dark mode instead of staying light.

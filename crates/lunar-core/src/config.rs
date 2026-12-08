@@ -33,6 +33,19 @@ pub enum WinKeyAction {
     Launcher,
 }
 
+/// What draws Lunar's text and icons into composition surfaces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Renderer {
+    /// The graphics card's Direct3D driver (default). Some drivers load a
+    /// large shader compiler into the process (about 70 MB with Intel's).
+    #[default]
+    Gpu,
+    /// Windows' software rasterizer (WARP): no driver in the process. The
+    /// surfaces are small and drawn rarely, so the CPU cost stays tiny.
+    Software,
+}
+
 /// Whether the dock floats above the screen edge or sits on it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -247,6 +260,8 @@ pub struct ShellConfig {
     /// While a full-screen game runs, Lunar lowers its CPU priority and
     /// asks Windows for efficiency mode (EcoQoS).
     pub game_mode: bool,
+    /// "gpu" or "software"; applies at the next start.
+    pub renderer: Renderer,
 }
 
 impl Default for ShellConfig {
@@ -258,6 +273,7 @@ impl Default for ShellConfig {
             display: 0,
             respect_do_not_disturb: true,
             game_mode: true,
+            renderer: Renderer::Gpu,
         }
     }
 }
