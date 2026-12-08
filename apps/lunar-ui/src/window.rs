@@ -650,6 +650,7 @@ pub fn run() -> Result<i32> {
         return Ok(0);
     }
 
+    log::info!("running on {}", shell_win::sysinfo::os_description());
     let cfg_path = config::config_path();
     let cfg = Config::load_or_create(&cfg_path).unwrap_or_else(|e| {
         log::error!("{e}; using defaults");

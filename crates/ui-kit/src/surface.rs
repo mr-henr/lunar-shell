@@ -17,7 +17,7 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11CreateDevice, ID3D11Device, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION,
 };
 use windows::Win32::Graphics::DirectWrite::{
-    DWriteCreateFactory, IDWriteFactory, DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL,
+    DWriteCreateFactory, IDWriteFactory, IDWriteFontCollection, DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL,
     DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_METRICS,
     DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP,
 };
@@ -36,7 +36,13 @@ pub struct Graphics {
     compositor: Compositor,
     _d2d: ID2D1Device,
     dwrite: IDWriteFactory,
+    /// Font family asked for -> family installed (see [`Graphics::family`]).
+    families: std::cell::RefCell<std::collections::HashMap<String, Vec<u16>>>,
 }
+
+/// Used when a family is not installed: "Segoe UI Variable" ships only
+/// with Windows 11; Windows 10 has Segoe UI.
+const FALLBACK_FAMILY: &str = "Segoe UI";
 
 /// Font weight for [`TextStyle`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,7 +98,7 @@ impl Graphics {
         let interop: ICompositorInterop = compositor.cast()?;
         let device = unsafe { interop.CreateGraphicsDevice(&d2d)? };
         let dwrite: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
-        Ok(Self { device, compositor: compositor.clone(), _d2d: d2d, dwrite })
+        Ok(Self { device, compositor: compositor.clone(), _d2d: d2d, dwrite, families: Default::default() })
     }
 
     /// Draws `text` on one line (cut with an ellipsis at `max_width`) into a
@@ -107,9 +113,35 @@ impl Graphics {
         self.layout(text, style, Some(max_height.max(1.0)))
     }
 
+    /// The installed family for `name` (NUL-terminated UTF-16), falling
+    /// back to Segoe UI; looked up once per name.
+    fn family(&self, name: &str) -> Vec<u16> {
+        if let Some(f) = self.families.borrow().get(name) {
+            return f.clone();
+        }
+        let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain([0]).collect() };
+        let asked = wide(name);
+        let installed = unsafe {
+            let mut collection: Option<IDWriteFontCollection> = None;
+            self.dwrite.GetSystemFontCollection(&mut collection, false).ok().and(collection).is_some_and(|c| {
+                let mut index = 0u32;
+                let mut exists = windows::core::BOOL(0);
+                c.FindFamilyName(PCWSTR(asked.as_ptr()), &mut index, &mut exists).is_ok() && exists.as_bool()
+            })
+        };
+        let chosen = if installed {
+            asked
+        } else {
+            log::info!("font {name:?} not installed; using {FALLBACK_FAMILY}");
+            wide(FALLBACK_FAMILY)
+        };
+        self.families.borrow_mut().insert(name.to_string(), chosen.clone());
+        chosen
+    }
+
     fn layout(&self, text: &str, style: &TextStyle, wrap: Option<f32>) -> Result<TextImage> {
         let utf16: Vec<u16> = text.encode_utf16().collect();
-        let family: Vec<u16> = style.font.encode_utf16().chain([0]).collect();
+        let family = self.family(style.font);
         let weight = match style.weight {
             Weight::Regular => DWRITE_FONT_WEIGHT_NORMAL,
             Weight::SemiBold => DWRITE_FONT_WEIGHT_SEMI_BOLD,

@@ -87,3 +87,51 @@ pub fn locale_name() -> String {
     let n = unsafe { GetUserDefaultLocaleName(&mut buf) };
     String::from_utf16_lossy(&buf[..(n.max(1) - 1) as usize])
 }
+
+fn reg_string(name: PCWSTR) -> Option<String> {
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
+    let mut buf = [0u16; 128];
+    let mut size = (buf.len() * 2) as u32;
+    unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            w!("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"),
+            name,
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr() as *mut _),
+            Some(&mut size),
+        )
+    }
+    .ok()
+    .ok()?;
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    Some(String::from_utf16_lossy(&buf[..len]))
+}
+
+/// "Windows 11 24H2 (build 26100.2605)", for the log: test reports then
+/// say which Windows they came from. Builds from 22000 on are Windows 11
+/// (the registry product name still says Windows 10 there).
+pub fn os_description() -> String {
+    let build: u32 = reg_string(w!("CurrentBuildNumber")).and_then(|b| b.parse().ok()).unwrap_or(0);
+    let ubr = {
+        use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD};
+        let mut v = 0u32;
+        let mut size = 4u32;
+        let _ = unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                w!("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"),
+                w!("UBR"),
+                RRF_RT_REG_DWORD,
+                None,
+                Some(&mut v as *mut u32 as *mut _),
+                Some(&mut size),
+            )
+        };
+        v
+    };
+    let release = reg_string(w!("DisplayVersion")).or_else(|| reg_string(w!("ReleaseId"))).unwrap_or_default();
+    let name = if build >= 22000 { "Windows 11" } else { "Windows 10" };
+    format!("{name} {release} (build {build}.{ubr})")
+}
