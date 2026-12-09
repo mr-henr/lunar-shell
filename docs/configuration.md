@@ -19,7 +19,7 @@ version 1 files get `dock.reserve_space = false` and `shell.win_key =
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `start_with_windows` | bool | `false` | Start Lunar when you sign in to Windows (the `LunarShell` value of the current user's `Run` key, which the installer's "Start with Windows" option also writes). The setting always shows the key's real state |
+| `start_with_windows` | bool | `false` | Start Lunar when you sign in to Windows. Lunar registers a Task Scheduler task, "Lunar Shell", that runs at your sign-in with no delay, so the Windows taskbar does not show first; where tasks are not allowed it falls back to the `LunarShell` value of the current user's `Run` key (which the installer's "Start with Windows" option writes, and which Windows starts a few seconds later). The setting always shows whether either is in place |
 | `hide_taskbar` | bool | `true` | Hide the native taskbar while Lunar runs |
 | `win_key` | `"launcher"` \| `"menu"` \| `"start"` \| `"none"` | `"launcher"` | What tapping the Windows key does: open the Lunar launcher, the Lunar Start menu (see `[start]`), the native Start menu, or nothing. With `"menu"` the dock's Windows button opens the Lunar Start menu as well. `Win + <key>` shortcuts always keep working |
 | `language` | `"auto"` \| `"en"` \| `"pt-BR"` | `"auto"` | Interface language. `auto` follows the Windows display language |
