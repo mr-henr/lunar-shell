@@ -201,6 +201,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Glass strength and color changes reach every panel at once (settings,
+  widgets and others kept the old tint until Lunar restarted), and a weak
+  glass setting keeps a minimum tint so text stays readable over a light
+  wallpaper.
 - The dock's animations no longer freeze after a menu: a frame tick that
   arrived while a menu was open was lost, and the frame clock waited for
   its answer forever, so the dock only moved on other events (found on a

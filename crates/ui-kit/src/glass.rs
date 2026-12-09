@@ -9,7 +9,6 @@ use windows::UI::Composition::{
     CompositionColorBrush, CompositionRoundedRectangleGeometry, Compositor, ContainerVisual,
     ImplicitAnimationCollection,
 };
-use windows_core::{Interface, Weak};
 
 thread_local! {
     /// Theme glass strength: multiplies every tint's alpha.
@@ -17,8 +16,11 @@ thread_local! {
     /// Theme glass color replacing every plate's own tint color.
     static OVERRIDE: Cell<Option<(u8, u8, u8)>> = const { Cell::new(None) };
     /// Live tint brushes with their designed color, so a strength change
-    /// reaches every plate at once. Weak: a dropped plate is not kept.
-    static TINTS: RefCell<Vec<(Weak<CompositionColorBrush>, Color)>> = const { RefCell::new(Vec::new()) };
+    /// reaches every plate at once. Each plate removes its own entry when
+    /// dropped. (Weak references did not upgrade for every plate, so some
+    /// panels missed a live theme change until Lunar restarted.)
+    static TINTS: RefCell<Vec<(u64, CompositionColorBrush, Color)>> = const { RefCell::new(Vec::new()) };
+    static NEXT_ID: Cell<u64> = const { Cell::new(1) };
 }
 
 /// A plate's designed tint as the theme shows it: recolored by the theme
@@ -26,18 +28,24 @@ thread_local! {
 fn themed(c: Color) -> Color {
     let strength = STRENGTH.with(|s| s.get());
     let (r, g, b) = OVERRIDE.with(|o| o.get()).unwrap_or((c.R, c.G, c.B));
-    Color { A: (c.A as f32 * strength).round().clamp(0.0, 255.0) as u8, R: r, G: g, B: b }
+    Color { A: themed_alpha(c.A, strength), R: r, G: g, B: b }
+}
+
+/// Lowest tint alpha a weak glass setting may reach: below it, a light
+/// wallpaper shows through so plainly that text on the plate is lost.
+const MIN_TINT_ALPHA: u8 = 120;
+
+/// A designed alpha scaled by the glass strength, kept readable.
+fn themed_alpha(alpha: u8, strength: f32) -> u8 {
+    let scaled = (alpha as f32 * strength).round().clamp(0.0, 255.0) as u8;
+    scaled.max(alpha.min(MIN_TINT_ALPHA))
 }
 
 fn retint() {
     TINTS.with(|t| {
-        t.borrow_mut().retain(|(weak, base)| match weak.upgrade() {
-            Some(brush) => {
-                let _ = brush.SetColor(themed(*base));
-                true
-            }
-            None => false,
-        })
+        for (_, brush, base) in t.borrow().iter() {
+            let _ = brush.SetColor(themed(*base));
+        }
     });
 }
 
@@ -64,6 +72,8 @@ pub struct GlassStyle {
 
 pub struct Glass {
     pub visual: ContainerVisual,
+    /// This plate's entry in the live tint list.
+    id: u64,
     geometry: CompositionRoundedRectangleGeometry,
     border: CompositionRoundedRectangleGeometry,
 }
@@ -83,13 +93,12 @@ impl Glass {
         // 2. Color tint over the blur.
         let tint = c.CreateSpriteVisual()?;
         let brush = c.CreateColorBrushWithColor(themed(style.tint))?;
-        if let Ok(weak) = brush.downgrade() {
-            TINTS.with(|t| {
-                let mut list = t.borrow_mut();
-                list.retain(|(w, _)| w.upgrade().is_some());
-                list.push((weak, style.tint));
-            });
-        }
+        let id = NEXT_ID.with(|n| {
+            let id = n.get();
+            n.set(id + 1);
+            id
+        });
+        TINTS.with(|t| t.borrow_mut().push((id, brush.clone(), style.tint)));
         tint.SetBrush(&brush)?;
         tint.SetRelativeSizeAdjustment(full)?;
         visual.Children()?.InsertAtTop(&tint)?;
@@ -127,7 +136,7 @@ impl Glass {
         shapes.Shapes()?.Append(&shape)?;
         visual.Children()?.InsertAtTop(&shapes)?;
 
-        Ok(Self { visual, geometry, border })
+        Ok(Self { visual, id, geometry, border })
     }
 
     /// Moves and resizes the plate (animated, if animations are on).
@@ -140,5 +149,27 @@ impl Glass {
         self.geometry.SetCornerRadius(Vector2 { x: r, y: r })?;
         let b = (r - 0.5).max(0.0);
         self.border.SetCornerRadius(Vector2 { x: b, y: b })
+    }
+}
+
+impl Drop for Glass {
+    fn drop(&mut self) {
+        let id = self.id;
+        let _ = TINTS.try_with(|t| t.borrow_mut().retain(|(i, _, _)| *i != id));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::themed_alpha;
+
+    #[test]
+    fn weak_glass_keeps_a_readable_tint() {
+        assert_eq!(themed_alpha(190, 1.0), 190);
+        assert_eq!(themed_alpha(190, 2.2), 255);
+        // Strength 0.2 would leave 38: kept at the floor instead.
+        assert_eq!(themed_alpha(190, 0.2), 120);
+        // A plate designed lighter than the floor keeps its own alpha.
+        assert_eq!(themed_alpha(60, 0.2), 60);
     }
 }
