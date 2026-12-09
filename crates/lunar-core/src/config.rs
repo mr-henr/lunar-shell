@@ -106,6 +106,26 @@ pub enum Renderer {
     Software,
 }
 
+/// How the icons are arranged along the dock.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DockLayoutStyle {
+    /// Lunar's own: a centered dock, or a full-width one with `stretch`.
+    #[default]
+    #[serde(rename = "lunar")]
+    Lunar,
+    /// Full width, the Windows button and the apps from the start, like
+    /// the Windows 10 taskbar.
+    #[serde(rename = "windows10")]
+    Windows10,
+    /// Full width, the Windows button at the start and the apps centered.
+    #[serde(rename = "windows10-centered")]
+    Windows10Centered,
+    /// Full width, the Windows button and the apps centered together, like
+    /// the Windows 11 taskbar.
+    #[serde(rename = "windows11")]
+    Windows11,
+}
+
 /// Whether the dock floats above the screen edge or sits on it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -282,6 +302,8 @@ pub struct DockConfig {
     pub shape: DockShape,
     /// The glass spans the whole screen edge, like a taskbar.
     pub stretch: bool,
+    /// Arrangement of the icons; the Windows ones span the whole edge.
+    pub layout: DockLayoutStyle,
     /// Thin line between pinned and running-only apps.
     pub divider: bool,
     /// Slide the dock off screen when not in use; it comes back when the
@@ -305,6 +327,13 @@ pub struct DockConfig {
     /// The Recycle Bin at the end of the dock: shows whether it is empty,
     /// opens it, takes dropped files and empties from its menu.
     pub trash: bool,
+}
+
+impl DockConfig {
+    /// The glass spans the whole edge: asked for, or a Windows layout.
+    pub fn full_width(&self) -> bool {
+        self.stretch || self.layout != DockLayoutStyle::Lunar
+    }
 }
 
 impl Default for DockConfig {
@@ -332,6 +361,7 @@ impl Default for DockConfig {
             mode: DockMode::Floating,
             shape: DockShape::Rounded,
             stretch: false,
+            layout: DockLayoutStyle::Lunar,
             divider: true,
             autohide: false,
             autohide_delay_ms: 700,

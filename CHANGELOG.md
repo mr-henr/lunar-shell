@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Dock layouts (`[dock] layout`, also in Settings > Dock): Lunar,
+  Windows 10 (button and apps at the start), Windows 10 centered (button
+  at the start, apps centered) and Windows 11 (all centered), full width,
+  floating or attached.
 - Pinned folders open as a menu of their newest items, like dock stacks.
 - Bluetooth device batteries in the widgets (`[widgets] device_batteries`).
 - World clocks (`[widgets] world_clocks`) and a photo frame

@@ -140,6 +140,71 @@ pub fn compute(n: usize, m: &DockMetrics, window_len: f32, cursor: Option<f32>) 
     }
 }
 
+/// Where the icons sit along a full-width dock.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Align {
+    /// All icons centered (Lunar, Windows 11).
+    Center,
+    /// All icons from the start, `inset` pixels in (Windows 10).
+    Start { inset: f32 },
+    /// The first `lead` icons at the start, the others centered on the
+    /// window (Windows 10 with centered apps).
+    LeadThenCenter { lead: usize, inset: f32 },
+}
+
+/// [`compute`] a group of `n` icons whose resting plate starts at `start`
+/// instead of the center. Layout is the same under a shift, so the group is
+/// computed centered with the cursor moved by the shift, then moved back.
+fn compute_from(n: usize, m: &DockMetrics, window_len: f32, cursor: Option<f32>, start: f32) -> DockLayout {
+    let centered = ((window_len - m.rest_length(n)) / 2.0).max(0.0);
+    let shift = centered - start;
+    let mut l = compute(n, m, window_len, cursor.map(|c| c + shift));
+    for it in &mut l.items {
+        it.center -= shift;
+    }
+    l.plate_start -= shift;
+    l
+}
+
+/// [`compute`] with the icons aligned by `align`.
+pub fn compute_aligned(n: usize, m: &DockMetrics, window_len: f32, cursor: Option<f32>, align: Align) -> DockLayout {
+    match align {
+        Align::Center => compute(n, m, window_len, cursor),
+        Align::Start { inset } => compute_from(n, m, window_len, cursor, inset),
+        Align::LeadThenCenter { lead, inset } if lead > 0 && lead < n => {
+            let first = compute_from(lead, m, window_len, cursor, inset);
+            let mut rest = compute(n - lead, m, window_len, cursor);
+            // The centered group never slides under the lead one.
+            let lead_end = first.plate_start + first.plate_length;
+            let overlap = (lead_end - rest.plate_start).max(0.0);
+            if overlap > 0.0 {
+                rest = compute_from(n - lead, m, window_len, cursor, lead_end);
+            }
+            let end = (rest.plate_start + rest.plate_length).max(lead_end);
+            DockLayout {
+                items: first.items.into_iter().chain(rest.items).collect(),
+                plate_start: first.plate_start,
+                plate_length: end - first.plate_start,
+            }
+        }
+        Align::LeadThenCenter { inset, .. } => compute_from(n, m, window_len, cursor, inset),
+    }
+}
+
+/// The slot whose resting icon is nearest `pos`, among `n` icons aligned by
+/// `align`: where a dragged icon would land.
+pub fn slot_at_aligned(n: usize, m: &DockMetrics, window_len: f32, pos: f32, align: Align) -> usize {
+    if n <= 1 {
+        return 0;
+    }
+    let l = compute_aligned(n, m, window_len, None, align);
+    l.items
+        .iter()
+        .enumerate()
+        .min_by(|a, b| (a.1.center - pos).abs().total_cmp(&(b.1.center - pos).abs()))
+        .map_or(0, |(i, _)| i)
+}
+
 /// The slot under `pos` among `n` icons at rest in a window `window_len`
 /// long, clamped to the ends: where a dragged icon would land.
 pub fn slot_at(n: usize, m: &DockMetrics, window_len: f32, pos: f32) -> usize {
@@ -300,5 +365,27 @@ mod tests {
         assert_eq!(drag_outcome(3, 4, 4, false), Stay);
         assert_eq!(drag_outcome(3, 4, 0, true), Stay);
         assert_eq!(drag_outcome(0, 1, 0, false), Pin { at: 0 });
+    }
+
+    #[test]
+    fn aligned_layouts_start_or_split() {
+        let m = metrics();
+        let win = 1000.0;
+        let start = compute_aligned(3, &m, win, None, Align::Start { inset: 4.0 });
+        assert!((start.plate_start - 4.0).abs() < 0.01);
+        assert!((start.items[0].center - (4.0 + m.padding + m.icon / 2.0)).abs() < 0.01);
+        let split = compute_aligned(4, &m, win, None, Align::LeadThenCenter { lead: 1, inset: 0.0 });
+        assert!((split.items[0].center - (m.padding + m.icon / 2.0)).abs() < 0.01);
+        let rest = compute(3, &m, win, None);
+        assert!((split.items[1].center - rest.items[0].center).abs() < 0.01, "the apps stay centered");
+        // Magnified under the cursor, the icon under it still grows most.
+        let c = split.items[2].center;
+        let hover = compute_aligned(4, &m, win, Some(c), Align::LeadThenCenter { lead: 1, inset: 0.0 });
+        let biggest = hover.items.iter().enumerate().max_by(|a, b| a.1.scale.total_cmp(&b.1.scale)).unwrap().0;
+        assert_eq!(biggest, 2);
+        let hover = compute_aligned(3, &m, win, Some(start.items[1].center), Align::Start { inset: 4.0 });
+        assert!(hover.items[1].scale > hover.items[0].scale);
+        assert_eq!(slot_at_aligned(4, &m, win, 0.0, Align::LeadThenCenter { lead: 1, inset: 0.0 }), 0);
+        assert_eq!(slot_at_aligned(4, &m, win, rest.items[2].center, Align::LeadThenCenter { lead: 1, inset: 0.0 }), 3);
     }
 }

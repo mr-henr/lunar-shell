@@ -182,6 +182,16 @@ pub const SECTIONS: &[Section] = &[
             toggle("dock.labels", w("App names on hover", "Nome do app ao passar o mouse")),
             toggle("dock.previews", w("Window previews", "Miniaturas das janelas")),
             toggle("dock.divider", w("Divider", "Separador")),
+            choice(
+                "dock.layout",
+                w("Layout", "Layout"),
+                &[
+                    ("lunar", w("Lunar", "Lunar")),
+                    ("windows10", w("Windows 10", "Windows 10")),
+                    ("windows10-centered", w("Win 10 centered", "Win 10 centralizado")),
+                    ("windows11", w("Windows 11", "Windows 11")),
+                ],
+            ),
             toggle("dock.stretch", w("Full-width bar", "Barra na largura toda")),
             toggle("dock.hide_when_covered", w("Hide when a window covers it", "Esconder quando uma janela cobrir")),
             toggle("dock.autohide", w("Always hide automatically", "Sempre esconder automaticamente")),

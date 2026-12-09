@@ -3,7 +3,7 @@
 use crate::previews::PreviewRequest;
 use crate::window::request_exit;
 use lunar_core::config::{
-    self, Config, DockMode, DockPosition, DockShape, DockTile, Highlight, PinnedApp, WinKeyAction,
+    self, Config, DockLayoutStyle, DockMode, DockPosition, DockShape, DockTile, Highlight, PinnedApp, WinKeyAction,
 };
 use lunar_core::i18n::{tr, Lang, Text};
 use lunar_core::layout::{self, DockLayout, DockMetrics, DragOutcome, ItemLayout};
@@ -1052,11 +1052,30 @@ impl Dock {
         if n == 0 || self.items[n - 1].key != TRASH_KEY {
             return false;
         }
-        let l = layout::compute(n, &self.metrics, self.axis_len, None);
+        let l = layout::compute_aligned(n, &self.metrics, self.axis_len, None, self.align());
         (pos - l.items[n - 1].center).abs() <= self.metrics.slot() / 2.0
     }
 
     // --------------------------------------------------------------- render
+
+    /// Where the icons sit along the dock, from the layout setting.
+    fn align(&self) -> layout::Align {
+        let d = &self.cfg.dock;
+        if !d.full_width() {
+            return layout::Align::Center;
+        }
+        let s = self.dpi_scale() * d.scale;
+        let margin = if d.mode == DockMode::Attached { 0.0 } else { (d.margin * s).round() };
+        let inset = margin + (4.0 * s).round();
+        match d.layout {
+            DockLayoutStyle::Lunar | DockLayoutStyle::Windows11 => layout::Align::Center,
+            DockLayoutStyle::Windows10 => layout::Align::Start { inset },
+            DockLayoutStyle::Windows10Centered => {
+                let lead = usize::from(self.items.first().is_some_and(|i| i.key == POWER_KEY));
+                layout::Align::LeadThenCenter { lead, inset }
+            }
+        }
+    }
 
     /// The target layout: magnified around the pointer by the current
     /// strength, so it eases in and out instead of jumping.
@@ -1064,7 +1083,7 @@ impl Dock {
         let mut m = self.metrics;
         m.max_scale = 1.0 + (m.max_scale - 1.0) * self.amount;
         let cursor = if self.amount > 0.0 { self.last_cursor } else { None };
-        layout::compute(self.items.len(), &m, self.axis_len, cursor)
+        layout::compute_aligned(self.items.len(), &m, self.axis_len, cursor, self.align())
     }
 
     /// The layout as drawn now.
@@ -1197,7 +1216,7 @@ impl Dock {
     /// The dragged item and the slot it would land in.
     fn drag_slots(&self) -> Option<(usize, usize)> {
         let p = self.press.as_ref().filter(|p| p.dragging)?;
-        Some((p.index, layout::slot_at(self.items.len(), &self.metrics, self.axis_len, p.main)))
+        Some((p.index, layout::slot_at_aligned(self.items.len(), &self.metrics, self.axis_len, p.main, self.align())))
     }
 
     /// Where dropped files would be pinned: a slot within the pinned group.
@@ -1207,7 +1226,7 @@ impl Dock {
             return None;
         }
         let pos = incoming.pos?;
-        let slot = layout::slot_at(self.items.len() + 1, &self.metrics, self.axis_len, pos);
+        let slot = layout::slot_at_aligned(self.items.len() + 1, &self.metrics, self.axis_len, pos, self.align());
         Some(slot.min(self.pinned_count()))
     }
 
@@ -1215,7 +1234,7 @@ impl Dock {
     fn placement(&self) -> (DockLayout, Vec<ItemLayout>) {
         let n = self.items.len();
         if let Some((from, to)) = self.drag_slots() {
-            let l = layout::compute(n, &self.metrics, self.axis_len, None);
+            let l = layout::compute_aligned(n, &self.metrics, self.axis_len, None, self.align());
             let mut order: Vec<usize> = (0..n).filter(|&i| i != from).collect();
             order.insert(to.min(order.len()), from);
             let mut placed = l.items.clone();
@@ -1225,7 +1244,7 @@ impl Dock {
             return (l, placed);
         }
         if let Some(gap) = self.incoming_slot() {
-            let l = layout::compute(n + 1, &self.metrics, self.axis_len, None);
+            let l = layout::compute_aligned(n + 1, &self.metrics, self.axis_len, None, self.align());
             let placed = (0..n).map(|i| l.items[if i < gap { i } else { i + 1 }]).collect();
             return (l, placed);
         }
@@ -1293,7 +1312,7 @@ impl Dock {
         let d = &self.cfg.dock;
         let attached = d.mode == DockMode::Attached;
         let (mut plate_main, mut plate_len) = (l.plate_start, l.plate_length);
-        if d.stretch {
+        if d.full_width() {
             // Along the whole edge; attached, the ends go past the screen
             // so only the inner corners show.
             let inset = if attached { -self.radius } else { (d.margin * self.dpi_scale() * d.scale).round() };
@@ -1485,14 +1504,14 @@ impl Dock {
     /// Across the axis it covers the plate at rest and the full window
     /// thickness while icons are magnified.
     fn update_region(&mut self) {
-        let rest = layout::compute(self.items.len(), &self.metrics, self.axis_len, None);
+        let rest = layout::compute_aligned(self.items.len(), &self.metrics, self.axis_len, None, self.align());
         // While hovered (and until the shrink animation ends) the plate can
         // grow past its resting size; the region must not clip it. At rest it
         // matches the plate, so clicks beside the dock reach the windows below.
         let grow = if self.expanded { self.metrics.max_growth() } else { 0.0 };
         let mut start = (rest.plate_start - grow).max(0.0).floor() as i32;
         let mut end = (rest.plate_start + rest.plate_length + grow).min(self.axis_len).ceil() as i32;
-        if self.cfg.dock.stretch {
+        if self.cfg.dock.full_width() {
             (start, end) = (0, self.axis_len.ceil() as i32);
         }
         let t = self.thickness as i32;
@@ -1673,7 +1692,7 @@ impl Dock {
         if self.items[p.index].key == POWER_KEY || self.items[p.index].key == TRASH_KEY {
             return;
         }
-        let to = layout::slot_at(n, &self.metrics, self.axis_len, p.main);
+        let to = layout::slot_at_aligned(n, &self.metrics, self.axis_len, p.main, self.align());
         let pulled_out = p.depth > self.metrics.thickness() + PULL_OUT * self.dpi_scale();
         let outcome = layout::drag_outcome(self.pinned_count(), p.index, to, pulled_out);
         log::info!("dock: drag of {} ends with {outcome:?}", self.items[p.index].name);
@@ -1793,7 +1812,7 @@ impl Dock {
         // Distance from the screen edge: the label band above the magnified
         // icons does not count as the dock.
         let depth = self.depth(pt);
-        let off_plate = !self.cfg.dock.stretch && (pos < l.plate_start || pos > l.plate_start + l.plate_length);
+        let off_plate = !self.cfg.dock.full_width() && (pos < l.plate_start || pos > l.plate_start + l.plate_length);
         if off_plate || depth > self.metrics.thickness() + self.lift_px {
             self.on_mouse_leave();
             return;
@@ -2472,10 +2491,10 @@ impl Dock {
     /// The dock's resting plate, with the band to the screen edge, in
     /// screen coordinates.
     fn plate_screen_rect(&self) -> RECT {
-        let rest = layout::compute(self.items.len(), &self.metrics, self.axis_len, None);
+        let rest = layout::compute_aligned(self.items.len(), &self.metrics, self.axis_len, None, self.align());
         let (mut start, mut end) =
             (rest.plate_start.floor() as i32, (rest.plate_start + rest.plate_length).ceil() as i32);
-        if self.cfg.dock.stretch {
+        if self.cfg.dock.full_width() {
             (start, end) = (0, self.axis_len.ceil() as i32);
         }
         let t = self.thickness as i32;
