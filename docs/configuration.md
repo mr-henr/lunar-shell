@@ -268,6 +268,8 @@ Esc closes the panel. Tasks, the note, the cards and the city are saved to
 | `long_break_every` | integer | `4` | 1 to 12 | Focus sessions before a long break |
 | `auto_start` | bool | `false` | | Start the next phase on its own |
 | `pomodoro_in_topbar` | bool | `true` | | Show the running pomodoro in the top bar |
+| `calendar` | bool | `true` | | A month calendar in the widgets, with arrows to other months and today marked |
+| `on_desktop` | bool | `false` | | Keep the widgets on the desktop, at the right and behind every window, instead of a panel; `Win + W` or a click brings them forward to type in |
 
 ## `[converter]`
 

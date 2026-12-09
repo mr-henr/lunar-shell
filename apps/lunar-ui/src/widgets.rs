@@ -8,7 +8,9 @@
 
 use lunar_core::config::{self, WidgetsConfig};
 use lunar_core::i18n::{tr, Lang, Text};
-use lunar_core::widgets::{clock, describe, Column, Phase, Pomodoro, PomodoroTimes, Weather, WidgetData};
+use lunar_core::widgets::{
+    calendar_names, clock, describe, month_grid, Column, Phase, Pomodoro, PomodoroTimes, Weather, WidgetData,
+};
 use shell_win::media::Artwork;
 use shell_win::notifications::Toast;
 use shell_win::weather::{self, Failure, Reply};
@@ -26,8 +28,9 @@ use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, KillTimer, SetTimer, SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SW_HIDE, SW_SHOW,
-    WM_ACTIVATEAPP, WM_APP, WM_CHAR, WM_KEYDOWN, WM_LBUTTONUP, WM_RBUTTONUP, WM_TIMER,
+    GetForegroundWindow, KillTimer, SetTimer, SetWindowPos, ShowWindow, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, WM_ACTIVATEAPP, WM_APP,
+    WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONUP, WM_TIMER,
 };
 use windows::UI::Composition::{CompositionSurfaceBrush, ContainerVisual, SpriteVisual};
 
@@ -91,6 +94,8 @@ enum Hit {
     Note,
     CardField,
     Card(u64),
+    /// Calendar month back (-1) or forward (1).
+    Month(i32),
 }
 
 /// Font, size in logical pixels, weight and alpha of a text run.
@@ -171,6 +176,11 @@ pub struct Widgets {
     weather_error: Option<Text>,
     weather_at: Option<Instant>,
     weather_busy: bool,
+    /// Months away from the current one shown in the calendar.
+    month_offset: i32,
+    /// On the desktop and brought to the front to type in.
+    desktop_front: bool,
+    was_on_desktop: bool,
     field: Field,
     input: String,
     high_surrogate: Option<u16>,
@@ -286,6 +296,9 @@ impl Widgets {
             weather_error: None,
             weather_at: None,
             weather_busy: false,
+            month_offset: 0,
+            desktop_front: false,
+            was_on_desktop: false,
             field: Field::None,
             input: String::new(),
             high_surrogate: None,
@@ -301,7 +314,32 @@ impl Widgets {
         };
         widgets.refresh_weather();
         widgets.schedule_weather();
+        widgets.sync_desktop();
         Ok(widgets)
+    }
+
+    /// Widgets kept on the desktop instead of a panel.
+    fn on_desktop(&self) -> bool {
+        self.cfg.on_desktop && self.cfg.enabled
+    }
+
+    /// Shows the widgets on the desktop, or takes them away, to match the
+    /// settings.
+    fn sync_desktop(&mut self) {
+        if self.on_desktop() {
+            self.field = Field::None;
+            self.desktop_front = false;
+            self.place();
+            self.visible = true;
+            self.render();
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), TIMER_FOCUS);
+                let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+            }
+        } else if self.visible && !self.desktop_front && self.cfg.on_desktop != self.was_on_desktop {
+            self.hide_now();
+        }
+        self.was_on_desktop = self.cfg.on_desktop;
     }
 
     pub fn hwnd(&self) -> HWND {
@@ -324,10 +362,11 @@ impl Widgets {
         if self.visible {
             self.render();
         }
+        self.sync_desktop();
     }
 
     pub fn shutdown(&mut self) {
-        self.hide();
+        self.hide_now();
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_POMODORO);
             let _ = KillTimer(Some(self.hwnd), TIMER_WEATHER);
@@ -366,6 +405,18 @@ impl Widgets {
     // ------------------------------------------------------------ show/hide
 
     pub fn toggle(&mut self) {
+        if self.on_desktop() {
+            // On the desktop the shortcut brings them forward to type in.
+            self.desktop_front = true;
+            self.shown_at = Instant::now();
+            self.had_focus = false;
+            self.render();
+            windows_list::force_foreground(self.hwnd);
+            unsafe {
+                SetTimer(Some(self.hwnd), TIMER_FOCUS, FOCUS_POLL_MS, None);
+            }
+            return;
+        }
         if self.visible {
             self.hide();
         } else {
@@ -384,6 +435,7 @@ impl Widgets {
         }
         self.field = Field::None;
         self.input.clear();
+        self.month_offset = 0;
         self.place();
         self.render();
         self.visible = true;
@@ -398,7 +450,33 @@ impl Widgets {
         }
     }
 
+    /// Closes the panel. Widgets on the desktop stay, and only go back
+    /// behind the windows.
     pub fn hide(&mut self) {
+        if self.on_desktop() {
+            self.send_back();
+            return;
+        }
+        self.hide_now();
+    }
+
+    /// Puts desktop widgets back behind every window.
+    fn send_back(&mut self) {
+        if !self.desktop_front {
+            return;
+        }
+        if self.field == Field::Note {
+            self.save();
+        }
+        self.field = Field::None;
+        self.desktop_front = false;
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), TIMER_FOCUS);
+        }
+        self.render();
+    }
+
+    fn hide_now(&mut self) {
         if !self.visible {
             return;
         }
@@ -441,19 +519,25 @@ impl Widgets {
         let max_h = (work.bottom - work.top - 2 * margin).max(200);
         let h = (self.height.ceil() as i32).min(max_h);
         let w = self.width as i32;
+        // On the desktop: at the right, behind every window unless brought
+        // forward to type in. As a panel: at the left, above everything.
+        let desktop = self.on_desktop();
+        let x = if desktop { work.right - margin - w } else { work.left + margin };
+        let (after, flags) = match (desktop, self.desktop_front) {
+            (false, _) => (Some(HWND_TOPMOST), SWP_NOACTIVATE),
+            (true, false) => (Some(HWND_BOTTOM), SWP_NOACTIVATE),
+            (true, true) => (Some(HWND_NOTOPMOST), SWP_NOACTIVATE | SWP_NOZORDER),
+        };
         unsafe {
             let r = (36.0 * s) as i32;
             let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, r, r);
             SetWindowRgn(self.hwnd, Some(rgn), true);
-            let _ = SetWindowPos(
-                self.hwnd,
-                Some(HWND_TOPMOST),
-                work.left + margin,
-                work.top + (8.0 * s) as i32,
-                w,
-                h,
-                SWP_NOACTIVATE,
-            );
+            if desktop && !self.desktop_front {
+                // Leave the topmost band first; HWND_BOTTOM alone keeps it.
+                let _ =
+                    SetWindowPos(self.hwnd, Some(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
+            }
+            let _ = SetWindowPos(self.hwnd, after, x, work.top + (8.0 * s) as i32, w, h, flags);
         }
     }
 
@@ -692,6 +776,7 @@ impl Widgets {
                 self.pomodoro.skip();
                 self.pomodoro_timer();
             }
+            (Some(Hit::Month(step)), false) => self.month_offset += step,
             (Some(Hit::TaskField), _) => self.focus(Field::Task),
             (Some(Hit::Task(id)), false) => {
                 self.data.toggle_task(id);
@@ -796,6 +881,9 @@ impl Widgets {
         self.pomodoro_card(pad + half + gap, y, half, top_h)?;
         y += top_h + gap;
         y += self.hours_card(pad, y, inner)?;
+        if self.cfg.calendar {
+            y += self.calendar_card(pad, y, inner)? + gap;
+        }
         y += self.tasks_card(pad, y, inner)? + gap;
         y += self.note_card(pad, y, inner)? + gap;
         y += self.board_card(pad, y, inner)? + gap;
@@ -923,6 +1011,63 @@ impl Widgets {
         }
         self.hits.push((x, y, x + w, y + h, Hit::City));
         Ok(h + GAP * s)
+    }
+
+    /// This month (or the one picked with the arrows) with today marked;
+    /// returns its height.
+    fn calendar_card(&mut self, x: f32, y: f32, w: f32) -> Result<f32> {
+        let s = self.scale;
+        let p = CARD_PAD * s;
+        let (ty, tm, td, _, _) = sysinfo::local_now();
+        let index = ty as i32 * 12 + (tm as i32 - 1) + self.month_offset;
+        let (year, month) = (index.div_euclid(12), index.rem_euclid(12) as u32 + 1);
+        let weeks = month_grid(year, month);
+        let row = 22.0 * s;
+        let head = 26.0 * s;
+        let h = p + head + row * (weeks.len() as f32 + 1.0) + p - 4.0 * s;
+        self.rect(x, y, w, h, 14.0 * s, card_color())?;
+        let (name, initials) = calendar_names(month, self.lang);
+        let title = format!("{name} {year}");
+        self.header(&title, x + p, y + p, w / 2.0)?;
+        // Arrows to change month.
+        let d = 22.0 * s;
+        for (k, (glyph, step)) in [('\u{E76B}', -1), ('\u{E76C}', 1)].into_iter().enumerate() {
+            let bx = x + w - p - d * (2 - k) as f32 - 4.0 * s * (1 - k) as f32;
+            self.rect(bx, y + p - 2.0 * s, d, d, d / 2.0, crate::theme::ink(22))?;
+            let style = Style(ICON_FONT, 9.5, Weight::Regular, 215);
+            let (gw, gh) = self.measure(&glyph.to_string(), style, d)?;
+            self.text(&glyph.to_string(), style, d, bx + (d - gw) / 2.0, y + p - 2.0 * s + (d - gh) / 2.0)?;
+            self.hits.push((bx, y + p - 2.0 * s, bx + d, y + p - 2.0 * s + d, Hit::Month(step)));
+        }
+        let col = (w - 2.0 * p) / 7.0;
+        let top = y + p + head;
+        for (i, letter) in initials.iter().enumerate() {
+            let style = Style(TEXT_FONT, 11.0, Weight::SemiBold, 150);
+            let (lw, _) = self.measure(letter, style, col)?;
+            self.text(letter, style, col, x + p + col * (i as f32 + 0.5) - lw / 2.0, top)?;
+        }
+        let this_month = self.month_offset == 0;
+        for (r, week) in weeks.iter().enumerate() {
+            for (c, &day) in week.iter().enumerate() {
+                if day == 0 {
+                    continue;
+                }
+                let cx = x + p + col * (c as f32 + 0.5);
+                let cy = top + row * (r as f32 + 1.0);
+                let today = this_month && day == u32::from(td);
+                if today {
+                    let dd = 20.0 * s;
+                    self.rect(cx - dd / 2.0, cy - 2.0 * s, dd, dd, dd / 2.0, accent())?;
+                }
+                let alpha = if c == 0 || c == 6 { 170 } else { 225 };
+                let weight = if today { Weight::SemiBold } else { Weight::Regular };
+                let style = Style(TEXT_FONT, 11.5, weight, if today { 255 } else { alpha });
+                let label = day.to_string();
+                let (dw, _) = self.measure(&label, style, col)?;
+                self.text(&label, style, col, cx - dw / 2.0, cy)?;
+            }
+        }
+        Ok(h)
     }
 
     fn pomodoro_card(&mut self, x: f32, y: f32, w: f32, h: f32) -> Result<()> {
@@ -1171,8 +1316,20 @@ impl Widgets {
                 }
             }
             WM_ACTIVATEAPP => {
-                if wparam.0 == 0 && self.visible {
+                if wparam.0 == 0 && self.visible && (!self.on_desktop() || self.desktop_front) {
                     self.hide();
+                }
+                return None;
+            }
+            WM_LBUTTONDOWN if self.on_desktop() && !self.desktop_front => {
+                // A click on the desktop widgets brings them forward, so
+                // typing in a field works.
+                self.desktop_front = true;
+                self.shown_at = Instant::now();
+                self.had_focus = false;
+                windows_list::force_foreground(self.hwnd);
+                unsafe {
+                    SetTimer(Some(self.hwnd), TIMER_FOCUS, FOCUS_POLL_MS, None);
                 }
                 return None;
             }

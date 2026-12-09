@@ -254,6 +254,8 @@ pub const SECTIONS: &[Section] = &[
         rows: &[
             toggle("widgets.enabled", w("Widgets", "Widgets")),
             toggle("widgets.win_w", w("Open with Win + W", "Abrir com Win + W")),
+            toggle("widgets.on_desktop", w("Keep on the desktop", "Fixar na área de trabalho")),
+            toggle("widgets.calendar", w("Month calendar", "Calendário do mês")),
             toggle("widgets.fahrenheit", w("Fahrenheit", "Fahrenheit")),
             toggle("converter.enabled", w("File converter (Ctrl + drag)", "Conversor de arquivos (Ctrl + arrastar)")),
         ],

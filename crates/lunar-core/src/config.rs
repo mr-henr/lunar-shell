@@ -449,6 +449,11 @@ pub struct WidgetsConfig {
     pub auto_start: bool,
     /// Show the running pomodoro's countdown in the top bar.
     pub pomodoro_in_topbar: bool,
+    /// A month calendar in the panel.
+    pub calendar: bool,
+    /// Keep the widgets on the desktop, behind the windows, instead of a
+    /// panel that opens and closes.
+    pub on_desktop: bool,
 }
 
 impl Default for WidgetsConfig {
@@ -464,6 +469,8 @@ impl Default for WidgetsConfig {
             long_break_every: 4,
             auto_start: false,
             pomodoro_in_topbar: true,
+            calendar: true,
+            on_desktop: false,
         }
     }
 }
