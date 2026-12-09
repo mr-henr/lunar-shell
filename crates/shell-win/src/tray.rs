@@ -11,16 +11,16 @@
 
 use lunar_core::tray::{self, Command};
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, EnumWindows, GetClassNameW, GetWindowThreadProcessId, KillTimer,
-    PostMessageW, RegisterClassW, RegisterWindowMessageW, SendMessageTimeoutW, SetTimer, SetWindowPos, HWND_BROADCAST,
-    HWND_TOPMOST, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WM_COPYDATA, WM_TIMER, WM_USER, WNDCLASSW,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, EnumWindows, FindWindowW, GetClassNameW, GetWindowThreadProcessId,
+    KillTimer, PostMessageW, RegisterClassW, RegisterWindowMessageW, SendMessageTimeoutW, SetTimer, SetWindowPos,
+    HWND_BROADCAST, HWND_TOPMOST, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WM_COPYDATA, WM_TIMER,
+    WM_USER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 const CLASS: PCWSTR = w!("Shell_TrayWnd");
@@ -29,6 +29,10 @@ const TIMER_TOP: usize = 1;
 const TOP_MS: u32 = 5000;
 /// `WM_COPYDATA` kind used by `Shell_NotifyIcon`.
 const COPY_TRAY: usize = 1;
+/// Messages from apps so far, for the log.
+static RECEIVED: AtomicU32 = AtomicU32::new(0);
+/// The one-time check of which window apps find has been logged.
+static CHECKED: AtomicBool = AtomicBool::new(false);
 
 static HOST: AtomicIsize = AtomicIsize::new(0);
 static NOTIFY: AtomicIsize = AtomicIsize::new(0);
@@ -75,6 +79,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_COPYDATA => {
             // SAFETY: Windows passes a valid COPYDATASTRUCT for WM_COPYDATA.
             let copy = unsafe { &*(lparam.0 as *const COPYDATASTRUCT) };
+            let seen = RECEIVED.fetch_add(1, Ordering::Relaxed);
+            if seen < 12 {
+                log::info!("tray host: message {} from an app (kind {}, {} bytes)", seen + 1, copy.dwData, copy.cbData);
+            }
             let forwarded = forward(msg, wparam, lparam);
             if copy.dwData == COPY_TRAY && !copy.lpData.is_null() {
                 // SAFETY: `lpData` points at `cbData` bytes for this call.
@@ -97,6 +105,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_TIMER if wparam.0 == TIMER_TOP => {
             keep_on_top(hwnd);
+            if !CHECKED.swap(true, Ordering::Relaxed) {
+                // Apps reach the tray through FindWindow("Shell_TrayWnd"):
+                // say whether that finds this host or Explorer's.
+                let found = unsafe { FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) }.unwrap_or_default();
+                log::info!(
+                    "tray host: apps find {} (after 5 s, {} messages so far)",
+                    if found == hwnd { "this host" } else { "Explorer's tray, not this host" },
+                    RECEIVED.load(Ordering::Relaxed)
+                );
+            }
             LRESULT(0)
         }
         m if m >= WM_USER => forward(msg, wparam, lparam).unwrap_or_default(),
