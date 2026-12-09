@@ -221,20 +221,47 @@ The launch history used for ranking is stored in
 ## `[start]`
 
 The Lunar Start menu, opened by the Windows key with `shell.win_key =
-"menu"` and by the dock's Windows button. It opens over that button, so with
-the Windows 10 layouts it sits at the left and with the Windows 11 one in
-the middle. Typing anything in it opens the launcher with that text.
+"menu"` and by the dock's Windows button. Typing anything in it opens the
+launcher with that text.
+
+Where it opens follows the dock: with the dock at the bottom (or top) it
+grows out of the Windows button, or out of the dock's middle when the dock
+has no button, so with the Windows 10 layout it sits at the left and with
+the Windows 11 one in the middle; with the dock at a side it slides in from
+the dock to the middle of the screen. With Windows' animation effects off
+it simply appears.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `pinned` | list | Edge, Explorer, Settings, Store, Photos, Calculator, Notepad, Terminal, Paint, Snipping Tool | Pinned apps in order: targets as the "All apps" folder names them (`'shell:AppsFolder\<app id>'`) or paths to programs and files. Apps this PC does not have are not shown. The right-click menu of a pin moves it to the front, left or right, unpins it or pins it to the dock; the menu of an app in "All apps" pins it |
-| `columns` | integer | `6` | Pinned apps per row (4 to 8); the menu is as wide as the grid |
-| `rows` | integer | `3` | Rows of pinned apps shown (1 to 6); more pins scroll with the wheel |
-| `recommended` | bool | `true` | Show the six files opened most recently (from Windows' Recent items) under the pins; their right-click menu opens the file location |
-| `folders` | bool | `true` | Buttons for Documents, Downloads, Pictures and Windows Settings next to the power button |
+| `style` | `"orbit"` \| `"phases"` | `"orbit"` | **Orbit**: a wide panel with the moon in today's phase, the clock, a greeting, recent files ("Continue"), lock and power on the left, and the search box, the collections as cards and a letter rail into "All apps" on the right. **Phases**: a compact panel with one moon phase per collection on a rail (plus "All" and "Continue") and the chosen one's apps as a list |
+| `collections` | list | "Favoritos" (Edge, Explorer, Settings, Store, Photos, Calculator) and "Ferramentas" (Notepad, Terminal, Paint, Snipping Tool) | Named groups of apps, in order, each `{ name, color, apps }`: `color` is `#RRGGBB`, `apps` are targets as the "All apps" folder names them (`'shell:AppsFolder\<app id>'`) or paths to programs and files. Apps this PC does not have are not shown. Arranged from the menu itself, see below |
+| `recommended` | bool | `true` | Show the files opened most recently (from Windows' Recent items) as "Continue"; their right-click menu opens the file location |
 
-The power button lists lock, sign out, sleep, hibernate (where Windows
-allows them), restart and shut down, and opens Lunar's settings.
+Organizing, all with the right mouse button:
+
+- An app in a collection: move it to the front, left or right, move it to
+  another collection or a new one, take it out, or pin it to the dock.
+- A collection's title: rename it (a click on the title does too; Enter
+  keeps the name, Esc drops it), pick its color, move it earlier or later,
+  or delete it (its apps stay installed).
+- An app in "All apps": add it to a collection or a new one, or pin it to
+  the dock.
+- "+ New collection" adds one and lets you name it at once.
+
+Example:
+
+```toml
+[start]
+style = "orbit"
+
+[[start.collections]]
+name = "Trabalho"
+color = "#7AA2FF"
+apps = ['shell:AppsFolder\MSEdge', 'C:\Program Files\Notion\Notion.exe']
+```
+
+Pins written by an earlier preview (`[start] pinned`) move into the first
+collection on the next start.
 
 ## `[clipboard]`
 

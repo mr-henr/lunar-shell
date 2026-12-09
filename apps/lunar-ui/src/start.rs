@@ -1,16 +1,26 @@
-//! The Lunar Start menu: a search box that hands off to the launcher,
-//! pinned apps the user arranges, "All apps" by letter, recently opened
-//! files, folder shortcuts and the power options.
+//! The Lunar Start menu, in two looks over the same collections of apps:
 //!
-//! Opened by the Windows key (`shell.win_key = "menu"`) and by the dock's
-//! Windows button. Like the launcher it takes the focus and closes as soon
-//! as another window has it. Changes to the pins are handed to the app,
-//! which saves them; the menu never writes the settings file itself.
+//! - **Orbit** (default): a wide panel. On the left the moon in today's
+//!   phase, the clock, a greeting, recently opened files ("Continue") and
+//!   the lock and power buttons; on the right a search box that hands the
+//!   typing to the launcher, the user's collections as cards, and a letter
+//!   rail that jumps into "All apps".
+//! - **Phases**: a compact panel. A rail with one moon phase per
+//!   collection (plus "All" and "Continue") and the chosen one's apps as a
+//!   list.
+//!
+//! Collections are made, renamed, colored, ordered and filled from the
+//! right-click menus. Changes go to the app as requests, which saves them;
+//! the menu never writes the settings file itself. Like the launcher it
+//! takes the focus and closes as soon as another window has it.
 
-use lunar_core::config::{StartConfig, START_COLUMNS};
+use lunar_core::config::{StartCollection, StartConfig, StartStyle, COLLECTION_COLORS};
 use lunar_core::i18n::{tr, Lang, Text};
-use lunar_core::start::{group_by_letter, is_pinned, move_pin, place, ListLine, PinMove};
-use shell_win::{apps, icons, launch, recent, windows_list};
+use lunar_core::start::{
+    add_to, greeting, group_by_letter, moon_phase, moon_pixels, move_app, move_collection, move_to, new_collection,
+    place, slide_from, ListLine, PinMove,
+};
+use shell_win::{apps, icons, launch, recent, sysinfo, windows_list};
 use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
@@ -19,17 +29,18 @@ use ui_kit::glass::{Glass, GlassStyle};
 use ui_kit::rounded::Rounded;
 use ui_kit::surface::{TextStyle, Weight};
 use ui_kit::{argb, Color, Composition, Vector2, Vector3, WindowRoot};
-use windows::core::{Result, PCWSTR};
+use windows::core::{h, Result, PCWSTR};
+use windows::Foundation::TimeSpan;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN};
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, GetForegroundWindow, KillTimer, PostMessageW,
-    SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TrackPopupMenu, HWND_TOPMOST, MF_GRAYED, MF_SEPARATOR,
-    MF_STRING, SWP_NOACTIVATE, SW_HIDE, SW_SHOW, TPM_BOTTOMALIGN, TPM_LEFTBUTTON, TPM_RETURNCMD, WM_ACTIVATE,
-    WM_ACTIVATEAPP, WM_APP, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_RBUTTONUP, WM_TIMER,
+    SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TrackPopupMenu, HMENU, HWND_TOPMOST, MF_GRAYED, MF_POPUP,
+    MF_SEPARATOR, MF_STRING, SWP_NOACTIVATE, SW_HIDE, SW_SHOW, TPM_BOTTOMALIGN, TPM_LEFTBUTTON, TPM_RETURNCMD,
+    WM_ACTIVATE, WM_ACTIVATEAPP, WM_APP, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_RBUTTONUP, WM_TIMER,
 };
 use windows::UI::Composition::{CompositionSurfaceBrush, ContainerVisual, SpriteVisual};
 
@@ -39,6 +50,8 @@ pub const WM_START_APPS: u32 = WM_APP + 80;
 pub const WM_START_RECENT: u32 = WM_APP + 81;
 
 const TIMER_FOCUS: usize = 80;
+/// Redraws the clock while the menu is open.
+const TIMER_CLOCK: usize = 81;
 const FOCUS_POLL_MS: u32 = 150;
 const FOCUS_GRACE: Duration = Duration::from_millis(1000);
 /// A toggle this soon after closing is the click that closed it.
@@ -47,30 +60,31 @@ const APPS_TTL: Duration = Duration::from_secs(120);
 const RECENT_SHOWN: usize = 6;
 
 const TEXT_FONT: &str = "Segoe UI Variable Text";
+const DISPLAY_FONT: &str = "Segoe UI Variable Display";
 const ICON_FONT: &str = "Segoe MDL2 Assets";
 const GLYPH_SEARCH: char = '\u{E721}';
 const GLYPH_POWER: char = '\u{E7E8}';
-const GLYPH_CHEVRON_RIGHT: char = '\u{E76C}';
-const GLYPH_CHEVRON_LEFT: char = '\u{E76B}';
-const GLYPH_FILE: char = '\u{E8A5}';
-const GLYPH_DOWNLOAD: char = '\u{E896}';
-const GLYPH_PICTURE: char = '\u{EB9F}';
-const GLYPH_SETTINGS: char = '\u{E713}';
+const GLYPH_LOCK: char = '\u{E72E}';
 
 // Layout in device-independent pixels; multiplied by the DPI scale.
-const PAD: f32 = 28.0;
-const SEARCH_H: f32 = 40.0;
-const HEADER_H: f32 = 30.0;
-const CELL_W: f32 = 100.0;
-const CELL_H: f32 = 90.0;
-const PIN_ICON: f32 = 36.0;
-const REC_H: f32 = 54.0;
-const FOOTER_H: f32 = 68.0;
-const LINE_APP: f32 = 42.0;
+const ORBIT_W: f32 = 900.0;
+const ORBIT_H: f32 = 600.0;
+const ORBIT_SIDE: f32 = 290.0;
+const PHASES_W: f32 = 460.0;
+const PHASES_H: f32 = 620.0;
+const PHASES_RAIL: f32 = 76.0;
+const PAD: f32 = 26.0;
+const RADIUS: f32 = 22.0;
+const SEARCH_H: f32 = 46.0;
+const CARD_GAP: f32 = 14.0;
+const TILE: f32 = 44.0;
+const TILE_ROW: f32 = 64.0;
+const TILE_GAP: f32 = 10.0;
+const ROW_H: f32 = 52.0;
+const LINE_APP: f32 = 44.0;
 const LINE_HEADER: f32 = 34.0;
-const LIST_ICON: f32 = 26.0;
-const BUTTON: f32 = 38.0;
-/// The "All apps" list scrolls this many lines per wheel notch.
+const RAIL_H: f32 = 44.0;
+const BUTTON: f32 = 34.0;
 const WHEEL_LINES: usize = 3;
 
 // Context menu commands.
@@ -78,20 +92,28 @@ const CMD_OPEN: usize = 1;
 const CMD_FIRST: usize = 2;
 const CMD_LEFT: usize = 3;
 const CMD_RIGHT: usize = 4;
-const CMD_UNPIN: usize = 5;
-const CMD_PIN_START: usize = 6;
+const CMD_REMOVE: usize = 5;
 const CMD_PIN_DOCK: usize = 7;
 const CMD_LOCATION: usize = 8;
 const CMD_LUNAR_SETTINGS: usize = 9;
+const CMD_RENAME: usize = 10;
+const CMD_EARLIER: usize = 11;
+const CMD_LATER: usize = 12;
+const CMD_DELETE: usize = 13;
+const CMD_NEW: usize = 14;
 const CMD_POWER: usize = 100;
+/// "Move to" / "Add to" collection n: this plus n.
+const CMD_COLLECTION: usize = 200;
+/// Color n: this plus n.
+const CMD_COLOR: usize = 300;
 
 /// What the menu asks the app to do; see [`StartMenu::take_requests`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Request {
     /// Open the launcher with this text typed.
     Search(String),
-    /// Save this list as `[start] pinned`.
-    SavePins(Vec<String>),
+    /// Save these as `[start] collections`.
+    SaveCollections(Vec<StartCollection>),
     /// Pin this app to the dock.
     PinToDock { path: String, name: String },
     /// Open Lunar's settings.
@@ -101,22 +123,47 @@ pub enum Request {
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Hit {
     Search,
+    NewCollection,
     AllApps,
     Back,
-    /// Index into the shown pins.
-    Pin(usize),
+    /// App `.1` of collection `.0` (indexes into the shown lists).
+    Tile(usize, usize),
+    /// A collection's title.
+    Title(usize),
+    /// A letter of the rail.
+    Letter(char),
     /// Index into `apps`.
     App(usize),
     Recent(usize),
-    Folder(usize),
+    /// A tab of the Phases rail.
+    Tab(Tab),
+    Lock,
     Power,
 }
 
-/// One pin as shown: its place in `cfg.pinned`, name and target.
+/// What the Phases look shows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Tab {
+    All,
+    Recent,
+    Collection(usize),
+}
+
+/// An app as shown: its target and name.
 #[derive(Clone)]
 struct Shown {
     target: String,
     name: String,
+    /// Its place in the collection's `apps` in the settings.
+    at: usize,
+}
+
+/// A collection as shown: only the apps this PC has, with names.
+#[derive(Clone)]
+struct ShownCollection {
+    name: String,
+    color: (u8, u8, u8),
+    apps: Vec<Shown>,
 }
 
 /// Visuals reused across renders, like the widgets panel's: rectangles on
@@ -191,7 +238,7 @@ type Image = (CompositionSurfaceBrush, f32, f32);
 pub struct StartMenu {
     hwnd: HWND,
     comp: Rc<Composition>,
-    _win: WindowRoot,
+    win: WindowRoot,
     glass: Glass,
     pool: Pool,
     cfg: StartConfig,
@@ -201,15 +248,15 @@ pub struct StartMenu {
     height: f32,
     visible: bool,
     shown_at: Instant,
-    /// When the menu last closed: a click on the Windows button that
-    /// closed it must not open it again.
     hidden_at: Instant,
     had_focus: bool,
-    /// Showing "All apps" instead of the pins.
+    /// Orbit: showing "All apps" instead of the collections.
     all: bool,
-    /// First pinned row shown, when there are more rows than fit.
-    pin_row: usize,
-    /// First line of "All apps" shown.
+    /// Phases: the chosen tab.
+    tab: Tab,
+    /// Orbit: first row of cards shown.
+    card_row: usize,
+    /// First line shown of a list ("All apps", a Phases list).
     list_first: usize,
     /// Installed apps: name and target, as the "All apps" folder lists them.
     apps: Vec<(String, String)>,
@@ -218,15 +265,30 @@ pub struct StartMenu {
     lines: Vec<ListLine>,
     recent: Vec<recent::RecentItem>,
     recent_loading: bool,
-    shown: Vec<Shown>,
+    shown: Vec<ShownCollection>,
     texts: HashMap<String, Image>,
     icons: HashMap<String, Option<CompositionSurfaceBrush>>,
+    moons: HashMap<(u32, u32), CompositionSurfaceBrush>,
     hits: Vec<(f32, f32, f32, f32, Hit)>,
     hover: Option<Hit>,
+    /// A collection being renamed, and the name typed so far.
+    editing: Option<(usize, String)>,
     user: String,
     requests: Vec<Request>,
     /// The dock plate and Windows button the menu opened next to.
     anchor: (Option<RECT>, Option<i32>),
+    /// Where the menu comes from: a unit step toward the dock, and the
+    /// point it grows from, in window pixels.
+    slide: ((i32, i32), (f32, f32)),
+}
+
+fn rgb(hex: &str) -> (u8, u8, u8) {
+    let (_, r, g, b) = lunar_core::config::parse_color(hex);
+    (r, g, b)
+}
+
+fn solid((r, g, b): (u8, u8, u8), a: u8) -> Color {
+    argb(a, r, g, b)
 }
 
 impl StartMenu {
@@ -234,7 +296,7 @@ impl StartMenu {
         ui_kit::backdrop::enable(hwnd);
         let win = comp.attach(hwnd)?;
         let c = &comp.compositor;
-        let style = GlassStyle { corner_radius: 16.0, tint: argb(170, 20, 22, 27), edge_light: 0.3 };
+        let style = GlassStyle { corner_radius: RADIUS, tint: argb(176, 18, 21, 29), edge_light: 0.3 };
         let glass = Glass::new(c, &style, &c.CreateImplicitAnimationCollection()?)?;
         win.root.Children()?.InsertAtTop(&glass.visual)?;
         let layer = || -> Result<ContainerVisual> {
@@ -255,7 +317,7 @@ impl StartMenu {
         let mut menu = Self {
             hwnd,
             comp,
-            _win: win,
+            win,
             glass,
             pool,
             cfg,
@@ -268,7 +330,8 @@ impl StartMenu {
             hidden_at: Instant::now(),
             had_focus: false,
             all: false,
-            pin_row: 0,
+            tab: Tab::Collection(0),
+            card_row: 0,
             list_first: 0,
             apps: Vec::new(),
             apps_at: None,
@@ -279,13 +342,16 @@ impl StartMenu {
             shown: Vec::new(),
             texts: HashMap::new(),
             icons: HashMap::new(),
+            moons: HashMap::new(),
             hits: Vec::new(),
             hover: None,
+            editing: None,
             user,
             requests: Vec::new(),
             anchor: (None, None),
+            slide: ((0, 1), (0.0, 0.0)),
         };
-        // Ready before the first press, so the pins show at once.
+        // Ready before the first press, so the collections show at once.
         menu.load_apps();
         Ok(menu)
     }
@@ -302,6 +368,10 @@ impl StartMenu {
         std::mem::take(&mut self.requests)
     }
 
+    fn phases(&self) -> bool {
+        self.cfg.style == StartStyle::Phases
+    }
+
     // ------------------------------------------------------------ show/hide
 
     /// Opens the menu next to `dock` (the dock's plate, in screen pixels),
@@ -316,16 +386,22 @@ impl StartMenu {
 
     pub fn show(&mut self, dock: Option<RECT>, anchor: Option<i32>) {
         self.all = false;
-        self.pin_row = 0;
+        self.card_row = 0;
         self.list_first = 0;
         self.hover = None;
+        self.editing = None;
         self.load_apps();
         self.load_recent();
-        self.resolve_pins();
+        self.resolve();
+        self.tab = if self.shown.is_empty() { Tab::All } else { Tab::Collection(0) };
+        if self.phases() && matches!(self.tab, Tab::All) {
+            self.rebuild_lines();
+        }
         self.anchor = (dock, anchor);
         self.place_window();
         self.visible = true;
         self.render();
+        self.animate_in();
         self.shown_at = Instant::now();
         self.had_focus = false;
         unsafe {
@@ -334,22 +410,79 @@ impl StartMenu {
         windows_list::force_foreground(self.hwnd);
         unsafe {
             SetTimer(Some(self.hwnd), TIMER_FOCUS, FOCUS_POLL_MS, None);
+            SetTimer(Some(self.hwnd), TIMER_CLOCK, sysinfo::ms_until_next(false) + 15, None);
         }
     }
 
-    /// Sizes the window to its content, next to the dock.
+    /// Sizes the window for the look, next to the dock.
     fn place_window(&mut self) {
         let dpi = unsafe { GetDpiForWindow(self.hwnd) };
         self.scale = if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 };
-        self.width = (2.0 * PAD + self.columns() as f32 * CELL_W) * self.scale;
-        self.height = self.content_height();
+        let s = self.scale;
         let work = shell_win::monitors::chosen().work;
+        let room = (work.bottom - work.top) as f32 - 24.0 * s;
+        let (w, h) = if self.phases() { (PHASES_W, PHASES_H) } else { (ORBIT_W, ORBIT_H) };
+        self.width = (w * s).round();
+        self.height = (h * s).min(room).round();
         let r = |r: RECT| (r.left, r.top, r.right, r.bottom);
-        let (w, h) = (self.width.ceil() as i32, self.height.ceil() as i32);
+        let size = (self.width as i32, self.height as i32);
         let (dock, anchor) = self.anchor;
-        let (x, y) = place(r(work), dock.map(r), anchor, (w, h), (12.0 * self.scale) as i32);
+        let (x, y) = place(r(work), dock.map(r), anchor, size, (12.0 * s) as i32);
+        // It grows out of the Windows button (or the dock's middle) on a
+        // bottom or top dock, and slides in from a side dock.
+        let step = slide_from(r(work), dock.map(r));
+        let (w, h) = (size.0 as f32, size.1 as f32);
+        let along = anchor.or(dock.map(|d| if step.0 == 0 { (d.left + d.right) / 2 } else { (d.top + d.bottom) / 2 }));
+        let origin = match step {
+            (0, dy) => (along.map_or(w / 2.0, |a| (a - x) as f32).clamp(0.0, w), if dy > 0 { h } else { 0.0 }),
+            (dx, _) => (if dx > 0 { w } else { 0.0 }, h / 2.0),
+        };
+        self.slide = (step, origin);
         unsafe {
-            let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);
+            let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, size.0, size.1, SWP_NOACTIVATE);
+        }
+    }
+
+    /// Brings the content in from the dock: a short slide (longer from a
+    /// side dock, like a dash), growing from the Windows button and
+    /// fading in. Off when Windows' animations are off.
+    fn animate_in(&self) {
+        let root = &self.win.root;
+        let c = &self.comp.compositor;
+        let ((dx, dy), (ox, oy)) = self.slide;
+        let run = || -> Result<()> {
+            root.SetCenterPoint(Vector3 { x: ox, y: oy, z: 0.0 })?;
+            for p in [h!("Offset"), h!("Scale"), h!("Opacity")] {
+                root.StopAnimation(p)?;
+            }
+            root.SetOffset(Vector3 { x: 0.0, y: 0.0, z: 0.0 })?;
+            root.SetScale(Vector3 { x: 1.0, y: 1.0, z: 1.0 })?;
+            root.SetOpacity(1.0)?;
+            if !crate::theme::animations() {
+                return Ok(());
+            }
+            let ease = ui_kit::anim::ease(c)?;
+            let span = TimeSpan { duration: 2_600_000 };
+            let reach = if dx != 0 { 120.0 } else { 40.0 } * self.scale;
+            let offset = c.CreateVector3KeyFrameAnimation()?;
+            offset.InsertKeyFrame(0.0, Vector3 { x: dx as f32 * reach, y: dy as f32 * reach, z: 0.0 })?;
+            offset.InsertKeyFrameWithEasingFunction(1.0, Vector3 { x: 0.0, y: 0.0, z: 0.0 }, &ease)?;
+            offset.SetDuration(span)?;
+            let scale = c.CreateVector3KeyFrameAnimation()?;
+            let from = if dx != 0 { 0.97 } else { 0.9 };
+            scale.InsertKeyFrame(0.0, Vector3 { x: from, y: from, z: 1.0 })?;
+            scale.InsertKeyFrameWithEasingFunction(1.0, Vector3 { x: 1.0, y: 1.0, z: 1.0 }, &ease)?;
+            scale.SetDuration(span)?;
+            let fade = c.CreateScalarKeyFrameAnimation()?;
+            fade.InsertKeyFrame(0.0, 0.0)?;
+            fade.InsertKeyFrameWithEasingFunction(1.0, 1.0, &ease)?;
+            fade.SetDuration(TimeSpan { duration: 1_800_000 })?;
+            root.StartAnimation(h!("Offset"), &offset)?;
+            root.StartAnimation(h!("Scale"), &scale)?;
+            root.StartAnimation(h!("Opacity"), &fade)
+        };
+        if let Err(e) = run() {
+            log::warn!("start menu animation: {e}");
         }
     }
 
@@ -357,25 +490,28 @@ impl StartMenu {
         if !self.visible {
             return;
         }
+        self.commit_rename();
         self.visible = false;
         self.hidden_at = Instant::now();
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_FOCUS);
+            let _ = KillTimer(Some(self.hwnd), TIMER_CLOCK);
             let _ = ShowWindow(self.hwnd, SW_HIDE);
         }
-        // A closed menu keeps only the pins' icons.
+        // A closed menu keeps only the collections' icons.
         if let Err(e) = self.pool.clear() {
             log::warn!("start menu: {e}");
         }
         self.texts = HashMap::new();
+        self.moons = HashMap::new();
         let shown = &self.shown;
-        self.icons.retain(|k, _| shown.iter().any(|s| &s.target == k));
+        self.icons.retain(|k, _| shown.iter().any(|c| c.apps.iter().any(|a| &a.target == k)));
         self.icons.shrink_to_fit();
         self.lines = Vec::new();
         self.recent = Vec::new();
         self.hits = Vec::new();
         self.comp.graphics.trim();
-        shell_win::sysinfo::compact_heap();
+        sysinfo::compact_heap();
     }
 
     /// Closes the menu once another window has the focus (see the launcher).
@@ -386,31 +522,6 @@ impl StartMenu {
         } else if self.had_focus || self.shown_at.elapsed() > FOCUS_GRACE {
             self.hide();
         }
-    }
-
-    fn columns(&self) -> usize {
-        self.cfg.columns.clamp(START_COLUMNS.0, START_COLUMNS.1) as usize
-    }
-
-    fn pin_rows(&self) -> usize {
-        let total = self.shown.len().div_ceil(self.columns()).max(1);
-        total.min(self.cfg.rows.max(1) as usize)
-    }
-
-    /// Height of the part between the search box and the footer.
-    /// The grid is only as tall as its pins (two rows at least, so "All
-    /// apps" has room), up to `rows`.
-    fn body_height(&self) -> f32 {
-        let rows = self.pin_rows().max(2.min(self.cfg.rows.max(1) as usize));
-        let mut h = HEADER_H + 8.0 + rows as f32 * CELL_H;
-        if self.cfg.recommended {
-            h += 18.0 + HEADER_H + 6.0 + 3.0 * REC_H;
-        }
-        h
-    }
-
-    fn content_height(&self) -> f32 {
-        (PAD + SEARCH_H + 20.0 + self.body_height() + 16.0 + FOOTER_H) * self.scale
     }
 
     // ---------------------------------------------------------------- data
@@ -439,28 +550,45 @@ impl StartMenu {
         });
     }
 
-    /// The pins this PC has, with their names. App pins wait for the app
-    /// list; a pin whose app is gone is not shown (and stays in the file).
-    fn resolve_pins(&mut self) {
-        let mut shown = Vec::new();
-        for target in &self.cfg.pinned {
-            if target.get(..17).is_some_and(|p| p.eq_ignore_ascii_case("shell:AppsFolder\\")) {
-                if let Some((name, _)) = self.apps.iter().find(|(_, t)| t.eq_ignore_ascii_case(target)) {
-                    shown.push(Shown { target: target.clone(), name: name.clone() });
+    /// The collections with the apps this PC has, and their names. App
+    /// targets wait for the app list; an app that is gone is not shown
+    /// (and stays in the settings).
+    fn resolve(&mut self) {
+        let mut out = Vec::new();
+        for col in &self.cfg.collections {
+            let mut list = Vec::new();
+            for (at, target) in col.apps.iter().enumerate() {
+                if target.get(..17).is_some_and(|p| p.eq_ignore_ascii_case("shell:AppsFolder\\")) {
+                    if let Some((name, _)) = self.apps.iter().find(|(_, t)| t.eq_ignore_ascii_case(target)) {
+                        list.push(Shown { target: target.clone(), name: name.clone(), at });
+                    }
+                } else if Path::new(target).exists() {
+                    let name =
+                        Path::new(target).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                    list.push(Shown { target: target.clone(), name, at });
                 }
-            } else if Path::new(target).exists() {
-                let name = Path::new(target).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                shown.push(Shown { target: target.clone(), name });
+            }
+            out.push(ShownCollection { name: col.name.clone(), color: rgb(&col.color), apps: list });
+        }
+        self.shown = out;
+        if let Tab::Collection(c) = self.tab {
+            if c >= self.shown.len() {
+                self.tab = Tab::All;
             }
         }
-        self.shown = shown;
-        let rows = self.shown.len().div_ceil(self.columns());
-        self.pin_row = self.pin_row.min(rows.saturating_sub(self.cfg.rows.max(1) as usize));
     }
 
     fn rebuild_lines(&mut self) {
         let names: Vec<&str> = self.apps.iter().map(|(n, _)| n.as_str()).collect();
         self.lines = group_by_letter(&names);
+    }
+
+    /// Saves the collections and shows them at once.
+    fn save(&mut self, cols: Vec<StartCollection>) {
+        self.cfg.collections = cols.clone();
+        self.requests.push(Request::SaveCollections(cols));
+        self.resolve();
+        self.render();
     }
 
     // -------------------------------------------------------------- render
@@ -471,27 +599,26 @@ impl StartMenu {
         font: &'static str,
         size: f32,
         weight: Weight,
-        alpha: u8,
+        color: Color,
         max_w: f32,
     ) -> Result<Image> {
-        let key = format!("{font}|{size}|{}|{alpha}|{max_w}|{text}", weight as u8);
+        let key = format!("{font}|{size}|{}|{:?}|{max_w}|{text}", weight as u8, (color.A, color.R, color.G, color.B));
         if let Some(img) = self.texts.get(&key) {
             return Ok(img.clone());
         }
-        if self.texts.len() > 400 {
+        if self.texts.len() > 500 {
             self.texts.clear();
         }
-        let style = TextStyle {
-            font,
-            size: size * self.scale,
-            weight,
-            color: crate::theme::ink(alpha),
-            max_width: max_w.max(1.0),
-        };
+        let style = TextStyle { font, size: size * self.scale, weight, color, max_width: max_w.max(1.0) };
         let img = self.comp.graphics.text(text, &style)?;
         let out = (img.brush, img.width, img.height);
         self.texts.insert(key, out.clone());
         Ok(out)
+    }
+
+    /// Text in the ink color at `alpha`.
+    fn ink(&mut self, text: &str, size: f32, weight: Weight, alpha: u8, max_w: f32) -> Result<Image> {
+        self.image(text, TEXT_FONT, size, weight, crate::theme::ink(alpha), max_w)
     }
 
     fn put(&mut self, (brush, w, h): &Image, x: f32, y: f32) -> Result<()> {
@@ -501,9 +628,14 @@ impl StartMenu {
         sprite.SetOffset(Vector3 { x: x.round(), y: y.round(), z: 0.0 })
     }
 
+    fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, color: Color) -> Result<()> {
+        self.pool.rect(&self.comp, (x, y, w, h), radius, color)
+    }
+
     /// A glyph centered in the box at `x, y` of side `side`.
     fn glyph(&mut self, ch: char, size: f32, alpha: u8, x: f32, y: f32, side: f32) -> Result<()> {
-        let img = self.image(&ch.to_string(), ICON_FONT, size, Weight::Regular, alpha, side * 2.0)?;
+        let img =
+            self.image(&ch.to_string(), ICON_FONT, size, Weight::Regular, crate::theme::ink(alpha), side * 2.0)?;
         self.put(&img, x + (side - img.1) / 2.0, y + (side - img.2) / 2.0)
     }
 
@@ -525,18 +657,32 @@ impl StartMenu {
     fn put_icon(&mut self, target: &str, x: f32, y: f32, side: f32) -> Result<()> {
         match self.icon(target, side) {
             Some(brush) => self.put(&(brush, side, side), x, y),
-            None => self.pool.rect(&self.comp, (x, y, side, side), side * 0.22, crate::theme::ink(30)),
+            None => self.rect(x, y, side, side, side * 0.28, crate::theme::ink(30)),
         }
+    }
+
+    /// The moon at `phase` (0 to 1), `side` pixels wide.
+    fn moon(&mut self, phase: f64, x: f32, y: f32, side: f32) -> Result<()> {
+        let px = side.ceil() as u32;
+        let key = (px, (phase * 100.0).round() as u32);
+        if !self.moons.contains_key(&key) {
+            let dark = if crate::theme::ink(255).R > 128 { (70, 76, 92) } else { (150, 156, 170) };
+            let pixels = moon_pixels(px, phase, (232, 230, 223), dark);
+            let brush = self.comp.graphics.image_brush(px, px, &pixels, px)?;
+            self.moons.insert(key, brush);
+        }
+        let brush = self.moons[&key].clone();
+        self.put(&(brush, side, side), x, y)
     }
 
     fn hit_box(&mut self, x: f32, y: f32, w: f32, h: f32, hit: Hit) {
         self.hits.push((x, y, x + w, y + h, hit));
     }
 
-    /// The hover fill behind a clickable box.
+    /// The hover fill behind a clickable box, and its hit zone.
     fn hover_fill(&mut self, x: f32, y: f32, w: f32, h: f32, hit: Hit, radius: f32) -> Result<()> {
         if self.hover == Some(hit) {
-            self.pool.rect(&self.comp, (x, y, w, h), radius, crate::theme::ink(22))?;
+            self.rect(x, y, w, h, radius, crate::theme::ink(22))?;
         }
         self.hit_box(x, y, w, h, hit);
         Ok(())
@@ -554,62 +700,16 @@ impl StartMenu {
     fn try_render(&mut self) -> Result<()> {
         let s = self.scale;
         let (w, h) = (self.width, self.height);
-        let pad = PAD * s;
-        let inner = w - 2.0 * pad;
         self.hits.clear();
         self.pool.begin();
-
-        // Search box: typing anywhere goes to the launcher.
-        let sh = SEARCH_H * s;
-        self.pool.rect(&self.comp, (pad, pad, inner, sh), sh / 2.0, crate::theme::ink(16))?;
-        self.pool.rect(&self.comp, (pad, pad + sh - 2.0 * s, inner, 2.0 * s), s, crate::theme::accent(200))?;
-        self.hit_box(pad, pad, inner, sh, Hit::Search);
-        self.glyph(GLYPH_SEARCH, 15.0, 170, pad + 10.0 * s, pad, sh - 4.0 * s)?;
-        let img =
-            self.image(tr(self.lang, Text::StartSearch), TEXT_FONT, 14.0, Weight::Regular, 130, inner - 60.0 * s)?;
-        self.put(&img, pad + 48.0 * s, pad + (sh - img.2) / 2.0)?;
-
-        let top = pad + sh + 20.0 * s;
-        let body_h = self.body_height() * s;
-        if self.all {
-            self.render_all(pad, top, inner, body_h)?;
+        if self.phases() {
+            self.render_phases()?;
         } else {
-            self.render_home(pad, top, inner)?;
+            self.render_orbit()?;
         }
-
-        // Footer: who is signed in, folders and power.
-        let fy = top + body_h + 16.0 * s;
-        self.pool.rect(&self.comp, (0.0, fy, w, h - fy), 0.0, crate::theme::ink(8))?;
-        self.pool.rect(&self.comp, (0.0, fy, w, 1.0), 0.0, crate::theme::ink(24))?;
-        let fh = FOOTER_H * s;
-        let avatar = 34.0 * s;
-        let ay = fy + (fh - avatar) / 2.0;
-        self.pool.rect(&self.comp, (pad, ay, avatar, avatar), avatar / 2.0, crate::theme::accent(255))?;
-        let initial: String = self.user.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
-        let img = self.image(&initial, TEXT_FONT, 15.0, Weight::SemiBold, 255, avatar)?;
-        self.put(&img, pad + (avatar - img.1) / 2.0, ay + (avatar - img.2) / 2.0)?;
-        let user = self.user.clone();
-        let img = self.image(&user, TEXT_FONT, 13.0, Weight::SemiBold, 230, inner / 2.0)?;
-        self.put(&img, pad + avatar + 12.0 * s, fy + (fh - img.2) / 2.0)?;
-
-        let b = BUTTON * s;
-        let by = fy + (fh - b) / 2.0;
-        let mut x = w - pad - b;
-        self.hover_fill(x, by, b, b, Hit::Power, 8.0 * s)?;
-        self.glyph(GLYPH_POWER, 16.0, 230, x, by, b)?;
-        if self.cfg.folders {
-            let glyphs = [GLYPH_SETTINGS, GLYPH_PICTURE, GLYPH_DOWNLOAD, GLYPH_FILE];
-            for (n, g) in glyphs.iter().enumerate() {
-                x -= b + 4.0 * s;
-                let hit = Hit::Folder(3 - n);
-                self.hover_fill(x, by, b, b, hit, 8.0 * s)?;
-                self.glyph(*g, 16.0, 210, x, by, b)?;
-            }
-        }
-
         self.pool.end()?;
         self.glass.set_bounds(0.0, 0.0, w, h)?;
-        let r = (16.0 * s * 2.0) as i32;
+        let r = (RADIUS * s * 2.0) as i32;
         unsafe {
             let rgn = CreateRoundRectRgn(0, 0, w as i32 + 1, h.ceil() as i32 + 1, r, r);
             SetWindowRgn(self.hwnd, Some(rgn), true);
@@ -617,117 +717,294 @@ impl StartMenu {
         Ok(())
     }
 
-    /// A section title on the left and a pill button on the right.
-    fn header(&mut self, x: f32, y: f32, w: f32, title: Text, hit: Hit) -> Result<()> {
-        let (button, glyph) =
-            if hit == Hit::Back { (Text::Back, GLYPH_CHEVRON_LEFT) } else { (Text::AllApps, GLYPH_CHEVRON_RIGHT) };
+    /// The search box: a click or any typing opens the launcher.
+    fn search_box(&mut self, x: f32, y: f32, w: f32) -> Result<()> {
         let s = self.scale;
-        let hh = HEADER_H * s;
-        let img = self.image(tr(self.lang, title), TEXT_FONT, 14.5, Weight::SemiBold, 240, w / 2.0)?;
-        self.put(&img, x + 4.0 * s, y + (hh - img.2) / 2.0)?;
-        let label = self.image(tr(self.lang, button), TEXT_FONT, 12.0, Weight::Regular, 225, w / 2.0)?;
-        let arrow = self.image(&glyph.to_string(), ICON_FONT, 9.0, Weight::Regular, 200, 40.0 * s)?;
-        let bw = label.1 + arrow.1 + 30.0 * s;
-        let bh = 26.0 * s;
-        let bx = x + w - bw;
-        let by = y + (hh - bh) / 2.0;
-        let fill = if self.hover == Some(hit) { 34 } else { 18 };
-        self.pool.rect(&self.comp, (bx, by, bw, bh), 6.0 * s, crate::theme::ink(fill))?;
-        self.hit_box(bx, by, bw, bh, hit);
-        if glyph == GLYPH_CHEVRON_LEFT {
-            self.put(&arrow, bx + 10.0 * s, by + (bh - arrow.2) / 2.0)?;
-            self.put(&label, bx + 20.0 * s + arrow.1, by + (bh - label.2) / 2.0)?;
+        let sh = SEARCH_H * s;
+        let (r, g, b) = crate::theme::accent_rgb();
+        self.rect(x, y, w, sh, 14.0 * s, crate::theme::ink(14))?;
+        // A thin accent outline.
+        let line = (1.0 * s).max(1.0);
+        self.rect(x, y + sh - line * 2.0, w, line * 2.0, line, argb(150, r, g, b))?;
+        self.hit_box(x, y, w, sh, Hit::Search);
+        self.glyph(GLYPH_SEARCH, 15.0, 170, x + 8.0 * s, y, sh - 2.0 * s)?;
+        let label = tr(self.lang, Text::StartSearch).to_string();
+        let hints = tr(self.lang, Text::CommandHints);
+        let right = if w > 420.0 * s {
+            let img = self.ink(hints, 11.0, Weight::Regular, 120, w / 2.0)?;
+            self.put(&img, x + w - img.1 - 16.0 * s, y + (sh - img.2) / 2.0)?;
+            img.1 + 24.0 * s
         } else {
-            self.put(&label, bx + 12.0 * s, by + (bh - label.2) / 2.0)?;
-            self.put(&arrow, bx + 18.0 * s + label.1, by + (bh - arrow.2) / 2.0)?;
-        }
-        Ok(())
+            0.0
+        };
+        let img = self.ink(&label, 14.0, Weight::Regular, 135, w - 60.0 * s - right)?;
+        self.put(&img, x + 44.0 * s, y + (sh - img.2) / 2.0)
     }
 
-    fn render_home(&mut self, x: f32, top: f32, w: f32) -> Result<()> {
+    /// A small text link with a hover fill; returns its width.
+    fn link(&mut self, text: &str, right: f32, y: f32, hit: Hit) -> Result<f32> {
         let s = self.scale;
-        self.header(x, top, w, Text::PinnedApps, Hit::AllApps)?;
-        let grid_y = top + (HEADER_H + 8.0) * s;
-        let cols = self.columns();
-        let (cw, ch) = (CELL_W * s, CELL_H * s);
-        let first = self.pin_row * cols;
-        let count = self.pin_rows() * cols;
-        let shown: Vec<(usize, Shown)> = self.shown.iter().cloned().enumerate().skip(first).take(count).collect();
-        for (n, (i, pin)) in shown.into_iter().enumerate() {
-            let cx = x + (n % cols) as f32 * cw;
-            let cy = grid_y + (n / cols) as f32 * ch;
-            self.hover_fill(cx + 2.0 * s, cy, cw - 4.0 * s, ch - 4.0 * s, Hit::Pin(i), 8.0 * s)?;
-            let icon = PIN_ICON * s;
-            self.put_icon(&pin.target, cx + (cw - icon) / 2.0, cy + 12.0 * s, icon)?;
-            let img = self.image(&pin.name, TEXT_FONT, 11.5, Weight::Regular, 225, cw - 12.0 * s)?;
-            self.put(&img, cx + (cw - img.1) / 2.0, cy + 12.0 * s + icon + 8.0 * s)?;
+        let (r, g, b) = crate::theme::accent_rgb();
+        let color = if crate::theme::ink(255).R > 128 { argb(255, 175, 196, 255) } else { argb(255, r, g, b) };
+        let img = self.image(text, TEXT_FONT, 12.5, Weight::SemiBold, color, 300.0 * s)?;
+        let (bw, bh) = (img.1 + 16.0 * s, 26.0 * s);
+        let bx = right - bw;
+        self.hover_fill(bx, y, bw, bh, hit, 8.0 * s)?;
+        self.put(&img, bx + 8.0 * s, y + (bh - img.2) / 2.0)?;
+        Ok(bw)
+    }
+
+    // ---------------------------------------------------------------- Orbit
+
+    fn render_orbit(&mut self) -> Result<()> {
+        let s = self.scale;
+        let (w, h) = (self.width, self.height);
+        let side = ORBIT_SIDE * s;
+        self.rect(0.0, 0.0, side, h, 0.0, crate::theme::ink(7))?;
+        self.rect(side, 0.0, 1.0, h, 0.0, crate::theme::ink(18))?;
+        self.render_side(side)?;
+
+        let x = side + 28.0 * s;
+        let inner = w - x - 28.0 * s;
+        let mut y = PAD * s;
+        self.search_box(x, y, inner)?;
+        y += (SEARCH_H + 18.0) * s;
+        let title = if self.all { Text::AllApps } else { Text::YourCollections };
+        let img =
+            self.image(tr(self.lang, title), DISPLAY_FONT, 17.0, Weight::SemiBold, crate::theme::ink(245), inner)?;
+        self.put(&img, x, y + (26.0 * s - img.2) / 2.0)?;
+        if self.all {
+            self.link(tr(self.lang, Text::Collections), x + inner, y, Hit::Back)?;
+        } else {
+            let bw = self.link(tr(self.lang, Text::AllApps), x + inner, y, Hit::AllApps)?;
+            let label = format!("+ {}", tr(self.lang, Text::NewCollection));
+            self.link(&label, x + inner - bw - 6.0 * s, y, Hit::NewCollection)?;
         }
-        // Dots when the pins take more rows than fit.
-        let rows_total = self.shown.len().div_ceil(cols);
-        let rows_fit = self.cfg.rows.max(1) as usize;
-        if rows_total > rows_fit {
-            let pages = rows_total - rows_fit + 1;
-            let dot = 5.0 * s;
-            let dx = x + w + 10.0 * s;
-            let span = rows_fit as f32 * ch;
-            let dy0 = grid_y + (span - pages as f32 * dot * 2.0) / 2.0;
-            for p in 0..pages {
-                let alpha = if p == self.pin_row { 200 } else { 60 };
-                self.pool.rect(
-                    &self.comp,
-                    (dx, dy0 + p as f32 * dot * 2.0, dot, dot),
-                    dot / 2.0,
-                    crate::theme::ink(alpha),
-                )?;
+        y += (26.0 + 16.0) * s;
+        let rail_top = h - (PAD + RAIL_H) * s;
+        if self.all {
+            self.render_list(x, y, inner, rail_top - 8.0 * s, ListKind::All)?;
+        } else {
+            self.render_cards(x, y, inner, rail_top - 10.0 * s)?;
+        }
+        self.render_letters(x, rail_top, inner)
+    }
+
+    /// Orbit's left side: moon, clock, greeting, Continue, lock and power.
+    fn render_side(&mut self, side: f32) -> Result<()> {
+        let s = self.scale;
+        let h = self.height;
+        let x = PAD * s;
+        let mut y = 30.0 * s;
+        let moon = 64.0 * s;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        self.moon(moon_phase(now as i64), x, y, moon)?;
+        let clock =
+            self.image(&sysinfo::time_text(false), DISPLAY_FONT, 38.0, Weight::SemiBold, crate::theme::ink(250), side)?;
+        let tx = x + moon + 16.0 * s;
+        let picture = if self.lang == Lang::PtBr { "dddd, d 'de' MMMM" } else { "dddd, MMMM d" };
+        let date = self.ink(&sysinfo::date_with(picture), 12.5, Weight::Regular, 150, side - tx - 16.0 * s)?;
+        let block = clock.2 + date.2;
+        self.put(&clock, tx, y + (moon - block) / 2.0)?;
+        self.put(&date, tx, y + (moon - block) / 2.0 + clock.2)?;
+        y += moon + 22.0 * s;
+        let (_, _, _, hour, _) = sysinfo::local_now();
+        let hello = format!("{}, {}", tr(self.lang, greeting(u32::from(hour))), self.user);
+        let img = self.image(&hello, DISPLAY_FONT, 19.0, Weight::SemiBold, crate::theme::ink(240), side - 2.0 * x)?;
+        self.put(&img, x, y)?;
+        y += img.2 + 22.0 * s;
+
+        let footer = h - (30.0 + BUTTON) * s;
+        if self.cfg.recommended {
+            let label = tr(self.lang, Text::Continue).to_uppercase();
+            let img = self.ink(&label, 10.5, Weight::SemiBold, 130, side)?;
+            self.put(&img, x, y)?;
+            y += img.2 + 10.0 * s;
+            if self.recent.is_empty() {
+                let hint = self.ink(tr(self.lang, Text::NoRecommended), 12.0, Weight::Regular, 130, side - 2.0 * x)?;
+                self.put(&hint, x, y)?;
+            }
+            let rh = 48.0 * s;
+            let items = self.recent.clone();
+            for (i, item) in items.iter().enumerate() {
+                if y + rh > footer - 12.0 * s {
+                    break;
+                }
+                self.recent_row(&item.path, x - 8.0 * s, y, side - 2.0 * x + 16.0 * s, rh - 4.0 * s, Hit::Recent(i))?;
+                y += rh;
             }
         }
-        if !self.cfg.recommended {
-            return Ok(());
+
+        // Who is signed in, lock and power.
+        let b = BUTTON * s;
+        let avatar = b;
+        let (r, g, bb) = crate::theme::accent_rgb();
+        self.rect(x, footer, avatar, avatar, avatar / 2.0, argb(255, r, g, bb))?;
+        let initial: String = self.user.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+        let img = self.image(&initial, TEXT_FONT, 14.0, Weight::SemiBold, argb(255, 255, 255, 255), avatar)?;
+        self.put(&img, x + (avatar - img.1) / 2.0, footer + (avatar - img.2) / 2.0)?;
+        let px = side - x - b;
+        self.hover_fill(px, footer, b, b, Hit::Power, 10.0 * s)?;
+        if self.hover != Some(Hit::Power) {
+            self.rect(px, footer, b, b, 10.0 * s, crate::theme::ink(12))?;
         }
-        let rows = self.pin_rows().max(2.min(self.cfg.rows.max(1) as usize));
-        let ry = grid_y + rows as f32 * ch + 18.0 * s;
-        let img = self.image(tr(self.lang, Text::Recommended), TEXT_FONT, 14.5, Weight::SemiBold, 240, w)?;
-        self.put(&img, x + 4.0 * s, ry + (HEADER_H * s - img.2) / 2.0)?;
-        let list_y = ry + (HEADER_H + 6.0) * s;
-        if self.recent.is_empty() {
-            let hint = tr(self.lang, Text::NoRecommended);
-            let img = self.image(hint, TEXT_FONT, 12.0, Weight::Regular, 130, w)?;
-            self.put(&img, x + 4.0 * s, list_y + 8.0 * s)?;
-            return Ok(());
+        self.glyph(GLYPH_POWER, 15.0, 230, px, footer, b)?;
+        let lx = px - b - 8.0 * s;
+        self.hover_fill(lx, footer, b, b, Hit::Lock, 10.0 * s)?;
+        if self.hover != Some(Hit::Lock) {
+            self.rect(lx, footer, b, b, 10.0 * s, crate::theme::ink(12))?;
         }
-        let half = w / 2.0;
-        let rh = REC_H * s;
-        let items = self.recent.clone();
-        for (i, item) in items.iter().enumerate().take(RECENT_SHOWN) {
-            let ix = x + (i % 2) as f32 * half;
-            let iy = list_y + (i / 2) as f32 * rh;
-            self.hover_fill(ix, iy, half - 6.0 * s, rh - 4.0 * s, Hit::Recent(i), 8.0 * s)?;
-            let icon = 30.0 * s;
-            self.put_icon(&item.path, ix + 10.0 * s, iy + (rh - 4.0 * s - icon) / 2.0, icon)?;
-            let p = Path::new(&item.path);
-            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| item.path.clone());
-            let folder =
-                p.parent().and_then(|d| d.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let tx = ix + 52.0 * s;
-            let max = half - 64.0 * s;
-            let a = self.image(&name, TEXT_FONT, 12.5, Weight::Regular, 235, max)?;
-            let b = self.image(&folder, TEXT_FONT, 11.0, Weight::Regular, 140, max)?;
-            let ty = iy + (rh - 4.0 * s - a.2 - b.2) / 2.0;
-            self.put(&a, tx, ty)?;
-            self.put(&b, tx, ty + a.2)?;
+        self.glyph(GLYPH_LOCK, 15.0, 230, lx, footer, b)?;
+        let user = self.user.clone();
+        let img = self.ink(&user, 13.0, Weight::SemiBold, 230, lx - x - avatar - 20.0 * s)?;
+        self.put(&img, x + avatar + 10.0 * s, footer + (avatar - img.2) / 2.0)
+    }
+
+    /// A recent file: icon, name and folder.
+    fn recent_row(&mut self, path: &str, x: f32, y: f32, w: f32, h: f32, hit: Hit) -> Result<()> {
+        let s = self.scale;
+        self.hover_fill(x, y, w, h, hit, 10.0 * s)?;
+        let icon = 28.0 * s;
+        self.put_icon(path, x + 8.0 * s, y + (h - icon) / 2.0, icon)?;
+        let p = Path::new(path);
+        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string());
+        let folder =
+            p.parent().and_then(|d| d.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let tx = x + 8.0 * s + icon + 10.0 * s;
+        let max = x + w - tx - 8.0 * s;
+        let a = self.ink(&name, 12.5, Weight::Regular, 235, max)?;
+        let b = self.ink(&folder, 11.0, Weight::Regular, 135, max)?;
+        let ty = y + (h - a.2 - b.2) / 2.0;
+        self.put(&a, tx, ty)?;
+        self.put(&b, tx, ty + a.2)
+    }
+
+    /// Height of collection `c`'s card at width `w`.
+    fn card_height(&self, c: usize, w: f32) -> f32 {
+        let s = self.scale;
+        let cols = Self::tile_columns(w, s);
+        let n = self.shown[c].apps.len();
+        let rows = n.div_ceil(cols).max(1) as f32;
+        let body = if n == 0 { 34.0 * s } else { rows * TILE_ROW * s + (rows - 1.0) * TILE_GAP * s };
+        14.0 * s + 18.0 * s + 12.0 * s + body + 14.0 * s
+    }
+
+    fn tile_columns(w: f32, s: f32) -> usize {
+        (((w - 24.0 * s) / (58.0 * s)).floor() as usize).max(3)
+    }
+
+    fn render_cards(&mut self, x: f32, top: f32, w: f32, bottom: f32) -> Result<()> {
+        let s = self.scale;
+        let gap = CARD_GAP * s;
+        let cw = (w - gap) / 2.0;
+        let pairs = self.shown.len().div_ceil(2);
+        self.card_row = self.card_row.min(pairs.saturating_sub(1));
+        let mut y = top;
+        let mut shown_rows = 0;
+        for row in self.card_row..pairs {
+            let a = row * 2;
+            let rh = (a..(a + 2).min(self.shown.len())).map(|c| self.card_height(c, cw)).fold(0.0, f32::max);
+            if y + rh > bottom && shown_rows > 0 {
+                break;
+            }
+            for c in a..(a + 2).min(self.shown.len()) {
+                let cx = x + (c - a) as f32 * (cw + gap);
+                self.card(c, cx, y, cw, rh)?;
+            }
+            y += rh + gap;
+            shown_rows += 1;
+        }
+        // Dots when the cards take more rows than fit.
+        if shown_rows < pairs {
+            let dot = 5.0 * s;
+            let dx = x + w + 10.0 * s;
+            for p in 0..pairs {
+                let alpha = if (self.card_row..self.card_row + shown_rows).contains(&p) { 200 } else { 60 };
+                self.rect(dx, top + p as f32 * dot * 2.4, dot, dot, dot / 2.0, crate::theme::ink(alpha))?;
+            }
         }
         Ok(())
     }
 
-    /// How many "All apps" lines fit from `first` in `height` pixels.
-    fn lines_fitting(&self, first: usize, height: f32) -> usize {
+    fn card(&mut self, c: usize, x: f32, y: f32, w: f32, h: f32) -> Result<()> {
+        let s = self.scale;
+        self.rect(x, y, w, h, 16.0 * s, crate::theme::ink(10))?;
+        let col = self.shown[c].clone();
+        // Title: a dot in the collection's color, the name, the count.
+        let ty = y + 14.0 * s;
+        let th = 18.0 * s;
+        self.hover_fill(x + 8.0 * s, ty - 4.0 * s, w - 16.0 * s, th + 8.0 * s, Hit::Title(c), 8.0 * s)?;
+        let dot = 8.0 * s;
+        self.rect(x + 16.0 * s, ty + (th - dot) / 2.0, dot, dot, dot / 2.0, solid(col.color, 255))?;
+        let name = match &self.editing {
+            Some((e, text)) if *e == c => format!("{text}|"),
+            _ => col.name.clone(),
+        };
+        let img = self.ink(&name, 13.0, Weight::SemiBold, 240, w - 90.0 * s)?;
+        self.put(&img, x + 32.0 * s, ty + (th - img.2) / 2.0)?;
+        let count = self.ink(&col.apps.len().to_string(), 11.0, Weight::Regular, 120, 60.0 * s)?;
+        self.put(&count, x + w - 16.0 * s - count.1, ty + (th - count.2) / 2.0)?;
+        let body = ty + th + 12.0 * s;
+        if col.apps.is_empty() {
+            let hint = self.ink(tr(self.lang, Text::EmptyCollection), 11.0, Weight::Regular, 125, w - 32.0 * s)?;
+            self.put(&hint, x + 16.0 * s, body + 4.0 * s)?;
+            return Ok(());
+        }
+        let cols = Self::tile_columns(w, s);
+        let cell = (w - 24.0 * s) / cols as f32;
+        let tile = TILE * s;
+        for (i, app) in col.apps.iter().enumerate() {
+            let cx = x + 12.0 * s + (i % cols) as f32 * cell;
+            let cy = body + (i / cols) as f32 * (TILE_ROW + TILE_GAP) * s;
+            self.hover_fill(
+                cx + 2.0 * s,
+                cy - 4.0 * s,
+                cell - 4.0 * s,
+                TILE_ROW * s + 6.0 * s,
+                Hit::Tile(c, i),
+                10.0 * s,
+            )?;
+            self.put_icon(&app.target, cx + (cell - tile) / 2.0, cy, tile)?;
+            let img = self.ink(&app.name, 10.5, Weight::Regular, 215, cell - 6.0 * s)?;
+            self.put(&img, cx + (cell - img.1) / 2.0, cy + tile + 5.0 * s)?;
+        }
+        Ok(())
+    }
+
+    /// The letters that jump into "All apps".
+    fn render_letters(&mut self, x: f32, y: f32, w: f32) -> Result<()> {
+        let s = self.scale;
+        let label = tr(self.lang, Text::JumpToLetter).to_uppercase();
+        let img = self.ink(&label, 10.0, Weight::SemiBold, 125, w)?;
+        self.put(&img, x, y)?;
+        let letters: Vec<char> = std::iter::once('#').chain('A'..='Z').collect();
+        let gap = 3.0 * s;
+        let bw = ((w - gap * (letters.len() - 1) as f32) / letters.len() as f32).min(24.0 * s);
+        let bh = 22.0 * s;
+        let by = y + img.2 + 6.0 * s;
+        for (i, ch) in letters.into_iter().enumerate() {
+            let bx = x + i as f32 * (bw + gap);
+            let fill = if self.hover == Some(Hit::Letter(ch)) { 34 } else { 10 };
+            self.rect(bx, by, bw, bh, 6.0 * s, crate::theme::ink(fill))?;
+            self.hit_box(bx, by, bw, bh, Hit::Letter(ch));
+            let t = self.ink(&ch.to_string(), 11.0, Weight::Regular, 200, bw)?;
+            self.put(&t, bx + (bw - t.1) / 2.0, by + (bh - t.2) / 2.0)?;
+        }
+        Ok(())
+    }
+
+    // --------------------------------------------------------------- lists
+
+    /// Lines of the list `kind`, from `first`, that fit in `height`.
+    fn lines_fitting(&self, kind: ListKind, first: usize, height: f32) -> usize {
         let s = self.scale;
         let mut used = 0.0;
         let mut n = 0;
-        for line in self.lines.iter().skip(first) {
-            let h = match line {
-                ListLine::Header(_) => LINE_HEADER,
-                ListLine::App(_) => LINE_APP,
+        for i in first..self.list_len(kind) {
+            let h = match (kind, self.lines.get(i)) {
+                (ListKind::All, Some(ListLine::Header(_))) => LINE_HEADER,
+                (ListKind::All, _) => LINE_APP,
+                _ => ROW_H,
             } * s;
             if used + h > height {
                 break;
@@ -738,50 +1015,222 @@ impl StartMenu {
         n
     }
 
-    fn list_height(&self) -> f32 {
-        (self.body_height() - HEADER_H - 8.0) * self.scale
+    fn list_len(&self, kind: ListKind) -> usize {
+        match kind {
+            ListKind::All => self.lines.len(),
+            ListKind::Collection(c) => self.shown.get(c).map_or(0, |c| c.apps.len()),
+            ListKind::Recent => self.recent.len(),
+        }
     }
 
-    fn render_all(&mut self, x: f32, top: f32, w: f32, body_h: f32) -> Result<()> {
+    fn render_list(&mut self, x: f32, top: f32, w: f32, bottom: f32, kind: ListKind) -> Result<()> {
         let s = self.scale;
-        self.header(x, top, w, Text::AllApps, Hit::Back)?;
-        let mut y = top + (HEADER_H + 8.0) * s;
-        let end = top + body_h;
-        let fit = self.lines_fitting(self.list_first, end - y);
-        let lines: Vec<ListLine> = self.lines.iter().copied().skip(self.list_first).take(fit).collect();
-        for line in lines {
-            match line {
-                ListLine::Header(letter) => {
-                    let lh = LINE_HEADER * s;
-                    let img = self.image(&letter.to_string(), TEXT_FONT, 13.0, Weight::SemiBold, 255, 40.0 * s)?;
-                    let side = 24.0 * s;
-                    let (bx, by) = (x + 8.0 * s, y + (lh - side) / 2.0);
-                    self.pool.rect(&self.comp, (bx, by, side, side), 6.0 * s, crate::theme::accent(150))?;
-                    self.put(&img, bx + (side - img.1) / 2.0, by + (side - img.2) / 2.0)?;
-                    y += lh;
+        let fit = self.lines_fitting(kind, self.list_first, bottom - top);
+        let mut y = top;
+        for i in self.list_first..self.list_first + fit {
+            match kind {
+                ListKind::All => match self.lines[i] {
+                    ListLine::Header(letter) => {
+                        let lh = LINE_HEADER * s;
+                        let side = 24.0 * s;
+                        let (bx, by) = (x + 8.0 * s, y + (lh - side) / 2.0);
+                        let (r, g, b) = crate::theme::accent_rgb();
+                        self.rect(bx, by, side, side, 7.0 * s, argb(150, r, g, b))?;
+                        let img = self.image(
+                            &letter.to_string(),
+                            TEXT_FONT,
+                            12.5,
+                            Weight::SemiBold,
+                            argb(255, 255, 255, 255),
+                            side,
+                        )?;
+                        self.put(&img, bx + (side - img.1) / 2.0, by + (side - img.2) / 2.0)?;
+                        y += lh;
+                    }
+                    ListLine::App(a) => {
+                        let lh = LINE_APP * s;
+                        let (name, target) = self.apps[a].clone();
+                        self.app_row(&target, &name, None, x, y, w, lh - 2.0 * s, 26.0 * s, Hit::App(a))?;
+                        y += lh;
+                    }
+                },
+                ListKind::Collection(c) => {
+                    let app = self.shown[c].apps[i].clone();
+                    self.app_row(
+                        &app.target,
+                        &app.name,
+                        None,
+                        x,
+                        y,
+                        w,
+                        ROW_H * s - 4.0 * s,
+                        34.0 * s,
+                        Hit::Tile(c, i),
+                    )?;
+                    y += ROW_H * s;
                 }
-                ListLine::App(i) => {
-                    let lh = LINE_APP * s;
-                    self.hover_fill(x, y, w, lh - 2.0 * s, Hit::App(i), 6.0 * s)?;
-                    let icon = LIST_ICON * s;
-                    let (name, target) = self.apps[i].clone();
-                    self.put_icon(&target, x + 10.0 * s, y + (lh - 2.0 * s - icon) / 2.0, icon)?;
-                    let img = self.image(&name, TEXT_FONT, 13.0, Weight::Regular, 235, w - 60.0 * s)?;
-                    self.put(&img, x + 50.0 * s, y + (lh - 2.0 * s - img.2) / 2.0)?;
-                    y += lh;
+                ListKind::Recent => {
+                    let path = self.recent[i].path.clone();
+                    self.recent_row(&path, x, y, w, ROW_H * s - 4.0 * s, Hit::Recent(i))?;
+                    y += ROW_H * s;
                 }
             }
         }
         // A thin scroll bar.
-        let total = self.lines.len().max(1) as f32;
-        if fit < self.lines.len() {
-            let track = end - (top + (HEADER_H + 8.0) * s);
-            let bar_h = (track * fit as f32 / total).max(24.0 * s);
-            let bar_y =
-                top + (HEADER_H + 8.0) * s + (track - bar_h) * self.list_first as f32 / (total - fit as f32).max(1.0);
-            self.pool.rect(&self.comp, (x + w + 12.0 * s, bar_y, 3.0 * s, bar_h), 1.5 * s, crate::theme::ink(70))?;
+        let total = self.list_len(kind);
+        if fit < total {
+            let track = bottom - top;
+            let bar_h = (track * fit as f32 / total as f32).max(24.0 * s);
+            let bar_y = top + (track - bar_h) * self.list_first as f32 / (total - fit).max(1) as f32;
+            self.rect(x + w + 8.0 * s, bar_y, 3.0 * s, bar_h, 1.5 * s, crate::theme::ink(70))?;
         }
         Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn app_row(
+        &mut self,
+        target: &str,
+        name: &str,
+        note: Option<&str>,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        icon: f32,
+        hit: Hit,
+    ) -> Result<()> {
+        let s = self.scale;
+        self.hover_fill(x, y, w, h, hit, 10.0 * s)?;
+        self.put_icon(target, x + 10.0 * s, y + (h - icon) / 2.0, icon)?;
+        let tx = x + 10.0 * s + icon + 12.0 * s;
+        let img = self.ink(name, 13.0, Weight::Regular, 238, w - (tx - x) - 10.0 * s)?;
+        match note {
+            Some(n) => {
+                let b = self.ink(n, 11.0, Weight::Regular, 130, w - (tx - x) - 10.0 * s)?;
+                let ty = y + (h - img.2 - b.2) / 2.0;
+                self.put(&img, tx, ty)?;
+                self.put(&b, tx, ty + img.2)
+            }
+            None => self.put(&img, tx, y + (h - img.2) / 2.0),
+        }
+    }
+
+    // --------------------------------------------------------------- Phases
+
+    /// The phase drawn for tab `i` of the rail: from crescent to gibbous.
+    fn tab_phase(tab: Tab) -> f64 {
+        match tab {
+            Tab::All => 0.5,
+            Tab::Recent => 0.82,
+            Tab::Collection(c) => 0.12 + (c % 5) as f64 * 0.075,
+        }
+    }
+
+    fn tabs(&self) -> Vec<(Tab, String)> {
+        let mut tabs = vec![(Tab::All, tr(self.lang, Text::Everything).to_string())];
+        tabs.extend(self.shown.iter().enumerate().map(|(i, c)| (Tab::Collection(i), c.name.clone())));
+        if self.cfg.recommended {
+            tabs.push((Tab::Recent, tr(self.lang, Text::Continue).to_string()));
+        }
+        tabs
+    }
+
+    fn render_phases(&mut self) -> Result<()> {
+        let s = self.scale;
+        let (w, h) = (self.width, self.height);
+        let rail = PHASES_RAIL * s;
+        self.rect(0.0, 0.0, rail, h, 0.0, crate::theme::ink(7))?;
+        self.rect(rail, 0.0, 1.0, h, 0.0, crate::theme::ink(18))?;
+
+        // The rail: one moon phase per tab, the user at the bottom.
+        let b = BUTTON * s;
+        let avatar_y = h - 22.0 * s - b;
+        let mut y = 20.0 * s;
+        let tab_h = 58.0 * s;
+        for (tab, name) in self.tabs() {
+            if y + tab_h > avatar_y - 8.0 * s {
+                break;
+            }
+            let hit = Hit::Tab(tab);
+            let on = self.tab == tab;
+            if on {
+                let (r, g, bb) = crate::theme::accent_rgb();
+                self.rect(6.0 * s, y, rail - 12.0 * s, tab_h - 4.0 * s, 12.0 * s, argb(60, r, g, bb))?;
+                self.hit_box(6.0 * s, y, rail - 12.0 * s, tab_h - 4.0 * s, hit);
+            } else {
+                self.hover_fill(6.0 * s, y, rail - 12.0 * s, tab_h - 4.0 * s, hit, 12.0 * s)?;
+            }
+            let moon = 26.0 * s;
+            self.moon(Self::tab_phase(tab), (rail - moon) / 2.0, y + 6.0 * s, moon)?;
+            let img = self.ink(&name, 9.5, Weight::Regular, if on { 245 } else { 190 }, rail - 10.0 * s)?;
+            self.put(&img, (rail - img.1) / 2.0, y + 6.0 * s + moon + 4.0 * s)?;
+            y += tab_h;
+        }
+        let (r, g, bb) = crate::theme::accent_rgb();
+        let ax = (rail - b) / 2.0;
+        self.rect(ax, avatar_y, b, b, b / 2.0, argb(255, r, g, bb))?;
+        let initial: String = self.user.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+        let img = self.image(&initial, TEXT_FONT, 14.0, Weight::SemiBold, argb(255, 255, 255, 255), b)?;
+        self.put(&img, ax + (b - img.1) / 2.0, avatar_y + (b - img.2) / 2.0)?;
+
+        // The chosen tab.
+        let x = rail + 22.0 * s;
+        let inner = w - x - 22.0 * s;
+        let mut y = 22.0 * s;
+        let title = match self.tab {
+            Tab::All => tr(self.lang, Text::AllApps).to_string(),
+            Tab::Recent => tr(self.lang, Text::Continue).to_string(),
+            Tab::Collection(c) => self.shown[c].name.clone(),
+        };
+        self.search_box(x, y, inner)?;
+        y += (SEARCH_H + 16.0) * s;
+        let title = match (&self.editing, self.tab) {
+            (Some((e, text)), Tab::Collection(c)) if *e == c => format!("{text}|"),
+            _ => title,
+        };
+        let img = self.image(&title, DISPLAY_FONT, 20.0, Weight::SemiBold, crate::theme::ink(245), inner - 40.0 * s)?;
+        if let Tab::Collection(c) = self.tab {
+            let dot = 9.0 * s;
+            self.rect(x + 2.0 * s, y + (img.2 - dot) / 2.0, dot, dot, dot / 2.0, solid(self.shown[c].color, 255))?;
+            self.hover_fill(x - 6.0 * s, y - 4.0 * s, img.1 + 34.0 * s, img.2 + 8.0 * s, Hit::Title(c), 8.0 * s)?;
+            self.put(&img, x + 20.0 * s, y)?;
+        } else {
+            self.put(&img, x, y)?;
+        }
+        if !matches!(self.tab, Tab::Recent) {
+            let label = format!("+ {}", tr(self.lang, Text::NewCollection));
+            self.link(&label, x + inner, y, Hit::NewCollection)?;
+        }
+        y += img.2 + 14.0 * s;
+        let footer = h - 22.0 * s - b;
+        let kind = match self.tab {
+            Tab::All => ListKind::All,
+            Tab::Recent => ListKind::Recent,
+            Tab::Collection(c) => ListKind::Collection(c),
+        };
+        if self.list_len(kind) == 0 {
+            let text = match kind {
+                ListKind::Recent => tr(self.lang, Text::NoRecommended),
+                _ => tr(self.lang, Text::EmptyCollection),
+            };
+            let img = self.ink(text, 12.0, Weight::Regular, 130, inner)?;
+            self.put(&img, x, y + 6.0 * s)?;
+        }
+        self.render_list(x - 6.0 * s, y, inner + 6.0 * s, footer - 10.0 * s, kind)?;
+
+        // Lock and power.
+        let px = w - 22.0 * s - b;
+        for (bx, hit, glyph) in [(px, Hit::Power, GLYPH_POWER), (px - b - 8.0 * s, Hit::Lock, GLYPH_LOCK)] {
+            self.hover_fill(bx, footer, b, b, hit, 10.0 * s)?;
+            if self.hover != Some(hit) {
+                self.rect(bx, footer, b, b, 10.0 * s, crate::theme::ink(12))?;
+            }
+            self.glyph(glyph, 15.0, 230, bx, footer, b)?;
+        }
+        let user = self.user.clone();
+        let img = self.ink(&user, 12.5, Weight::SemiBold, 200, inner / 2.0)?;
+        self.put(&img, x, footer + (b - img.2) / 2.0)
     }
 
     // --------------------------------------------------------------- input
@@ -799,9 +1248,13 @@ impl StartMenu {
         }
     }
 
-    /// Switches to the "All apps" list.
+    /// Switches Orbit to the "All apps" list (Phases: its "All" tab).
     pub fn show_all_apps(&mut self) {
-        self.all = true;
+        if self.phases() {
+            self.tab = Tab::All;
+        } else {
+            self.all = true;
+        }
         self.list_first = 0;
         self.hover = None;
         if self.lines.is_empty() {
@@ -810,23 +1263,50 @@ impl StartMenu {
         self.render();
     }
 
+    /// Opens "All apps" at the first app under `letter`.
+    fn jump_to(&mut self, letter: char) {
+        self.show_all_apps();
+        let at = self
+            .lines
+            .iter()
+            .position(|l| matches!(l, ListLine::Header(h) if *h >= letter && (letter == '#' || *h != '#')))
+            .unwrap_or(0);
+        self.list_first = at;
+        self.render();
+    }
+
     fn on_click(&mut self, pt: (i32, i32)) {
-        let Some(hit) = self.hit_at(pt) else { return };
+        let hit = self.hit_at(pt);
+        if self.editing.is_some() && !matches!(hit, Some(Hit::Title(_))) {
+            self.commit_rename();
+        }
+        let Some(hit) = hit else { return };
         match hit {
             Hit::Search => {
                 self.hide();
                 self.requests.push(Request::Search(String::new()));
             }
+            Hit::NewCollection => self.add_collection(None),
             Hit::AllApps => self.show_all_apps(),
             Hit::Back => {
                 self.all = false;
                 self.hover = None;
                 self.render();
             }
-            Hit::Pin(i) => {
-                if let Some(pin) = self.shown.get(i).cloned() {
+            Hit::Letter(ch) => self.jump_to(ch),
+            Hit::Tab(tab) => {
+                self.tab = tab;
+                self.list_first = 0;
+                if tab == Tab::All && self.lines.is_empty() {
+                    self.rebuild_lines();
+                }
+                self.render();
+            }
+            Hit::Title(c) => self.start_rename(c),
+            Hit::Tile(c, i) => {
+                if let Some(app) = self.shown.get(c).and_then(|col| col.apps.get(i)).cloned() {
                     self.hide();
-                    open(&pin.target);
+                    open(&app.target);
                 }
             }
             Hit::App(i) => {
@@ -841,107 +1321,201 @@ impl StartMenu {
                     open(&item.path);
                 }
             }
-            Hit::Folder(n) => {
+            Hit::Lock => {
                 self.hide();
-                let ok = match n {
-                    0 => launch::open("explorer.exe", Some("shell:Personal")),
-                    1 => launch::open("explorer.exe", Some("shell:Downloads")),
-                    2 => launch::open("explorer.exe", Some("shell:My Pictures")),
-                    _ => launch::open("ms-settings:", None),
-                };
-                if !ok {
-                    log::warn!("start menu: could not open shortcut {n}");
+                shell_win::power::run(shell_win::power::Action::Lock);
+            }
+            Hit::Power => {
+                if power_menu(self.hwnd, self.lang, true) {
+                    self.hide();
+                    self.requests.push(Request::Settings);
                 }
             }
-            Hit::Power => self.power(),
         }
     }
 
+    /// The collections as a submenu, each entry `CMD_COLLECTION + n`,
+    /// `skip` grayed, and "New collection" last.
+    fn collections_submenu(&self, skip: Option<usize>) -> HMENU {
+        let Ok(sub) = (unsafe { CreatePopupMenu() }) else { return HMENU::default() };
+        for (n, col) in self.cfg.collections.iter().enumerate() {
+            let t = shell_win::wide(&col.name);
+            let flags = if skip == Some(n) { MF_STRING | MF_GRAYED } else { MF_STRING };
+            unsafe {
+                let _ = AppendMenuW(sub, flags, CMD_COLLECTION + n, PCWSTR(t.as_ptr()));
+            }
+        }
+        let t = shell_win::wide(&format!("+ {}", tr(self.lang, Text::NewCollection)));
+        unsafe {
+            let _ = AppendMenuW(sub, MF_SEPARATOR, 0, None);
+            let _ = AppendMenuW(sub, MF_STRING, CMD_NEW, PCWSTR(t.as_ptr()));
+        }
+        sub
+    }
+
     fn on_right_click(&mut self, pt: (i32, i32)) {
-        let Some(hit) = self.hit_at(pt) else { return };
+        self.commit_rename();
         let lang = self.lang;
-        match hit {
-            Hit::Pin(i) => {
-                let Some(pin) = self.shown.get(i).cloned() else { return };
-                let last = i + 1 == self.shown.len();
-                let cmd = menu(
-                    self.hwnd,
+        match self.hit_at(pt) {
+            Some(Hit::Tile(c, i)) => {
+                let Some(app) = self.shown.get(c).and_then(|col| col.apps.get(i)).cloned() else { return };
+                let last = i + 1 == self.shown[c].apps.len();
+                let m = build(&[
+                    (CMD_OPEN, tr(lang, Text::Open), true),
+                    (0, "", true),
+                    (CMD_FIRST, tr(lang, Text::MoveToFront), i > 0),
+                    (CMD_LEFT, tr(lang, Text::MoveLeft), i > 0),
+                    (CMD_RIGHT, tr(lang, Text::MoveRight), !last),
+                ]);
+                let sub = self.collections_submenu(Some(c));
+                let label = shell_win::wide(tr(lang, Text::MoveTo));
+                unsafe {
+                    let _ = AppendMenuW(m, MF_POPUP, sub.0 as usize, PCWSTR(label.as_ptr()));
+                }
+                build_into(
+                    m,
                     &[
-                        (CMD_OPEN, tr(lang, Text::Open), true),
-                        (0, "", true),
-                        (CMD_FIRST, tr(lang, Text::MoveToFront), i > 0),
-                        (CMD_LEFT, tr(lang, Text::MoveLeft), i > 0),
-                        (CMD_RIGHT, tr(lang, Text::MoveRight), !last),
+                        (CMD_REMOVE, tr(lang, Text::RemoveFromCollection), true),
                         (0, "", true),
                         (CMD_PIN_DOCK, tr(lang, Text::PinToDock), true),
-                        (CMD_UNPIN, tr(lang, Text::UnpinFromStart), true),
                     ],
                 );
-                let edit = match cmd {
+                let cmd = track(self.hwnd, m);
+                let mut cols = self.cfg.collections.clone();
+                let at = app.at;
+                // The shown neighbor's place, for moves past hidden apps.
+                let neighbor = |d: isize| i.checked_add_signed(d).and_then(|j| self.shown[c].apps.get(j)).map(|a| a.at);
+                let changed = match cmd {
                     CMD_OPEN => {
                         self.hide();
-                        open(&pin.target);
+                        open(&app.target);
                         return;
                     }
                     CMD_PIN_DOCK => {
-                        self.requests.push(Request::PinToDock { path: pin.target, name: pin.name });
+                        self.requests.push(Request::PinToDock { path: app.target, name: app.name });
                         return;
                     }
-                    CMD_FIRST => PinMove::First,
-                    CMD_LEFT => PinMove::Left,
-                    CMD_RIGHT => PinMove::Right,
-                    CMD_UNPIN => PinMove::Unpin,
-                    _ => return,
+                    CMD_FIRST => move_app(&mut cols, c, at, PinMove::First),
+                    CMD_LEFT | CMD_RIGHT => {
+                        let d = if cmd == CMD_LEFT { -1 } else { 1 };
+                        match neighbor(d) {
+                            Some(other) => {
+                                cols[c].apps.swap(at, other);
+                                true
+                            }
+                            None => false,
+                        }
+                    }
+                    CMD_REMOVE => move_app(&mut cols, c, at, PinMove::Unpin),
+                    CMD_NEW => {
+                        let n = new_collection(&mut cols, tr(lang, Text::NewCollection));
+                        move_to(&mut cols, c, at, n);
+                        self.save(cols);
+                        self.start_rename(n);
+                        return;
+                    }
+                    n if (CMD_COLLECTION..CMD_COLOR).contains(&n) => move_to(&mut cols, c, at, n - CMD_COLLECTION),
+                    _ => false,
                 };
-                // Arranged on what is shown: pins of missing apps are dropped.
-                let mut pins: Vec<String> = self.shown.iter().map(|p| p.target.clone()).collect();
-                if move_pin(&mut pins, i, edit) {
-                    self.set_pins(pins);
+                if changed {
+                    self.save(cols);
                 }
             }
-            Hit::App(i) => {
-                let Some((name, target)) = self.apps.get(i).cloned() else { return };
-                let pinned = is_pinned(&self.cfg.pinned, &target);
-                let cmd = menu(
-                    self.hwnd,
+            Some(Hit::Title(c)) => {
+                let count = self.cfg.collections.len();
+                let m = build(&[(CMD_RENAME, tr(lang, Text::Rename), true)]);
+                let Ok(colors) = (unsafe { CreatePopupMenu() }) else { return };
+                let names = ["Azul", "Âmbar", "Menta", "Rosa", "Lavanda", "Pêssego"];
+                let names_en = ["Blue", "Amber", "Mint", "Pink", "Lavender", "Peach"];
+                for (n, name) in names.iter().enumerate() {
+                    let t = shell_win::wide(if lang == Lang::PtBr { name } else { names_en[n] });
+                    unsafe {
+                        let _ = AppendMenuW(colors, MF_STRING, CMD_COLOR + n, PCWSTR(t.as_ptr()));
+                    }
+                }
+                let label = shell_win::wide(tr(lang, Text::Color));
+                unsafe {
+                    let _ = AppendMenuW(m, MF_POPUP, colors.0 as usize, PCWSTR(label.as_ptr()));
+                }
+                build_into(
+                    m,
                     &[
-                        (CMD_OPEN, tr(lang, Text::Open), true),
+                        (CMD_EARLIER, tr(lang, Text::MoveUp), c > 0),
+                        (CMD_LATER, tr(lang, Text::MoveDown), c + 1 < count),
                         (0, "", true),
-                        if pinned {
-                            (CMD_UNPIN, tr(lang, Text::UnpinFromStart), true)
-                        } else {
-                            (CMD_PIN_START, tr(lang, Text::PinToStart), true)
-                        },
-                        (CMD_PIN_DOCK, tr(lang, Text::PinToDock), true),
+                        (CMD_DELETE, tr(lang, Text::DeleteCollection), true),
                     ],
                 );
+                let cmd = track(self.hwnd, m);
+                let mut cols = self.cfg.collections.clone();
+                let changed = match cmd {
+                    CMD_RENAME => {
+                        self.start_rename(c);
+                        return;
+                    }
+                    CMD_EARLIER => move_collection(&mut cols, c, -1),
+                    CMD_LATER => move_collection(&mut cols, c, 1),
+                    CMD_DELETE => {
+                        cols.remove(c);
+                        true
+                    }
+                    n if (CMD_COLOR..CMD_COLOR + COLLECTION_COLORS.len()).contains(&n) => {
+                        cols[c].color = COLLECTION_COLORS[n - CMD_COLOR].to_string();
+                        true
+                    }
+                    _ => false,
+                };
+                if changed {
+                    if let Tab::Collection(t) = self.tab {
+                        self.tab = match cmd {
+                            CMD_EARLIER if t == c => Tab::Collection(c - 1),
+                            CMD_LATER if t == c => Tab::Collection(c + 1),
+                            CMD_DELETE => Tab::Collection(t.min(cols.len().saturating_sub(1))),
+                            _ => self.tab,
+                        };
+                        if cols.is_empty() {
+                            self.tab = Tab::All;
+                        }
+                    }
+                    self.save(cols);
+                }
+            }
+            Some(Hit::App(i)) => {
+                let Some((name, target)) = self.apps.get(i).cloned() else { return };
+                let m = build(&[(CMD_OPEN, tr(lang, Text::Open), true), (0, "", true)]);
+                let sub = self.collections_submenu(None);
+                let label = shell_win::wide(tr(lang, Text::AddTo));
+                unsafe {
+                    let _ = AppendMenuW(m, MF_POPUP, sub.0 as usize, PCWSTR(label.as_ptr()));
+                }
+                build_into(m, &[(CMD_PIN_DOCK, tr(lang, Text::PinToDock), true)]);
+                let cmd = track(self.hwnd, m);
+                let mut cols = self.cfg.collections.clone();
                 match cmd {
                     CMD_OPEN => {
                         self.hide();
                         open(&target);
                     }
-                    CMD_PIN_START => {
-                        let mut pins = self.cfg.pinned.clone();
-                        if lunar_core::start::pin(&mut pins, &target) {
-                            self.set_pins(pins);
-                        }
-                    }
-                    CMD_UNPIN => {
-                        let pins =
-                            self.cfg.pinned.iter().filter(|p| !p.eq_ignore_ascii_case(&target)).cloned().collect();
-                        self.set_pins(pins);
-                    }
                     CMD_PIN_DOCK => self.requests.push(Request::PinToDock { path: target, name }),
+                    CMD_NEW => {
+                        let n = new_collection(&mut cols, tr(lang, Text::NewCollection));
+                        add_to(&mut cols, n, &target);
+                        self.save(cols);
+                        self.start_rename(n);
+                    }
+                    n if (CMD_COLLECTION..CMD_COLOR).contains(&n) && add_to(&mut cols, n - CMD_COLLECTION, &target) => {
+                        self.save(cols);
+                    }
                     _ => {}
                 }
             }
-            Hit::Recent(i) => {
+            Some(Hit::Recent(i)) => {
                 let Some(item) = self.recent.get(i).cloned() else { return };
-                let cmd = menu(
-                    self.hwnd,
-                    &[(CMD_OPEN, tr(lang, Text::Open), true), (CMD_LOCATION, tr(lang, Text::OpenFileLocation), true)],
-                );
-                match cmd {
+                let m = build(&[
+                    (CMD_OPEN, tr(lang, Text::Open), true),
+                    (CMD_LOCATION, tr(lang, Text::OpenFileLocation), true),
+                ]);
+                match track(self.hwnd, m) {
                     CMD_OPEN => {
                         self.hide();
                         open(&item.path);
@@ -953,49 +1527,111 @@ impl StartMenu {
                     _ => {}
                 }
             }
-            _ => {}
+            _ => {
+                let m = build(&[(CMD_NEW, &format!("+ {}", tr(lang, Text::NewCollection)), true)]);
+                if track(self.hwnd, m) == CMD_NEW {
+                    self.add_collection(None);
+                }
+            }
         }
     }
 
-    /// Shows the new pins at once; the app saves them.
-    fn set_pins(&mut self, pins: Vec<String>) {
-        self.cfg.pinned = pins.clone();
-        self.requests.push(Request::SavePins(pins));
-        self.resolve_pins();
-        self.place_window();
-        self.render();
+    /// A new, empty collection, named at once.
+    fn add_collection(&mut self, app: Option<&str>) {
+        let mut cols = self.cfg.collections.clone();
+        let n = new_collection(&mut cols, tr(self.lang, Text::NewCollection));
+        if let Some(target) = app {
+            add_to(&mut cols, n, target);
+        }
+        self.save(cols);
+        if self.phases() {
+            self.tab = Tab::Collection(n);
+        } else {
+            self.all = false;
+            // Show the row holding the new card.
+            self.card_row = n / 2;
+        }
+        self.start_rename(n);
     }
 
-    fn power(&mut self) {
-        if power_menu(self.hwnd, self.lang, true) {
-            self.hide();
-            self.requests.push(Request::Settings);
+    fn start_rename(&mut self, c: usize) {
+        if let Some(col) = self.cfg.collections.get(c) {
+            self.editing = Some((c, col.name.clone()));
+            if self.phases() {
+                self.tab = Tab::Collection(c);
+            }
+            self.render();
         }
+    }
+
+    fn commit_rename(&mut self) {
+        let Some((c, text)) = self.editing.take() else { return };
+        let name = text.trim().to_string();
+        if name.is_empty() || self.cfg.collections.get(c).is_none_or(|col| col.name == name) {
+            self.render();
+            return;
+        }
+        let mut cols = self.cfg.collections.clone();
+        cols[c].name = name;
+        self.save(cols);
     }
 
     fn on_wheel(&mut self, delta: i16) {
         let up = delta > 0;
-        if self.all {
-            let fit = self.lines_fitting(self.list_first, self.list_height());
-            let max = self.lines.len().saturating_sub(fit.max(1));
-            let next =
-                if up { self.list_first.saturating_sub(WHEEL_LINES) } else { (self.list_first + WHEEL_LINES).min(max) };
-            if next != self.list_first {
-                self.list_first = next;
-                self.render();
-            }
+        let s = self.scale;
+        let list = if self.phases() {
+            Some(match self.tab {
+                Tab::All => ListKind::All,
+                Tab::Recent => ListKind::Recent,
+                Tab::Collection(c) => ListKind::Collection(c),
+            })
+        } else if self.all {
+            Some(ListKind::All)
         } else {
-            let rows = self.shown.len().div_ceil(self.columns());
-            let max = rows.saturating_sub(self.cfg.rows.max(1) as usize);
-            let next = if up { self.pin_row.saturating_sub(1) } else { (self.pin_row + 1).min(max) };
-            if next != self.pin_row {
-                self.pin_row = next;
-                self.render();
+            None
+        };
+        match list {
+            Some(kind) => {
+                let fit = self.lines_fitting(kind, self.list_first, self.height - 200.0 * s).max(1);
+                let max = self.list_len(kind).saturating_sub(fit);
+                let next = if up {
+                    self.list_first.saturating_sub(WHEEL_LINES)
+                } else {
+                    (self.list_first + WHEEL_LINES).min(max)
+                };
+                if next != self.list_first {
+                    self.list_first = next;
+                    self.render();
+                }
+            }
+            None => {
+                let pairs = self.shown.len().div_ceil(2);
+                let next =
+                    if up { self.card_row.saturating_sub(1) } else { (self.card_row + 1).min(pairs.saturating_sub(1)) };
+                if next != self.card_row {
+                    self.card_row = next;
+                    self.render();
+                }
             }
         }
     }
 
     fn on_char(&mut self, unit: u16) {
+        if let Some((_, text)) = self.editing.as_mut() {
+            match unit {
+                0x08 => {
+                    text.pop();
+                }
+                u if u < 0x20 || (0xD800..=0xDFFF).contains(&u) => return,
+                u => {
+                    if text.chars().count() < 40 {
+                        text.push_str(&String::from_utf16_lossy(&[u]));
+                    }
+                }
+            }
+            self.render();
+            return;
+        }
         // Typing starts a search in the launcher, with the first letter.
         if unit < 0x20 || unit == 0x7F || (0xD800..=0xDFFF).contains(&unit) {
             return;
@@ -1005,18 +1641,41 @@ impl StartMenu {
         self.requests.push(Request::Search(text));
     }
 
+    fn on_key(&mut self, vk: u16) -> bool {
+        if vk == VK_RETURN.0 && self.editing.is_some() {
+            self.commit_rename();
+            return true;
+        }
+        if vk != VK_ESCAPE.0 {
+            return false;
+        }
+        if self.editing.take().is_some() {
+            self.render();
+        } else if self.all {
+            self.all = false;
+            self.render();
+        } else {
+            self.hide();
+        }
+        true
+    }
+
     // ------------------------------------------------------------- plumbing
 
     pub fn apply_config(&mut self, cfg: StartConfig, lang: Lang) {
+        let look = cfg.style != self.cfg.style || cfg.recommended != self.cfg.recommended || lang != self.lang;
         let changed = cfg != self.cfg || lang != self.lang;
         self.cfg = cfg;
         self.lang = lang;
-        if changed {
-            self.texts.clear();
-            self.resolve_pins();
-            if self.visible {
-                self.hide();
-            }
+        if !changed {
+            return;
+        }
+        self.texts.clear();
+        self.resolve();
+        if look && self.visible {
+            self.hide();
+        } else {
+            self.render();
         }
     }
 
@@ -1029,14 +1688,8 @@ impl StartMenu {
         match msg {
             WM_CHAR => self.on_char(wparam.0 as u16),
             WM_KEYDOWN => {
-                if wparam.0 as u16 != VK_ESCAPE.0 {
+                if !self.on_key(wparam.0 as u16) {
                     return None;
-                }
-                if self.all {
-                    self.all = false;
-                    self.render();
-                } else {
-                    self.hide();
                 }
             }
             WM_ACTIVATE | WM_ACTIVATEAPP => {
@@ -1047,6 +1700,12 @@ impl StartMenu {
                 return None;
             }
             WM_TIMER if wparam.0 == TIMER_FOCUS => self.check_focus(),
+            WM_TIMER if wparam.0 == TIMER_CLOCK => {
+                unsafe {
+                    SetTimer(Some(self.hwnd), TIMER_CLOCK, sysinfo::ms_until_next(false) + 15, None);
+                }
+                self.render();
+            }
             WM_MOUSEMOVE => self.on_mouse_move(point(lparam)),
             WM_LBUTTONDOWN => {}
             WM_LBUTTONUP => self.on_click(point(lparam)),
@@ -1059,10 +1718,9 @@ impl StartMenu {
                 self.apps = list;
                 self.apps_at = Some(Instant::now());
                 self.apps_loading = false;
-                self.resolve_pins();
+                self.resolve();
                 if self.visible {
                     self.rebuild_lines();
-                    self.place_window();
                     self.render();
                 } else {
                     self.lines = Vec::new();
@@ -1083,31 +1741,49 @@ impl StartMenu {
     }
 }
 
+/// Which list a scrolling list shows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum ListKind {
+    All,
+    Recent,
+    Collection(usize),
+}
+
 fn open(target: &str) {
     if !launch::open(target, None) {
         log::warn!("start menu: could not open {target}");
     }
 }
 
-/// A context menu at the mouse. `(0, "", _)` is a line; a false flag grays
-/// the entry. Returns the chosen command, or 0.
-fn menu(hwnd: HWND, entries: &[(usize, &str, bool)]) -> usize {
-    let Ok(m) = (unsafe { CreatePopupMenu() }) else { return 0 };
-    let texts: Vec<Vec<u16>> = entries.iter().map(|(_, t, _)| shell_win::wide(t)).collect();
-    for ((cmd, _, enabled), text) in entries.iter().zip(&texts) {
+/// A new popup menu with `entries` (see [`build_into`]).
+fn build(entries: &[(usize, &str, bool)]) -> HMENU {
+    let m = unsafe { CreatePopupMenu() }.unwrap_or_default();
+    build_into(m, entries)
+}
+
+/// Appends `entries` to `m`: `(0, "", _)` is a line; a false flag grays
+/// the entry.
+fn build_into(m: HMENU, entries: &[(usize, &str, bool)]) -> HMENU {
+    for (cmd, text, enabled) in entries {
+        let t = shell_win::wide(text);
         unsafe {
             if *cmd == 0 {
                 let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
             } else {
                 let flags = if *enabled { MF_STRING } else { MF_STRING | MF_GRAYED };
-                let _ = AppendMenuW(m, flags, *cmd, PCWSTR(text.as_ptr()));
+                let _ = AppendMenuW(m, flags, *cmd, PCWSTR(t.as_ptr()));
             }
         }
     }
-    track(hwnd, m)
+    m
 }
 
-fn track(hwnd: HWND, m: windows::Win32::UI::WindowsAndMessaging::HMENU) -> usize {
+/// Shows `m` at the mouse, destroys it (submenus too) and returns the
+/// chosen command, or 0.
+fn track(hwnd: HWND, m: HMENU) -> usize {
+    if m.is_invalid() {
+        return 0;
+    }
     let mut cursor = POINT::default();
     unsafe {
         let _ = GetCursorPos(&mut cursor);

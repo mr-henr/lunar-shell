@@ -1,6 +1,8 @@
-//! The Lunar Start menu's model: organizing pinned apps, grouping "All
-//! apps" by letter and placing the menu next to the dock. The window itself
-//! lives in `lunar-ui`.
+//! The Lunar Start menu's model: organizing collections of apps, grouping
+//! "All apps" by letter, the moon of the day and placing the menu next to
+//! the dock. The window itself lives in `lunar-ui`.
+
+use crate::config::{StartCollection, COLLECTION_COLORS};
 
 /// What the pinned app menu can do with one pin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +47,97 @@ pub fn pin(pins: &mut Vec<String>, target: &str) -> bool {
 
 pub fn is_pinned(pins: &[String], target: &str) -> bool {
     pins.iter().any(|p| p.eq_ignore_ascii_case(target))
+}
+
+/// Applies `edit` to app `index` of collection `c`.
+pub fn move_app(cols: &mut [StartCollection], c: usize, index: usize, edit: PinMove) -> bool {
+    cols.get_mut(c).is_some_and(|col| move_pin(&mut col.apps, index, edit))
+}
+
+/// Moves app `index` of collection `from` to the end of collection `to`.
+pub fn move_to(cols: &mut [StartCollection], from: usize, index: usize, to: usize) -> bool {
+    if from == to || to >= cols.len() || cols.get(from).is_none_or(|c| index >= c.apps.len()) {
+        return false;
+    }
+    let app = cols[from].apps.remove(index);
+    pin(&mut cols[to].apps, &app);
+    true
+}
+
+/// Adds `target` to the end of collection `c`, unless it is there.
+pub fn add_to(cols: &mut [StartCollection], c: usize, target: &str) -> bool {
+    cols.get_mut(c).is_some_and(|col| pin(&mut col.apps, target))
+}
+
+/// Adds an empty collection named `name`, with the next color; returns
+/// its index.
+pub fn new_collection(cols: &mut Vec<StartCollection>, name: &str) -> usize {
+    let color = COLLECTION_COLORS[cols.len() % COLLECTION_COLORS.len()];
+    cols.push(StartCollection::new(name, color, &[]));
+    cols.len() - 1
+}
+
+/// Moves collection `c` one place earlier (`-1`) or later (`1`).
+pub fn move_collection(cols: &mut [StartCollection], c: usize, delta: isize) -> bool {
+    let Some(to) = c.checked_add_signed(delta).filter(|&t| t < cols.len()) else { return false };
+    if c >= cols.len() || to == c {
+        return false;
+    }
+    cols.swap(c, to);
+    true
+}
+
+/// Length of the moon's cycle, in seconds.
+const SYNODIC: f64 = 29.530_588_853 * 86_400.0;
+/// A new moon: 2000-01-06 18:14 UTC.
+const NEW_MOON: f64 = 947_182_440.0;
+
+/// The moon's phase at `unix` seconds: 0 is new, 0.25 first quarter, 0.5
+/// full, 0.75 last quarter.
+pub fn moon_phase(unix: i64) -> f64 {
+    ((unix as f64 - NEW_MOON) / SYNODIC).rem_euclid(1.0)
+}
+
+/// A `size` square picture of the moon at `phase`, lit side `lit`, dark
+/// side `dark` (RGB), as premultiplied BGRA. Seen as from the northern
+/// hemisphere: it waxes from the right.
+pub fn moon_pixels(size: u32, phase: f64, lit: (u8, u8, u8), dark: (u8, u8, u8)) -> Vec<u8> {
+    let n = size as usize;
+    let mut px = vec![0u8; n * n * 4];
+    let r = size as f64 / 2.0;
+    let k = (2.0 * std::f64::consts::PI * phase).cos();
+    for y in 0..n {
+        for x in 0..n {
+            let (fx, fy) = ((x as f64 + 0.5 - r) / r, (y as f64 + 0.5 - r) / r);
+            let d = (fx * fx + fy * fy).sqrt();
+            // Soft one-pixel rim.
+            let cover = ((1.0 - d) * r + 0.5).clamp(0.0, 1.0);
+            if cover <= 0.0 {
+                continue;
+            }
+            let half = (1.0 - fy * fy).max(0.0).sqrt();
+            // Signed distance (in pixels) into the lit part.
+            let edge = if phase < 0.5 { fx - k * half } else { -k * half - fx };
+            let light = (edge * r + 0.5).clamp(0.0, 1.0);
+            let mix = |l: u8, dk: u8| f64::from(l) * light + f64::from(dk) * (1.0 - light);
+            let i = (y * n + x) * 4;
+            px[i] = (mix(lit.2, dark.2) * cover).round() as u8;
+            px[i + 1] = (mix(lit.1, dark.1) * cover).round() as u8;
+            px[i + 2] = (mix(lit.0, dark.0) * cover).round() as u8;
+            px[i + 3] = (255.0 * cover).round() as u8;
+        }
+    }
+    px
+}
+
+/// Morning (5 to 11 h), afternoon (12 to 17 h) or evening.
+pub fn greeting(hour: u32) -> crate::i18n::Text {
+    use crate::i18n::Text;
+    match hour {
+        5..=11 => Text::GoodMorning,
+        12..=17 => Text::GoodAfternoon,
+        _ => Text::GoodEvening,
+    }
 }
 
 /// The heading an app is listed under in "All apps": its first letter
@@ -103,31 +196,45 @@ pub fn group_by_letter(names: &[&str]) -> Vec<ListLine> {
 /// A rectangle in screen pixels: left, top, right, bottom.
 pub type Rect = (i32, i32, i32, i32);
 
-/// Where a `size` menu goes: next to the dock's plate `dock` on the side
-/// facing the screen, centered on `anchor` (the Windows button's center
-/// along the dock) when the dock has one, else centered on the work area.
-/// Always inside `work`. Returns the top-left corner.
+/// Where a `size` menu goes, always inside `work`; returns its top-left
+/// corner.
+///
+/// - Dock at the bottom or top: next to its plate, centered on `anchor`
+///   (the Windows button's center along the dock) when the dock has one,
+///   else on the dock's middle.
+/// - Dock at a side: in the middle of the screen (it slides in from the
+///   dock, see [`slide_from`]).
+/// - No dock: in the middle of the screen.
 pub fn place(work: Rect, dock: Option<Rect>, anchor: Option<i32>, size: (i32, i32), margin: i32) -> (i32, i32) {
     let (w, h) = size;
     let (wl, wt, wr, wb) = work;
-    let clamp = |v: i32, lo: i32, hi: i32| v.min(hi - margin).max(lo + margin).max(lo);
-    let center_x = (wl + wr - w) / 2;
-    let Some((dl, dt, dr, db)) = dock else {
-        return (center_x.max(wl), (wt + wb - h) / 2);
-    };
-    let wide = dr - dl >= db - dt;
-    if wide {
-        let x = anchor.map_or(center_x, |a| a - w / 2);
-        let x = clamp(x + w, wl + w, wr) - w;
-        let bottom_dock = (dt + db) / 2 > (wt + wb) / 2;
-        let y = if bottom_dock { dt.min(wb) - margin - h } else { db.max(wt) + margin };
-        (x, y.max(wt).min(wb - h).max(wt))
+    let middle = (((wl + wr - w) / 2).max(wl), ((wt + wb - h) / 2).max(wt));
+    let Some((dl, dt, dr, db)) = dock else { return middle };
+    if dr - dl < db - dt {
+        return middle;
+    }
+    let x = anchor.unwrap_or((dl + dr) / 2) - w / 2;
+    let x = x.min(wr - margin - w).max(wl + margin).max(wl);
+    let bottom_dock = (dt + db) / 2 > (wt + wb) / 2;
+    let y = if bottom_dock { dt.min(wb) - margin - h } else { db.max(wt) + margin };
+    (x, y.min(wb - h).max(wt))
+}
+
+/// The direction the menu slides in from: toward the dock, as a unit step
+/// (x, y). `(0, 1)` comes up from a bottom dock; no dock: from below.
+pub fn slide_from(work: Rect, dock: Option<Rect>) -> (i32, i32) {
+    let Some((dl, dt, dr, db)) = dock else { return (0, 1) };
+    let (wl, wt, wr, wb) = work;
+    if dr - dl >= db - dt {
+        if (dt + db) / 2 > (wt + wb) / 2 {
+            (0, 1)
+        } else {
+            (0, -1)
+        }
+    } else if (dl + dr) / 2 < (wl + wr) / 2 {
+        (-1, 0)
     } else {
-        let y = anchor.map_or((wt + wb - h) / 2, |a| a - h / 2);
-        let y = clamp(y + h, wt + h, wb) - h;
-        let left_dock = (dl + dr) / 2 < (wl + wr) / 2;
-        let x = if left_dock { dr.max(wl) + margin } else { dl.min(wr) - margin - w };
-        (x.max(wl).min(wr - w).max(wl), y)
+        (1, 0)
     }
 }
 
@@ -164,6 +271,57 @@ mod tests {
         assert_eq!(p.len(), 2);
     }
 
+    fn cols() -> Vec<StartCollection> {
+        vec![StartCollection::new("A", "#7AA2FF", &["a", "b"]), StartCollection::new("B", "#F2C14E", &["c"])]
+    }
+
+    #[test]
+    fn collections_are_arranged() {
+        let mut c = cols();
+        assert!(move_to(&mut c, 0, 0, 1));
+        assert_eq!(c[1].apps, pins(&["c", "a"]));
+        assert!(!move_to(&mut c, 0, 0, 0));
+        assert!(add_to(&mut c, 0, "x"));
+        assert!(!add_to(&mut c, 0, "X"));
+        assert!(move_app(&mut c, 1, 1, PinMove::First));
+        assert_eq!(c[1].apps, pins(&["a", "c"]));
+        let n = new_collection(&mut c, "Novos");
+        assert_eq!((n, c[n].color.as_str()), (2, COLLECTION_COLORS[2]));
+        assert!(move_collection(&mut c, 2, -1));
+        assert_eq!(c[1].name, "Novos");
+        assert!(!move_collection(&mut c, 0, -1));
+        assert!(!move_collection(&mut c, 2, 1));
+    }
+
+    #[test]
+    fn moon_phases_follow_the_calendar() {
+        // Full moon of 2024-01-25 17:54 UTC, new moon of 2024-02-09 22:59 UTC.
+        assert!((moon_phase(1_706_205_240) - 0.5).abs() < 0.03);
+        let new = moon_phase(1_707_519_540);
+        assert!(new < 0.03 || new > 0.97);
+    }
+
+    #[test]
+    fn the_moon_is_lit_on_the_right_side_while_waxing() {
+        let px = moon_pixels(32, 0.25, (255, 255, 255), (0, 0, 0));
+        let at = |x: usize, y: usize| px[(y * 32 + x) * 4 + 2];
+        assert!(at(26, 16) > 200);
+        assert!(at(5, 16) < 40);
+        // Outside the disc: transparent.
+        assert_eq!(px[3], 0);
+        let full = moon_pixels(32, 0.5, (255, 255, 255), (0, 0, 0));
+        assert!(full[(16 * 32 + 5) * 4 + 2] > 200);
+    }
+
+    #[test]
+    fn greetings_follow_the_hour() {
+        use crate::i18n::Text;
+        assert_eq!(greeting(8), Text::GoodMorning);
+        assert_eq!(greeting(14), Text::GoodAfternoon);
+        assert_eq!(greeting(22), Text::GoodEvening);
+        assert_eq!(greeting(3), Text::GoodEvening);
+    }
+
     #[test]
     fn letters_fold_accents_and_symbols() {
         assert_eq!(letter_of("Édition"), 'E');
@@ -192,18 +350,28 @@ mod tests {
         assert_eq!(place(work, dock, Some(30), (640, 700), 12), (12, 308));
         // Centered layouts.
         assert_eq!(place(work, dock, Some(960), (640, 700), 12), (640, 308));
-        // No button: the middle of the screen.
-        assert_eq!(place(work, dock, None, (640, 700), 12), (640, 308));
         // Near the right edge.
         assert_eq!(place(work, dock, Some(1910), (640, 700), 12), (1268, 308));
+        // No button: centered on the dock, wherever it is.
+        assert_eq!(place(work, Some((200, 1020, 800, 1080)), None, (400, 700), 12), (300, 308));
     }
 
     #[test]
-    fn menu_sits_beside_side_docks_and_under_top_ones() {
+    fn side_docks_open_the_menu_in_the_middle() {
         let work = (0, 0, 1920, 1080);
-        assert_eq!(place(work, Some((0, 200, 70, 880)), Some(240), (640, 700), 12), (82, 12));
-        assert_eq!(place(work, Some((1850, 200, 1920, 880)), Some(540), (640, 700), 12), (1198, 190));
+        assert_eq!(place(work, Some((0, 200, 70, 880)), Some(240), (640, 700), 12), (640, 190));
+        assert_eq!(place(work, Some((1850, 200, 1920, 880)), None, (640, 700), 12), (640, 190));
         assert_eq!(place(work, Some((400, 0, 1520, 70)), Some(420), (640, 700), 12), (100, 82));
         assert_eq!(place(work, None, None, (640, 700), 12), (640, 190));
+    }
+
+    #[test]
+    fn the_menu_slides_from_the_dock() {
+        let work = (0, 0, 1920, 1080);
+        assert_eq!(slide_from(work, Some((0, 1020, 1920, 1080))), (0, 1));
+        assert_eq!(slide_from(work, Some((400, 0, 1520, 70))), (0, -1));
+        assert_eq!(slide_from(work, Some((0, 200, 70, 880))), (-1, 0));
+        assert_eq!(slide_from(work, Some((1850, 200, 1920, 880))), (1, 0));
+        assert_eq!(slide_from(work, None), (0, 1));
     }
 }

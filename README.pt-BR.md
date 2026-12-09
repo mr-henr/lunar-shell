@@ -52,7 +52,7 @@ implementadas; veja o [roadmap](docs/roadmap.md).
 | `config.toml` com recarga ao vivo, interface em inglês e português (Brasil) | Pronto |
 | Barra superior: relógio, data, CPU e RAM, Configurações rápidas e notificações | Pronto |
 | Layout da barra superior no estilo do KDE: escolher, ordenar e remover itens de cada lado, e item de uso do disco; espaços e separadores na dock | Implementado |
-| Menu Iniciar do Lunar (opcional, na tecla Windows e no botão da dock): apps fixados que você organiza, todos os apps por letra, arquivos recentes, atalhos de pastas e opções de energia | Implementado |
+| Menu Iniciar do Lunar (opcional, na tecla Windows e no botão da dock), visual Órbita ou Fases: coleções que você cria, nomeia, colore e organiza, todos os apps por letra, arquivos recentes, a lua do dia, bloquear e energia | Implementado |
 | Launcher na tecla Windows: apps, configurações, pastas, arquivos, arquivos recentes, calculadora, pesquisa na web, filtros por tipo e exclusões; atalho extra opcional | Pronto |
 | Ilha dinâmica: o que está tocando em qualquer app, controles de mídia, volume | Pronto |
 | Cartão de mídia: barra de progresso com avanço, letras sincronizadas (LRCLIB), miniaturas de vídeo, duplo clique para fixar | Pronto |

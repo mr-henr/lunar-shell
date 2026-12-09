@@ -76,6 +76,17 @@ pub fn date_text() -> String {
     String::from_utf16_lossy(&buf[..(n.max(1) - 1) as usize])
 }
 
+/// Current local date in a `GetDateFormatEx` picture such as
+/// `"dddd, d 'de' MMMM"`, in the user's language.
+pub fn date_with(picture: &str) -> String {
+    let mut buf = [0u16; 96];
+    let pic = crate::wide(picture);
+    let n = unsafe {
+        GetDateFormatEx(PCWSTR::null(), Default::default(), None, PCWSTR(pic.as_ptr()), Some(&mut buf), None)
+    };
+    String::from_utf16_lossy(&buf[..(n.max(1) - 1) as usize])
+}
+
 /// Current local time as `HH:mm` or `HH:mm:ss`.
 pub fn time_text(seconds: bool) -> String {
     let mut buf = [0u16; 32];

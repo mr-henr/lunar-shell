@@ -497,15 +497,20 @@ pub struct WidgetsConfig {
     pub device_batteries: bool,
 }
 
-/// Apps pinned to the Lunar Start menu when the user has pinned nothing yet.
-/// Apps this PC does not have are left out when the menu opens.
-pub const DEFAULT_START_PINS: [&str; 12] = [
+/// The first Start menu collection, "Favorites". Apps this PC does not have
+/// are left out when the menu opens.
+pub const DEFAULT_FAVORITES: [&str; 6] = [
     r"shell:AppsFolder\MSEdge",
     r"shell:AppsFolder\Microsoft.Windows.Explorer",
     r"shell:AppsFolder\windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel",
     r"shell:AppsFolder\Microsoft.WindowsStore_8wekyb3d8bbwe!App",
     r"shell:AppsFolder\Microsoft.Windows.Photos_8wekyb3d8bbwe!App",
     r"shell:AppsFolder\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App",
+];
+
+/// The second default collection, "Tools" (both Notepad and Paint ids, for
+/// Windows 10 and 11).
+pub const DEFAULT_TOOLS: [&str; 6] = [
     r"shell:AppsFolder\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App",
     r"shell:AppsFolder\{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\notepad.exe",
     r"shell:AppsFolder\Microsoft.WindowsTerminal_8wekyb3d8bbwe!App",
@@ -514,38 +519,101 @@ pub const DEFAULT_START_PINS: [&str; 12] = [
     r"shell:AppsFolder\Microsoft.ScreenSketch_8wekyb3d8bbwe!App",
 ];
 
-/// Allowed pinned apps per row in the Start menu (inclusive).
-pub const START_COLUMNS: (u32, u32) = (4, 8);
-/// Most rows of pinned apps shown at once; more scroll with the wheel.
-pub const START_MAX_ROWS: u32 = 6;
+/// Colors a collection can take, in the order new ones get them.
+pub const COLLECTION_COLORS: [&str; 6] = ["#7AA2FF", "#F2C14E", "#9BE3C3", "#F0B3D0", "#C3B5FF", "#F6B27A"];
+
+/// The look of the Lunar Start menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum StartStyle {
+    /// A wide panel: the moon, clock and recent files on the left, the
+    /// collections on the right.
+    #[default]
+    Orbit,
+    /// A compact panel: one moon phase per collection on a rail, the
+    /// chosen collection's apps as a list.
+    Phases,
+}
+
+/// A named group of apps in the Start menu, arranged by the user.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StartCollection {
+    pub name: String,
+    /// `#RRGGBB`.
+    #[serde(default = "default_collection_color")]
+    pub color: String,
+    /// Targets as the "All apps" folder names them (`shell:AppsFolder\...`)
+    /// or paths to programs and files, in order.
+    #[serde(default)]
+    pub apps: Vec<String>,
+}
+
+fn default_collection_color() -> String {
+    COLLECTION_COLORS[0].to_string()
+}
+
+impl StartCollection {
+    pub fn new(name: &str, color: &str, apps: &[&str]) -> Self {
+        Self { name: name.to_string(), color: color.to_string(), apps: apps.iter().map(|s| s.to_string()).collect() }
+    }
+}
 
 /// The Lunar Start menu, opened by the Windows key with
 /// `shell.win_key = "menu"` and by the dock's Windows button.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StartConfig {
-    /// Pinned apps, in order: targets as the "All apps" folder names them
-    /// (`shell:AppsFolder\...`) or paths to programs and files.
-    pub pinned: Vec<String>,
-    /// Pinned apps per row (4 to 8).
-    pub columns: u32,
-    /// Rows of pinned apps shown before the grid scrolls (1 to 6).
-    pub rows: u32,
-    /// Show recently opened files under the pinned apps.
+    pub style: StartStyle,
+    /// The collections, in order.
+    pub collections: Vec<StartCollection>,
+    /// Show recently opened files ("Continue").
     pub recommended: bool,
-    /// Buttons for Documents, Downloads, Pictures and Settings next to the
-    /// power button.
-    pub folders: bool,
+    /// Pins of an earlier build: moved into a "Favorites" collection.
+    #[serde(skip_serializing)]
+    pub pinned: Vec<String>,
 }
 
 impl Default for StartConfig {
     fn default() -> Self {
         Self {
-            pinned: DEFAULT_START_PINS.iter().map(|s| s.to_string()).collect(),
-            columns: 6,
-            rows: 3,
+            style: StartStyle::Orbit,
+            collections: vec![
+                StartCollection::new("Favoritos", COLLECTION_COLORS[0], &DEFAULT_FAVORITES),
+                StartCollection::new("Ferramentas", COLLECTION_COLORS[1], &DEFAULT_TOOLS),
+            ],
             recommended: true,
-            folders: true,
+            pinned: Vec::new(),
+        }
+    }
+}
+
+impl StartConfig {
+    /// Moves pins written by an earlier build into the first collection,
+    /// unless they were that build's defaults; fixes colors that are not
+    /// `#RRGGBB` and empty names.
+    fn sanitize(&mut self) {
+        let pins = std::mem::take(&mut self.pinned);
+        let old_defaults =
+            pins.len() == 12 && DEFAULT_FAVORITES.iter().chain(&DEFAULT_TOOLS).all(|d| pins.contains(&d.to_string()));
+        if !pins.is_empty() && !old_defaults {
+            match self.collections.first_mut() {
+                Some(first) => first.apps = pins,
+                None => self.collections.push(StartCollection {
+                    name: "Favoritos".into(),
+                    color: COLLECTION_COLORS[0].into(),
+                    apps: pins,
+                }),
+            }
+        }
+        for (i, c) in self.collections.iter_mut().enumerate() {
+            let valid =
+                c.color.len() == 7 && c.color.starts_with('#') && c.color[1..].chars().all(|h| h.is_ascii_hexdigit());
+            if !valid {
+                c.color = COLLECTION_COLORS[i % COLLECTION_COLORS.len()].into();
+            }
+            if c.name.trim().is_empty() {
+                c.name = format!("{}", i + 1);
+            }
         }
     }
 }
@@ -1006,8 +1074,7 @@ impl Config {
         self.wallpaper.speed =
             if self.wallpaper.speed.is_finite() { self.wallpaper.speed.clamp(0.25, 4.0) } else { 1.0 };
         self.theme.glass = if self.theme.glass.is_finite() { self.theme.glass.clamp(0.2, 2.0) } else { 1.0 };
-        self.start.columns = self.start.columns.clamp(START_COLUMNS.0, START_COLUMNS.1);
-        self.start.rows = self.start.rows.clamp(1, START_MAX_ROWS);
+        self.start.sanitize();
         let d = &mut self.dock;
         d.icon_size = d.icon_size.clamp(16.0, 256.0);
         d.spacing = d.spacing.clamp(0.0, 64.0);
@@ -1223,5 +1290,16 @@ mod tests {
         assert!(!pin(r"C:\Windows\System32\notepad.exe").matches(r"c:\tools\notepad.exe"));
         assert!(!pin(r"D:\Apps\notepad.exe").matches(store));
         assert!(!pin(r"C:\Windows\System32\calc.exe").matches(store));
+    }
+
+    #[test]
+    fn start_pins_of_an_earlier_build_become_favorites() {
+        let cfg = Config::from_toml("[start]\npinned = ['a', 'b']\ncolumns = 6\n").unwrap();
+        assert_eq!(cfg.start.collections[0].apps, vec!["a".to_string(), "b".to_string()]);
+        assert_eq!(cfg.start.collections.len(), 2);
+        assert!(!cfg.to_toml().contains("pinned = ['a'"));
+        let bad = Config::from_toml("[[start.collections]]\nname = ''\ncolor = 'red'\n").unwrap();
+        assert_eq!(bad.start.collections[0].color, COLLECTION_COLORS[0]);
+        assert_eq!(bad.start.collections[0].name, "1");
     }
 }

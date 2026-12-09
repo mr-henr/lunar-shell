@@ -471,8 +471,8 @@ impl App {
         for request in self.start.take_requests() {
             match request {
                 Request::Search(text) => self.launcher.show_query(&text),
-                Request::SavePins(pins) => {
-                    self.cfg.start.pinned = pins;
+                Request::SaveCollections(cols) => {
+                    self.cfg.start.collections = cols;
                     save = true;
                 }
                 Request::PinToDock { path, name } => {

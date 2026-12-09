@@ -222,10 +222,12 @@ pub const SECTIONS: &[Section] = &[
     Section {
         title: w("Start menu", "Menu Iniciar"),
         rows: &[
-            integer("start.columns", w("Pinned apps per row", "Apps fixados por linha"), 4.0, 8.0, 1.0),
-            integer("start.rows", w("Rows of pinned apps", "Linhas de apps fixados"), 1.0, 6.0, 1.0),
-            toggle("start.recommended", w("Recent files", "Arquivos recentes")),
-            toggle("start.folders", w("Folder buttons", "Botões de pastas")),
+            choice(
+                "start.style",
+                w("Look", "Visual"),
+                &[("orbit", w("Orbit", "Órbita")), ("phases", w("Phases", "Fases"))],
+            ),
+            toggle("start.recommended", w("Recent files (Continue)", "Arquivos recentes (Continuar)")),
         ],
     },
     Section {

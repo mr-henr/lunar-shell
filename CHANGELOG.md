@@ -9,14 +9,17 @@ All notable changes to this project are documented here. The format follows
 ### Added
 
 - Lunar Start menu (`shell.win_key = "menu"`, Settings > General >
-  "Windows key opens" > Lunar Start): a search box that hands the typing
-  to the launcher, pinned apps in a grid the user arranges from the right
-  click menu (move to front, left, right, unpin, pin to the dock), "All
-  apps" grouped by letter with the wheel to scroll, recent files, buttons
-  for Documents, Downloads, Pictures and Windows Settings, and the power
-  options. It opens over the dock's Windows button, so it follows the
-  Windows 10 and 11 layouts, and the dock button opens it too. Settings in
-  `[start]`: `pinned`, `columns`, `rows`, `recommended`, `folders`.
+  "Windows key opens" > Lunar Start), in two looks over the same
+  collections (`[start] style`): **Orbit** (default), with the moon in
+  today's phase, the clock, a greeting, recent files, lock and power beside
+  the collections as cards and a letter rail into "All apps"; and
+  **Phases**, a compact panel with one moon phase per collection on a rail.
+  Collections are created, renamed, colored, ordered and filled from the
+  right-click menus. Typing hands the text to the launcher. The menu grows
+  out of the dock's Windows button (or the dock's middle), and slides in
+  from a side dock to the middle of the screen; with Windows' animations
+  off it simply appears. Settings in `[start]`: `style`, `collections`,
+  `recommended`.
 - Apps pinned to the dock from the Start menu show their own icons.
 - Dock layouts (`[dock] layout`, also in Settings > Dock): Lunar,
   Windows 10 (button and apps at the start), Windows 10 centered (button
