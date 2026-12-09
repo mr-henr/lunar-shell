@@ -1157,11 +1157,13 @@ impl StartMenu {
         });
         if self.is_compact(c) {
             // Its first icons in a row, like a folder; a click opens it.
+            // The whole card below the title opens it, even where the
+            // row's taller neighbor leaves it empty.
             self.hover_fill(
                 x + 8.0 * s,
                 body - 6.0 * s,
                 w - 16.0 * s,
-                COMPACT_ICON * s + 12.0 * s,
+                y + h - body - 2.0 * s,
                 Hit::Expand(c),
                 10.0 * s,
             )?;
