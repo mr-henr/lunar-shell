@@ -4,7 +4,7 @@
 //! option, and every change goes through the same sanitizing as a file
 //! edited by hand.
 
-use crate::config::Config;
+use crate::config::{BarEdit, BarItem, Config};
 use crate::i18n::Lang;
 pub use toml::Value;
 
@@ -40,6 +40,9 @@ pub enum Control {
         step: f64,
         integer: bool,
     },
+    /// A part of the top bar: its items in order, each opening a menu to
+    /// move or remove it, and a button to add the unused ones.
+    Order,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -65,6 +68,10 @@ const fn number(key: &'static str, label: Words, min: f64, max: f64, step: f64) 
 
 const fn integer(key: &'static str, label: Words, min: f64, max: f64, step: f64) -> Row {
     Row { key, label, control: Control::Number { min, max, step, integer: true } }
+}
+
+const fn order(key: &'static str, label: Words) -> Row {
+    Row { key, label, control: Control::Order }
 }
 
 const fn choice(key: &'static str, label: Words, options: &'static [(&'static str, Words)]) -> Row {
@@ -185,6 +192,8 @@ pub const SECTIONS: &[Section] = &[
         title: w("Top bar and island", "Barra e ilha"),
         rows: &[
             toggle("topbar.enabled", w("Top bar", "Barra superior")),
+            order("topbar.left", w("Left side", "Lado esquerdo")),
+            order("topbar.right", w("Right side", "Lado direito")),
             toggle("topbar.show_seconds", w("Seconds on the clock", "Segundos no relógio")),
             toggle("topbar.show_cpu", w("CPU usage", "Uso de CPU")),
             toggle("topbar.show_ram", w("Memory usage", "Uso de memória")),
@@ -246,6 +255,33 @@ pub const SECTIONS: &[Section] = &[
         ],
     },
 ];
+
+/// Name of a top bar item in the settings app.
+pub fn bar_item_label(item: BarItem) -> Words {
+    match item {
+        BarItem::Widgets => w("Widgets", "Widgets"),
+        BarItem::Pomodoro => w("Focus timer", "Pomodoro"),
+        BarItem::Stats => w("CPU and memory", "CPU e memória"),
+        BarItem::Disk => w("Disk", "Disco"),
+        BarItem::Tray => w("Tray icons", "Bandeja"),
+        BarItem::Clock => w("Clock", "Relógio"),
+        BarItem::Quick => w("Wi-Fi and volume", "Wi-Fi e volume"),
+        BarItem::Notifications => w("Notifications", "Notificações"),
+    }
+}
+
+/// The menu of a top bar item, in order.
+pub const BAR_EDITS: [(BarEdit, Words); 4] = [
+    (BarEdit::Left, w("Move left", "Mover para a esquerda")),
+    (BarEdit::Right, w("Move right", "Mover para a direita")),
+    (BarEdit::OtherSide, w("Move to the other side", "Mover para o outro lado")),
+    (BarEdit::Remove, w("Remove from the bar", "Remover da barra")),
+];
+
+/// Heading of the menu that adds unused items.
+pub const BAR_ADD: Words = w("Add to the bar", "Adicionar à barra");
+/// Shown in the add menu when every item is in use.
+pub const BAR_ALL_USED: Words = w("Every item is already on the bar", "Todos os itens já estão na barra");
 
 /// All settings as one TOML value, for reading many keys with [`lookup`].
 pub fn snapshot(cfg: &Config) -> Option<Value> {
@@ -316,6 +352,7 @@ mod tests {
                 let v = get(&cfg, row.key).unwrap_or_else(|| panic!("missing {}", row.key));
                 match row.control {
                     Control::Toggle => assert!(v.is_bool(), "{} is not a bool", row.key),
+                    Control::Order => assert!(v.is_array(), "{} is not a list", row.key),
                     Control::Number { integer, .. } => {
                         assert!(if integer { v.is_integer() } else { v.is_float() }, "{} number type", row.key)
                     }

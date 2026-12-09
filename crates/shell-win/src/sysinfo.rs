@@ -1,4 +1,4 @@
-//! CPU and memory usage, and locale-aware date and time text.
+//! CPU, memory and disk usage, and locale-aware date and time text.
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::FILETIME;
@@ -47,6 +47,25 @@ pub fn memory_load() -> u32 {
     } else {
         0
     }
+}
+
+/// Percent of the system drive (the one Windows is on) in use.
+pub fn disk_load() -> u32 {
+    use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let drive = system_drive();
+    let root = crate::wide(&format!("{drive}\\"));
+    let (mut free, mut total) = (0u64, 0u64);
+    if unsafe { GetDiskFreeSpaceExW(PCWSTR(root.as_ptr()), None, Some(&mut total), Some(&mut free)) }.is_err()
+        || total == 0
+    {
+        return 0;
+    }
+    (((total - free.min(total)) * 100) / total) as u32
+}
+
+/// Letter of the system drive, such as "C:".
+pub fn system_drive() -> String {
+    std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into())
 }
 
 /// Current local date as the user's locale writes `ddd d MMM` (for example

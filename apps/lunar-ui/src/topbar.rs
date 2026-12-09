@@ -1,8 +1,10 @@
-//! Top bar: the widgets button and system stats on the left, the dynamic island in the center (its
-//! own window), date and time, quick settings and notifications on the right.
+//! Top bar: the dynamic island in the center (its own window) and two lists of items, left and
+//! right, that the user arranges with `[topbar] left` and `right` (by default the widgets button,
+//! the pomodoro and system stats on the left; tray, date and time, quick settings and
+//! notifications on the right).
 
 use crate::dock::Dock;
-use lunar_core::config::{self, TopBarConfig};
+use lunar_core::config::{self, BarItem, TopBarConfig};
 use lunar_core::tray::{self, Tray};
 use shell_win::appbar::{AppBar, Edge};
 use shell_win::sysinfo::{self, CpuMeter};
@@ -42,6 +44,8 @@ const GLYPH_TIMER: char = '\u{E916}';
 pub const WM_TOPBAR_TRAY: u32 = WM_APP + 13;
 /// Tray icons are drawn at this size (logical pixels).
 const TRAY_ICON: f32 = 16.0;
+/// Space between tray icons (logical pixels).
+const TRAY_GAP: f32 = 10.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Zone {
@@ -49,6 +53,7 @@ enum Zone {
     Widgets,
     Pomodoro,
     Stats,
+    Disk,
     Clock,
     QuickSettings,
     Notifications,
@@ -61,6 +66,7 @@ pub struct TopBar {
     cfg: TopBarConfig,
     glass: Glass,
     stats: SpriteVisual,
+    disk: SpriteVisual,
     clock: SpriteVisual,
     quick: SpriteVisual,
     bell: SpriteVisual,
@@ -99,7 +105,7 @@ impl TopBar {
             Ok(v)
         };
         let (stats, clock, quick, bell) = (sprite()?, sprite()?, sprite()?, sprite()?);
-        let (widgets, pomodoro, pomodoro_icon) = (sprite()?, sprite()?, sprite()?);
+        let (widgets, pomodoro, pomodoro_icon, disk) = (sprite()?, sprite()?, sprite()?, sprite()?);
         let mut bar = Self {
             hwnd,
             comp: comp.clone(),
@@ -107,6 +113,7 @@ impl TopBar {
             cfg,
             glass,
             stats,
+            disk,
             clock,
             quick,
             bell,
@@ -205,106 +212,173 @@ impl TopBar {
     fn try_render(&mut self) -> Result<()> {
         let s = self.scale;
         let pad = 14.0 * s;
+        let gap = 18.0 * s;
         self.zones.clear();
         self.glass.set_bounds(0.0, 0.0, self.width, self.height)?;
+        for sprite in [&self.widgets, &self.pomodoro, &self.pomodoro_icon, &self.stats, &self.disk].into_iter().chain([
+            &self.clock,
+            &self.quick,
+            &self.bell,
+        ]) {
+            sprite.SetOpacity(0.0)?;
+        }
+        for sprite in &self.tray_sprites {
+            sprite.SetIsVisible(false)?;
+        }
 
-        // Left: widgets button, the running pomodoro, then CPU and memory.
+        // The left list runs from the left edge inwards; the right list ends
+        // at the right edge. The center is left free for the dynamic island.
         let mut x = pad;
-        self.widgets.SetOpacity(if self.show_widgets { 1.0 } else { 0.0 })?;
-        if self.show_widgets {
-            let (ww, wh) =
-                self.put_text(&self.widgets, &GLYPH_WIDGETS.to_string(), ICON_FONT, 13.0, Weight::Regular, 230)?;
-            self.place(&self.widgets, x, wh)?;
-            self.zones.push((0.0, x + ww + 8.0 * s, Zone::Widgets));
-            x += ww + 18.0 * s;
-        }
-        match self.pomodoro_label.clone() {
-            Some(label) => {
-                let start = x;
-                let icon = GLYPH_TIMER.to_string();
-                let (iw, ih) = self.put_text(&self.pomodoro_icon, &icon, ICON_FONT, 12.0, Weight::Regular, 235)?;
-                self.place(&self.pomodoro_icon, x, ih)?;
-                x += iw + 6.0 * s;
-                let (pw, ph) = self.put_text(&self.pomodoro, &label, TEXT_FONT, 12.0, Weight::SemiBold, 235)?;
-                self.place(&self.pomodoro, x, ph)?;
-                self.pomodoro.SetOpacity(1.0)?;
-                self.pomodoro_icon.SetOpacity(1.0)?;
-                self.zones.push((start - 6.0 * s, x + pw + 8.0 * s, Zone::Pomodoro));
-                x += pw + 22.0 * s;
-            }
-            None => {
-                self.pomodoro.SetOpacity(0.0)?;
-                self.pomodoro_icon.SetOpacity(0.0)?;
+        for item in self.cfg.left.clone() {
+            if let Some(w) = self.prepare(item)? {
+                let edge = x == pad;
+                self.put_item(item, x, w, edge.then_some(0.0), None)?;
+                x += w + gap;
             }
         }
-        let mut parts = Vec::new();
-        if self.cfg.show_cpu {
-            parts.push(format!("CPU {}%", self.cpu_pct));
+        let mut right = self.width - pad;
+        for item in self.cfg.right.clone().into_iter().rev() {
+            if let Some(w) = self.prepare(item)? {
+                let edge = right == self.width - pad;
+                self.put_item(item, right - w, w, None, edge.then_some(self.width))?;
+                right -= w + gap;
+            }
         }
-        if self.cfg.show_ram {
-            parts.push(format!("RAM {}%", sysinfo::memory_load()));
-        }
-        if parts.is_empty() {
-            self.stats.SetOpacity(0.0)?;
-        } else {
-            let (w, h) = self.put_text(&self.stats, &parts.join("    "), TEXT_FONT, 12.0, Weight::Regular, 215)?;
-            self.place(&self.stats, x, h)?;
-            self.stats.SetOpacity(1.0)?;
-            self.zones.push((x, x + w, Zone::Stats));
-        }
-
-        // Right, from the edge inwards: notifications bell, Quick Settings
-        // (Wi-Fi and volume), then date and time. The center is left free for
-        // the dynamic island.
-        let (bw, bh) = self.put_text(&self.bell, &GLYPH_BELL.to_string(), ICON_FONT, 13.0, Weight::Regular, 230)?;
-        let bx = self.width - pad - bw;
-        self.place(&self.bell, bx, bh)?;
-        self.zones.push((bx - 6.0 * s, self.width, Zone::Notifications));
-
-        let quick = format!("{GLYPH_WIFI}   {GLYPH_VOLUME}");
-        let (qw, qh) = self.put_text(&self.quick, &quick, ICON_FONT, 13.0, Weight::Regular, 230)?;
-        let qx = bx - 18.0 * s - qw;
-        self.place(&self.quick, qx, qh)?;
-        self.zones.push((qx - 6.0 * s, bx - 6.0 * s, Zone::QuickSettings));
-
-        let clock = format!("{}   {}", sysinfo::date_text(), sysinfo::time_text(self.cfg.show_seconds));
-        let (cw, ch) = self.put_text(&self.clock, &clock, TEXT_FONT, 12.5, Weight::SemiBold, 240)?;
-        let cx = qx - 20.0 * s - cw;
-        self.place(&self.clock, cx, ch)?;
-        self.zones.push((cx - 6.0 * s, qx - 6.0 * s, Zone::Clock));
-        self.render_tray(cx - 18.0 * s)
+        Ok(())
     }
 
-    /// Draws the tray icons right-aligned before `right`.
-    fn render_tray(&mut self, right: f32) -> Result<()> {
+    /// Draws `item`'s content and returns its width, or `None` when it has
+    /// nothing to show right now.
+    fn prepare(&mut self, item: BarItem) -> Result<Option<f32>> {
+        let s = self.scale;
+        Ok(match item {
+            BarItem::Widgets if self.show_widgets => {
+                let glyph = GLYPH_WIDGETS.to_string();
+                Some(self.put_text(&self.widgets, &glyph, ICON_FONT, 13.0, Weight::Regular, 230)?.0)
+            }
+            BarItem::Pomodoro => match self.pomodoro_label.clone() {
+                Some(label) => {
+                    let icon = GLYPH_TIMER.to_string();
+                    let (iw, _) = self.put_text(&self.pomodoro_icon, &icon, ICON_FONT, 12.0, Weight::Regular, 235)?;
+                    let (pw, _) = self.put_text(&self.pomodoro, &label, TEXT_FONT, 12.0, Weight::SemiBold, 235)?;
+                    Some(iw + 6.0 * s + pw)
+                }
+                None => None,
+            },
+            BarItem::Stats => {
+                let mut parts = Vec::new();
+                if self.cfg.show_cpu {
+                    parts.push(format!("CPU {}%", self.cpu_pct));
+                }
+                if self.cfg.show_ram {
+                    parts.push(format!("RAM {}%", sysinfo::memory_load()));
+                }
+                if parts.is_empty() {
+                    None
+                } else {
+                    Some(self.put_text(&self.stats, &parts.join("    "), TEXT_FONT, 12.0, Weight::Regular, 215)?.0)
+                }
+            }
+            BarItem::Disk => {
+                let text = format!("{} {}%", sysinfo::system_drive(), sysinfo::disk_load());
+                Some(self.put_text(&self.disk, &text, TEXT_FONT, 12.0, Weight::Regular, 215)?.0)
+            }
+            BarItem::Tray => {
+                let count = self.tray_icons().len();
+                let (size, gap) = ((TRAY_ICON * s).round(), TRAY_GAP * s);
+                (count > 0).then_some(count as f32 * (size + gap) - gap)
+            }
+            BarItem::Clock => {
+                let clock = format!("{}   {}", sysinfo::date_text(), sysinfo::time_text(self.cfg.show_seconds));
+                Some(self.put_text(&self.clock, &clock, TEXT_FONT, 12.5, Weight::SemiBold, 240)?.0)
+            }
+            BarItem::Quick => {
+                let quick = format!("{GLYPH_WIFI}   {GLYPH_VOLUME}");
+                Some(self.put_text(&self.quick, &quick, ICON_FONT, 13.0, Weight::Regular, 230)?.0)
+            }
+            BarItem::Notifications => {
+                Some(self.put_text(&self.bell, &GLYPH_BELL.to_string(), ICON_FONT, 13.0, Weight::Regular, 230)?.0)
+            }
+            BarItem::Widgets => None,
+        })
+    }
+
+    /// Places a prepared item at `x` and adds its click zone, stretched to
+    /// the screen edge (`from` or `to`) when it is the outermost item.
+    fn put_item(&mut self, item: BarItem, x: f32, w: f32, from: Option<f32>, to: Option<f32>) -> Result<()> {
+        let s = self.scale;
+        let show = |bar: &Self, sprite: &SpriteVisual, x: f32| -> Result<()> {
+            bar.place(sprite, x, sprite.Size()?.y)?;
+            sprite.SetOpacity(1.0)
+        };
+        let zone = match item {
+            BarItem::Widgets => {
+                show(self, &self.widgets, x)?;
+                Zone::Widgets
+            }
+            BarItem::Pomodoro => {
+                show(self, &self.pomodoro_icon, x)?;
+                let iw = self.pomodoro_icon.Size()?.x;
+                show(self, &self.pomodoro, x + iw + 6.0 * s)?;
+                Zone::Pomodoro
+            }
+            BarItem::Stats => {
+                show(self, &self.stats, x)?;
+                Zone::Stats
+            }
+            BarItem::Disk => {
+                show(self, &self.disk, x)?;
+                Zone::Disk
+            }
+            BarItem::Clock => {
+                show(self, &self.clock, x)?;
+                Zone::Clock
+            }
+            BarItem::Quick => {
+                show(self, &self.quick, x)?;
+                Zone::QuickSettings
+            }
+            BarItem::Notifications => {
+                show(self, &self.bell, x)?;
+                Zone::Notifications
+            }
+            // The tray adds one zone per icon.
+            BarItem::Tray => return self.render_tray(x),
+        };
+        let half = 9.0 * s;
+        self.zones.push((from.unwrap_or(x - half), to.unwrap_or(x + w + half), zone));
+        Ok(())
+    }
+
+    /// Tray icons to show, with their images: `(index, image)`.
+    fn tray_icons(&mut self) -> Vec<(usize, CompositionSurfaceBrush)> {
+        if !self.cfg.tray_icons {
+            return Vec::new();
+        }
+        let visible: Vec<(usize, u32)> = self.tray.visible().map(|(i, icon)| (i, icon.icon)).collect();
+        visible.into_iter().filter_map(|(i, handle)| self.tray_image(handle).map(|b| (i, b))).collect()
+    }
+
+    /// Draws the tray icons from `left` to the right.
+    fn render_tray(&mut self, left: f32) -> Result<()> {
         let s = self.scale;
         let size = (TRAY_ICON * s).round();
-        let gap = 10.0 * s;
-        let visible: Vec<(usize, u32)> = if self.cfg.tray_icons {
-            self.tray.visible().map(|(i, icon)| (i, icon.icon)).collect()
-        } else {
-            Vec::new()
-        };
-        let mut x = right - visible.len() as f32 * (size + gap) + gap;
-        let mut used = 0;
-        for (index, handle) in visible {
-            let Some(brush) = self.tray_image(handle) else { continue };
+        let gap = TRAY_GAP * s;
+        let mut x = left;
+        let icons = self.tray_icons();
+        for (used, (index, brush)) in icons.into_iter().enumerate() {
             if used == self.tray_sprites.len() {
                 let v = self.comp.compositor.CreateSpriteVisual()?;
                 self._win.root.Children()?.InsertAtTop(&v)?;
                 self.tray_sprites.push(v);
             }
             let sprite = &self.tray_sprites[used];
-            used += 1;
             sprite.SetBrush(&brush)?;
             sprite.SetSize(Vector2 { x: size, y: size })?;
             sprite.SetOffset(Vector3 { x: x.round(), y: ((self.height - size) / 2.0).round(), z: 0.0 })?;
             sprite.SetIsVisible(true)?;
             self.zones.push((x - gap / 2.0, x + size + gap / 2.0, Zone::Tray(index)));
             x += size + gap;
-        }
-        for sprite in &self.tray_sprites[used..] {
-            sprite.SetIsVisible(false)?;
         }
         Ok(())
     }
@@ -400,6 +474,9 @@ impl TopBar {
             Zone::Tray(_) => {}
             Zone::Stats => {
                 launch::open("taskmgr.exe", None);
+            }
+            Zone::Disk => {
+                launch::open("explorer.exe", Some("shell:MyComputerFolder"));
             }
             Zone::Clock | Zone::Notifications => keyboard::send_win_combo(b'N' as u16),
             Zone::QuickSettings => self.controls_requested = true,

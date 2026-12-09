@@ -104,14 +104,34 @@ turned off or Lunar quits, the normal Windows wallpaper is repainted.
 | `tint` | string | `"#0E1014"` | `#RRGGBB` | Glass tint color |
 | `tint_opacity` | number | `0.35` | 0 to 1 | Tint opacity over the blur |
 | `edge_light` | number | `0.15` | 0 to 1 | Brightness of the edge light |
-| `show_cpu` | bool | `true` | | CPU usage on the left |
-| `show_ram` | bool | `true` | | Memory usage on the left |
+| `show_cpu` | bool | `true` | | CPU usage in the `stats` item |
+| `show_ram` | bool | `true` | | Memory usage in the `stats` item |
 | `show_seconds` | bool | `false` | | Seconds in the clock |
 | `reserve_space` | bool | `true` | | Keep maximized windows below the bar |
-| `tray_icons` | bool | `false` | | Show the apps' notification-area (tray) icons in the bar, before the clock. Left and right clicks reach the app as in the native tray. Experimental, see the architecture notes |
+| `tray_icons` | bool | `false` | | Show the apps' notification-area (tray) icons in the bar (item `tray`). Left and right clicks reach the app as in the native tray. Experimental, see the architecture notes |
+| `left` | list | `["widgets", "pomodoro", "stats"]` | items below | Items on the left part, from the left edge inwards |
+| `right` | list | `["tray", "clock", "quick", "notifications"]` | items below | Items on the right part, left to right (the last one sits at the right edge) |
 
-The date and time sit on the right, next to the Wi-Fi and volume icons, so
-the center stays free for the dynamic island. Clicking the stats opens Task
+Top bar items, each usable once across `left` and `right` (a repeat is
+dropped, the left part wins); an item left out of both lists is hidden:
+
+| Item | Shows | Click |
+| --- | --- | --- |
+| `widgets` | Widgets button, when widgets are on | Opens the widgets panel |
+| `pomodoro` | The focus timer, only while it runs | Opens the widgets panel |
+| `stats` | CPU and memory use (`show_cpu`, `show_ram`) | Opens Task Manager |
+| `disk` | Use of the system drive, such as `C: 83%` | Opens This PC |
+| `tray` | Other apps' tray icons (`tray_icons`) | Reaches the app |
+| `clock` | Date and time | Notification center (`Win + N`) |
+| `quick` | Wi-Fi and volume | Lunar control center |
+| `notifications` | Bell | Notification center (`Win + N`) |
+
+Settings > Top bar and island arranges both lists: click an item to move it
+left or right (past the inner end it crosses to the other part), send it to
+the other side or remove it; **+** adds the items not on the bar.
+
+By default the date and time sit on the right, next to the Wi-Fi and volume
+icons; the center always stays free for the dynamic island. Clicking the stats opens Task
 Manager. Clicking the clock or the bell opens the
 notification center (`Win + N`). Clicking the Wi-Fi and volume icons opens the
 Lunar control center (Wi-Fi, Bluetooth, volume, brightness); its

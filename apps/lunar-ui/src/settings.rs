@@ -3,7 +3,7 @@
 //! shell applies it live; options that take free text stay in the file,
 //! which the window opens.
 
-use lunar_core::config::{self, Config};
+use lunar_core::config::{self, BarItem, Config};
 use lunar_core::i18n::Lang;
 use lunar_core::settings::Value;
 use lunar_core::settings::{self, Control, Words, SECTIONS};
@@ -14,14 +14,15 @@ use ui_kit::glass::{Glass, GlassStyle};
 use ui_kit::rounded::Rounded;
 use ui_kit::surface::{TextStyle, Weight};
 use ui_kit::{argb, Color, Composition, Vector2, Vector3, WindowRoot};
-use windows::core::Result;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::core::{Result, PCWSTR};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_ESCAPE, VK_UP};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowRect, SetWindowPos, ShowWindow, HTCAPTION, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SW_HIDE, SW_SHOW,
-    WM_KEYDOWN, WM_LBUTTONUP, WM_NCHITTEST,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, GetWindowRect, SetWindowPos, ShowWindow, TrackPopupMenu,
+    HTCAPTION, HWND_NOTOPMOST, HWND_TOPMOST, MF_GRAYED, MF_STRING, SWP_NOACTIVATE, SW_HIDE, SW_SHOW, TPM_LEFTALIGN,
+    TPM_RETURNCMD, WM_KEYDOWN, WM_LBUTTONUP, WM_NCHITTEST,
 };
 use windows::UI::Composition::{CompositionSurfaceBrush, ContainerVisual, SpriteVisual};
 
@@ -41,6 +42,10 @@ enum Hit {
     Toggle(usize),
     Choice(usize, usize),
     Step(usize, bool),
+    /// Item `k` of the top bar part in row `i`.
+    Chip(usize, usize),
+    /// The add button of the top bar part in row `i`.
+    Add(usize),
     OpenFile,
     Diagnostics,
 }
@@ -347,6 +352,44 @@ impl SettingsWindow {
                         x += sw;
                     }
                 }
+                Control::Order => {
+                    let items = self.bar_part(row.key);
+                    let names: Vec<&str> = items.iter().map(|i| label(&settings::bar_item_label(*i))).collect();
+                    let (lw, _) = self.measure(label(&row.label), 14.0, false, white(230))?;
+                    let room = x1 - (x0 + lw + 20.0 * s);
+                    let (gap, inner) = (6.0 * s, 20.0 * s);
+                    let add = 26.0 * s;
+                    // Shrink the chip text until every chip fits beside the label.
+                    let mut size = 12.5;
+                    let widths = loop {
+                        let mut widths = Vec::with_capacity(names.len());
+                        for name in &names {
+                            widths.push(self.measure(name, size, false, white(235))?.0 + inner);
+                        }
+                        let total: f32 = widths.iter().sum::<f32>() + gap * names.len() as f32 + add;
+                        if total <= room || size <= 9.5 {
+                            break widths;
+                        }
+                        size -= 0.5;
+                    };
+                    let total: f32 = widths.iter().sum::<f32>() + gap * names.len() as f32 + add;
+                    let ch = 26.0 * s;
+                    let top = y + (rh - ch) / 2.0;
+                    let mut x = x1 - total;
+                    for (k, (name, cw)) in names.iter().zip(widths).enumerate() {
+                        let chip = (x, top, cw, ch);
+                        self.rect(chip, 7.0 * s, white(26))?;
+                        let (tw, th) = self.measure(name, size, false, white(235))?;
+                        self.text(name, size, false, white(235), x + (cw - tw) / 2.0, top + (ch - th) / 2.0)?;
+                        self.hits.push((chip, Hit::Chip(i, k)));
+                        x += cw + gap;
+                    }
+                    let plus = (x, top, add, ch);
+                    self.rect(plus, 7.0 * s, accent(150))?;
+                    let (pw, ph) = self.measure("+", 15.0, true, white(245))?;
+                    self.text("+", 15.0, true, white(245), x + (add - pw) / 2.0, top + (ch - ph) / 2.0)?;
+                    self.hits.push((plus, Hit::Add(i)));
+                }
                 Control::Number { .. } => {
                     let text = value.as_ref().map(settings::format_number).unwrap_or_default();
                     let b = 26.0 * s;
@@ -390,16 +433,81 @@ impl SettingsWindow {
 
     fn apply(&mut self, key: &str, value: Value) {
         match settings::set(&self.cfg, key, value) {
-            Ok(cfg) => {
-                if let Err(e) = cfg.save(&config::config_path()) {
-                    log::error!("settings: could not save: {e}");
-                    return;
-                }
-                log::info!("settings: {key} changed");
-                self.cfg = cfg;
-                self.changed = true;
-            }
+            Ok(cfg) => self.save(key, cfg),
             Err(e) => log::warn!("settings: {key}: {e}"),
+        }
+    }
+
+    fn save(&mut self, what: &str, mut cfg: Config) {
+        cfg.sanitize();
+        if let Err(e) = cfg.save(&config::config_path()) {
+            log::error!("settings: could not save: {e}");
+            return;
+        }
+        log::info!("settings: {what} changed");
+        self.cfg = cfg;
+        self.changed = true;
+    }
+
+    /// The items of the top bar part `key` (`topbar.left` or `topbar.right`).
+    fn bar_part(&self, key: &str) -> Vec<BarItem> {
+        if key.ends_with("right") {
+            self.cfg.topbar.right.clone()
+        } else {
+            self.cfg.topbar.left.clone()
+        }
+    }
+
+    /// Shows a menu of `(command, text)` entries at the cursor; 0 is a
+    /// disabled line. Returns the picked command, or 0.
+    fn popup(&self, entries: &[(usize, &str)]) -> usize {
+        let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return 0 };
+        for (cmd, text) in entries {
+            let text = shell_win::wide(text);
+            let flags = if *cmd == 0 { MF_STRING | MF_GRAYED } else { MF_STRING };
+            unsafe {
+                let _ = AppendMenuW(menu, flags, *cmd, PCWSTR(text.as_ptr()));
+            }
+        }
+        let mut cursor = POINT::default();
+        unsafe {
+            let _ = GetCursorPos(&mut cursor);
+            let r = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN, cursor.x, cursor.y, None, self.hwnd, None);
+            let _ = DestroyMenu(menu);
+            r.0 as usize
+        }
+    }
+
+    /// The menu of top bar item `k` in the part of row `i`: move or remove it.
+    fn edit_chip(&mut self, key: &str, k: usize) {
+        let Some(&item) = self.bar_part(key).get(k) else { return };
+        let lang = self.lang;
+        let entries: Vec<(usize, &str)> =
+            settings::BAR_EDITS.iter().enumerate().map(|(n, (_, words))| (n + 1, words.get(lang))).collect();
+        let picked = self.popup(&entries);
+        if let Some((edit, _)) = picked.checked_sub(1).and_then(|n| settings::BAR_EDITS.get(n)) {
+            let mut cfg = self.cfg.clone();
+            cfg.topbar.edit(item, *edit);
+            self.save(key, cfg);
+        }
+    }
+
+    /// The menu of items not on the bar; the picked one joins this part.
+    fn add_chip(&mut self, key: &str) {
+        let lang = self.lang;
+        let unused = self.cfg.topbar.unused();
+        let mut entries: Vec<(usize, &str)> = vec![(0, settings::BAR_ADD.get(lang))];
+        if unused.is_empty() {
+            entries.push((0, settings::BAR_ALL_USED.get(lang)));
+        }
+        for (n, item) in unused.iter().enumerate() {
+            entries.push((n + 1, settings::bar_item_label(*item).get(lang)));
+        }
+        let picked = self.popup(&entries);
+        if let Some(item) = picked.checked_sub(1).and_then(|n| unused.get(n)) {
+            let mut cfg = self.cfg.clone();
+            cfg.topbar.add(*item, key.ends_with("right"));
+            self.save(key, cfg);
         }
     }
 
@@ -436,6 +544,8 @@ impl SettingsWindow {
                     self.apply(row.key, Value::String(options[k].0.to_string()));
                 }
             }
+            Hit::Chip(i, k) => self.edit_chip(rows[i].key, k),
+            Hit::Add(i) => self.add_chip(rows[i].key),
             Hit::Step(i, up) => {
                 let row = &rows[i];
                 if let Some(next) = settings::get(&self.cfg, row.key).and_then(|v| settings::step(&row.control, &v, up))

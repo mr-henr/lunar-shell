@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Arrange the top bar like a KDE panel: `[topbar] left` and `right` list
+  its items in order, and Settings > Top bar and island moves, removes and
+  adds them with a click. New `disk` item shows the system drive's use.
 - Power button at the start of the dock (`[dock] power_button`, on by
   default, also in Settings > Dock): lock, sign out, sleep, hibernate,
   restart and shut down, like the Start menu.

@@ -33,6 +33,60 @@ pub enum WinKeyAction {
     Launcher,
 }
 
+/// One item of the top bar, placed with `[topbar] left` and `right`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BarItem {
+    /// Opens the widgets panel (when widgets are on).
+    Widgets,
+    /// The running focus timer (only while it runs).
+    Pomodoro,
+    /// CPU and memory use (`show_cpu`, `show_ram`).
+    Stats,
+    /// Use of the system drive.
+    Disk,
+    /// Other apps' tray icons (`tray_icons`).
+    Tray,
+    /// Date and time.
+    Clock,
+    /// Wi-Fi and volume; opens the control center.
+    Quick,
+    /// Opens Windows' notification center.
+    Notifications,
+}
+
+impl BarItem {
+    /// Every item, in the order the settings offer them.
+    pub const ALL: [BarItem; 8] = [
+        BarItem::Widgets,
+        BarItem::Pomodoro,
+        BarItem::Stats,
+        BarItem::Disk,
+        BarItem::Tray,
+        BarItem::Clock,
+        BarItem::Quick,
+        BarItem::Notifications,
+    ];
+
+    /// The name used in `config.toml`.
+    pub fn key(self) -> &'static str {
+        match self {
+            BarItem::Widgets => "widgets",
+            BarItem::Pomodoro => "pomodoro",
+            BarItem::Stats => "stats",
+            BarItem::Disk => "disk",
+            BarItem::Tray => "tray",
+            BarItem::Clock => "clock",
+            BarItem::Quick => "quick",
+            BarItem::Notifications => "notifications",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<BarItem> {
+        BarItem::ALL.into_iter().find(|i| i.key() == key)
+    }
+}
+
 /// What draws Lunar's text and icons into composition surfaces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -447,6 +501,12 @@ pub struct TopBarConfig {
     pub reserve_space: bool,
     /// Show the apps' notification-area (tray) icons in the bar.
     pub tray_icons: bool,
+    /// Items on the left part of the bar, from the left edge inwards.
+    pub left: Vec<BarItem>,
+    /// Items on the right part of the bar, in order from left to right
+    /// (the last one sits at the right edge). The center belongs to the
+    /// island.
+    pub right: Vec<BarItem>,
 }
 
 impl Default for TopBarConfig {
@@ -462,7 +522,71 @@ impl Default for TopBarConfig {
             show_seconds: false,
             reserve_space: true,
             tray_icons: false,
+            left: vec![BarItem::Widgets, BarItem::Pomodoro, BarItem::Stats],
+            right: vec![BarItem::Tray, BarItem::Clock, BarItem::Quick, BarItem::Notifications],
         }
+    }
+}
+
+/// A change to the top bar's layout, made from the settings app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BarEdit {
+    /// One place towards the left of the screen.
+    Left,
+    /// One place towards the right of the screen.
+    Right,
+    /// To the other part of the bar, at its inner end (next to the center).
+    OtherSide,
+    Remove,
+}
+
+impl TopBarConfig {
+    /// Applies `edit` to `item`, wherever it is. Moving past the inner end
+    /// of a part carries the item over to the other part, so it can reach
+    /// any place with the arrows alone.
+    pub fn edit(&mut self, item: BarItem, edit: BarEdit) {
+        let on_left = self.left.contains(&item);
+        let (list, other) = if on_left { (&mut self.left, &mut self.right) } else { (&mut self.right, &mut self.left) };
+        let Some(i) = list.iter().position(|x| *x == item) else { return };
+        // The left part's inner end is its last item; the right part's is its first.
+        let inward = if on_left { BarEdit::Right } else { BarEdit::Left };
+        match edit {
+            BarEdit::Remove => {
+                list.remove(i);
+            }
+            BarEdit::OtherSide => {
+                list.remove(i);
+                if on_left {
+                    other.insert(0, item);
+                } else {
+                    other.push(item);
+                }
+            }
+            e if e == inward && (if on_left { i + 1 == list.len() } else { i == 0 }) => {
+                self.edit(item, BarEdit::OtherSide);
+            }
+            BarEdit::Left if i > 0 => list.swap(i, i - 1),
+            BarEdit::Right if i + 1 < list.len() => list.swap(i, i + 1),
+            _ => {}
+        }
+    }
+
+    /// Adds `item` (if missing) at the inner end of the right part when
+    /// `right`, else of the left part.
+    pub fn add(&mut self, item: BarItem, right: bool) {
+        if self.left.contains(&item) || self.right.contains(&item) {
+            return;
+        }
+        if right {
+            self.right.insert(0, item);
+        } else {
+            self.left.push(item);
+        }
+    }
+
+    /// Items in neither part.
+    pub fn unused(&self) -> Vec<BarItem> {
+        BarItem::ALL.into_iter().filter(|i| !self.left.contains(i) && !self.right.contains(i)).collect()
     }
 }
 
@@ -705,6 +829,16 @@ impl Config {
         d.animation_ms = d.animation_ms.clamp(0, 1000);
         d.scale = if d.scale.is_finite() { d.scale.clamp(0.5, 2.0) } else { 1.0 };
         d.autohide_delay_ms = d.autohide_delay_ms.clamp(0, 5000);
+        // Each bar item at most once: the left part wins.
+        let t = &mut self.topbar;
+        let mut seen = Vec::new();
+        for list in [&mut t.left, &mut t.right] {
+            list.retain(|item| {
+                let fresh = !seen.contains(item);
+                seen.push(*item);
+                fresh
+            });
+        }
         self.clipboard.max_items = self.clipboard.max_items.clamp(10, 5000);
         self.converter.jpeg_quality = self.converter.jpeg_quality.clamp(0.1, 1.0);
         self.converter.radius = self.converter.radius.clamp(100.0, 260.0);
@@ -791,11 +925,41 @@ mod tests {
 
     #[test]
     fn partial_file_fills_defaults() {
+        let cfg =
+            Config::from_toml("[topbar]\nleft = [\"clock\", \"stats\", \"clock\"]\nright = [\"stats\", \"disk\"]\n")
+                .unwrap();
+        assert_eq!(cfg.topbar.left, vec![BarItem::Clock, BarItem::Stats]);
+        assert_eq!(cfg.topbar.right, vec![BarItem::Disk]);
+        assert_eq!(Config::default().topbar.right.last(), Some(&BarItem::Notifications));
         let cfg = Config::from_toml("[dock]\nposition = \"left\"\n").unwrap();
         assert_eq!(cfg.dock.position, DockPosition::Left);
         assert_eq!(cfg.dock.icon_size, DockConfig::default().icon_size);
         assert_eq!(cfg.shell.win_key, WinKeyAction::Launcher);
         assert_eq!(cfg.launcher.default_kinds.len(), 5);
+    }
+
+    #[test]
+    fn top_bar_items_move_across_both_parts() {
+        use BarItem::*;
+        let mut t =
+            TopBarConfig { left: vec![Widgets, Stats], right: vec![Clock, Notifications], ..Default::default() };
+        t.edit(Widgets, BarEdit::Right);
+        assert_eq!(t.left, vec![Stats, Widgets]);
+        // Past the inner end of the left part: over to the right part.
+        t.edit(Widgets, BarEdit::Right);
+        assert_eq!((t.left.clone(), t.right.clone()), (vec![Stats], vec![Widgets, Clock, Notifications]));
+        t.edit(Widgets, BarEdit::Left);
+        assert_eq!((t.left.clone(), t.right.clone()), (vec![Stats, Widgets], vec![Clock, Notifications]));
+        t.edit(Notifications, BarEdit::Right);
+        assert_eq!(t.right, vec![Clock, Notifications]);
+        t.edit(Notifications, BarEdit::OtherSide);
+        assert_eq!(t.left, vec![Stats, Widgets, Notifications]);
+        t.edit(Stats, BarEdit::Remove);
+        assert!(t.unused().contains(&Stats));
+        t.add(Stats, true);
+        assert_eq!(t.right, vec![Stats, Clock]);
+        t.add(Stats, false);
+        assert_eq!(t.left, vec![Widgets, Notifications]);
     }
 
     #[test]
