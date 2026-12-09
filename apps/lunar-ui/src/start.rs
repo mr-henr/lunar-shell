@@ -291,6 +291,8 @@ pub struct StartMenu {
     base: (f32, f32),
     /// The slide-in is running; the window has no rounded shape until it ends.
     sliding: bool,
+    /// Height of the list area at the last render, for scrolling limits.
+    list_area: f32,
 }
 
 fn rgb(hex: &str) -> (u8, u8, u8) {
@@ -363,6 +365,7 @@ impl StartMenu {
             slide: ((0, 1), (0.0, 0.0)),
             base: (0.0, 0.0),
             sliding: false,
+            list_area: 0.0,
         };
         // Ready before the first press, so the collections show at once.
         menu.load_apps();
@@ -1063,6 +1066,17 @@ impl StartMenu {
         n
     }
 
+    /// The first line shown when the list is scrolled to its end: the
+    /// last lines then fill the list's area exactly.
+    fn last_first(&self, kind: ListKind) -> usize {
+        let len = self.list_len(kind);
+        let mut first = len;
+        while first > 0 && self.lines_fitting(kind, first - 1, self.list_area) >= len - (first - 1) {
+            first -= 1;
+        }
+        first
+    }
+
     fn list_len(&self, kind: ListKind) -> usize {
         match kind {
             ListKind::All => self.lines.len(),
@@ -1073,6 +1087,8 @@ impl StartMenu {
 
     fn render_list(&mut self, x: f32, top: f32, w: f32, bottom: f32, kind: ListKind) -> Result<()> {
         let s = self.scale;
+        self.list_area = bottom - top;
+        self.list_first = self.list_first.min(self.last_first(kind));
         let fit = self.lines_fitting(kind, self.list_first, bottom - top);
         let mut y = top;
         for i in self.list_first..self.list_first + fit {
@@ -1080,7 +1096,9 @@ impl StartMenu {
                 ListKind::All => match self.lines[i] {
                     // The letter sits in a gutter beside its first app
                     // instead of taking a line of its own.
-                    ListLine::Header(letter) => self.letter_badge(letter, x, y)?,
+                    // A letter whose app is below the fold waits for it.
+                    ListLine::Header(letter) if i + 1 < self.list_first + fit => self.letter_badge(letter, x, y)?,
+                    ListLine::Header(_) => {}
                     ListLine::App(a) => {
                         let lh = LINE_APP * s;
                         let (name, target) = self.apps[a].clone();
@@ -1628,7 +1646,6 @@ impl StartMenu {
 
     fn on_wheel(&mut self, delta: i16) {
         let up = delta > 0;
-        let s = self.scale;
         let list = if self.phases() {
             Some(match self.tab {
                 Tab::All => ListKind::All,
@@ -1642,8 +1659,7 @@ impl StartMenu {
         };
         match list {
             Some(kind) => {
-                let fit = self.lines_fitting(kind, self.list_first, self.height - 200.0 * s).max(1);
-                let max = self.list_len(kind).saturating_sub(fit);
+                let max = self.last_first(kind);
                 let next = if up {
                     self.list_first.saturating_sub(WHEEL_LINES)
                 } else {

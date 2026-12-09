@@ -173,6 +173,8 @@ pub fn force_foreground(hwnd: HWND) {
         }
         let _ = SetForegroundWindow(hwnd);
         let _ = BringWindowToTop(hwnd);
+        // Keyboard focus too: foreground alone can leave keys going nowhere.
+        let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(hwnd));
         if attach {
             let _ = AttachThreadInput(me, fg_thread, false);
         }

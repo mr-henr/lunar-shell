@@ -202,6 +202,9 @@ fn create_radial(comp: &Rc<Composition>, cfg: &Config, lang: Lang) -> Option<Rad
 /// Reads the Windows look again after a settings broadcast (dock timer).
 const TIMER_THEME: usize = 41;
 const THEME_RECHECK_MS: u32 = 600;
+/// Gives memory back once the surfaces have settled after a settings change.
+const TIMER_TRIM: usize = 42;
+const TRIM_AFTER_MS: u32 = 3000;
 
 struct App {
     comp: Rc<Composition>,
@@ -322,6 +325,15 @@ impl App {
             WM_MBUTTONUP => d.on_click(lparam_point(lparam), true),
             WM_RBUTTONUP => d.on_context_menu(lparam_point(lparam)),
             WM_TIMER if wparam.0 == crate::smoke::TIMER_SMOKE => self.smoke_tick(),
+            WM_TIMER if wparam.0 == TIMER_TRIM => {
+                unsafe {
+                    let _ = KillTimer(Some(d.hwnd()), TIMER_TRIM);
+                }
+                // Old surfaces of a relaid dock or bar are gone by now:
+                // let the driver and the heap release their memory.
+                self.comp.graphics.trim();
+                shell_win::sysinfo::compact_heap();
+            }
             WM_TIMER if wparam.0 == TIMER_THEME => {
                 unsafe {
                     let _ = KillTimer(Some(d.hwnd()), TIMER_THEME);
@@ -637,6 +649,9 @@ impl App {
         self.cfg = cfg;
         if moved {
             self.on_display_change();
+        }
+        unsafe {
+            SetTimer(Some(self.dock.hwnd()), TIMER_TRIM, TRIM_AFTER_MS, None);
         }
     }
 
