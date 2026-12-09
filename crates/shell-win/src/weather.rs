@@ -7,7 +7,9 @@
 //! kept as a fallback.
 
 use lunar_core::i18n::Lang;
-use lunar_core::widgets::{forecast_url, geocode_url, parse_forecast, parse_geocode, Place, Weather};
+use lunar_core::widgets::{
+    forecast_url, geocode_url, offset_url, parse_forecast, parse_geocode, parse_offset, Place, Weather, WorldClock,
+};
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Foundation::Uri;
 use windows::Web::Http::HttpClient;
@@ -37,6 +39,8 @@ pub enum Reply {
     Forecast(Result<Weather, Failure>),
     /// A city name was looked up.
     Place(Result<Place, Failure>),
+    /// A world clock was added or checked again.
+    Clock(Result<WorldClock, Failure>),
 }
 
 /// Closes a WinHTTP handle when dropped.
@@ -189,4 +193,24 @@ pub fn find_place(hwnd: HWND, message: u32, name: String, lang: Lang) {
         }
         Reply::Place(result)
     });
+}
+
+/// The UTC offset of `place` today.
+fn clock_for(place: Place, today: String) -> Result<WorldClock, Failure> {
+    let offset = get(&offset_url(&place))?;
+    let utc_offset_seconds = parse_offset(&offset).ok_or(Failure::NotFound)?;
+    Ok(WorldClock { place, utc_offset_seconds, checked: today })
+}
+
+/// Looks up a city for a world clock. `today` is stored as the check date.
+pub fn find_clock(hwnd: HWND, message: u32, name: String, lang: Lang, today: String) {
+    run(hwnd, message, move || {
+        let place = get(&geocode_url(&name, lang)).and_then(|json| parse_geocode(&json).ok_or(Failure::NotFound));
+        Reply::Clock(place.and_then(|p| clock_for(p, today)))
+    });
+}
+
+/// Checks a world clock's offset again (summer time may have changed).
+pub fn check_clock(hwnd: HWND, message: u32, place: Place, today: String) {
+    run(hwnd, message, move || Reply::Clock(clock_for(place, today)));
 }

@@ -73,7 +73,62 @@ pub struct WidgetData {
     /// Focus sessions finished on `pomodoro_day` (a `YYYY-MM-DD` date).
     pub pomodoros: u32,
     pub pomodoro_day: String,
+    /// World clocks, in the order they were added.
+    #[serde(default)]
+    pub clocks: Vec<WorldClock>,
+    /// Folder the photo widget shows pictures from.
+    #[serde(default)]
+    pub photo_folder: String,
     next_id: u64,
+}
+
+/// A city's clock: its offset from UTC, looked up once a day (so summer
+/// time is followed) with Open-Meteo.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WorldClock {
+    pub place: Place,
+    pub utc_offset_seconds: i32,
+    /// `YYYY-MM-DD` of the last lookup.
+    pub checked: String,
+}
+
+/// World clocks kept at most.
+pub const MAX_CLOCKS: usize = 4;
+
+impl WorldClock {
+    /// Local time there as (hour, minute), from UTC minutes since midnight.
+    pub fn time(&self, utc_minutes: i32) -> (u32, u32) {
+        let m = (utc_minutes + self.utc_offset_seconds / 60).rem_euclid(24 * 60);
+        ((m / 60) as u32, (m % 60) as u32)
+    }
+
+    /// Difference from local time, such as "+4h", "-3h30" or "".
+    pub fn difference(&self, local_offset_seconds: i32) -> String {
+        let d = (self.utc_offset_seconds - local_offset_seconds) / 60;
+        if d == 0 {
+            return String::new();
+        }
+        let sign = if d > 0 { '+' } else { '-' };
+        let (h, m) = (d.abs() / 60, d.abs() % 60);
+        if m == 0 {
+            format!("{sign}{h}h")
+        } else {
+            format!("{sign}{h}h{m:02}")
+        }
+    }
+}
+
+/// Open-Meteo request whose answer carries the place's UTC offset.
+pub fn offset_url(place: &Place) -> String {
+    format!(
+        "https://api.open-meteo.com/v1/forecast?latitude={:.4}&longitude={:.4}&current=is_day&timezone=auto",
+        place.latitude, place.longitude
+    )
+}
+
+pub fn parse_offset(json: &str) -> Option<i32> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    v.get("utc_offset_seconds")?.as_i64().map(|s| s as i32)
 }
 
 fn clean(text: &str) -> Option<String> {
@@ -675,6 +730,22 @@ mod tests {
         let p = parse_geocode(geo).unwrap();
         assert_eq!(p.name, "São Paulo, Brasil");
         assert!(parse_geocode(r#"{"generationtime_ms":0.5}"#).is_none());
+    }
+
+    #[test]
+    fn world_clocks_follow_their_offset() {
+        let place = Place { name: "Lisboa".into(), latitude: 38.7, longitude: -9.1 };
+        let c = WorldClock { place, utc_offset_seconds: 0, checked: String::new() };
+        assert_eq!(c.time(23 * 60 + 30), (23, 30));
+        let tokyo = WorldClock { utc_offset_seconds: 9 * 3600, ..c.clone() };
+        assert_eq!(tokyo.time(23 * 60 + 30), (8, 30));
+        let behind = WorldClock { utc_offset_seconds: -3 * 3600, ..c.clone() };
+        assert_eq!(behind.time(60), (22, 0));
+        assert_eq!(c.difference(-3 * 3600), "+3h");
+        assert_eq!(behind.difference(-3 * 3600), "");
+        let india = WorldClock { utc_offset_seconds: 5 * 3600 + 1800, ..c };
+        assert_eq!(india.difference(0), "+5h30");
+        assert_eq!(parse_offset(r#"{"utc_offset_seconds":-10800}"#), Some(-10800));
     }
 
     #[test]

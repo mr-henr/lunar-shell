@@ -10,6 +10,7 @@ use lunar_core::config::{self, WidgetsConfig};
 use lunar_core::i18n::{tr, Lang, Text};
 use lunar_core::widgets::{
     calendar_names, clock, describe, month_grid, Column, Phase, Pomodoro, PomodoroTimes, Weather, WidgetData,
+    MAX_CLOCKS,
 };
 use shell_win::media::Artwork;
 use shell_win::notifications::Toast;
@@ -30,7 +31,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, KillTimer, SetTimer, SetWindowPos, ShowWindow, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, WM_ACTIVATEAPP, WM_APP,
-    WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONUP, WM_TIMER,
+    WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEWHEEL, WM_RBUTTONUP, WM_TIMER,
 };
 use windows::UI::Composition::{CompositionSurfaceBrush, ContainerVisual, SpriteVisual};
 
@@ -40,6 +41,9 @@ pub const WM_WIDGETS_WEATHER: u32 = WM_APP + 60;
 const TIMER_FOCUS: usize = 60;
 const TIMER_POMODORO: usize = 61;
 const TIMER_WEATHER: usize = 62;
+const TIMER_PHOTO: usize = 63;
+/// Minutes the clocks are redrawn on while the widgets show.
+const TIMER_MINUTE: usize = 64;
 const FOCUS_POLL_MS: u32 = 150;
 const FOCUS_GRACE: Duration = Duration::from_millis(1000);
 
@@ -80,6 +84,7 @@ enum Field {
     Note,
     Card,
     City,
+    Clock,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,6 +101,10 @@ enum Hit {
     Card(u64),
     /// Calendar month back (-1) or forward (1).
     Month(i32),
+    /// The world clocks card (left click adds, right click on a row removes).
+    AddClock,
+    Clock(usize),
+    Photo,
 }
 
 /// Font, size in logical pixels, weight and alpha of a text run.
@@ -180,6 +189,15 @@ pub struct Widgets {
     month_offset: i32,
     /// On the desktop and brought to the front to type in.
     desktop_front: bool,
+    /// Content scrolled out at the top, in pixels, when it is taller than
+    /// the screen.
+    scroll: f32,
+    /// Height of the window (the content, or the screen when taller).
+    window_h: f32,
+    clock_error: Option<Text>,
+    /// The picture shown, by index in the folder, and its brush and size.
+    photo_index: usize,
+    photo: Option<(String, CompositionSurfaceBrush, f32, f32)>,
     was_on_desktop: bool,
     field: Field,
     input: String,
@@ -298,6 +316,11 @@ impl Widgets {
             weather_busy: false,
             month_offset: 0,
             desktop_front: false,
+            scroll: 0.0,
+            window_h: 0.0,
+            clock_error: None,
+            photo_index: 0,
+            photo: None,
             was_on_desktop: false,
             field: Field::None,
             input: String::new(),
@@ -314,6 +337,8 @@ impl Widgets {
         };
         widgets.refresh_weather();
         widgets.schedule_weather();
+        widgets.check_clocks();
+        widgets.schedule_photo();
         widgets.sync_desktop();
         Ok(widgets)
     }
@@ -331,7 +356,9 @@ impl Widgets {
             self.desktop_front = false;
             self.place();
             self.visible = true;
+            self.load_photo();
             self.render();
+            self.minute_timer();
             unsafe {
                 let _ = KillTimer(Some(self.hwnd), TIMER_FOCUS);
                 let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
@@ -359,7 +386,9 @@ impl Widgets {
             self.refresh_weather();
         }
         self.schedule_weather();
+        self.schedule_photo();
         if self.visible {
+            self.load_photo();
             self.render();
         }
         self.sync_desktop();
@@ -436,9 +465,12 @@ impl Widgets {
         self.field = Field::None;
         self.input.clear();
         self.month_offset = 0;
+        self.scroll = 0.0;
         self.place();
+        self.load_photo();
         self.render();
         self.visible = true;
+        self.minute_timer();
         self.shown_at = Instant::now();
         self.had_focus = false;
         unsafe {
@@ -519,6 +551,8 @@ impl Widgets {
         let max_h = (work.bottom - work.top - 2 * margin).max(200);
         let h = (self.height.ceil() as i32).min(max_h);
         let w = self.width as i32;
+        self.window_h = h as f32;
+        self.scroll = self.scroll.clamp(0.0, (self.height - self.window_h).max(0.0));
         // On the desktop: at the right, behind every window unless brought
         // forward to type in. As a panel: at the left, above everything.
         let desktop = self.on_desktop();
@@ -546,6 +580,17 @@ impl Widgets {
     fn schedule_weather(&self) {
         unsafe {
             SetTimer(Some(self.hwnd), TIMER_WEATHER, self.cfg.weather_minutes.max(10) * 60_000, None);
+        }
+    }
+
+    /// Redraws at the next minute while world clocks are shown.
+    fn minute_timer(&self) {
+        unsafe {
+            if self.cfg.world_clocks && !self.data.clocks.is_empty() && self.visible {
+                SetTimer(Some(self.hwnd), TIMER_MINUTE, sysinfo::ms_until_next(false) + 20, None);
+            } else {
+                let _ = KillTimer(Some(self.hwnd), TIMER_MINUTE);
+            }
         }
     }
 
@@ -585,6 +630,26 @@ impl Widgets {
             }
             Reply::Place(Err(Failure::NotFound)) => self.weather_error = Some(Text::CityNotFound),
             Reply::Place(Err(Failure::Network(_))) => self.weather_error = Some(Text::Offline),
+            Reply::Clock(Ok(clock)) => {
+                let count = self.data.clocks.len();
+                match self.data.clocks.iter_mut().find(|c| c.place == clock.place) {
+                    Some(c) => *c = clock,
+                    None if count < MAX_CLOCKS => {
+                        log::info!("widgets: world clock added");
+                        self.data.clocks.push(clock);
+                    }
+                    None => {}
+                }
+                self.save();
+                self.clock_error = None;
+                if self.field == Field::Clock {
+                    self.field = Field::None;
+                    self.input.clear();
+                }
+                self.minute_timer();
+            }
+            Reply::Clock(Err(Failure::NotFound)) => self.clock_error = Some(Text::CityNotFound),
+            Reply::Clock(Err(Failure::Network(_))) => self.clock_error = Some(Text::Offline),
         }
         if self.visible {
             self.render();
@@ -685,7 +750,7 @@ impl Widgets {
             10 if self.field == Field::Note => self.focus(Field::None),
             9 => {
                 let next = match self.field {
-                    Field::None | Field::City => Field::Task,
+                    Field::None | Field::City | Field::Clock => Field::Task,
                     Field::Task => Field::Note,
                     Field::Note => Field::Card,
                     Field::Card => Field::Task,
@@ -736,6 +801,12 @@ impl Widgets {
                     weather::find_place(self.hwnd, WM_WIDGETS_WEATHER, name, self.lang);
                 }
             }
+            Field::Clock => {
+                let name = self.input.trim().to_string();
+                if !name.is_empty() {
+                    weather::find_clock(self.hwnd, WM_WIDGETS_WEATHER, name, self.lang, sysinfo::today());
+                }
+            }
             Field::Note => self.push_text("\n"),
             Field::None => {}
         }
@@ -777,6 +848,24 @@ impl Widgets {
                 self.pomodoro_timer();
             }
             (Some(Hit::Month(step)), false) => self.month_offset += step,
+            (Some(Hit::AddClock), false) if self.data.clocks.len() < MAX_CLOCKS => {
+                self.clock_error = None;
+                self.focus(Field::Clock);
+            }
+            (Some(Hit::Clock(i)), true) => {
+                if i < self.data.clocks.len() {
+                    self.data.clocks.remove(i);
+                    self.save();
+                }
+            }
+            (Some(Hit::Photo), false) if self.data.photo_folder.is_empty() || self.photo.is_none() => {
+                self.pick_photo_folder();
+            }
+            (Some(Hit::Photo), false) => {
+                self.photo_index += 1;
+                self.load_photo();
+            }
+            (Some(Hit::Photo), true) => self.pick_photo_folder(),
             (Some(Hit::TaskField), _) => self.focus(Field::Task),
             (Some(Hit::Task(id)), false) => {
                 self.data.toggle_task(id);
@@ -873,7 +962,7 @@ impl Widgets {
         self.hits.clear();
         self.pool.begin();
 
-        let mut y = pad;
+        let mut y = pad - self.scroll;
         let inner = w - 2.0 * pad;
         let half = (inner - gap) / 2.0;
         let top_h = TOP_H * s;
@@ -884,12 +973,19 @@ impl Widgets {
         if self.cfg.calendar {
             y += self.calendar_card(pad, y, inner)? + gap;
         }
+        if self.cfg.world_clocks {
+            y += self.clocks_card(pad, y, inner)? + gap;
+        }
+        if self.cfg.photos {
+            y += self.photo_card(pad, y, inner)? + gap;
+        }
         y += self.tasks_card(pad, y, inner)? + gap;
         y += self.note_card(pad, y, inner)? + gap;
         y += self.board_card(pad, y, inner)? + gap;
 
-        self.height = y - gap + pad;
-        self.glass.set_bounds(0.0, 0.0, w, self.height)?;
+        self.height = y + self.scroll - gap + pad;
+        let window_h = if self.window_h > 0.0 { self.window_h.min(self.height) } else { self.height };
+        self.glass.set_bounds(0.0, 0.0, w, window_h)?;
         self.pool.end()
     }
 
@@ -1068,6 +1164,175 @@ impl Widgets {
             }
         }
         Ok(h)
+    }
+
+    /// Other cities' times; returns the height.
+    fn clocks_card(&mut self, x: f32, y: f32, w: f32) -> Result<f32> {
+        let s = self.scale;
+        let p = CARD_PAD * s;
+        let lang = self.lang;
+        let clocks = self.data.clocks.clone();
+        let typing = self.field == Field::Clock;
+        let row = 24.0 * s;
+        let error = if typing && self.clock_error.is_some() { 16.0 * s } else { 0.0 };
+        let extra = if typing { FIELD_H * s + 8.0 * s + error } else { 0.0 };
+        let rows = clocks.len().max(usize::from(!typing)) as f32;
+        let h = p + 22.0 * s + rows * row + extra + p - 4.0 * s;
+        self.rect(x, y, w, h, 14.0 * s, card_color())?;
+        let max = w - 2.0 * p;
+        self.header(tr(lang, Text::WorldClocks), x + p, y + p, max - 30.0 * s)?;
+        if clocks.len() < MAX_CLOCKS {
+            let d = 22.0 * s;
+            let bx = x + w - p - d;
+            self.rect(bx, y + p - 2.0 * s, d, d, d / 2.0, crate::theme::ink(22))?;
+            let style = Style(TEXT_FONT, 14.0, Weight::SemiBold, 220);
+            let (gw, gh) = self.measure("+", style, d)?;
+            self.text("+", style, d, bx + (d - gw) / 2.0, y + p - 2.0 * s + (d - gh) / 2.0)?;
+            self.hits.push((bx, y + p - 2.0 * s, bx + d, y + p - 2.0 * s + d, Hit::AddClock));
+        }
+        let mut ty = y + p + 26.0 * s;
+        if typing {
+            let placeholder = tr(lang, Text::AddClock);
+            self.field(Field::Clock, placeholder, x + p - 4.0 * s, ty, max + 8.0 * s, Hit::AddClock)?;
+            ty += FIELD_H * s + 8.0 * s;
+            if let Some(err) = self.clock_error {
+                let style = Style(TEXT_FONT, 11.0, Weight::Regular, 190);
+                let (_, eh) = self.text(tr(lang, err), style, max, x + p, ty - 6.0 * s)?;
+                ty += eh;
+            }
+        } else if clocks.is_empty() {
+            let style = Style(TEXT_FONT, 12.0, Weight::Regular, 170);
+            self.text(tr(lang, Text::AddClock), style, max, x + p, ty)?;
+            self.hits.push((x, y, x + w, y + h, Hit::AddClock));
+            return Ok(h);
+        }
+        let (utc, local) = sysinfo::utc_minutes_and_offset();
+        for (i, c) in clocks.iter().enumerate() {
+            let city = c.place.name.split(',').next().unwrap_or(&c.place.name).trim().to_string();
+            let (hh, mm) = c.time(utc);
+            let time = format!("{hh:02}:{mm:02}");
+            let diff = c.difference(local);
+            self.text(&city, Style(TEXT_FONT, 12.5, Weight::Regular, 225), max * 0.55, x + p, ty)?;
+            let big = Style(TEXT_FONT, 13.0, Weight::SemiBold, 240);
+            let (tw, _) = self.measure(&time, big, max)?;
+            let small = Style(TEXT_FONT, 11.0, Weight::Regular, 150);
+            let (dw, _) = self.measure(&diff, small, max)?;
+            let right = x + w - p;
+            self.text(&time, big, max, right - tw, ty - 1.0 * s)?;
+            if !diff.is_empty() {
+                self.text(&diff, small, max, right - tw - 10.0 * s - dw, ty + 1.0 * s)?;
+            }
+            self.hits.push((x, ty - 3.0 * s, x + w, ty + row - 3.0 * s, Hit::Clock(i)));
+            ty += row;
+        }
+        Ok(h)
+    }
+
+    /// One picture from the chosen folder; returns the height.
+    fn photo_card(&mut self, x: f32, y: f32, w: f32) -> Result<f32> {
+        let s = self.scale;
+        let p = CARD_PAD * s;
+        let lang = self.lang;
+        self.hits.push((x, y, x + w, y + 0.0, Hit::Photo));
+        if self.data.photo_folder.is_empty() || self.photo.is_none() {
+            let h = 64.0 * s;
+            self.rect(x, y, w, h, 14.0 * s, card_color())?;
+            self.header(tr(lang, Text::Photos), x + p, y + p - 2.0 * s, w - 2.0 * p)?;
+            let msg = if self.data.photo_folder.is_empty() { Text::ChoosePhotoFolder } else { Text::NoPhotos };
+            let style = Style(TEXT_FONT, 12.0, Weight::Regular, 170);
+            self.text(tr(lang, msg), style, w - 2.0 * p, x + p, y + p + 20.0 * s)?;
+            self.hits.pop();
+            self.hits.push((x, y, x + w, y + h, Hit::Photo));
+            return Ok(h);
+        }
+        let (_, brush, iw, ih) = self.photo.clone().expect("checked above");
+        // Fit the card's width, at most 3:4 tall, keeping the picture's shape.
+        let h = (w * ih / iw.max(1.0)).clamp(120.0 * s, w * 0.75);
+        self.rect(x, y, w, h, 14.0 * s, card_color())?;
+        let inset = 4.0 * s;
+        let sprite = self.pool.sprite(&self.comp)?;
+        brush.SetStretch(windows::UI::Composition::CompositionStretch::UniformToFill)?;
+        sprite.SetBrush(&brush)?;
+        sprite.SetSize(Vector2 { x: w - 2.0 * inset, y: h - 2.0 * inset })?;
+        sprite.SetOffset(Vector3 { x: (x + inset).round(), y: (y + inset).round(), z: 0.0 })?;
+        self.hits.pop();
+        self.hits.push((x, y, x + w, y + h, Hit::Photo));
+        Ok(h)
+    }
+
+    /// Pictures in the photo folder, sorted by name.
+    fn photo_files(&self) -> Vec<String> {
+        const EXT: [&str; 7] = ["jpg", "jpeg", "png", "bmp", "gif", "webp", "heic"];
+        let Ok(dir) = std::fs::read_dir(&self.data.photo_folder) else { return Vec::new() };
+        let mut files: Vec<String> = dir
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| {
+                p.extension().and_then(|e| e.to_str()).is_some_and(|e| EXT.contains(&e.to_lowercase().as_str()))
+            })
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
+        files.sort();
+        files
+    }
+
+    /// Loads the picture at `photo_index` (wrapping around).
+    fn load_photo(&mut self) {
+        if !self.cfg.photos || self.data.photo_folder.is_empty() {
+            self.photo = None;
+            return;
+        }
+        let files = self.photo_files();
+        if files.is_empty() {
+            self.photo = None;
+            return;
+        }
+        self.photo_index %= files.len();
+        let path = files[self.photo_index].clone();
+        if self.photo.as_ref().is_some_and(|(p, ..)| *p == path) {
+            return;
+        }
+        let px = (WIDTH * self.scale).round() as i32;
+        let loaded = shell_win::icons::thumbnail(&path, px).and_then(|img| {
+            self.comp
+                .graphics
+                .image_brush(img.width, img.height, &img.bgra, img.width.max(img.height))
+                .ok()
+                .map(|b| (b, img.width as f32, img.height as f32))
+        });
+        self.photo = loaded.map(|(b, w, h)| (path, b, w, h));
+    }
+
+    fn schedule_photo(&self) {
+        unsafe {
+            if self.cfg.photos && !self.data.photo_folder.is_empty() {
+                SetTimer(Some(self.hwnd), TIMER_PHOTO, self.cfg.photo_minutes.max(1) * 60_000, None);
+            } else {
+                let _ = KillTimer(Some(self.hwnd), TIMER_PHOTO);
+            }
+        }
+    }
+
+    fn pick_photo_folder(&mut self) {
+        if let Some(folder) = shell_win::dialogs::pick_folder(self.hwnd) {
+            log::info!("widgets: photo folder chosen");
+            self.data.photo_folder = folder;
+            self.photo_index = 0;
+            self.photo = None;
+            self.save();
+            self.load_photo();
+            self.schedule_photo();
+        }
+    }
+
+    /// Checks each world clock's offset again once a day.
+    fn check_clocks(&mut self) {
+        let today = sysinfo::today();
+        for c in &self.data.clocks {
+            if c.checked != today {
+                weather::check_clock(self.hwnd, WM_WIDGETS_WEATHER, c.place.clone(), today.clone());
+            }
+        }
     }
 
     fn pomodoro_card(&mut self, x: f32, y: f32, w: f32, h: f32) -> Result<()> {
@@ -1343,7 +1608,31 @@ impl Widgets {
             }
             WM_TIMER if wparam.0 == TIMER_FOCUS => self.check_focus(),
             WM_TIMER if wparam.0 == TIMER_POMODORO => self.on_pomodoro_tick(),
-            WM_TIMER if wparam.0 == TIMER_WEATHER => self.refresh_weather(),
+            WM_TIMER if wparam.0 == TIMER_WEATHER => {
+                self.refresh_weather();
+                self.check_clocks();
+            }
+            WM_TIMER if wparam.0 == TIMER_PHOTO => {
+                self.photo_index += 1;
+                self.load_photo();
+                if self.visible {
+                    self.render();
+                }
+            }
+            WM_TIMER if wparam.0 == TIMER_MINUTE => {
+                self.minute_timer();
+                if self.visible {
+                    self.render();
+                }
+            }
+            WM_MOUSEWHEEL => {
+                let delta = ((wparam.0 >> 16) & 0xFFFF) as u16 as i16;
+                let room = (self.height - self.window_h).max(0.0);
+                if room > 0.0 {
+                    self.scroll = (self.scroll - f32::from(delta) / 120.0 * 48.0 * self.scale).clamp(0.0, room);
+                    self.render();
+                }
+            }
             WM_WIDGETS_WEATHER => {
                 // SAFETY: posted by the weather thread with a leaked box.
                 let reply = *unsafe { Box::from_raw(lparam.0 as *mut Reply) };

@@ -454,6 +454,12 @@ pub struct WidgetsConfig {
     /// Keep the widgets on the desktop, behind the windows, instead of a
     /// panel that opens and closes.
     pub on_desktop: bool,
+    /// Clocks of other cities.
+    pub world_clocks: bool,
+    /// Pictures from a folder, one at a time.
+    pub photos: bool,
+    /// Minutes between pictures.
+    pub photo_minutes: u32,
 }
 
 impl Default for WidgetsConfig {
@@ -471,6 +477,9 @@ impl Default for WidgetsConfig {
             pomodoro_in_topbar: true,
             calendar: true,
             on_desktop: false,
+            world_clocks: true,
+            photos: true,
+            photo_minutes: 10,
         }
     }
 }
@@ -935,6 +944,7 @@ impl Config {
         let w = &mut self.widgets;
         w.weather_minutes = w.weather_minutes.clamp(10, 240);
         w.focus_minutes = w.focus_minutes.clamp(1, 180);
+        w.photo_minutes = w.photo_minutes.clamp(1, 1440);
         w.short_break_minutes = w.short_break_minutes.clamp(1, 60);
         w.long_break_minutes = w.long_break_minutes.clamp(1, 120);
         w.long_break_every = w.long_break_every.clamp(1, 12);

@@ -161,6 +161,23 @@ pub fn local_now() -> (u16, u16, u16, u16, u16) {
     (t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute)
 }
 
+/// Minutes since midnight in UTC, and the local offset from UTC in
+/// seconds (summer time included).
+pub fn utc_minutes_and_offset() -> (i32, i32) {
+    use windows::Win32::System::SystemInformation::GetSystemTime;
+    let (utc, local) = unsafe { (GetSystemTime(), GetLocalTime()) };
+    let minutes = |h: u16, m: u16| i32::from(h) * 60 + i32::from(m);
+    let u = minutes(utc.wHour, utc.wMinute);
+    let mut diff = minutes(local.wHour, local.wMinute) - u;
+    // Across midnight the days differ: bring the offset into -12h..+14h.
+    if diff > 14 * 60 {
+        diff -= 24 * 60;
+    } else if diff < -12 * 60 {
+        diff += 24 * 60;
+    }
+    (u, diff * 60)
+}
+
 /// This process's own usage: memory now and CPU time so far.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ProcessUsage {

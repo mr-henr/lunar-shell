@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- World clocks (`[widgets] world_clocks`) and a photo frame
+  (`[widgets] photos`, `photo_minutes`) in the widgets. The panel scrolls
+  with the wheel when it is taller than the screen.
 - Month calendar in the widgets (`[widgets] calendar`), today marked.
 - Widgets on the desktop (`[widgets] on_desktop`): always visible at the
   right, behind the windows; `Win + W` or a click brings them forward.

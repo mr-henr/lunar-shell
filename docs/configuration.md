@@ -270,6 +270,9 @@ Esc closes the panel. Tasks, the note, the cards and the city are saved to
 | `pomodoro_in_topbar` | bool | `true` | | Show the running pomodoro in the top bar |
 | `calendar` | bool | `true` | | A month calendar in the widgets, with arrows to other months and today marked |
 | `on_desktop` | bool | `false` | | Keep the widgets on the desktop, at the right and behind every window, instead of a panel; `Win + W` or a click brings them forward to type in |
+| `world_clocks` | bool | `true` | | Up to four other cities' clocks: **+** adds one by name (its time zone comes from Open-Meteo, checked once a day for summer time), right-click removes it |
+| `photos` | bool | `true` | | Pictures from a folder chosen with a click; a click shows the next, right-click picks another folder |
+| `photo_minutes` | number | `10` | 1 to 1440 | Minutes between pictures |
 
 ## `[converter]`
 

@@ -11,7 +11,7 @@ use windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES;
 use windows::Win32::UI::Controls::{IImageList, ILD_TRANSPARENT};
 use windows::Win32::UI::Shell::{
     IShellItemImageFactory, SHCreateItemFromParsingName, SHGetFileInfoW, SHGetImageList, SHFILEINFOW,
-    SHGFI_SYSICONINDEX, SHIL_EXTRALARGE, SHIL_JUMBO, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
+    SHGFI_SYSICONINDEX, SHIL_EXTRALARGE, SHIL_JUMBO, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY, SIIGBF_RESIZETOFIT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyIcon, GetClassLongPtrW, GetIconInfo, SendMessageTimeoutW, GCLP_HICON, HICON, ICONINFO, ICON_BIG,
@@ -206,4 +206,21 @@ pub fn for_shell_item(parsing_name: &str, size: i32) -> Option<IconPixels> {
     let bitmap =
         unsafe { factory.GetImage(SIZE { cx: size, cy: size }, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK) }.ok()?;
     take_shell_bitmap(bitmap)
+}
+
+/// A picture file's thumbnail, at most `size` pixels on its longer side,
+/// opaque. Uses Windows' thumbnail cache, so any format Explorer previews
+/// works and big photos are not decoded in full.
+pub fn thumbnail(path: &str, size: i32) -> Option<IconPixels> {
+    let name = wide(path);
+    let factory: IShellItemImageFactory = unsafe { SHCreateItemFromParsingName(PCWSTR(name.as_ptr()), None) }.ok()?;
+    let bitmap = unsafe { factory.GetImage(SIZE { cx: size, cy: size }, SIIGBF_RESIZETOFIT) }.ok()?;
+    let mut px = take_shell_bitmap(bitmap)?;
+    // Photos come without alpha (all zero): make them opaque.
+    if px.bgra.chunks_exact(4).all(|p| p[3] == 0) {
+        for p in px.bgra.chunks_exact_mut(4) {
+            p[3] = 255;
+        }
+    }
+    Some(px)
 }
