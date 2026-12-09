@@ -3,8 +3,12 @@
 
 use std::os::windows::process::CommandExt;
 use std::process::Command;
-use windows::Win32::System::Power::{IsPwrHibernateAllowed, IsPwrSuspendAllowed, SetSuspendState};
+use windows::Win32::Foundation::{LPARAM, WPARAM};
+use windows::Win32::System::Power::{
+    GetPwrCapabilities, IsPwrHibernateAllowed, IsPwrSuspendAllowed, SetSuspendState, SYSTEM_POWER_CAPABILITIES,
+};
 use windows::Win32::System::Shutdown::LockWorkStation;
+use windows::Win32::UI::WindowsAndMessaging::{SendNotifyMessageW, HWND_BROADCAST, SC_MONITORPOWER, WM_SYSCOMMAND};
 
 /// One entry of the power menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,9 +23,17 @@ pub enum Action {
 
 /// The actions this PC offers, in menu order. Sleep and hibernate are left
 /// out where Windows has them turned off.
+/// Modern Standby (S0 low power idle): such PCs have no classic sleep
+/// state, and "sleep" means turning the screen off.
+fn modern_standby() -> bool {
+    let mut caps = SYSTEM_POWER_CAPABILITIES::default();
+    let ok = unsafe { GetPwrCapabilities(&mut caps) };
+    ok != 0 && caps.AoAc != 0
+}
+
 pub fn available() -> Vec<Action> {
     let mut list = vec![Action::Lock, Action::SignOut];
-    if unsafe { IsPwrSuspendAllowed() } != 0 {
+    if unsafe { IsPwrSuspendAllowed() } != 0 || modern_standby() {
         list.push(Action::Sleep);
     }
     if unsafe { IsPwrHibernateAllowed() } != 0 {
@@ -49,6 +61,10 @@ pub fn run(action: Action) {
             }
         }
         Action::SignOut => shutdown_exe(&["/l"]),
+        Action::Sleep if modern_standby() => unsafe {
+            // Turning the display off is how Modern Standby PCs go to sleep.
+            let _ = SendNotifyMessageW(HWND_BROADCAST, WM_SYSCOMMAND, WPARAM(SC_MONITORPOWER as usize), LPARAM(2));
+        },
         Action::Sleep => unsafe {
             SetSuspendState(0, 0, 0);
         },

@@ -11,9 +11,13 @@ All notable changes to this project are documented here. The format follows
 - Power button at the start of the dock (`[dock] power_button`, on by
   default, also in Settings > Dock): lock, sign out, sleep, hibernate,
   restart and shut down, like the Start menu.
-- `[shell] renderer = "software"` draws Lunar's surfaces with WARP instead of
-  the graphics driver, which keeps the driver's shader compiler (about 70 MB
-  with Intel graphics) out of the process.
+- `[shell] renderer`: Lunar's surfaces are drawn with WARP (`"software"`,
+  the default) instead of the graphics driver (`"gpu"`), which keeps the
+  driver's shader compiler out of the process: 18 MB of private memory
+  instead of 94 MB on a Windows 10 PC with Intel graphics.
+- Power menu offers Sleep on Modern Standby PCs.
+- `LUNAR_DOCK_TRACE=1` and `LUNAR_DOCK_NO_REGION=1` environment switches
+  to diagnose the dock's animation.
 - License: GNU GPL version 3 (GPL-3.0-only), in `LICENSE`, the crate
   manifests, the installer (shown before installing) and the portable zip.
 - CI smoke job captures the screen at each step (launcher with a typed

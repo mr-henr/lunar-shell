@@ -37,12 +37,14 @@ pub enum WinKeyAction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Renderer {
-    /// The graphics card's Direct3D driver (default). Some drivers load a
-    /// large shader compiler into the process (about 70 MB with Intel's).
-    #[default]
+    /// The graphics card's Direct3D driver. Some drivers load a large
+    /// shader compiler into the process (about 70 MB with Intel's).
     Gpu,
-    /// Windows' software rasterizer (WARP): no driver in the process. The
-    /// surfaces are small and drawn rarely, so the CPU cost stays tiny.
+    /// Windows' software rasterizer (WARP), the default: no driver in the
+    /// process. The surfaces are small and drawn rarely, so the CPU cost
+    /// stays tiny (measured on Windows 10 with Intel Iris Xe: 18 MB private
+    /// memory instead of 94 MB, idle CPU 0.1% of one core).
+    #[default]
     Software,
 }
 
@@ -277,7 +279,7 @@ impl Default for ShellConfig {
             display: 0,
             respect_do_not_disturb: true,
             game_mode: true,
-            renderer: Renderer::Gpu,
+            renderer: Renderer::Software,
         }
     }
 }

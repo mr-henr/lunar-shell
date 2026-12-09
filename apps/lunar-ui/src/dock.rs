@@ -161,6 +161,18 @@ const GLOW_FOLLOW: f32 = 0.03;
 const REGION_DELAY: std::time::Duration = std::time::Duration::from_millis(35);
 
 /// Moves `value` toward `goal` by `k` (0 to 1), snapping when close.
+/// Diagnostics switches read once from the environment:
+/// `LUNAR_DOCK_TRACE=1` logs every animation frame, `LUNAR_DOCK_NO_REGION=1`
+/// leaves the window region alone (clicks beside the dock are then caught).
+fn env_flag(name: &str) -> bool {
+    std::env::var_os(name).is_some_and(|v| v != "0")
+}
+
+thread_local! {
+    static TRACE: bool = env_flag("LUNAR_DOCK_TRACE");
+    static NO_REGION: bool = env_flag("LUNAR_DOCK_NO_REGION");
+}
+
 /// The dock item that opens the power menu (`dock.power_button`).
 const POWER_KEY: &str = "lunar:power";
 
@@ -1036,6 +1048,17 @@ impl Dock {
             DockPosition::Right => Vector3 { x: away, y: 0.0, z: 0.0 },
         };
         self.win.root.SetOffset(root)?;
+        if TRACE.with(|t| *t) {
+            log::info!(
+                "dock frame: hidden={:.3} goal={} away={:.1} amount={:.3} moving={} region={:?}",
+                self.hidden,
+                self.hide_goal,
+                away,
+                self.amount,
+                self.animating,
+                self.last_region
+            );
+        }
 
         let d = &self.cfg.dock;
         let attached = d.mode == DockMode::Attached;
@@ -1239,7 +1262,7 @@ impl Dock {
             }
         };
         let region = if self.vertical() { (c0, start, c1, end) } else { (start, c0, end, c1) };
-        if region == self.last_region {
+        if region == self.last_region || NO_REGION.with(|n| *n) {
             return;
         }
         self.last_region = region;
