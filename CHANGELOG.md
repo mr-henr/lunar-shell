@@ -265,8 +265,9 @@ All notable changes to this project are documented here. The format follows
   left instead of 180), and when the desktop shows again it goes on from
   where it was.
 - The light copy of a wallpaper video works while the video plays: it
-  reads and writes streams instead of files, whose locks the transcoder
-  could not get.
+  opens the video sharing it with the player, which the transcoder's own
+  file access did not. It is also smaller (about 2.5 Mbps at 1080p30
+  instead of 4.4), as a wallpaper needs no more.
 - The title of a window preview stops before its close button.
 - The aurora and gradient wallpapers move 12 times a second instead of
   60, a fifth of the work for the system compositor.

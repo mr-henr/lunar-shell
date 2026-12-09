@@ -131,6 +131,9 @@ struct State {
     /// Pages from the first one; the last is shown.
     pages: Vec<Vec<Entry>>,
     hover: Option<Hit>,
+    /// Last pointer position: a move event without a real move (as when
+    /// the menu redraws under it) must not take the keyboard's highlight.
+    pointer: Option<(i32, i32)>,
     /// Row rectangles of the shown page: (y, height) in pixels.
     rows: Vec<(f32, f32)>,
     at: POINT,
@@ -214,6 +217,7 @@ fn run(comp: &Rc<Composition>, entries: Vec<Entry>, at: POINT, side: Side, work:
         scale,
         pages: vec![entries],
         hover: None,
+        pointer: None,
         rows: Vec::new(),
         at,
         side,
@@ -380,8 +384,18 @@ impl State {
                     self.row(glyph.unwrap_or(' '), label, ink(235), y, h, w, true)?;
                 }
                 Entry::Window { label, active, .. } => {
-                    let color = if *active { argb(255, ar, ag, ab) } else { ink(235) };
-                    self.row(glyph::WINDOW, label, color, y, h, w - 34.0 * s, false)?;
+                    // The window in front is marked with a small accent bar,
+                    // not a color that reads like a warning.
+                    if *active {
+                        Rounded::filled(&c, &self.layer, argb(255, ar, ag, ab))?.set_rect(
+                            pad + 3.0 * s,
+                            y + h * 0.3,
+                            3.0 * s,
+                            h * 0.4,
+                            1.5 * s,
+                        )?;
+                    }
+                    self.row(glyph::WINDOW, label, ink(if *active { 250 } else { 205 }), y, h, w - 34.0 * s, false)?;
                     // Its own close button, on the right.
                     let side = 26.0 * s;
                     let bx = w - pad - side - 4.0 * s;
@@ -575,8 +589,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_MOUSEMOVE => {
             let (x, y) = point();
             with(|s| {
-                let hit = s.hit_at(x, y);
-                s.set_hover(hit);
+                if s.pointer != Some((x, y)) {
+                    s.pointer = Some((x, y));
+                    let hit = s.hit_at(x, y);
+                    s.set_hover(hit);
+                }
             });
             unsafe {
                 let mut track = windows::Win32::UI::Input::KeyboardAndMouse::TRACKMOUSEEVENT {

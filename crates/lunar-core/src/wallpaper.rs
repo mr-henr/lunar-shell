@@ -5,11 +5,13 @@
 
 /// Highest frame rate kept for a wallpaper.
 pub const MAX_FPS: u32 = 30;
-/// Bits per pixel per frame for the light encode (H.264).
-const BITS_PER_PIXEL: f64 = 0.07;
-const MIN_BITRATE: u32 = 1_500_000;
+/// Bits per pixel per frame for the light encode (H.264): a wallpaper sits
+/// behind icons and windows, so about 2.5 Mbps at 1080p30 is plenty, and a
+/// smaller file is less to read from disk while it plays.
+const BITS_PER_PIXEL: f64 = 0.04;
+const MIN_BITRATE: u32 = 1_000_000;
 /// Bumped when the encode settings change, so old caches are not reused.
-const CACHE_VERSION: u32 = 1;
+const CACHE_VERSION: u32 = 2;
 
 /// The light encode for a source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

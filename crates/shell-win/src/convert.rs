@@ -456,18 +456,31 @@ pub fn video_info(source: &Path) -> Option<(u32, u32, f64, String, bool)> {
     Some((video.Width().ok()?, video.Height().ok()?, fps, codec, audio))
 }
 
-/// Re-encodes `source` into `dest` as a light wallpaper: H.264 in MP4 at
+/// `path` opened for reading while other processes keep it open, even
+/// for writing, as a WinRT stream.
+fn shared_read_stream(path: &Path) -> windows::core::Result<windows::Storage::Streams::IRandomAccessStream> {
+    use windows::Win32::System::Com::{STGM_READ, STGM_SHARE_DENY_NONE};
+    use windows::Win32::System::WinRT::{CreateRandomAccessStreamOverStream, BSOS_DEFAULT};
+    use windows::Win32::UI::Shell::SHCreateStreamOnFileEx;
+    let wide = crate::wide(&path.to_string_lossy());
+    unsafe {
+        let stream =
+            SHCreateStreamOnFileEx(PCWSTR(wide.as_ptr()), (STGM_READ | STGM_SHARE_DENY_NONE).0, 0, false, None)?;
+        CreateRandomAccessStreamOverStream(&stream, BSOS_DEFAULT)
+    }
+}
+
+/// Re-encodes `source_path` into `dest` as a light wallpaper: H.264 in MP4 at
 /// `width`×`height`, `fps` and `bitrate`, without audio. Blocks; COM must
 /// be initialized on the calling thread. `dest` must not exist.
 pub fn light_wallpaper(
-    source: &Path,
+    source_path: &Path,
     dest: &Path,
     width: u32,
     height: u32,
     fps: u32,
     bitrate: u32,
 ) -> windows::core::Result<()> {
-    let input = StorageFile::GetFileFromPathAsync(&HSTRING::from(source.as_os_str()))?.join()?;
     let dir = dest.parent().unwrap_or_else(|| Path::new("."));
     let folder = StorageFolder::GetFolderFromPathAsync(&HSTRING::from(dir.as_os_str()))?.join()?;
     let name = dest.file_name().map(HSTRING::from).unwrap_or_default();
@@ -486,7 +499,9 @@ pub fn light_wallpaper(
         transcoder.SetHardwareAccelerationEnabled(hardware)?;
         // Streams, not files: the file path of the transcoder asks for
         // opportunistic locks that fail while the video is playing.
-        let source = input.OpenAsync(windows::Storage::FileAccessMode::Read)?.join()?;
+        // Opened sharing reads and writes with the wallpaper that plays the
+        // same video, which the file APIs of the transcoder do not allow.
+        let source = shared_read_stream(source_path)?;
         let sink = output.OpenAsync(windows::Storage::FileAccessMode::ReadWrite)?.join()?;
         let prepared = transcoder.PrepareStreamTranscodeAsync(&source, &sink, &profile)?.join()?;
         if !prepared.CanTranscode()? {
