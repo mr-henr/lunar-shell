@@ -51,7 +51,7 @@ see the [roadmap](docs/roadmap.md).
 | Supervisor with crash recovery and autostart | Implemented |
 | Live-reloaded `config.toml`, English and Portuguese (Brazil) interface | Implemented |
 | Top bar: clock, date, CPU and RAM, Quick Settings and notifications | Implemented |
-| Top bar layout like a KDE panel: pick, order and remove items on each side, plus a disk usage item | Implemented |
+| Top bar layout like a KDE panel: pick, order and remove items on each side, plus a disk usage item; spaces and separators in the dock | Implemented |
 | Launcher on the Windows key: apps, settings, folders, files, recent files, calculator, web search, type filters and exclusions; optional extra hotkey | Implemented |
 | Dynamic island: now playing from any app, media controls, volume | Implemented |
 | Media card: progress bar with seeking, synced lyrics (LRCLIB), video thumbnails, double-click to pin | Implemented |

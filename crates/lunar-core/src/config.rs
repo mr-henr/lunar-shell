@@ -667,7 +667,43 @@ pub struct PinnedApp {
     pub name: Option<String>,
 }
 
+/// A dock entry that is not an app: kept in `pinned` with a path such as
+/// `lunar:spacer:1`, so it moves and leaves the dock like a pin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DockTile {
+    /// An empty slot, like the spacers of the macOS dock.
+    Spacer,
+    /// A slot with a thin line, to split apps into groups.
+    Separator,
+}
+
+impl DockTile {
+    fn prefix(self) -> &'static str {
+        match self {
+            DockTile::Spacer => "lunar:spacer:",
+            DockTile::Separator => "lunar:separator:",
+        }
+    }
+}
+
 impl PinnedApp {
+    /// The tile this entry stands for, if it is one.
+    pub fn tile(&self) -> Option<DockTile> {
+        tile_of(&self.path)
+    }
+
+    /// A new tile entry, numbered after the ones already in `pinned`.
+    pub fn new_tile(kind: DockTile, pinned: &[PinnedApp]) -> PinnedApp {
+        let next = pinned
+            .iter()
+            .filter_map(|p| {
+                p.path.rsplit_once(':').filter(|_| p.tile().is_some()).and_then(|(_, n)| n.parse::<u32>().ok())
+            })
+            .max()
+            .map_or(1, |n| n + 1);
+        PinnedApp { path: format!("{}{next}", kind.prefix()), args: None, name: None }
+    }
+
     /// Whether windows grouped under `app_key` (a lowercase executable
     /// path) belong to this pin. Besides the same path, a Windows stub such
     /// as `C:\Windows\System32\notepad.exe` or an app execution alias in
@@ -682,6 +718,12 @@ impl PinnedApp {
         let stub = pinned.starts_with(&windows_dir()) || pinned.contains("\\microsoft\\windowsapps\\");
         stub && pinned.ends_with(".exe") && app_key.contains("\\windowsapps\\") && file(&pinned) == file(app_key)
     }
+}
+
+/// The tile a pinned path (any case) stands for, if it is one.
+pub fn tile_of(path: &str) -> Option<DockTile> {
+    let path = path.to_ascii_lowercase();
+    [DockTile::Spacer, DockTile::Separator].into_iter().find(|t| path.starts_with(t.prefix()))
 }
 
 /// Lowercase Windows folder with a trailing backslash.
@@ -936,6 +978,20 @@ mod tests {
         assert_eq!(cfg.dock.icon_size, DockConfig::default().icon_size);
         assert_eq!(cfg.shell.win_key, WinKeyAction::Launcher);
         assert_eq!(cfg.launcher.default_kinds.len(), 5);
+    }
+
+    #[test]
+    fn dock_tiles_get_unique_paths() {
+        let mut pinned = Config::default().pinned;
+        assert!(pinned.iter().all(|p| p.tile().is_none()));
+        let a = PinnedApp::new_tile(DockTile::Spacer, &pinned);
+        assert_eq!(a.path, "lunar:spacer:1");
+        pinned.push(a);
+        let b = PinnedApp::new_tile(DockTile::Separator, &pinned);
+        assert_eq!(b.path, "lunar:separator:2");
+        assert_eq!(b.tile(), Some(DockTile::Separator));
+        assert_eq!(tile_of("LUNAR:Spacer:7"), Some(DockTile::Spacer));
+        assert!(!b.matches("lunar:separator:2x"));
     }
 
     #[test]

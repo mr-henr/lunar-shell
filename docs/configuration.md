@@ -308,3 +308,18 @@ Use single quotes for Windows paths so backslashes need no escaping:
 path = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
 name = "Chrome"
 ```
+
+Spaces and separators group the dock's apps, as on a KDE panel or the macOS
+dock. Right-click the dock and pick **Add a space** or **Add a separator**:
+the tile appears after the icon you clicked (or at the end of the pins) and
+then moves like any pin; drag it off the dock, or right-click it and pick
+**Remove from dock**, to take it away. In the file they are pins with a
+special path:
+
+```toml
+[[pinned]]
+path = "lunar:separator:1"   # a thin line
+
+[[pinned]]
+path = "lunar:spacer:2"      # an empty slot
+```

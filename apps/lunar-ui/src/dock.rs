@@ -2,7 +2,9 @@
 
 use crate::previews::PreviewRequest;
 use crate::window::request_exit;
-use lunar_core::config::{self, Config, DockMode, DockPosition, DockShape, Highlight, PinnedApp, WinKeyAction};
+use lunar_core::config::{
+    self, Config, DockMode, DockPosition, DockShape, DockTile, Highlight, PinnedApp, WinKeyAction,
+};
 use lunar_core::i18n::{tr, Lang, Text};
 use lunar_core::layout::{self, DockLayout, DockMetrics, DragOutcome, ItemLayout};
 use shell_win::appbar::{AppBar, Edge};
@@ -84,6 +86,8 @@ const CMD_EDIT_CONFIG: usize = 10;
 const CMD_RELOAD: usize = 11;
 const CMD_SETTINGS: usize = 13;
 const CMD_QUIT: usize = 12;
+const CMD_ADD_SPACER: usize = 14;
+const CMD_ADD_SEPARATOR: usize = 15;
 /// Power menu entries: this plus their index in `power::available()`.
 const CMD_POWER: usize = 100;
 
@@ -199,6 +203,28 @@ fn power_icon(size: u32, tile: (u8, u8, u8)) -> Vec<u8> {
             };
             let white = in_pane(fx) && in_pane(fy);
             let (r, g, b) = if white { (255, 255, 255) } else { tile };
+            let pm = |c: u8| (c as f32 * a).round() as u8;
+            px.extend_from_slice(&[pm(b), pm(g), pm(r), (a * 255.0).round() as u8]);
+        }
+    }
+    px
+}
+
+/// A dock separator: a thin rounded line across the middle of a square
+/// `size` image, upright for a horizontal dock. Premultiplied BGRA.
+fn separator_icon(size: u32, vertical_dock: bool, ink: (u8, u8, u8, u8)) -> Vec<u8> {
+    let n = size.max(8) as f32;
+    let (half_w, half_l) = ((n * 0.03).max(1.0), n * 0.30);
+    let (r, g, b, alpha) = ink;
+    let mut px = Vec::with_capacity((size * size * 4) as usize);
+    for y in 0..size {
+        for x in 0..size {
+            let (fx, fy) = (x as f32 + 0.5 - n / 2.0, y as f32 + 0.5 - n / 2.0);
+            // Across and along the line.
+            let (across, along) = if vertical_dock { (fy, fx) } else { (fx, fy) };
+            // A capsule: distance to the segment minus its half width.
+            let d = across.hypot((along.abs() - half_l).max(0.0)) - half_w;
+            let a = (0.5 - d).clamp(0.0, 1.0) * alpha as f32 / 255.0;
             let pm = |c: u8| (c as f32 * a).round() as u8;
             px.extend_from_slice(&[pm(b), pm(g), pm(r), (a * 255.0).round() as u8]);
         }
@@ -664,6 +690,21 @@ impl Dock {
             }
             return brush;
         }
+        match config::tile_of(path) {
+            Some(DockTile::Spacer) => return None,
+            Some(DockTile::Separator) => {
+                let size = (self.metrics.icon * self.metrics.max_scale).ceil() as u32;
+                let ink = crate::theme::ink(110);
+                let pixels = separator_icon(size, self.vertical(), (ink.R, ink.G, ink.B, ink.A));
+                let brush: Option<CompositionBrush> =
+                    self.comp.graphics.image_brush(size, size, &pixels, size).and_then(|b| b.cast()).ok();
+                if let Some(b) = &brush {
+                    self.icon_cache.insert(key.to_string(), b.clone());
+                }
+                return brush;
+            }
+            None => {}
+        }
         let pixels =
             (!path.is_empty()).then(|| icons::for_path(path)).flatten().or_else(|| hwnd.and_then(icons::for_window));
         let size = (self.metrics.icon * self.metrics.max_scale).ceil() as u32;
@@ -772,7 +813,9 @@ impl Dock {
                 Some(mut it) => {
                     // A running app that was just pinned keeps its name
                     // unless the settings give one.
-                    if let Some(name) = &p.name {
+                    if p.tile().is_some() {
+                        it.name = String::new();
+                    } else if let Some(name) = &p.name {
                         it.name = name.clone();
                     } else if !it.pinned {
                         it.name = app_name(&p.path);
@@ -785,7 +828,12 @@ impl Dock {
                     key,
                     path: p.path.clone(),
                     args: p.args.clone(),
-                    name: p.name.clone().unwrap_or_else(|| app_name(&p.path)),
+                    // Tiles have no name, so no label shows over them.
+                    name: if p.tile().is_some() {
+                        String::new()
+                    } else {
+                        p.name.clone().unwrap_or_else(|| app_name(&p.path))
+                    },
                     pinned: true,
                     hwnd: None,
                 }),
@@ -1747,6 +1795,9 @@ impl Dock {
             self.power_menu();
             return;
         }
+        if config::tile_of(&it.key).is_some() {
+            return;
+        }
         if middle || it.windows.is_empty() {
             if !it.path.is_empty() {
                 launch::open(&it.path, it.args.as_deref());
@@ -1777,8 +1828,14 @@ impl Dock {
         };
         if let Some(i) = target.filter(|&i| self.items[i].key != POWER_KEY) {
             let it = &self.items[i];
-            add(CMD_PIN, tr(self.lang, if it.pinned { Text::Unpin } else { Text::Pin }));
-            if !it.path.is_empty() {
+            let tile = config::tile_of(&it.key).is_some();
+            let pin_text = match (tile, it.pinned) {
+                (true, _) => Text::RemoveFromDock,
+                (false, true) => Text::Unpin,
+                (false, false) => Text::Pin,
+            };
+            add(CMD_PIN, tr(self.lang, pin_text));
+            if !it.path.is_empty() && !tile {
                 add(CMD_NEW_WINDOW, tr(self.lang, Text::NewWindow));
             }
             if !it.windows.is_empty() {
@@ -1790,6 +1847,11 @@ impl Dock {
             unsafe {
                 let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
             }
+        }
+        add(CMD_ADD_SPACER, tr(self.lang, Text::AddSpacer));
+        add(CMD_ADD_SEPARATOR, tr(self.lang, Text::AddSeparator));
+        unsafe {
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         }
         add(CMD_SETTINGS, tr(self.lang, Text::LunarSettings));
         add(CMD_EDIT_CONFIG, tr(self.lang, Text::EditSettings));
@@ -1875,6 +1937,8 @@ impl Dock {
                 }
                 self.schedule_refresh();
             }
+            (CMD_ADD_SPACER, _) => self.add_tile(DockTile::Spacer, target),
+            (CMD_ADD_SEPARATOR, _) => self.add_tile(DockTile::Separator, target),
             (CMD_EDIT_CONFIG, _) => {
                 launch::open(&config::config_path().to_string_lossy(), None);
             }
@@ -1883,6 +1947,22 @@ impl Dock {
             (CMD_QUIT, _) => request_exit(self.hwnd, 0, "Quit chosen in the dock menu"),
             _ => {}
         }
+    }
+
+    /// Adds a spacer or separator after the pinned item `target`, or at the
+    /// end of the pins. It is then dragged like any pin.
+    fn add_tile(&mut self, kind: DockTile, target: Option<usize>) {
+        let lead = usize::from(self.items.first().is_some_and(|i| i.key == POWER_KEY));
+        let pins = self.cfg.pinned.len();
+        let at = match target {
+            Some(i) if i < lead => 0,
+            Some(i) if self.items[i].pinned => (i - lead + 1).min(pins),
+            _ => pins,
+        };
+        let tile = PinnedApp::new_tile(kind, &self.cfg.pinned);
+        log::info!("dock: added {}", tile.path);
+        self.cfg.pinned.insert(at, tile);
+        self.save_pins();
     }
 
     fn toggle_pin(&mut self, i: usize) {
@@ -2263,6 +2343,19 @@ mod tests {
         assert!((ease_in_out(0.5) - 0.5).abs() < 1e-6);
         // The first display frame of a 220 ms slide moves under 0.2%.
         assert!(ease_in_out(16.7 / 220.0) < 0.002);
+    }
+
+    #[test]
+    fn separator_icon_is_a_thin_line_across_the_dock() {
+        let size = 48u32;
+        let alpha = |px: &[u8], x: u32, y: u32| px[((y * size + x) * 4 + 3) as usize];
+        let up = separator_icon(size, false, (255, 255, 255, 200));
+        assert!(alpha(&up, 24, 24) > 150 && alpha(&up, 24, 12) > 150);
+        assert_eq!(alpha(&up, 30, 24), 0);
+        assert_eq!(alpha(&up, 24, 2), 0);
+        let flat = separator_icon(size, true, (255, 255, 255, 200));
+        assert!(alpha(&flat, 12, 24) > 150);
+        assert_eq!(alpha(&flat, 24, 30), 0);
     }
 
     #[test]
