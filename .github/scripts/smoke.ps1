@@ -9,12 +9,16 @@
 param(
     [string]$Exe = 'target/release/lunar-ui.exe',
     [int]$Seconds = 45,
-    [string[]]$Scenarios = @('dark-en', 'light-pt', 'left-pt')
+    [string[]]$Scenarios = @('dark-en', 'light-pt', 'left-pt', 'explorer-late')
 )
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.Windows.Forms
+Add-Type -Namespace Native -Name User32 -MemberDefinition @'
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern System.IntPtr FindWindow(string cls, string title);
+[DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr hwnd);
+'@
 
 $logs = Join-Path $env:LOCALAPPDATA 'Lunar\logs'
 $shots = Join-Path $logs 'shots'
@@ -28,6 +32,9 @@ $summary = @()
 $setup = @{
     'dark-en'  = @{ Light = 0; Config = "[shell]`nlanguage = `"en`"`n" }
     'light-pt' = @{ Light = 1; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nfollow_windows = true`n[dock]`nlayout = `"windows10-centered`"`nmode = `"attached`"`nhighlight = `"windows`"`n[wallpaper]`nenabled = true`nstyle = `"aurora`"`n" }
+    # Lunar started before Explorer, as at sign-in: the top bar must still
+    # reserve its space and the Windows taskbar must end up hidden.
+    'explorer-late' = @{ Light = 0; Config = "[shell]`nlanguage = `"en`"`n"; ExplorerLate = $true }
     'left-pt'  = @{ Light = 0; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nfollow_windows = true`n[start]`nstyle = `"phases`"`n[dock]`nposition = `"left`"`n[topbar]`nleft = [`"clock`", `"disk`"]`nright = [`"stats`", `"quick`", `"notifications`"]`n" }
 }
 
@@ -72,10 +79,32 @@ function Invoke-Scenario([string]$name) {
     (New-Object -ComObject Shell.Application).MinimizeAll()
     Start-Sleep -Milliseconds 500
 
+    $winlogon = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
+    if ($s.ExplorerLate) {
+        # Stop Explorer and keep Windows from restarting it on its own.
+        Set-ItemProperty -Path $winlogon -Name AutoRestartShell -Value 0 -Type DWord
+        Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 2
+    }
     $p = Start-Process $Exe -ArgumentList '--smoke', "$Seconds" -PassThru
     $null = $p.Handle
     Start-Sleep -Seconds 1
     Save-Screen "$name-1-start"
+    if ($s.ExplorerLate) {
+        Start-Sleep -Seconds 2
+        Start-Process explorer.exe
+        Set-ItemProperty -Path $winlogon -Name AutoRestartShell -Value 1 -Type DWord
+        Start-Sleep -Seconds 8
+        $top = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea.Top
+        $tray = [Native.User32]::FindWindow('Shell_TrayWnd', $null)
+        $trayVisible = $tray -ne [IntPtr]::Zero -and [Native.User32]::IsWindowVisible($tray)
+        Save-Screen "$name-2-after-explorer"
+        $line = "explorer started after Lunar: work_area_top=$top taskbar_visible=$trayVisible"
+        Write-Host $line
+        $script:summary += $line
+        if ($top -le 0) { $p.Kill(); throw "$name`: the top bar did not reserve its space after Explorer started" }
+        if ($trayVisible) { $p.Kill(); throw "$name`: the Windows taskbar is visible after Explorer started" }
+    }
 
     $seen = @{}
     $started = Get-Date

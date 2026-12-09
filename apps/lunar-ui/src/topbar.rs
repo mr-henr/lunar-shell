@@ -659,6 +659,17 @@ impl TopBar {
         self.render();
     }
 
+    /// Explorer started (Lunar can start before it at sign-in) or
+    /// restarted: the space reserved for the bar went with the old one,
+    /// so it is reserved again and maximized windows move below the bar.
+    pub fn on_explorer_restart(&mut self) {
+        if let Some(mut bar) = self.appbar.take() {
+            bar.remove();
+        }
+        self.layout_window();
+        self.render();
+    }
+
     pub fn handle(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
         match msg {
             WM_TIMER if wparam.0 == TIMER_CLOCK => {

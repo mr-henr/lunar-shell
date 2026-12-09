@@ -268,6 +268,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- When Lunar starts before Explorer (at sign-in), the top bar reserves its
+  space once Explorer is up, so maximized windows no longer slide under it
+  and hide their title bar buttons. The smoke test covers this start order.
 - Started at sign-in before Explorer, Lunar now hides the Windows taskbar
   the moment it appears instead of up to two seconds later.
 - Packaged apps that run inside Application Frame Host, such as Settings,

@@ -402,6 +402,11 @@ impl App {
         if self.dock.take_reload_request() | self.settings.take_changed() | crate::theme::take_changed() {
             self.reload();
         }
+        if self.dock.take_explorer_restart() {
+            if let Some(bar) = self.topbar.as_mut() {
+                bar.on_explorer_restart();
+            }
+        }
         if self.dock.take_start_request() {
             self.toggle_start();
         }

@@ -371,6 +371,8 @@ pub struct Dock {
     hide_goal: bool,
     /// Kept on screen whatever would hide it; see [`Dock::hold`].
     held: bool,
+    /// Explorer started or restarted; see [`Dock::take_explorer_restart`].
+    explorer_restarted: bool,
     /// A window overlaps the dock (with `hide_when_covered`).
     covered: bool,
     /// A Lunar window open over the dock's area (the settings window),
@@ -474,6 +476,7 @@ impl Dock {
             hide_t: 0.0,
             hide_goal: false,
             held: false,
+            explorer_restarted: false,
             covered: false,
             own_cover: None,
             preview_hover: None,
@@ -723,7 +726,7 @@ impl Dock {
             if self.appbar.is_none() {
                 self.appbar = Some(AppBar::register(self.hwnd, WM_APPBAR));
             }
-            if let Some(bar) = &self.appbar {
+            if let Some(bar) = &mut self.appbar {
                 bar.reserve(edge, mon, reserve);
             }
         } else if let Some(mut bar) = self.appbar.take() {
@@ -2641,6 +2644,7 @@ impl Dock {
         }
         if msg == self.taskbar_created_msg && msg != 0 {
             log::info!("Explorer restarted; re-applying shell settings");
+            self.explorer_restarted = true;
             self.appbar = None;
             if let Err(e) = self.apply_shell_settings() {
                 log::error!("shell settings: {e}");
@@ -2719,6 +2723,12 @@ impl Dock {
             let _ = GetWindowRect(self.hwnd, &mut win);
         }
         Some(if self.vertical() { win.top + center } else { win.left + center })
+    }
+
+    /// Explorer (re)started since the last call: other surfaces reserve
+    /// their screen space again.
+    pub fn take_explorer_restart(&mut self) -> bool {
+        std::mem::take(&mut self.explorer_restarted)
     }
 
     pub fn take_reload_request(&mut self) -> bool {

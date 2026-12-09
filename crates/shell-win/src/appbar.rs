@@ -28,6 +28,7 @@ impl Edge {
 
 pub struct AppBar {
     hwnd: HWND,
+    callback_msg: u32,
     registered: bool,
 }
 
@@ -42,14 +43,18 @@ impl AppBar {
         };
         let ok = unsafe { SHAppBarMessage(ABM_NEW, &mut abd) } != 0;
         if !ok {
-            log::warn!("ABM_NEW falhou");
+            log::warn!("could not register an AppBar (is Explorer running yet?)");
         }
-        Self { hwnd, registered: ok }
+        Self { hwnd, callback_msg, registered: ok }
     }
 
     /// Reserves `thickness` pixels on `edge` of `monitor`.
     /// Returns the rectangle the system granted.
-    pub fn reserve(&self, edge: Edge, monitor: RECT, thickness: i32) -> RECT {
+    /// Tries again when the registration failed (Explorer was not up yet).
+    pub fn reserve(&mut self, edge: Edge, monitor: RECT, thickness: i32) -> RECT {
+        if !self.registered {
+            *self = Self::register(self.hwnd, self.callback_msg);
+        }
         let mut rc = monitor;
         match edge {
             Edge::Top => rc.bottom = rc.top + thickness,
