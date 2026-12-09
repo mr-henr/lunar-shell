@@ -4,7 +4,8 @@
 //! an unassigned "mask" key before the release. Explorer then treats it as a
 //! shortcut (like Win+E) and does not open Start. Win+<key> shortcuts keep
 //! working as usual, except Win+V and Win+W when Lunar's clipboard history
-//! and widgets take them.
+//! and widgets take them. Ctrl+Esc, the other way into Start, is taken
+//! with the Windows key.
 //!
 //! The hook posts its message with `wparam` [`WIN_TAP`], [`WIN_V`] or
 //! [`WIN_W`]. The decisions live in [`lunar_core::winkey`], where the key
@@ -15,7 +16,8 @@ use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_LWIN,
+    GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_CONTROL,
+    VK_ESCAPE, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, PostMessageW, SetWindowsHookExW, UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT, LLKHF_INJECTED,
@@ -36,6 +38,8 @@ static MESSAGE: AtomicU32 = AtomicU32::new(0);
 static TAKE_TAP: AtomicBool = AtomicBool::new(false);
 static TAKE_V: AtomicBool = AtomicBool::new(false);
 static TAKE_W: AtomicBool = AtomicBool::new(false);
+/// A Ctrl+Esc was taken: its Esc release is taken too.
+static CTRL_ESC: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
     /// Only touched by the hook, which runs on the installing thread.
@@ -49,6 +53,10 @@ fn notify(kind: usize) {
     unsafe {
         let _ = PostMessageW(Some(target), MESSAGE.load(Ordering::Relaxed), WPARAM(kind), LPARAM(0));
     }
+}
+
+fn held(key: VIRTUAL_KEY) -> bool {
+    unsafe { GetAsyncKeyState(i32::from(key.0)) < 0 }
 }
 
 fn send_mask() {
@@ -77,6 +85,18 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         let msg = wparam.0 as u32;
         let down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
         let up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
+        // Ctrl+Esc opens Start like the Windows key: Lunar's when it takes
+        // the key. Ctrl+Shift+Esc (Task Manager) is left alone.
+        if !ours && vk == VK_ESCAPE.0 && TAKE_TAP.load(Ordering::Relaxed) {
+            if down && held(VK_CONTROL) && !held(VK_SHIFT) && !held(VK_MENU) && !held(VK_LWIN) && !held(VK_RWIN) {
+                CTRL_ESC.store(true, Ordering::Relaxed);
+                notify(WIN_TAP);
+                return LRESULT(1);
+            }
+            if up && CTRL_ESC.swap(false, Ordering::Relaxed) {
+                return LRESULT(1);
+            }
+        }
         if !ours {
             let capture = Capture {
                 win_tap: TAKE_TAP.load(Ordering::Relaxed),

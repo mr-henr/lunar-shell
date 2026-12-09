@@ -265,6 +265,14 @@ All notable changes to this project are documented here. The format follows
 - The light copy of a wallpaper video is made in a separate, short-lived
   process at idle priority, so the encoder's memory is given back as soon
   as the copy is ready instead of staying in Lunar.
+- Ctrl+Esc opens Lunar's Start menu (or the launcher) like the Windows
+  key, instead of the Windows Start menu, when Lunar takes the key.
+- Rounded panels (Start, launcher, widgets, control center, settings)
+  have glass corners that match their window shape on scaled displays
+  (125%, 150%, ...), where the corners looked cut.
+- With Lunar's own centered dock, the Start menu is centered on the dock
+  (it still grows out of the Windows button) instead of sitting off
+  center over the button.
 - "Close window" in the dock menu and the X of a window preview close
   windows the way their own X does (`SC_CLOSE`), which apps that ignored
   a bare close message also follow.

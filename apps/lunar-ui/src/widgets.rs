@@ -1002,6 +1002,8 @@ impl Widgets {
         self.height = y + self.scroll - gap + pad;
         let window_h = if self.window_h > 0.0 { self.window_h.min(self.height) } else { self.height };
         self.glass.set_bounds(0.0, 0.0, w, window_h)?;
+        // Glass and window shape share the radius at this display's scale.
+        self.glass.set_corner_radius(18.0 * self.scale)?;
         self.pool.end()
     }
 

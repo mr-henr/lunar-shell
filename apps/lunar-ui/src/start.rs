@@ -282,6 +282,9 @@ pub struct StartMenu {
     requests: Vec<Request>,
     /// The dock plate and Windows button the menu opened next to.
     anchor: (Option<RECT>, Option<i32>),
+    /// The dock is centered on the screen (Lunar's own layout): the menu is
+    /// centered on the dock and only grows from the Windows button.
+    centered: bool,
     /// Where the menu comes from: a unit step toward the dock, and the
     /// point it grows from, in window pixels.
     slide: ((i32, i32), (f32, f32)),
@@ -362,6 +365,7 @@ impl StartMenu {
             user,
             requests: Vec::new(),
             anchor: (None, None),
+            centered: true,
             slide: ((0, 1), (0.0, 0.0)),
             base: (0.0, 0.0),
             sliding: false,
@@ -392,6 +396,11 @@ impl StartMenu {
 
     /// Opens the menu next to `dock` (the dock's plate, in screen pixels),
     /// centered on `anchor`, the Windows button's center along the dock.
+    /// Whether the dock is centered on the screen, as in Lunar's own layout.
+    pub fn set_centered(&mut self, centered: bool) {
+        self.centered = centered;
+    }
+
     pub fn toggle(&mut self, dock: Option<RECT>, anchor: Option<i32>) {
         if self.visible {
             self.hide();
@@ -443,7 +452,8 @@ impl StartMenu {
         let r = |r: RECT| (r.left, r.top, r.right, r.bottom);
         let size = (self.width as i32, self.height as i32);
         let (dock, anchor) = self.anchor;
-        let (x, y) = place(r(work), dock.map(r), anchor, size, (12.0 * s) as i32);
+        let at = if self.centered { None } else { anchor };
+        let (x, y) = place(r(work), dock.map(r), at, size, (12.0 * s) as i32);
         // It grows out of the Windows button (or the dock's middle) on a
         // bottom or top dock, and slides in from a side dock.
         let step = slide_from(r(work), dock.map(r));
@@ -762,6 +772,8 @@ impl StartMenu {
         }
         self.pool.end()?;
         self.glass.set_bounds(0.0, 0.0, w, h)?;
+        // The same radius as the window's shape, at this display's scale.
+        self.glass.set_corner_radius(RADIUS * self.scale)?;
         self.shape();
         Ok(())
     }

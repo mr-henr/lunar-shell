@@ -463,6 +463,7 @@ impl App {
             self.widgets.hide();
         }
         let plate = self.dock.footprint();
+        self.start.set_centered(self.cfg.dock.layout == config::DockLayoutStyle::Lunar);
         self.start.toggle(Some(plate), self.dock.start_anchor());
     }
 

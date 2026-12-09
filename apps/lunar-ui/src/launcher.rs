@@ -891,6 +891,7 @@ impl Launcher {
         let rows = if has_rows { results.len().min(self.v.rows.len()) } else { usize::from(no_results) };
         let height = if rows == 0 { sep_y + pad } else { self.rows_top + rows as f32 * row_h + pad };
         self.v.glass.set_bounds(0.0, 0.0, w, height)?;
+        self.v.glass.set_corner_radius(self.cfg.corner_radius * s)?;
         let r = (self.cfg.corner_radius * s * 2.0) as i32;
         unsafe {
             let rgn = CreateRoundRectRgn(0, 0, w as i32 + 1, height.ceil() as i32 + 1, r, r);

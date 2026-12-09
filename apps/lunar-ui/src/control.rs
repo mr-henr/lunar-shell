@@ -337,6 +337,8 @@ impl ControlCenter {
         let h = self.height() * s;
         self.hits.clear();
         self.glass.set_bounds(0.0, 0.0, w, h)?;
+        // Glass and window shape share the radius at this display's scale.
+        self.glass.set_corner_radius(18.0 * s)?;
         unsafe {
             let r = (36.0 * s) as i32;
             let rgn = CreateRoundRectRgn(0, 0, w as i32 + 1, h as i32 + 1, r, r);

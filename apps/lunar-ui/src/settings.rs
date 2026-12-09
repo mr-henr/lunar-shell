@@ -158,6 +158,8 @@ impl SettingsWindow {
         }
         self.placed = RECT { left: x, top: y, right: x + w, bottom: y + h };
         let _ = self.glass.set_bounds(0.0, 0.0, w as f32, h as f32);
+        // Glass and window shape share the radius at this display's scale.
+        let _ = self.glass.set_corner_radius(16.0 * self.scale);
         self.render();
         let opening = !self.visible;
         self.visible = true;
