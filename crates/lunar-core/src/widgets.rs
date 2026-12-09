@@ -339,6 +339,81 @@ pub fn clock(ms: u64) -> String {
     format!("{:02}:{:02}", s / 60, s % 60)
 }
 
+// ---------------------------------------------------------------- calendar
+
+/// Days in `month` (1 to 12) of `year`.
+pub fn days_in_month(year: i32, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        _ if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 => 29,
+        _ => 28,
+    }
+}
+
+/// Day of the week, 0 = Sunday, for a date in the Gregorian calendar.
+pub fn weekday(year: i32, month: u32, day: u32) -> u32 {
+    // Sakamoto's method.
+    const T: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+    let y = if month < 3 { year - 1 } else { year };
+    ((y + y / 4 - y / 100 + y / 400 + T[(month - 1) as usize] + day as i32).rem_euclid(7)) as u32
+}
+
+/// The month as weeks starting on Sunday: each cell is a day of the month
+/// or 0 for the days of the months around it.
+pub fn month_grid(year: i32, month: u32) -> Vec<[u32; 7]> {
+    let first = weekday(year, month, 1) as usize;
+    let days = days_in_month(year, month);
+    let mut weeks = vec![[0u32; 7]];
+    let mut col = first;
+    for d in 1..=days {
+        if col == 7 {
+            weeks.push([0; 7]);
+            col = 0;
+        }
+        weeks.last_mut().expect("one week at least")[col] = d;
+        col += 1;
+    }
+    weeks
+}
+
+/// Month name and weekday initials (Sunday first).
+pub fn calendar_names(month: u32, lang: Lang) -> (&'static str, [&'static str; 7]) {
+    const EN: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    const PT: [&str; 12] = [
+        "janeiro",
+        "fevereiro",
+        "março",
+        "abril",
+        "maio",
+        "junho",
+        "julho",
+        "agosto",
+        "setembro",
+        "outubro",
+        "novembro",
+        "dezembro",
+    ];
+    let i = (month.clamp(1, 12) - 1) as usize;
+    match lang {
+        Lang::En => (EN[i], ["S", "M", "T", "W", "T", "F", "S"]),
+        Lang::PtBr => (PT[i], ["D", "S", "T", "Q", "Q", "S", "S"]),
+    }
+}
+
 // ----------------------------------------------------------------- weather
 
 /// Current weather from Open-Meteo.
@@ -600,6 +675,21 @@ mod tests {
         let p = parse_geocode(geo).unwrap();
         assert_eq!(p.name, "São Paulo, Brasil");
         assert!(parse_geocode(r#"{"generationtime_ms":0.5}"#).is_none());
+    }
+
+    #[test]
+    fn month_grids_start_on_the_right_weekday() {
+        assert_eq!(weekday(2026, 12, 9), 3); // a Wednesday
+        assert_eq!(weekday(2024, 2, 29), 4);
+        assert_eq!(days_in_month(2024, 2), 29);
+        assert_eq!(days_in_month(2100, 2), 28);
+        let g = month_grid(2026, 12);
+        assert_eq!(g[0], [0, 0, 1, 2, 3, 4, 5]);
+        assert_eq!(g.last().unwrap()[4], 31);
+        assert_eq!(g.len(), 5);
+        // February 2015 fills exactly four weeks.
+        assert_eq!(month_grid(2015, 2).len(), 4);
+        assert_eq!(calendar_names(12, Lang::PtBr).0, "dezembro");
     }
 
     #[test]

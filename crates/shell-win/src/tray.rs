@@ -33,6 +33,8 @@ const COPY_TRAY: usize = 1;
 static RECEIVED: AtomicU32 = AtomicU32::new(0);
 /// The one-time check of which window apps find has been logged.
 static CHECKED: AtomicBool = AtomicBool::new(false);
+/// The first messages are logged, for diagnosing apps whose icons are missing.
+const LOGGED: u32 = 30;
 
 static HOST: AtomicIsize = AtomicIsize::new(0);
 static NOTIFY: AtomicIsize = AtomicIsize::new(0);
@@ -80,7 +82,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             // SAFETY: Windows passes a valid COPYDATASTRUCT for WM_COPYDATA.
             let copy = unsafe { &*(lparam.0 as *const COPYDATASTRUCT) };
             let seen = RECEIVED.fetch_add(1, Ordering::Relaxed);
-            if seen < 12 {
+            if seen < LOGGED {
                 log::info!("tray host: message {} from an app (kind {}, {} bytes)", seen + 1, copy.dwData, copy.cbData);
             }
             let forwarded = forward(msg, wparam, lparam);
@@ -88,7 +90,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 // SAFETY: `lpData` points at `cbData` bytes for this call.
                 let data = unsafe { std::slice::from_raw_parts(copy.lpData as *const u8, copy.cbData as usize) };
                 let parsed = tray::parse(data);
-                if seen < 12 {
+                if seen < LOGGED {
                     match &parsed {
                         Some(c) => log::info!(
                             "tray host: message {} is call {} flags {:#x} icon {:#x} state {:#x}/{:#x}",
@@ -133,6 +135,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     if found == hwnd { "this host" } else { "Explorer's tray, not this host" },
                     RECEIVED.load(Ordering::Relaxed)
                 );
+                if found == hwnd {
+                    // The first broadcast can reach apps before this host is
+                    // the window they find, and their icons then go to
+                    // Explorer only: ask once more now that it is.
+                    BROADCAST_AT.with(|b| b.set(Some(std::time::Instant::now())));
+                    unsafe {
+                        let _ = PostMessageW(Some(HWND_BROADCAST), taskbar_created(), WPARAM(0), LPARAM(0));
+                    }
+                    log::info!("tray host: asked apps again to add their icons");
+                }
             }
             LRESULT(0)
         }
@@ -203,6 +215,18 @@ pub fn stop() {
         PENDING.with(|p| p.borrow_mut().clear());
         log::info!("tray host stopped");
     }
+}
+
+/// Whether `hwnd` (a 32-bit window handle) belongs to Explorer, whose own
+/// icons (volume, network) Lunar already shows its way.
+pub fn owned_by_explorer(hwnd: u32) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId};
+    let (mut shell, mut owner) = (0u32, 0u32);
+    unsafe {
+        GetWindowThreadProcessId(GetShellWindow(), Some(&mut shell));
+        GetWindowThreadProcessId(HWND(hwnd as usize as *mut _), Some(&mut owner));
+    }
+    shell != 0 && owner == shell
 }
 
 /// True while the host runs.

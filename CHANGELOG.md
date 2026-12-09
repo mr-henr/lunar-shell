@@ -221,6 +221,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Windows' "Transparency effects" off now makes every surface solid with
+  any theme, not only with "Integrated with Windows".
+- Tray icons: the host asks apps to add their icons again once it is the
+  tray they find, and Explorer's own icons (volume, network), which repeat
+  Lunar's controls, are left out.
 - Tray icons: apps that had already added their icon to Explorer's tray
   only send changes to Lunar's host; a change that carries an icon for an
   unknown entry now adds it.

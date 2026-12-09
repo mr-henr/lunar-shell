@@ -390,7 +390,13 @@ impl TopBar {
         if !self.cfg.tray_icons {
             return Vec::new();
         }
-        let visible: Vec<(usize, u32)> = self.tray.visible().map(|(i, icon)| (i, icon.icon)).collect();
+        // Explorer's own icons (volume, network) repeat Lunar's controls.
+        let visible: Vec<(usize, u32)> = self
+            .tray
+            .visible()
+            .filter(|(_, icon)| !tray_host::owned_by_explorer(icon.hwnd))
+            .map(|(i, icon)| (i, icon.icon))
+            .collect();
         visible.into_iter().filter_map(|(i, handle)| self.tray_image(handle).map(|b| (i, b))).collect()
     }
 

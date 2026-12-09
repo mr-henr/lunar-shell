@@ -147,6 +147,11 @@ pub fn resolve(cfg: &crate::config::ThemeConfig, sys: &System) -> Look {
             animations: sys.animations,
         }
     };
+    // Transparency effects off is an accessibility choice: solid glass
+    // with any theme.
+    if !sys.transparency {
+        look.glass = OPAQUE;
+    }
     if sys.high_contrast {
         look.glass = OPAQUE;
         look.tint = Some(if look.dark_ink { (255, 255, 255) } else { (0, 0, 0) });
@@ -221,6 +226,9 @@ mod tests {
         assert!(!look.dark_ink, "Lunar's own look stays dark");
         assert_eq!(look.glass, 0.5);
         assert!(!look.animations, "animations always follow Windows");
+        let mut off = sys(true, false);
+        off.animations = false;
+        assert_eq!(scale_alpha(10, resolve(&cfg, &off).glass), 255, "transparency off is solid here too");
         s.high_contrast = true;
         assert_eq!(scale_alpha(10, resolve(&cfg, &s).glass), 255);
     }
