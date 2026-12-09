@@ -243,6 +243,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The settings window no longer flashes a black frame when it opens.
+- The dock's power and context menus no longer open over the hovered
+  icon's name.
+- Tray icons whose protocol version Lunar never saw (they were first seen
+  in a change) now also get the version 4 click events, which newer apps
+  need to open their menus; each click is logged with its target.
 - Store app icons on Windows 10 (Settings, Calculator, Photos, ...) no
   longer show as a tiny logo on a colored square in the Start menu, the
   launcher and the dock: the logo is cropped out of its tile, sharp.

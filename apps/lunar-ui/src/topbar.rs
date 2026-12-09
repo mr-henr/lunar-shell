@@ -477,6 +477,18 @@ impl TopBar {
     fn click_tray(&mut self, index: usize, right: bool) {
         let Some(icon) = self.tray.icons.get(index).cloned() else { return };
         let hwnd = HWND(icon.hwnd as usize as *mut _);
+        log::info!(
+            "tray click ({}): window {:#x}, id {}, callback {:#x}, version {}",
+            if right { "right" } else { "left" },
+            icon.hwnd,
+            icon.uid,
+            icon.callback,
+            icon.version
+        );
+        if icon.callback == 0 {
+            log::warn!("tray: this icon gave no callback message; the click cannot reach its app");
+            return;
+        }
         let mut pt = POINT::default();
         unsafe {
             let _ = GetCursorPos(&mut pt);

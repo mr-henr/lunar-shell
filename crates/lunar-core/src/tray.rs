@@ -204,8 +204,11 @@ pub fn click_messages(icon: &Icon, right: bool, x: i32, y: i32) -> Vec<(usize, i
     let events: &[u32] = match (right, icon.version >= 4) {
         (false, true) => &[WM_LBUTTONDOWN, WM_LBUTTONUP, NIN_SELECT],
         (true, true) => &[WM_RBUTTONDOWN, WM_RBUTTONUP, WM_CONTEXTMENU],
-        (false, false) => &[WM_LBUTTONDOWN, WM_LBUTTONUP],
-        (true, false) => &[WM_RBUTTONDOWN, WM_RBUTTONUP],
+        // The version is often unknown (the icon was first seen in a
+        // change, not an add): the version 4 event follows too, which
+        // older apps ignore and newer ones need for menus.
+        (false, false) => &[WM_LBUTTONDOWN, WM_LBUTTONUP, NIN_SELECT],
+        (true, false) => &[WM_RBUTTONDOWN, WM_RBUTTONUP, WM_CONTEXTMENU],
     };
     events
         .iter()
@@ -311,7 +314,7 @@ mod tests {
             hidden: false,
             version: 0,
         };
-        assert_eq!(click_messages(&icon, false, 10, 20), vec![(3, 0x0201), (3, 0x0202)]);
+        assert_eq!(click_messages(&icon, false, 10, 20), vec![(3, 0x0201), (3, 0x0202), (3, 0x0400)]);
         icon.version = 4;
         let m = click_messages(&icon, true, 10, 20);
         assert_eq!(m.len(), 3);

@@ -20,9 +20,9 @@ use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_ESCAPE, VK_UP};
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, GetWindowRect, SetWindowPos, ShowWindow, TrackPopupMenu,
-    HTCAPTION, HWND_NOTOPMOST, HWND_TOPMOST, MF_GRAYED, MF_STRING, SWP_NOACTIVATE, SW_HIDE, SW_SHOW, TPM_LEFTALIGN,
-    TPM_RETURNCMD, WM_KEYDOWN, WM_LBUTTONUP, WM_NCHITTEST,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, GetWindowRect, KillTimer, SetTimer, SetWindowPos,
+    ShowWindow, TrackPopupMenu, HTCAPTION, HWND_NOTOPMOST, HWND_TOPMOST, MF_GRAYED, MF_STRING, SWP_NOACTIVATE, SW_HIDE,
+    SW_SHOW, TPM_LEFTALIGN, TPM_RETURNCMD, WM_KEYDOWN, WM_LBUTTONUP, WM_NCHITTEST, WM_TIMER,
 };
 use windows::UI::Composition::{CompositionSurfaceBrush, ContainerVisual, SpriteVisual};
 
@@ -49,6 +49,11 @@ enum Hit {
     OpenFile,
     Diagnostics,
 }
+
+/// The window stays cloaked this long after opening, while its first
+/// frame is drawn.
+const TIMER_REVEAL: usize = 90;
+const REVEAL_MS: u32 = 80;
 
 pub struct SettingsWindow {
     hwnd: HWND,
@@ -154,11 +159,22 @@ impl SettingsWindow {
         self.placed = RECT { left: x, top: y, right: x + w, bottom: y + h };
         let _ = self.glass.set_bounds(0.0, 0.0, w as f32, h as f32);
         self.render();
+        let opening = !self.visible;
         self.visible = true;
+        if opening {
+            // Shown cloaked until the first frame is drawn, so it never
+            // flashes black.
+            windows_list::set_cloaked(self.hwnd, true);
+        }
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_SHOW);
         }
         windows_list::force_foreground(self.hwnd);
+        if opening {
+            unsafe {
+                SetTimer(Some(self.hwnd), TIMER_REVEAL, REVEAL_MS, None);
+            }
+        }
     }
 
     /// The window's rectangle on screen while it is open.
@@ -585,6 +601,12 @@ impl SettingsWindow {
                     return Some(LRESULT(HTCAPTION as isize));
                 }
                 return None;
+            }
+            WM_TIMER if wparam.0 == TIMER_REVEAL => {
+                unsafe {
+                    let _ = KillTimer(Some(self.hwnd), TIMER_REVEAL);
+                }
+                windows_list::set_cloaked(self.hwnd, false);
             }
             WM_LBUTTONUP => {
                 let (x, y) = point();

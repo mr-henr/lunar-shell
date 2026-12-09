@@ -178,3 +178,16 @@ pub fn force_foreground(hwnd: HWND) {
         }
     }
 }
+
+/// Hides a shown window from the screen without hiding it from Windows
+/// (DWM cloaking), or shows it again. A window cloaked while it draws its
+/// first frame never flashes an empty (black) frame.
+pub fn set_cloaked(hwnd: HWND, cloaked: bool) {
+    use windows::core::BOOL;
+    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK};
+    let value = BOOL::from(cloaked);
+    let size = size_of::<BOOL>() as u32;
+    if let Err(e) = unsafe { DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, &value as *const BOOL as *const _, size) } {
+        log::debug!("cloak: {e}");
+    }
+}

@@ -2042,6 +2042,7 @@ impl Dock {
 
     pub fn on_context_menu(&mut self, pt: (i32, i32)) {
         let target = self.hit(pt);
+        let _ = self.label.hide();
         let Ok(menu) = (unsafe { CreatePopupMenu() }) else {
             return;
         };
@@ -2166,6 +2167,8 @@ impl Dock {
             self.start_requested = true;
             return;
         }
+        // The menu opens at the cursor, over the button's name: hide it.
+        let _ = self.label.hide();
         if crate::start::power_menu(self.hwnd, self.lang, true) {
             self.settings_requested = true;
         }
