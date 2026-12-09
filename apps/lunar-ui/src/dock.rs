@@ -90,6 +90,11 @@ const CMD_ADD_SPACER: usize = 14;
 const CMD_ADD_SEPARATOR: usize = 15;
 const CMD_OPEN_TRASH: usize = 16;
 const CMD_EMPTY_TRASH: usize = 17;
+const CMD_FOLDER_OPEN: usize = 18;
+/// Folder menu entries: this plus their index.
+const CMD_FOLDER: usize = 200;
+/// Items listed in a pinned folder's menu.
+const FOLDER_MENU_ITEMS: usize = 20;
 /// Power menu entries: this plus their index in `power::available()`.
 const CMD_POWER: usize = 100;
 
@@ -239,6 +244,29 @@ fn separator_icon(size: u32, vertical_dock: bool, ink: (u8, u8, u8, u8)) -> Vec<
         }
     }
     px
+}
+
+/// The newest `max` items of `folder` (hidden ones left out), newest first:
+/// display name and path.
+fn folder_entries(folder: &std::path::Path, max: usize) -> Vec<(String, PathBuf)> {
+    let Ok(dir) = std::fs::read_dir(folder) else { return Vec::new() };
+    let mut items: Vec<(std::time::SystemTime, String, PathBuf)> = dir
+        .filter_map(|e| e.ok())
+        .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
+        .filter(|e| {
+            use std::os::windows::fs::MetadataExt;
+            const HIDDEN: u32 = 0x2;
+            const SYSTEM: u32 = 0x4;
+            e.metadata().is_ok_and(|m| m.file_attributes() & (HIDDEN | SYSTEM) == 0)
+        })
+        .map(|e| {
+            let modified = e.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
+            (modified, e.file_name().to_string_lossy().into_owned(), e.path())
+        })
+        .collect();
+    items.sort_by_key(|a| std::cmp::Reverse(a.0));
+    items.truncate(max);
+    items.into_iter().map(|(_, name, path)| (name, path)).collect()
 }
 
 /// The hide and show slide lasts this many times `animation_ms`.
@@ -1967,6 +1995,10 @@ impl Dock {
             launch::open("explorer.exe", Some("shell:RecycleBinFolder"));
             return;
         }
+        if !middle && it.windows.is_empty() && std::path::Path::new(&it.path).is_dir() {
+            self.folder_menu(i);
+            return;
+        }
         if middle || it.windows.is_empty() {
             if !it.path.is_empty() {
                 launch::open(&it.path, it.args.as_deref());
@@ -2055,6 +2087,52 @@ impl Dock {
             r.0 as usize
         };
         self.run_command(cmd, target);
+    }
+
+    /// A pinned folder opens as a menu of its newest items, like a stack
+    /// on the macOS dock, with a way to open it in Explorer.
+    fn folder_menu(&mut self, i: usize) {
+        let folder = self.items[i].path.clone();
+        let entries = folder_entries(std::path::Path::new(&folder), FOLDER_MENU_ITEMS);
+        let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return };
+        let add = |id: usize, text: &str, flags| {
+            // "&" would underline the next letter in a menu.
+            let t = wide(&text.replace('&', "&&"));
+            unsafe {
+                let _ = AppendMenuW(menu, flags, id, windows::core::PCWSTR(t.as_ptr()));
+            }
+        };
+        if entries.is_empty() {
+            add(0, tr(self.lang, Text::EmptyFolder), MF_STRING | MF_GRAYED);
+        }
+        for (n, (name, _)) in entries.iter().enumerate() {
+            add(CMD_FOLDER + n, name, MF_STRING);
+        }
+        unsafe {
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+        }
+        add(CMD_FOLDER_OPEN, tr(self.lang, Text::OpenInExplorer), MF_STRING);
+        let mut cursor = POINT::default();
+        let cmd = unsafe {
+            let _ = GetCursorPos(&mut cursor);
+            let _ = SetForegroundWindow(self.hwnd);
+            let r = TrackPopupMenu(
+                menu,
+                TPM_RETURNCMD | TPM_LEFTBUTTON | TPM_BOTTOMALIGN,
+                cursor.x,
+                cursor.y,
+                None,
+                self.hwnd,
+                None,
+            );
+            let _ = DestroyMenu(menu);
+            r.0 as usize
+        };
+        if cmd == CMD_FOLDER_OPEN {
+            launch::open(&folder, None);
+        } else if let Some((_, path)) = cmd.checked_sub(CMD_FOLDER).and_then(|n| entries.get(n)) {
+            launch::open(&path.to_string_lossy(), None);
+        }
     }
 
     /// The power options under the power button, like the Start menu's.

@@ -318,6 +318,10 @@ path = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
 name = "Chrome"
 ```
 
+A pinned folder (drop one from Explorer onto the dock) opens as a menu of
+its 20 newest items, like a stack on the macOS dock; the last entry opens
+the folder in File Explorer, and a middle click opens it directly.
+
 Spaces and separators group the dock's apps, as on a KDE panel or the macOS
 dock. Right-click the dock and pick **Add a space** or **Add a separator**:
 the tile appears after the icon you clicked (or at the end of the pins) and

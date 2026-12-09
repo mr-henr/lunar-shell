@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Pinned folders open as a menu of their newest items, like dock stacks.
 - Bluetooth device batteries in the widgets (`[widgets] device_batteries`).
 - World clocks (`[widgets] world_clocks`) and a photo frame
   (`[widgets] photos`, `photo_minutes`) in the widgets. The panel scrolls
