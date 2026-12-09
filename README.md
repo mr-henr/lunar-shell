@@ -67,6 +67,7 @@ see the [roadmap](docs/roadmap.md).
 | Themes: Windows or custom accent color, glass color presets and one transparency setting for every surface | Implemented |
 | Live wallpaper behind the desktop icons: video decoded by the GPU, or animated aurora and gradient styles drawn by the compositor; paused while covered, locked, on battery or on battery saver | Implemented |
 | Settings window: every common option as toggles, choices and steppers, applied live | Implemented |
+| `Win + Esc` turns Lunar off (back to the Windows taskbar) and on again; optional start with Windows | Implemented |
 | Per-user installer (no admin rights) and release pipeline | Implemented |
 | Tray icons of other apps in the top bar (experimental) | Implemented |
 | Auto-update, signed builds | Planned |

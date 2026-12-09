@@ -93,6 +93,7 @@ pub const SECTIONS: &[Section] = &[
                     ("pt-BR", w("Portuguese", "Português")),
                 ],
             ),
+            toggle("shell.start_with_windows", w("Start with Windows", "Iniciar com o Windows")),
             toggle("shell.hide_taskbar", w("Hide the Windows taskbar", "Esconder a barra do Windows")),
             toggle("shell.respect_do_not_disturb", w("Respect Do Not Disturb", "Respeitar o Não incomodar")),
             toggle("shell.game_mode", w("Game mode: yield the PC to games", "Modo jogo: liberar o PC para jogos")),

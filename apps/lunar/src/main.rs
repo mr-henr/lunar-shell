@@ -5,14 +5,16 @@
 //! [`CRASH_WINDOW`], the supervisor gives up and gives the native Windows
 //! taskbar back, so the user is never left without a way to open apps.
 //!
+//! Win+Esc turns Lunar off (the Windows taskbar comes back) and on again;
+//! the supervisor stays running, tiny, to listen for it.
+//!
 //! Usage:
-//!   lunar                       start the shell
+//!   lunar                       start the shell (or turn it back on)
 //!   lunar --install-autostart   start Lunar at sign-in (current user)
 //!   lunar --remove-autostart    stop starting Lunar at sign-in
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 const MAX_CRASHES: usize = 3;
@@ -46,35 +48,165 @@ fn sibling(name: &str) -> PathBuf {
     dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
 }
 
-/// Runs a module until it exits cleanly or crashes too often.
-fn supervise(name: &str) {
-    let path = sibling(name);
-    let mut tracker = CrashTracker::default();
-    loop {
+/// How one run of the UI ended, and what the supervisor does next.
+#[derive(Debug, PartialEq, Eq)]
+enum Next {
+    /// Start it again after this pause.
+    Restart(Duration),
+    /// Leave it off until Win+Esc (or another `lunar`) asks for it.
+    Wait,
+    /// It crashed too often: give the native taskbar back, then wait.
+    GiveUp,
+}
+
+/// Decides what follows an exit with `code` (`None`: killed or crashed
+/// without a code). Kept apart from process handling so it can be tested.
+fn after_exit(code: Option<i32>, tracker: &mut CrashTracker, now: Instant) -> Next {
+    match code {
+        Some(0) => Next::Wait,
+        Some(c) if c == lunar_core::RESTART_EXIT_CODE => Next::Restart(RESTART_DELAY),
+        _ if tracker.record(now) => Next::Restart(tracker.backoff()),
+        _ => Next::GiveUp,
+    }
+}
+
+/// Runs the UI and keeps it alive. Win+Esc turns it off (the Windows
+/// taskbar comes back) and on again; so does starting `lunar` a second
+/// time while it is off. The supervisor itself stays, tiny, waiting.
+#[cfg(windows)]
+mod run {
+    use super::{after_exit, sibling, CrashTracker, Next};
+    use std::os::windows::io::AsRawHandle;
+    use std::process::{Child, Command};
+    use std::time::Instant;
+    use windows::core::w;
+    use windows::Win32::Foundation::{HANDLE, LPARAM, WPARAM};
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::System::Threading::INFINITE;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, MOD_NOREPEAT, MOD_WIN, VK_ESCAPE};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, FindWindowExW, FindWindowW, MsgWaitForMultipleObjects, PeekMessageW,
+        PostMessageW, RegisterClassW, HWND_MESSAGE, MSG, PM_REMOVE, QS_ALLINPUT, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP,
+        WM_CLOSE, WM_HOTKEY, WNDCLASSW,
+    };
+
+    const CLASS: windows::core::PCWSTR = w!("LunarShell.Supervisor");
+    /// Posted by a second `lunar` to the first one: start the UI if it is off.
+    const WM_START: u32 = WM_APP + 1;
+    const HOTKEY_TOGGLE: i32 = 1;
+
+    unsafe extern "system" fn window_proc(
+        hwnd: windows::Win32::Foundation::HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> windows::Win32::Foundation::LRESULT {
+        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+    }
+
+    /// Hands over to a supervisor that is already running, if any.
+    pub fn hand_over() -> bool {
+        let Ok(other) = (unsafe { FindWindowExW(Some(HWND_MESSAGE), None, CLASS, None) }) else { return false };
+        log::info!("a supervisor is already running: asking it to start Lunar");
+        unsafe { PostMessageW(Some(other), WM_START, WPARAM(0), LPARAM(0)) }.is_ok()
+    }
+
+    fn spawn(name: &str) -> Option<Child> {
+        let path = sibling(name);
         log::info!("starting {}", path.display());
-        let status = match Command::new(&path).status() {
-            Ok(s) => s,
-            Err(e) => {
-                log::error!("cannot start {name}: {e}");
+        Command::new(&path).spawn().map_err(|e| log::error!("cannot start {name}: {e}")).ok()
+    }
+
+    /// Asks the running UI to close cleanly, as its dock menu's "Quit" does.
+    fn turn_off(child: &mut Child) {
+        match unsafe { FindWindowW(w!("LunarShell.Dock"), None) } {
+            Ok(dock) => unsafe {
+                let _ = PostMessageW(Some(dock), WM_CLOSE, WPARAM(lunar_core::TOGGLE_CLOSE_TAG), LPARAM(0));
+            },
+            Err(_) => {
+                log::warn!("no dock window to close; stopping the UI");
+                let _ = child.kill();
+            }
+        }
+    }
+
+    pub fn supervise(name: &str) {
+        let hwnd = unsafe {
+            let instance = GetModuleHandleW(None).unwrap_or_default();
+            let class = WNDCLASSW {
+                lpfnWndProc: Some(window_proc),
+                hInstance: instance.into(),
+                lpszClassName: CLASS,
+                ..Default::default()
+            };
+            RegisterClassW(&class);
+            CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                CLASS,
+                w!(""),
+                WINDOW_STYLE::default(),
+                0,
+                0,
+                0,
+                0,
+                Some(HWND_MESSAGE),
+                None,
+                Some(instance.into()),
+                None,
+            )
+            .unwrap_or_default()
+        };
+        let hotkey =
+            unsafe { RegisterHotKey(Some(hwnd), HOTKEY_TOGGLE, MOD_WIN | MOD_NOREPEAT, u32::from(VK_ESCAPE.0)) };
+        if let Err(e) = &hotkey {
+            log::warn!("Win+Esc is taken by another program: {e}");
+        }
+        let mut tracker = CrashTracker::default();
+        let mut child = spawn(name);
+        let mut restart_at: Option<Instant> = None;
+        loop {
+            let handles: Vec<HANDLE> = child.iter().map(|c| HANDLE(c.as_raw_handle())).collect();
+            let wait = restart_at.map_or(INFINITE, |t| t.saturating_duration_since(Instant::now()).as_millis() as u32);
+            unsafe {
+                MsgWaitForMultipleObjects(Some(&handles), false, wait, QS_ALLINPUT);
+            }
+            if let Some(status) = child.as_mut().and_then(|c| c.try_wait().ok().flatten()) {
+                child = None;
+                match after_exit(status.code(), &mut tracker, Instant::now()) {
+                    Next::Restart(pause) => {
+                        log::warn!("{name} ended ({status}); starting it again in {pause:?}");
+                        restart_at = Some(Instant::now() + pause);
+                    }
+                    Next::Wait => log::info!("{name} is off; Win+Esc starts it again"),
+                    Next::GiveUp => {
+                        log::error!("{name} crashed too often; restoring the native taskbar (Win+Esc tries again)");
+                        let _ = Command::new(sibling(name)).arg("--restore-taskbar").status();
+                    }
+                }
+            }
+            if restart_at.is_some_and(|t| Instant::now() >= t) {
+                restart_at = None;
+                child = spawn(name);
+            }
+            let mut msg = MSG::default();
+            while unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
+                let toggle = msg.message == WM_HOTKEY && msg.wParam.0 == HOTKEY_TOGGLE as usize;
+                let start = msg.message == WM_START;
+                match child.as_mut() {
+                    Some(c) if toggle => turn_off(c),
+                    None if (toggle || start) && restart_at.is_none() => {
+                        log::info!("{}: starting Lunar", if toggle { "Win+Esc" } else { "lunar started again" });
+                        tracker = CrashTracker::default();
+                        child = spawn(name);
+                    }
+                    _ => {}
+                }
+            }
+            if child.is_none() && restart_at.is_none() && hotkey.is_err() {
+                // Nothing could bring it back: leave like before.
                 return;
             }
-        };
-        if status.success() {
-            log::info!("{name} exited normally");
-            return;
         }
-        if status.code() == Some(lunar_core::RESTART_EXIT_CODE) {
-            log::info!("{name} was closed by an installer; starting it again in {RESTART_DELAY:?}");
-            std::thread::sleep(RESTART_DELAY);
-            continue;
-        }
-        log::warn!("{name} crashed ({status})");
-        if !tracker.record(Instant::now()) {
-            log::error!("{name} crashed {MAX_CRASHES} times in {CRASH_WINDOW:?}; restoring the native taskbar");
-            let _ = Command::new(&path).arg("--restore-taskbar").status();
-            return;
-        }
-        std::thread::sleep(tracker.backoff());
     }
 }
 
@@ -143,8 +275,13 @@ fn main() {
     }
     let _ = args;
     #[cfg(windows)]
-    restart_after_updates();
-    supervise("lunar-ui");
+    {
+        if run::hand_over() {
+            return;
+        }
+        restart_after_updates();
+        run::supervise("lunar-ui");
+    }
 }
 
 #[cfg(test)]
@@ -167,6 +304,17 @@ mod tests {
         assert!(t.record(now));
         assert!(t.record(now + Duration::from_secs(1)));
         assert!(t.record(now + CRASH_WINDOW + Duration::from_secs(5)));
+    }
+
+    #[test]
+    fn exits_decide_what_follows() {
+        let mut t = CrashTracker::default();
+        let now = Instant::now();
+        assert_eq!(after_exit(Some(0), &mut t, now), Next::Wait);
+        assert_eq!(after_exit(Some(lunar_core::RESTART_EXIT_CODE), &mut t, now), Next::Restart(RESTART_DELAY));
+        assert!(matches!(after_exit(Some(1), &mut t, now), Next::Restart(_)));
+        assert!(matches!(after_exit(None, &mut t, now), Next::Restart(_)));
+        assert_eq!(after_exit(Some(1), &mut t, now), Next::GiveUp);
     }
 
     #[test]

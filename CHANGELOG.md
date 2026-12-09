@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `Win + Esc` turns Lunar off, giving the Windows taskbar and Start back
+  (handy if something misbehaves), and on again. Starting Lunar while it is
+  off turns it back on too.
+- "Start with Windows" in Settings > General (`[shell] start_with_windows`).
 - Start menu: apps are dragged to a new place in their collection, into
   another collection, from "All apps" into a collection, or onto the dock
   to pin them. Collections can be compacted to one row of small icons that

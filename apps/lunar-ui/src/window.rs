@@ -81,6 +81,27 @@ pub fn request_exit(hwnd: HWND, code: i32, reason: &str) {
     }
 }
 
+/// Keeps "Start with Windows" and the `Run` key in step. A change made in
+/// the settings (`before` differs) is written to the key; otherwise the key
+/// wins, so the installer's choice shows in the settings. The smoke run
+/// never touches the key.
+fn sync_startup(cfg: &mut Config, before: Option<bool>) {
+    if std::env::args().any(|a| a == "--smoke") {
+        return;
+    }
+    let want = cfg.shell.start_with_windows;
+    match before {
+        Some(prev) if prev != want => {
+            shell_win::startup::set(want);
+        }
+        None if want && !shell_win::startup::enabled() => {
+            shell_win::startup::set(true);
+        }
+        _ => {}
+    }
+    cfg.shell.start_with_windows = shell_win::startup::enabled();
+}
+
 fn mtime(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
@@ -604,6 +625,8 @@ impl App {
             }
         };
         log::info!("settings reloaded");
+        let mut cfg = cfg;
+        sync_startup(&mut cfg, Some(self.cfg.shell.start_with_windows));
         let lang = resolve_lang(&cfg);
         let moved = cfg.shell.display != self.cfg.shell.display;
         shell_win::monitors::set_choice(cfg.shell.display);
@@ -739,7 +762,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             return LRESULT(if launcher { MA_ACTIVATE } else { MA_NOACTIVATE } as isize);
         }
         WM_CLOSE if DOCK_HWND.with(|h| h.get()) == hwnd.0 as isize => {
-            if !EXIT_REQUESTED.with(|r| r.get()) {
+            if wparam.0 == lunar_core::TOGGLE_CLOSE_TAG {
+                log::info!("Win+Esc: turning Lunar off and giving the Windows taskbar back");
+            } else if !EXIT_REQUESTED.with(|r| r.get()) {
                 log::warn!("the dock window was closed from outside Lunar (another program sent WM_CLOSE); quitting");
             }
         }
@@ -812,10 +837,11 @@ pub fn run() -> Result<i32> {
 
     log::info!("running on {}", shell_win::sysinfo::os_description());
     let cfg_path = config::config_path();
-    let cfg = Config::load_or_create(&cfg_path).unwrap_or_else(|e| {
+    let mut cfg = Config::load_or_create(&cfg_path).unwrap_or_else(|e| {
         log::error!("{e}; using defaults");
         Config::default()
     });
+    sync_startup(&mut cfg, None);
     let lang = resolve_lang(&cfg);
     shell_win::monitors::set_choice(cfg.shell.display);
     crate::theme::apply(&cfg.theme);

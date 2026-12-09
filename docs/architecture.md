@@ -171,8 +171,13 @@ lunar.exe (supervisor)
 
 - **Supervisor** (`apps/lunar`). Deliberately tiny and rarely changed. Starts
   each module, restarts it with back-off when it crashes, and after 3 crashes
-  within 60 seconds restores the native taskbar and stops. A clean exit (code
-  0) means the user quit, so the supervisor exits too.
+  within 60 seconds restores the native taskbar. A clean exit (code 0) means
+  the user quit. Either way the supervisor stays, with no window and about
+  1 MB, listening for `Win + Esc` (a `RegisterHotKey`): it turns Lunar off
+  (a tagged `WM_CLOSE` to the dock, so the UI shuts down cleanly and gives
+  the Windows taskbar back) and on again. Starting `lunar.exe` a second time
+  posts to the running supervisor's message-only window instead of starting
+  another one.
 - **UI** (`apps/lunar-ui`). Single-instance per user session. One `App`
   owns the dock, the top bar and the launcher, shares one compositor and one
   settings object between them, and routes each window message by handle. A

@@ -399,6 +399,8 @@ pub struct ShellConfig {
     pub game_mode: bool,
     /// "gpu" or "software"; applies at the next start.
     pub renderer: Renderer,
+    /// Start Lunar when the user signs in to Windows (the `Run` key).
+    pub start_with_windows: bool,
 }
 
 impl Default for ShellConfig {
@@ -411,6 +413,7 @@ impl Default for ShellConfig {
             respect_do_not_disturb: true,
             game_mode: true,
             renderer: Renderer::Software,
+            start_with_windows: false,
         }
     }
 }
