@@ -30,10 +30,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, EnableMenuItem, GetClassNameW, GetCursorPos, GetForegroundWindow,
-    GetWindowRect, IsZoomed, KillTimer, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TrackPopupMenu,
-    HWND_TOPMOST, MF_GRAYED, MF_SEPARATOR, MF_STRING, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
-    SW_HIDE, SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_LEFTBUTTON, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowRect,
+    IsZoomed, KillTimer, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TrackPopupMenu, HWND_TOPMOST,
+    MF_GRAYED, MF_SEPARATOR, MF_STRING, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SW_HIDE,
+    SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_LEFTBUTTON, TPM_RETURNCMD, WM_APP,
 };
 use windows::UI::Composition::{
     CompositionBrush, CompositionSurfaceBrush, ContainerVisual, ImplicitAnimationCollection, SpriteVisual, Visual,
@@ -93,6 +93,11 @@ const CMD_EMPTY_TRASH: usize = 17;
 const CMD_FOLDER_OPEN: usize = 18;
 /// Folder menu entries: this plus their index.
 const CMD_FOLDER: usize = 200;
+/// Shows window n of the item (n up to [`CMD_WINDOW_MAX`]).
+const CMD_WINDOW: usize = 400;
+/// Closes window n of the item.
+const CMD_CLOSE_ONE: usize = 500;
+const CMD_WINDOW_MAX: usize = 50;
 /// Items listed in a pinned folder's menu.
 const FOLDER_MENU_ITEMS: usize = 20;
 
@@ -2041,77 +2046,125 @@ impl Dock {
     }
 
     pub fn on_context_menu(&mut self, pt: (i32, i32)) {
+        use crate::menu::{glyph, Entry};
         let target = self.hit(pt);
         let _ = self.label.hide();
-        let Ok(menu) = (unsafe { CreatePopupMenu() }) else {
-            return;
+        let lang = self.lang;
+        let t = |text| tr(lang, text);
+        let customize = Entry::Page {
+            glyph: Some(glyph::PERSONALIZE),
+            label: t(Text::CustomizeDock).to_string(),
+            entries: vec![
+                Entry::item(CMD_ADD_SPACER, glyph::ADD, t(Text::AddSpacer)),
+                Entry::item(CMD_ADD_SEPARATOR, glyph::ADD, t(Text::AddSeparator)),
+                Entry::Line,
+                Entry::item(CMD_SETTINGS, glyph::SETTINGS, t(Text::LunarSettings)),
+                Entry::item(CMD_EDIT_CONFIG, glyph::EDIT, t(Text::EditSettings)),
+                Entry::item(CMD_RELOAD, glyph::REFRESH, t(Text::ReloadSettings)),
+            ],
         };
-        let add = |id: usize, text: &str| {
-            let t = wide(text);
-            unsafe {
-                let _ = AppendMenuW(menu, MF_STRING, id, windows::core::PCWSTR(t.as_ptr()));
-            }
-        };
-        if target.is_some_and(|i| self.items[i].key == TRASH_KEY) {
-            add(CMD_OPEN_TRASH, tr(self.lang, Text::OpenRecycleBin));
-            add(CMD_EMPTY_TRASH, tr(self.lang, Text::EmptyRecycleBin));
-            if self.trash_empty == Some(true) {
-                unsafe {
-                    let _ = EnableMenuItem(menu, CMD_EMPTY_TRASH as u32, MF_GRAYED);
-                }
-            }
-            unsafe {
-                let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-            }
-        } else if let Some(i) = target.filter(|&i| self.items[i].key != POWER_KEY) {
-            let it = &self.items[i];
-            let tile = config::tile_of(&it.key).is_some();
-            let pin_text = match (tile, it.pinned) {
-                (true, _) => Text::RemoveFromDock,
-                (false, true) => Text::Unpin,
-                (false, false) => Text::Pin,
-            };
-            add(CMD_PIN, tr(self.lang, pin_text));
-            if !it.path.is_empty() && !tile {
-                add(CMD_NEW_WINDOW, tr(self.lang, Text::NewWindow));
-            }
-            if !it.windows.is_empty() {
-                add(
-                    CMD_CLOSE,
-                    tr(self.lang, if it.windows.len() > 1 { Text::CloseAllWindows } else { Text::CloseWindow }),
+        let mut entries = Vec::new();
+        match target {
+            Some(i) if self.items[i].key == TRASH_KEY => {
+                let it = &self.items[i];
+                entries.push(Entry::Header {
+                    icon: it.visual.Brush().ok(),
+                    title: t(Text::RecycleBin).to_string(),
+                    note: None,
+                });
+                entries.push(Entry::item(CMD_OPEN_TRASH, glyph::FOLDER, t(Text::OpenRecycleBin)));
+                entries.push(
+                    Entry::danger(CMD_EMPTY_TRASH, glyph::DELETE, t(Text::EmptyRecycleBin))
+                        .disabled(self.trash_empty == Some(true)),
                 );
+                entries.push(Entry::Line);
+                entries.push(customize);
             }
-            unsafe {
-                let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+            Some(i) if self.items[i].key != POWER_KEY => {
+                let it = &self.items[i];
+                let tile = config::tile_of(&it.key).is_some();
+                let open = it.windows.len();
+                let note = match open {
+                    0 if it.pinned => t(Text::PinnedNotOpen).to_string(),
+                    0 => String::new(),
+                    1 => t(Text::OneWindowOpen).to_string(),
+                    n => t(Text::WindowsOpen).replace("{n}", &n.to_string()),
+                };
+                entries.push(Entry::Header {
+                    icon: it.visual.Brush().ok(),
+                    title: it.name.clone(),
+                    note: (!note.is_empty()).then_some(note),
+                });
+                // Its windows: a click shows one, its X closes it.
+                if open > 0 {
+                    entries.push(Entry::Line);
+                    let front = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+                    for (n, w) in it.windows.iter().enumerate().take(CMD_WINDOW_MAX) {
+                        let title = if w.title.trim().is_empty() { it.name.clone() } else { w.title.clone() };
+                        entries.push(Entry::Window {
+                            id: CMD_WINDOW + n,
+                            close: CMD_CLOSE_ONE + n,
+                            label: title,
+                            active: w.handle() == front,
+                        });
+                    }
+                }
+                entries.push(Entry::Line);
+                if !it.path.is_empty() && !tile {
+                    entries.push(Entry::item(CMD_NEW_WINDOW, glyph::NEW_WINDOW, t(Text::NewWindow)));
+                }
+                let (pin_glyph, pin_text) = match (tile, it.pinned) {
+                    (true, _) => (glyph::UNPIN, Text::RemoveFromDock),
+                    (false, true) => (glyph::UNPIN, Text::Unpin),
+                    (false, false) => (glyph::PIN, Text::Pin),
+                };
+                entries.push(Entry::item(CMD_PIN, pin_glyph, t(pin_text)));
+                if open > 0 {
+                    let close = if open > 1 { Text::CloseAllWindows } else { Text::CloseWindow };
+                    entries.push(Entry::danger(CMD_CLOSE, glyph::CLOSE, t(close)));
+                }
+                entries.push(Entry::Line);
+                entries.push(customize);
+            }
+            _ => {
+                // The dock itself.
+                entries.push(Entry::Header {
+                    icon: None,
+                    title: t(Text::DockTitle).to_string(),
+                    note: Some(t(Text::DockNote).to_string()),
+                });
+                entries.push(Entry::Line);
+                entries.push(Entry::item(CMD_ADD_SPACER, glyph::ADD, t(Text::AddSpacer)));
+                entries.push(Entry::item(CMD_ADD_SEPARATOR, glyph::ADD, t(Text::AddSeparator)));
+                entries.push(Entry::Line);
+                entries.push(Entry::item(CMD_SETTINGS, glyph::SETTINGS, t(Text::LunarSettings)));
+                entries.push(Entry::item(CMD_EDIT_CONFIG, glyph::EDIT, t(Text::EditSettings)));
+                entries.push(Entry::item(CMD_RELOAD, glyph::REFRESH, t(Text::ReloadSettings)));
+                entries.push(Entry::Line);
+                entries.push(Entry::danger(CMD_QUIT, glyph::POWER, t(Text::Quit)));
             }
         }
-        add(CMD_ADD_SPACER, tr(self.lang, Text::AddSpacer));
-        add(CMD_ADD_SEPARATOR, tr(self.lang, Text::AddSeparator));
-        unsafe {
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+        let (at, side) = self.menu_anchor();
+        let work = shell_win::monitors::chosen().work;
+        if let Some(cmd) = crate::menu::show(&self.comp, entries, at, side, work) {
+            self.run_command(cmd, target);
         }
-        add(CMD_SETTINGS, tr(self.lang, Text::LunarSettings));
-        add(CMD_EDIT_CONFIG, tr(self.lang, Text::EditSettings));
-        add(CMD_RELOAD, tr(self.lang, Text::ReloadSettings));
-        add(CMD_QUIT, tr(self.lang, Text::Quit));
+    }
 
+    /// Where a dock menu opens: from the pointer, on the side away from
+    /// the screen edge the dock sits on.
+    fn menu_anchor(&self) -> (POINT, crate::menu::Side) {
+        use crate::menu::Side;
         let mut cursor = POINT::default();
-        let cmd = unsafe {
+        unsafe {
             let _ = GetCursorPos(&mut cursor);
-            let _ = SetForegroundWindow(self.hwnd);
-            let r = TrackPopupMenu(
-                menu,
-                TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN,
-                cursor.x,
-                cursor.y,
-                None,
-                self.hwnd,
-                None,
-            );
-            let _ = DestroyMenu(menu);
-            r.0 as usize
-        };
-        self.run_command(cmd, target);
+        }
+        let plate = self.footprint();
+        match self.cfg.dock.position {
+            config::DockPosition::Bottom => (POINT { x: cursor.x, y: plate.top }, Side::Above),
+            config::DockPosition::Left => (POINT { x: plate.right, y: cursor.y }, Side::Right),
+            config::DockPosition::Right => (POINT { x: plate.left, y: cursor.y }, Side::Left),
+        }
     }
 
     /// A pinned folder opens as a menu of its newest items, like a stack
@@ -2179,6 +2232,17 @@ impl Dock {
             (CMD_PIN, Some(i)) => self.toggle_pin(i),
             (CMD_NEW_WINDOW, Some(i)) => {
                 launch::open(&self.items[i].path, self.items[i].args.as_deref());
+            }
+            (c, Some(i)) if (CMD_WINDOW..CMD_WINDOW + CMD_WINDOW_MAX).contains(&c) => {
+                if let Some(w) = self.items[i].windows.get(c - CMD_WINDOW) {
+                    windows_list::activate(w.handle());
+                }
+            }
+            (c, Some(i)) if (CMD_CLOSE_ONE..CMD_CLOSE_ONE + CMD_WINDOW_MAX).contains(&c) => {
+                if let Some(w) = self.items[i].windows.get(c - CMD_CLOSE_ONE) {
+                    windows_list::close(w.handle());
+                }
+                self.schedule_refresh();
             }
             (CMD_CLOSE, Some(i)) => {
                 for w in &self.items[i].windows {

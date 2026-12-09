@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- The dock's right-click menu is Lunar's own (glass, icons, rounded
+  rows) and clearer: the app's name and how many windows it has on top,
+  its open windows to switch to or close one by one, then its actions
+  (new window, pin, close in red), and the dock's own settings in a
+  "Customize the dock" page. "Quit Lunar" is only in the menu of the
+  dock's empty space.
 - Lunar Start menu (`shell.win_key = "menu"`, Settings > General >
   "Windows key opens" > Lunar Start), in two looks over the same
   collections (`[start] style`): **Orbit** (default), with the moon in

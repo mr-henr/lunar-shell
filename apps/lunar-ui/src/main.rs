@@ -19,6 +19,8 @@ mod island;
 #[cfg(windows)]
 mod launcher;
 #[cfg(windows)]
+mod menu;
+#[cfg(windows)]
 mod previews;
 #[cfg(windows)]
 mod radial;
