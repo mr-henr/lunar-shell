@@ -679,6 +679,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         _ => {}
     }
+    // While the app is busy in a modal loop (a menu opened from the dock)
+    // messages land here undelivered; the frame clock re-sends a lost tick.
     if let Some(Some(result)) = with_app(|app| app.dispatch(hwnd, msg, wparam, lparam)) {
         return result;
     }

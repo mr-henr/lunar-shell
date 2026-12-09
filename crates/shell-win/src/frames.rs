@@ -19,6 +19,9 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
+/// A tick not answered within this long is posted again.
+const LOST_AFTER: Duration = Duration::from_millis(250);
+
 pub struct FrameClock {
     active: Arc<AtomicBool>,
     pending: Arc<AtomicBool>,
@@ -81,6 +84,7 @@ impl FrameClock {
                 let pacer = Pacer::new();
                 let mut period = refresh_period();
                 let mut next = Instant::now();
+                let mut last_post = Instant::now();
                 loop {
                     if !a.load(Ordering::Acquire) {
                         std::thread::park();
@@ -98,11 +102,19 @@ impl FrameClock {
                         // from now instead of firing a burst of ticks.
                         next = now;
                     }
-                    if a.load(Ordering::Acquire) && !p.swap(true, Ordering::AcqRel) {
+                    if !a.load(Ordering::Acquire) {
+                        continue;
+                    }
+                    // A tick unanswered for a while was lost (or the UI thread
+                    // was stuck): post again rather than stall forever.
+                    let overdue = last_post.elapsed() > LOST_AFTER;
+                    if !p.swap(true, Ordering::AcqRel) || overdue {
                         let posted =
                             unsafe { PostMessageW(Some(HWND(target as *mut _)), message, WPARAM(0), LPARAM(0)) };
                         if posted.is_err() {
                             p.store(false, Ordering::Release);
+                        } else {
+                            last_post = Instant::now();
                         }
                     }
                 }

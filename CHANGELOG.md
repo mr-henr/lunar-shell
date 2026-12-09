@@ -201,6 +201,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The dock's animations no longer freeze after a menu: a frame tick that
+  arrived while a menu was open was lost, and the frame clock waited for
+  its answer forever, so the dock only moved on other events (found on a
+  Windows 10 PC: the dock froze half hidden under the settings window).
 - The dock glides away and back on a fixed 220 ms ease-in-out instead of
   lunging on the first frame: an animation starting from rest no longer
   counts the idle time as its first step (measured frame by frame on a
