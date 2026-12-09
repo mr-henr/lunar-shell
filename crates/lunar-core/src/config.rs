@@ -549,6 +549,9 @@ pub struct StartCollection {
     /// or paths to programs and files, in order.
     #[serde(default)]
     pub apps: Vec<String>,
+    /// Shown small (its first icons, like a folder) until it is clicked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub compact: bool,
 }
 
 fn default_collection_color() -> String {
@@ -557,7 +560,12 @@ fn default_collection_color() -> String {
 
 impl StartCollection {
     pub fn new(name: &str, color: &str, apps: &[&str]) -> Self {
-        Self { name: name.to_string(), color: color.to_string(), apps: apps.iter().map(|s| s.to_string()).collect() }
+        Self {
+            name: name.to_string(),
+            color: color.to_string(),
+            apps: apps.iter().map(|s| s.to_string()).collect(),
+            compact: false,
+        }
     }
 }
 
@@ -571,6 +579,10 @@ pub struct StartConfig {
     pub collections: Vec<StartCollection>,
     /// Show recently opened files ("Continue").
     pub recommended: bool,
+    /// The profile picture: an image file, or empty for the Windows
+    /// account picture.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub avatar: String,
     /// Pins of an earlier build: moved into a "Favorites" collection.
     #[serde(skip_serializing)]
     pub pinned: Vec<String>,
@@ -585,6 +597,7 @@ impl Default for StartConfig {
                 StartCollection::new("Ferramentas", COLLECTION_COLORS[1], &DEFAULT_TOOLS),
             ],
             recommended: true,
+            avatar: String::new(),
             pinned: Vec::new(),
         }
     }
@@ -605,6 +618,7 @@ impl StartConfig {
                     name: "Favoritos".into(),
                     color: COLLECTION_COLORS[0].into(),
                     apps: pins,
+                    compact: false,
                 }),
             }
         }

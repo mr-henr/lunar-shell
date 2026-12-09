@@ -18,7 +18,7 @@ use lunar_core::config::{StartCollection, StartConfig, StartStyle, COLLECTION_CO
 use lunar_core::i18n::{tr, Lang, Text};
 use lunar_core::start::{
     add_to, greeting, group_by_letter, letter_of, moon_phase, moon_pixels, move_app, move_collection, move_to,
-    new_collection, place, slide_from, ListLine, PinMove,
+    new_collection, place, place_at, slide_from, ListLine, PinMove,
 };
 use shell_win::{apps, icons, launch, recent, sysinfo, windows_list};
 use std::collections::HashMap;
@@ -84,6 +84,8 @@ const CARD_GAP: f32 = 14.0;
 const TILE: f32 = 44.0;
 const TILE_ROW: f32 = 64.0;
 const TILE_GAP: f32 = 10.0;
+/// Icon size in a compact collection.
+const COMPACT_ICON: f32 = 28.0;
 const ROW_H: f32 = 52.0;
 const LINE_APP: f32 = 44.0;
 /// Width of the column the letters of "All apps" sit in.
@@ -106,6 +108,9 @@ const CMD_EARLIER: usize = 11;
 const CMD_LATER: usize = 12;
 const CMD_DELETE: usize = 13;
 const CMD_NEW: usize = 14;
+const CMD_COMPACT: usize = 15;
+const CMD_PICTURE: usize = 16;
+const CMD_ACCOUNT_PICTURE: usize = 17;
 const CMD_POWER: usize = 100;
 /// "Move to" / "Add to" collection n: this plus n.
 const CMD_COLLECTION: usize = 200;
@@ -123,6 +128,8 @@ pub enum Request {
     PinToDock { path: String, name: String },
     /// Open Lunar's settings.
     Settings,
+    /// Save this as `[start] avatar` (empty: the Windows account picture).
+    SetAvatar(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -144,7 +151,43 @@ enum Hit {
     Tab(Tab),
     Lock,
     Power,
+    /// A compact collection: a click opens it.
+    Expand(usize),
+    /// The profile picture: a click offers to change it.
+    Avatar,
 }
+
+/// Where a dragged app lands.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Drop {
+    /// Into collection `c`, before its app `before` (an index into the
+    /// settings' list), or at the end.
+    Into { c: usize, before: Option<usize> },
+    /// Onto the dock: pinned there.
+    Dock,
+}
+
+/// An app being dragged.
+struct Drag {
+    target: String,
+    name: String,
+    /// The collection and settings index it is dragged out of; `None` from
+    /// "All apps".
+    from: Option<(usize, usize)>,
+    /// Pointer, in panel pixels.
+    at: (i32, i32),
+    over: Option<Drop>,
+}
+
+/// A place to drop on, in panel pixels, with the bar that shows it.
+struct DropZone {
+    area: (f32, f32, f32, f32),
+    bar: (f32, f32, f32, f32),
+    drop: Drop,
+}
+
+/// How far the pointer must move with the button down to start a drag.
+const DRAG_START: i32 = 6;
 
 /// What the Phases look shows.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -168,6 +211,7 @@ struct Shown {
 struct ShownCollection {
     name: String,
     color: (u8, u8, u8),
+    compact: bool,
     apps: Vec<Shown>,
 }
 
@@ -274,6 +318,9 @@ pub struct StartMenu {
     texts: HashMap<String, Image>,
     icons: HashMap<String, Option<CompositionSurfaceBrush>>,
     moons: HashMap<(u32, u32), CompositionSurfaceBrush>,
+    /// The profile picture, round, for the source it was made from and
+    /// its size in pixels; `None` when there is no picture.
+    avatar: Option<(String, u32, Option<CompositionSurfaceBrush>)>,
     hits: Vec<(f32, f32, f32, f32, Hit)>,
     hover: Option<Hit>,
     /// A collection being renamed, and the name typed so far.
@@ -296,6 +343,13 @@ pub struct StartMenu {
     sliding: bool,
     /// Height of the list area at the last render, for scrolling limits.
     list_area: f32,
+    /// Where the left button went down, and on what.
+    press: Option<(Hit, (i32, i32))>,
+    drag: Option<Drag>,
+    drops: Vec<DropZone>,
+    /// The collection shown whole after a click on its "+N" (or on a
+    /// compact one); the others show one row.
+    opened: Option<usize>,
 }
 
 fn rgb(hex: &str) -> (u8, u8, u8) {
@@ -359,6 +413,7 @@ impl StartMenu {
             texts: HashMap::new(),
             icons: HashMap::new(),
             moons: HashMap::new(),
+            avatar: None,
             hits: Vec::new(),
             hover: None,
             editing: None,
@@ -370,6 +425,10 @@ impl StartMenu {
             base: (0.0, 0.0),
             sliding: false,
             list_area: 0.0,
+            press: None,
+            drag: None,
+            drops: Vec::new(),
+            opened: None,
         };
         // Ready before the first press, so the collections show at once.
         menu.load_apps();
@@ -411,6 +470,9 @@ impl StartMenu {
 
     pub fn show(&mut self, dock: Option<RECT>, anchor: Option<i32>) {
         self.all = false;
+        self.opened = None;
+        self.press = None;
+        self.drag = None;
         self.card_row = 0;
         self.list_first = 0;
         self.hover = None;
@@ -632,7 +694,12 @@ impl StartMenu {
                     list.push(Shown { target: target.clone(), name, at });
                 }
             }
-            out.push(ShownCollection { name: col.name.clone(), color: rgb(&col.color), apps: list });
+            out.push(ShownCollection {
+                name: col.name.clone(),
+                color: rgb(&col.color),
+                compact: col.compact,
+                apps: list,
+            });
         }
         self.shown = out;
         if let Tab::Collection(c) = self.tab {
@@ -739,6 +806,62 @@ impl StartMenu {
         self.put(&(brush, side, side), x, y)
     }
 
+    /// The profile picture, `side` pixels wide: the chosen photo, the
+    /// Windows account picture, or the user's initial on the accent color.
+    fn put_avatar(&mut self, x: f32, y: f32, side: f32) -> Result<()> {
+        self.hit_box(x, y, side, side, Hit::Avatar);
+        if let Some(brush) = self.avatar_brush(side.ceil() as u32) {
+            self.put(&(brush, side, side), x, y)?;
+        } else {
+            let (r, g, bb) = crate::theme::accent_rgb();
+            self.rect(x, y, side, side, side / 2.0, argb(255, r, g, bb))?;
+            let initial: String = self.user.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+            let img = self.image(&initial, TEXT_FONT, 14.0, Weight::SemiBold, argb(255, 255, 255, 255), side)?;
+            self.put(&img, x + (side - img.1) / 2.0, y + (side - img.2) / 2.0)?;
+        }
+        if self.hover == Some(Hit::Avatar) {
+            self.rect(x, y, side, side, side / 2.0, crate::theme::ink(40))?;
+        }
+        Ok(())
+    }
+
+    /// The round picture brush, made once per source and size.
+    fn avatar_brush(&mut self, px: u32) -> Option<CompositionSurfaceBrush> {
+        let source = self.cfg.avatar.clone();
+        if let Some((src, size, brush)) = &self.avatar {
+            if *src == source && *size == px {
+                return brush.clone();
+            }
+        }
+        let path = if source.is_empty() { shell_win::dialogs::account_picture() } else { Some(source.clone()) };
+        let brush = path.and_then(|p| icons::thumbnail(&p, (px * 2) as i32)).and_then(|pic| {
+            let (round, side) = lunar_core::plate::circle(&pic.bgra, pic.width, pic.height);
+            (side > 0).then(|| self.comp.graphics.image_brush(side, side, &round, px).ok()).flatten()
+        });
+        self.avatar = Some((source, px, brush.clone()));
+        brush
+    }
+
+    /// Offers to choose a photo or go back to the account picture.
+    fn avatar_menu(&mut self) {
+        let lang = self.lang;
+        let m = build(&[
+            (CMD_PICTURE, tr(lang, Text::ChoosePicture), true),
+            (CMD_ACCOUNT_PICTURE, tr(lang, Text::AccountPicture), !self.cfg.avatar.is_empty()),
+        ]);
+        match track(self.hwnd, m) {
+            CMD_PICTURE => {
+                // The menu closes first: the file dialog takes the focus.
+                self.hide();
+                if let Some(path) = shell_win::dialogs::pick_picture(HWND::default(), tr(lang, Text::ChoosePicture)) {
+                    self.requests.push(Request::SetAvatar(path));
+                }
+            }
+            CMD_ACCOUNT_PICTURE => self.requests.push(Request::SetAvatar(String::new())),
+            _ => {}
+        }
+    }
+
     fn hit_box(&mut self, x: f32, y: f32, w: f32, h: f32, hit: Hit) {
         self.hits.push((x, y, x + w, y + h, hit));
     }
@@ -764,12 +887,14 @@ impl StartMenu {
     fn try_render(&mut self) -> Result<()> {
         let (w, h) = (self.width, self.height);
         self.hits.clear();
+        self.drops.clear();
         self.pool.begin();
         if self.phases() {
             self.render_phases()?;
         } else {
             self.render_orbit()?;
         }
+        self.render_drag()?;
         self.pool.end()?;
         self.glass.set_bounds(0.0, 0.0, w, h)?;
         // The same radius as the window's shape, at this display's scale.
@@ -900,11 +1025,7 @@ impl StartMenu {
         // Who is signed in, lock and power.
         let b = BUTTON * s;
         let avatar = b;
-        let (r, g, bb) = crate::theme::accent_rgb();
-        self.rect(x, footer, avatar, avatar, avatar / 2.0, argb(255, r, g, bb))?;
-        let initial: String = self.user.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
-        let img = self.image(&initial, TEXT_FONT, 14.0, Weight::SemiBold, argb(255, 255, 255, 255), avatar)?;
-        self.put(&img, x + (avatar - img.1) / 2.0, footer + (avatar - img.2) / 2.0)?;
+        self.put_avatar(x, footer, avatar)?;
         let px = side - x - b;
         self.hover_fill(px, footer, b, b, Hit::Power, 10.0 * s)?;
         if self.hover != Some(Hit::Power) {
@@ -944,16 +1065,36 @@ impl StartMenu {
     /// Height of collection `c`'s card at width `w`.
     fn card_height(&self, c: usize, w: f32) -> f32 {
         let s = self.scale;
+        if self.is_compact(c) {
+            return 14.0 * s + 18.0 * s + 10.0 * s + COMPACT_ICON * s + 14.0 * s;
+        }
         let cols = Self::tile_columns(w, s);
-        let n = self.shown[c].apps.len();
+        let n = self.shown_tiles(c, cols);
         let rows = n.div_ceil(cols).max(1) as f32;
         let body = if n == 0 { 34.0 * s } else { rows * TILE_ROW * s + (rows - 1.0) * TILE_GAP * s };
         14.0 * s + 18.0 * s + 12.0 * s + body + 14.0 * s
     }
 
-    fn tile_columns(w: f32, s: f32) -> usize {
-        // Wide enough cells that most names fit under their icons.
-        (((w - 24.0 * s) / (76.0 * s)).floor() as usize).max(3)
+    /// How many tiles collection `c` shows with `cols` columns: one row
+    /// (the last cell becomes "+N" when more apps wait), or all of them
+    /// while it is opened.
+    fn shown_tiles(&self, c: usize, cols: usize) -> usize {
+        let n = self.shown.get(c).map_or(0, |col| col.apps.len());
+        if self.opened == Some(c) {
+            n
+        } else {
+            n.min(cols)
+        }
+    }
+
+    /// Collection `c` is shown small right now.
+    fn is_compact(&self, c: usize) -> bool {
+        self.shown.get(c).is_some_and(|col| col.compact) && self.opened != Some(c)
+    }
+
+    /// A card's row holds three apps: wide cells keep names whole.
+    fn tile_columns(_w: f32, _s: f32) -> usize {
+        3
     }
 
     fn render_cards(&mut self, x: f32, top: f32, w: f32, bottom: f32) -> Result<()> {
@@ -1008,6 +1149,39 @@ impl StartMenu {
         let count = self.ink(&col.apps.len().to_string(), 11.0, Weight::Regular, 120, 60.0 * s)?;
         self.put(&count, x + w - 16.0 * s - count.1, ty + (th - count.2) / 2.0)?;
         let body = ty + th + 12.0 * s;
+        // Dropping anywhere on the card puts the app at its end.
+        self.drops.push(DropZone {
+            area: (x, y, w, h),
+            bar: (x + 2.0 * s, y + 10.0 * s, 3.0 * s, h - 20.0 * s),
+            drop: Drop::Into { c, before: None },
+        });
+        if self.is_compact(c) {
+            // Its first icons in a row, like a folder; a click opens it.
+            self.hover_fill(
+                x + 8.0 * s,
+                body - 6.0 * s,
+                w - 16.0 * s,
+                COMPACT_ICON * s + 12.0 * s,
+                Hit::Expand(c),
+                10.0 * s,
+            )?;
+            let icon = COMPACT_ICON * s;
+            let fit = (((w - 32.0 * s) / (icon + 8.0 * s)).floor() as usize).max(1);
+            let more = col.apps.len().saturating_sub(fit);
+            let shown = if more > 0 { fit - 1 } else { fit };
+            let mut ix = x + 16.0 * s;
+            for app in col.apps.iter().take(shown) {
+                self.put_icon(&app.target, ix, body, icon)?;
+                ix += icon + 8.0 * s;
+            }
+            if more > 0 {
+                let rest = col.apps.len() - shown;
+                self.rect(ix, body, icon, icon, icon * 0.3, crate::theme::ink(22))?;
+                let n = self.ink(&format!("+{rest}"), 11.0, Weight::SemiBold, 210, icon)?;
+                self.put(&n, ix + (icon - n.1) / 2.0, body + (icon - n.2) / 2.0)?;
+            }
+            return Ok(());
+        }
         if col.apps.is_empty() {
             let hint = self.ink(tr(self.lang, Text::EmptyCollection), 11.0, Weight::Regular, 125, w - 32.0 * s)?;
             self.put(&hint, x + 16.0 * s, body + 4.0 * s)?;
@@ -1016,7 +1190,27 @@ impl StartMenu {
         let cols = Self::tile_columns(w, s);
         let cell = (w - 24.0 * s) / cols as f32;
         let tile = TILE * s;
-        for (i, app) in col.apps.iter().enumerate() {
+        let fits = self.shown_tiles(c, cols);
+        // One row: when more apps wait, the last cell opens the rest.
+        let more = col.apps.len() > fits;
+        let take = if more { fits - 1 } else { fits };
+        if more {
+            let cx = x + 12.0 * s + take as f32 * cell;
+            self.hover_fill(
+                cx + 2.0 * s,
+                body - 4.0 * s,
+                cell - 4.0 * s,
+                TILE_ROW * s + 6.0 * s,
+                Hit::Expand(c),
+                10.0 * s,
+            )?;
+            self.rect(cx + (cell - tile) / 2.0, body, tile, tile, tile * 0.3, crate::theme::ink(22))?;
+            let n = self.ink(&format!("+{}", col.apps.len() - take), 13.0, Weight::SemiBold, 215, tile)?;
+            self.put(&n, cx + (cell - n.1) / 2.0, body + (tile - n.2) / 2.0)?;
+            let label = self.ink(tr(self.lang, Text::ShowAll), 10.5, Weight::Regular, 170, cell - 6.0 * s)?;
+            self.put(&label, cx + (cell - label.1) / 2.0, body + tile + 5.0 * s)?;
+        }
+        for (i, app) in col.apps.iter().enumerate().take(take) {
             let cx = x + 12.0 * s + (i % cols) as f32 * cell;
             let cy = body + (i / cols) as f32 * (TILE_ROW + TILE_GAP) * s;
             self.hover_fill(
@@ -1027,9 +1221,26 @@ impl StartMenu {
                 Hit::Tile(c, i),
                 10.0 * s,
             )?;
-            self.put_icon(&app.target, cx + (cell - tile) / 2.0, cy, tile)?;
-            let img = self.ink(&app.name, 10.5, Weight::Regular, 215, cell - 6.0 * s)?;
-            self.put(&img, cx + (cell - img.1) / 2.0, cy + tile + 5.0 * s)?;
+            // The dragged app leaves a gap where it was.
+            let dragged = self.drag.as_ref().is_some_and(|d| d.from == Some((c, app.at)));
+            if !dragged {
+                self.put_icon(&app.target, cx + (cell - tile) / 2.0, cy, tile)?;
+                let img = self.ink(&app.name, 10.5, Weight::Regular, 215, cell - 6.0 * s)?;
+                self.put(&img, cx + (cell - img.1) / 2.0, cy + tile + 5.0 * s)?;
+            }
+            // Left half: before this app; right half: after it.
+            let next = col.apps.get(i + 1).map(|a| a.at);
+            let ch = TILE_ROW * s + 6.0 * s;
+            self.drops.push(DropZone {
+                area: (cx, cy - 4.0 * s, cell / 2.0, ch),
+                bar: (cx, cy - 2.0 * s, 3.0 * s, ch - 4.0 * s),
+                drop: Drop::Into { c, before: Some(app.at) },
+            });
+            self.drops.push(DropZone {
+                area: (cx + cell / 2.0, cy - 4.0 * s, cell / 2.0, ch),
+                bar: (cx + cell - 3.0 * s, cy - 2.0 * s, 3.0 * s, ch - 4.0 * s),
+                drop: Drop::Into { c, before: next },
+            });
         }
         Ok(())
     }
@@ -1125,6 +1336,22 @@ impl StartMenu {
                 },
                 ListKind::Collection(c) => {
                     let app = self.shown[c].apps[i].clone();
+                    let rh = ROW_H * s;
+                    let next = self.shown[c].apps.get(i + 1).map(|a| a.at);
+                    self.drops.push(DropZone {
+                        area: (x, y, w, rh / 2.0),
+                        bar: (x, y - 1.5 * s, w, 3.0 * s),
+                        drop: Drop::Into { c, before: Some(app.at) },
+                    });
+                    self.drops.push(DropZone {
+                        area: (x, y + rh / 2.0, w, rh / 2.0),
+                        bar: (x, y + rh - 1.5 * s, w, 3.0 * s),
+                        drop: Drop::Into { c, before: next },
+                    });
+                    if self.drag.as_ref().is_some_and(|d| d.from == Some((c, app.at))) {
+                        y += rh;
+                        continue;
+                    }
                     self.app_row(
                         &app.target,
                         &app.name,
@@ -1233,6 +1460,13 @@ impl StartMenu {
                 break;
             }
             let hit = Hit::Tab(tab);
+            if let Tab::Collection(c) = tab {
+                self.drops.push(DropZone {
+                    area: (0.0, y, rail, tab_h),
+                    bar: (6.0 * s, y + 4.0 * s, 3.0 * s, tab_h - 12.0 * s),
+                    drop: Drop::Into { c, before: None },
+                });
+            }
             let on = self.tab == tab;
             if on {
                 let (r, g, bb) = crate::theme::accent_rgb();
@@ -1247,12 +1481,7 @@ impl StartMenu {
             self.put(&img, (rail - img.1) / 2.0, y + 6.0 * s + moon + 4.0 * s)?;
             y += tab_h;
         }
-        let (r, g, bb) = crate::theme::accent_rgb();
-        let ax = (rail - b) / 2.0;
-        self.rect(ax, avatar_y, b, b, b / 2.0, argb(255, r, g, bb))?;
-        let initial: String = self.user.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
-        let img = self.image(&initial, TEXT_FONT, 14.0, Weight::SemiBold, argb(255, 255, 255, 255), b)?;
-        self.put(&img, ax + (b - img.1) / 2.0, avatar_y + (b - img.2) / 2.0)?;
+        self.put_avatar((rail - b) / 2.0, avatar_y, b)?;
 
         // The chosen tab.
         let x = rail + 22.0 * s;
@@ -1320,7 +1549,110 @@ impl StartMenu {
         self.hits.iter().rev().find(|(l, t, r, b, _)| x >= *l && x < *r && y >= *t && y < *b).map(|h| h.4)
     }
 
+    /// The dragged app under the pointer and the bar where it would land.
+    fn render_drag(&mut self) -> Result<()> {
+        let Some(drag) = &self.drag else { return Ok(()) };
+        let (target, at, over) = (drag.target.clone(), drag.at, drag.over);
+        let s = self.scale;
+        if let Some(zone) = self.drops.iter().rev().find(|z| Some(z.drop) == over) {
+            let (bx, by, bw, bh) = zone.bar;
+            let (r, g, b) = crate::theme::accent_rgb();
+            self.rect(bx, by, bw, bh, 1.5 * s, argb(255, r, g, b))?;
+        }
+        let side = 40.0 * s;
+        self.rect(
+            at.0 as f32 - side / 2.0 - 6.0 * s,
+            at.1 as f32 - side / 2.0 - 6.0 * s,
+            side + 12.0 * s,
+            side + 12.0 * s,
+            12.0 * s,
+            crate::theme::ink(30),
+        )?;
+        self.put_icon(&target, at.0 as f32 - side / 2.0, at.1 as f32 - side / 2.0, side)
+    }
+
+    /// Starts dragging the app under a press once the pointer has moved.
+    fn begin_drag(&mut self, hit: Hit, at: (i32, i32)) -> bool {
+        let (target, name, from) = match hit {
+            Hit::Tile(c, i) => match self.shown.get(c).and_then(|col| col.apps.get(i)) {
+                Some(app) => (app.target.clone(), app.name.clone(), Some((c, app.at))),
+                None => return false,
+            },
+            Hit::App(i) => match self.apps.get(i) {
+                Some((name, target)) => (target.clone(), name.clone(), None),
+                None => return false,
+            },
+            _ => return false,
+        };
+        // From "All apps" in Orbit, the collections come back to drop on.
+        if from.is_none() && !self.phases() {
+            self.all = false;
+        }
+        self.drag = Some(Drag { target, name, from, at, over: None });
+        self.hover = None;
+        unsafe {
+            windows::Win32::UI::Input::KeyboardAndMouse::SetCapture(self.hwnd);
+        }
+        true
+    }
+
+    /// Where a drag over `at` (panel pixels) would land.
+    fn drop_at(&self, at: (i32, i32)) -> Option<Drop> {
+        let (x, y) = (at.0 as f32, at.1 as f32);
+        if let Some(z) = self.drops.iter().rev().find(|z| {
+            let (l, t, w, h) = z.area;
+            x >= l && x < l + w && y >= t && y < t + h
+        }) {
+            return Some(z.drop);
+        }
+        // Outside the panel, over the dock.
+        let dock = self.anchor.0?;
+        let mut p = POINT::default();
+        unsafe {
+            let _ = GetCursorPos(&mut p);
+        }
+        (p.x >= dock.left && p.x < dock.right && p.y >= dock.top && p.y < dock.bottom).then_some(Drop::Dock)
+    }
+
+    fn end_drag(&mut self, cancel: bool) {
+        let Some(drag) = self.drag.take() else { return };
+        unsafe {
+            let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
+        }
+        let drop = if cancel { None } else { self.drop_at(drag.at) };
+        match drop {
+            Some(Drop::Into { c, before }) => {
+                let mut cols = self.cfg.collections.clone();
+                if place_at(&mut cols, drag.from, &drag.target, c, before) {
+                    self.save(cols);
+                    return;
+                }
+            }
+            Some(Drop::Dock) => {
+                self.requests.push(Request::PinToDock { path: drag.target, name: drag.name });
+            }
+            None => {}
+        }
+        self.render();
+    }
+
     fn on_mouse_move(&mut self, pt: (i32, i32)) {
+        if let Some(drag) = self.drag.as_mut() {
+            drag.at = pt;
+            let over = self.drop_at(pt);
+            if let Some(d) = self.drag.as_mut() {
+                d.over = over;
+            }
+            self.render();
+            return;
+        }
+        if let Some((hit, from)) = self.press {
+            if (pt.0 - from.0).abs().max((pt.1 - from.1).abs()) >= DRAG_START && self.begin_drag(hit, pt) {
+                self.press = None;
+                self.render();
+                return;
+            }
+        }
         let hit = self.hit_at(pt);
         if hit != self.hover {
             self.hover = hit;
@@ -1360,8 +1692,22 @@ impl StartMenu {
         if self.editing.is_some() && !matches!(hit, Some(Hit::Title(_))) {
             self.commit_rename();
         }
+        // A click anywhere but the opened collection closes it.
+        if let Some(open) = self.opened {
+            let inside = matches!(hit, Some(Hit::Tile(c, _)) | Some(Hit::Title(c)) if c == open);
+            if !inside {
+                self.opened = None;
+                if !matches!(hit, Some(Hit::Expand(_))) {
+                    self.render();
+                }
+            }
+        }
         let Some(hit) = hit else { return };
         match hit {
+            Hit::Expand(c) => {
+                self.opened = Some(c);
+                self.render();
+            }
             Hit::Search => {
                 self.hide();
                 self.requests.push(Request::Search(String::new()));
@@ -1405,6 +1751,7 @@ impl StartMenu {
                 self.hide();
                 shell_win::power::run(shell_win::power::Action::Lock);
             }
+            Hit::Avatar => self.avatar_menu(),
             Hit::Power => {
                 if power_menu(self.hwnd, self.lang, true) {
                     self.hide();
@@ -1503,7 +1850,11 @@ impl StartMenu {
             }
             Some(Hit::Title(c)) => {
                 let count = self.cfg.collections.len();
-                let m = build(&[(CMD_RENAME, tr(lang, Text::Rename), true)]);
+                let compact = self.cfg.collections.get(c).is_some_and(|col| col.compact);
+                let m = build(&[
+                    (CMD_RENAME, tr(lang, Text::Rename), true),
+                    (CMD_COMPACT, tr(lang, if compact { Text::Expand } else { Text::Compact }), !self.phases()),
+                ]);
                 let Ok(colors) = (unsafe { CreatePopupMenu() }) else { return };
                 let names = ["Azul", "Âmbar", "Menta", "Rosa", "Lavanda", "Pêssego"];
                 let names_en = ["Blue", "Amber", "Mint", "Pink", "Lavender", "Peach"];
@@ -1532,6 +1883,11 @@ impl StartMenu {
                     CMD_RENAME => {
                         self.start_rename(c);
                         return;
+                    }
+                    CMD_COMPACT => {
+                        cols[c].compact = !cols[c].compact;
+                        self.opened = None;
+                        true
                     }
                     CMD_EARLIER => move_collection(&mut cols, c, -1),
                     CMD_LATER => move_collection(&mut cols, c, 1),
@@ -1727,6 +2083,10 @@ impl StartMenu {
         if vk != VK_ESCAPE.0 {
             return false;
         }
+        if self.drag.is_some() {
+            self.end_drag(true);
+            return true;
+        }
         if self.editing.take().is_some() {
             self.render();
         } else if self.all {
@@ -1792,8 +2152,19 @@ impl StartMenu {
                 self.render();
             }
             WM_MOUSEMOVE => self.on_mouse_move(self.panel_point(lparam)),
-            WM_LBUTTONDOWN => {}
-            WM_LBUTTONUP => self.on_click(self.panel_point(lparam)),
+            WM_LBUTTONDOWN => {
+                let pt = self.panel_point(lparam);
+                self.press = self.hit_at(pt).filter(|h| matches!(h, Hit::Tile(..) | Hit::App(_))).map(|h| (h, pt));
+            }
+            WM_LBUTTONUP => {
+                self.press = None;
+                if self.drag.is_some() {
+                    self.end_drag(false);
+                } else {
+                    self.on_click(self.panel_point(lparam));
+                }
+            }
+            windows::Win32::UI::WindowsAndMessaging::WM_CAPTURECHANGED if self.drag.is_some() => self.end_drag(true),
             WM_RBUTTONUP => self.on_right_click(self.panel_point(lparam)),
             WM_MOUSEWHEEL => self.on_wheel(((wparam.0 >> 16) & 0xFFFF) as u16 as i16),
             WM_START_APPS => {

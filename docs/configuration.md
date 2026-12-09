@@ -249,15 +249,25 @@ it simply appears.
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `style` | `"orbit"` \| `"phases"` | `"orbit"` | **Orbit**: a wide panel with the moon in today's phase, the clock, a greeting, recent files ("Continue"), lock and power on the left, and the search box, the collections as cards and a letter rail into "All apps" on the right. **Phases**: a compact panel with one moon phase per collection on a rail (plus "All" and "Continue") and the chosen one's apps as a list |
-| `collections` | list | "Favoritos" (Edge, Explorer, Settings, Store, Photos, Calculator) and "Ferramentas" (Notepad, Terminal, Paint, Snipping Tool) | Named groups of apps, in order, each `{ name, color, apps }`: `color` is `#RRGGBB`, `apps` are targets as the "All apps" folder names them (`'shell:AppsFolder\<app id>'`) or paths to programs and files. Apps this PC does not have are not shown. Arranged from the menu itself, see below |
+| `collections` | list | "Favoritos" (Edge, Explorer, Settings, Store, Photos, Calculator) and "Ferramentas" (Notepad, Terminal, Paint, Snipping Tool) | Named groups of apps, in order, each `{ name, color, apps }`: `color` is `#RRGGBB`, `apps` are targets as the "All apps" folder names them (`'shell:AppsFolder\<app id>'`) or paths to programs and files. Apps this PC does not have are not shown. Arranged from the menu itself, see below. A collection with `compact = true` shows as one row of small icons, like a folder, and opens on a click |
 | `recommended` | bool | `true` | Show the files opened most recently (from Windows' Recent items) as "Continue"; their right-click menu opens the file location |
+| `avatar` | string | `""` | Profile picture: an image file (JPEG, PNG, BMP, GIF, WebP, HEIC). Empty uses the Windows account picture, or the user's initial when there is none. Chosen with a click on the picture in the menu |
+
+In Orbit each collection card shows one row of three apps; with more, the
+third cell reads "+N" and a click shows the whole collection until the next
+click elsewhere.
+
+Dragging, with the left mouse button: drag an app to another place in its
+collection, into another collection (a card, or a tab of the Phases rail),
+from "All apps" into a collection, or onto the dock to pin it there. A bar
+shows where it will land; Esc cancels.
 
 Organizing, all with the right mouse button:
 
 - An app in a collection: move it to the front, left or right, move it to
   another collection or a new one, take it out, or pin it to the dock.
 - A collection's title: rename it (a click on the title does too; Enter
-  keeps the name, Esc drops it), pick its color, move it earlier or later,
+  keeps the name, Esc drops it), compact or expand it (Orbit), pick its color, move it earlier or later,
   or delete it (its apps stay installed).
 - An app in "All apps": add it to a collection or a new one, or pin it to
   the dock.

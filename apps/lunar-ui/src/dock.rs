@@ -956,7 +956,13 @@ impl Dock {
                         key: key.clone(),
                         path: first.exe_path.clone(),
                         args: None,
-                        name: apps::exe_description(&first.exe_path).unwrap_or_else(|| first.title.clone()),
+                        // A packaged app is named by its window (Settings,
+                        // Calculator), not by the frame host that runs it.
+                        name: if first.exe_path.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("shell:")) {
+                            first.title.clone()
+                        } else {
+                            apps::exe_description(&first.exe_path).unwrap_or_else(|| first.title.clone())
+                        },
                         pinned: false,
                         hwnd: Some(first.handle()),
                     });

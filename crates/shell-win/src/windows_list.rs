@@ -66,6 +66,24 @@ pub(crate) fn is_cloaked(hwnd: HWND) -> bool {
     hr.is_ok() && cloaked != 0
 }
 
+/// The AppUserModelID Windows groups a window under, when it has one.
+pub fn app_id_of(hwnd: HWND) -> Option<String> {
+    use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
+    use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PropVariantToStringAlloc};
+    use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
+    unsafe {
+        let store: IPropertyStore = SHGetPropertyStoreForWindow(hwnd).ok()?;
+        let mut value = store.GetValue(&PKEY_AppUserModel_ID).ok()?;
+        let text = PropVariantToStringAlloc(&value).ok().map(|p| {
+            let s = p.to_string().unwrap_or_default();
+            windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as *const _));
+            s
+        });
+        let _ = PropVariantClear(&mut value);
+        text.filter(|t| !t.is_empty())
+    }
+}
+
 /// Same rules the Windows taskbar uses to decide whether a window gets a button.
 fn belongs_on_dock(hwnd: HWND) -> bool {
     unsafe {
@@ -105,8 +123,19 @@ pub fn enumerate() -> Vec<AppWindow> {
             let exe = exe_path_of(h).unwrap_or_default();
             let title = title_of(h);
             let lower = exe.to_lowercase();
-            // UWP apps all run inside ApplicationFrameHost; tell them apart by title.
-            let app_key = if lower.ends_with("applicationframehost.exe") { format!("uwp:{title}") } else { lower };
+            // UWP apps all run inside ApplicationFrameHost: the window's
+            // app id names the app (as "All apps" does), else its title.
+            let (app_key, exe) = if lower.ends_with("applicationframehost.exe") {
+                match app_id_of(h) {
+                    Some(id) => {
+                        let path = format!("shell:AppsFolder\\{id}");
+                        (path.to_lowercase(), path)
+                    }
+                    None => (format!("uwp:{title}"), exe),
+                }
+            } else {
+                (lower, exe)
+            };
             Some(AppWindow {
                 hwnd: h.0 as isize,
                 app_key,

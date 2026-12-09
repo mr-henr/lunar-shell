@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Start menu: apps are dragged to a new place in their collection, into
+  another collection, from "All apps" into a collection, or onto the dock
+  to pin them. Collections can be compacted to one row of small icons that
+  opens on a click, and each Orbit card now shows one row of three apps,
+  with "+N" opening the rest.
+- Start menu profile picture: the Windows account picture by default, or a
+  photo chosen with a click on it (`[start] avatar`).
 - The dock's right-click menu is Lunar's own (glass, icons, rounded
   rows) and clearer: the app's name and how many windows it has on top,
   its open windows to switch to or close one by one, then its actions
@@ -252,6 +259,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Packaged apps that run inside Application Frame Host, such as Settings,
+  show their own icon and name on the dock.
 - The live wallpaper uses even less: it pauses while the PC is locked or
   a UAC prompt is in front, on battery (new `pause_on_battery`, on by
   default) and when several windows together hide the desktop, not only

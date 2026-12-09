@@ -83,6 +83,35 @@ fn coverage(x: f32, y: f32, side: f32, r: f32) -> f32 {
     (r - d + 0.5).clamp(0.0, 1.0)
 }
 
+/// The middle square of an opaque `w`×`h` BGRA picture, cut to a circle
+/// with a soft edge (premultiplied alpha): a profile picture. Returns the
+/// pixels and the side.
+pub fn circle(bgra: &[u8], w: u32, h: u32) -> (Vec<u8>, u32) {
+    let side = w.min(h);
+    if side == 0 || bgra.len() < (w * h * 4) as usize {
+        return (Vec::new(), 0);
+    }
+    let (ox, oy) = ((w - side) / 2, (h - side) / 2);
+    let r = side as f32 / 2.0;
+    let mut out = vec![0u8; (side * side * 4) as usize];
+    for y in 0..side {
+        for x in 0..side {
+            let (dx, dy) = (x as f32 + 0.5 - r, y as f32 + 0.5 - r);
+            let cover = (r - (dx * dx + dy * dy).sqrt() + 0.5).clamp(0.0, 1.0);
+            if cover <= 0.0 {
+                continue;
+            }
+            let src = (((y + oy) * w + x + ox) * 4) as usize;
+            let dst = ((y * side + x) * 4) as usize;
+            for k in 0..3 {
+                out[dst + k] = (f32::from(bgra[src + k]) * cover).round() as u8;
+            }
+            out[dst + 3] = (255.0 * cover).round() as u8;
+        }
+    }
+    (out, side)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -119,5 +148,27 @@ mod tests {
         assert_eq!(unplate(&clear), None);
         // Plain plate with no logo.
         assert_eq!(unplate(&tile(32, 0)), None);
+    }
+
+    #[test]
+    fn a_profile_picture_is_a_centered_circle() {
+        // 6x4 picture: red on the sides, white in the middle square.
+        let (w, h) = (6u32, 4u32);
+        let mut px = vec![0u8; (w * h * 4) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let i = ((y * w + x) * 4) as usize;
+                let c = if (1..5).contains(&x) { [255, 255, 255, 255] } else { [0, 0, 255, 255] };
+                px[i..i + 4].copy_from_slice(&c);
+            }
+        }
+        let (out, side) = circle(&px, w, h);
+        assert_eq!(side, 4);
+        let at = |x: u32, y: u32| &out[((y * side + x) * 4) as usize..((y * side + x) * 4 + 4) as usize];
+        // Corners are outside the circle, the middle is the white square.
+        assert!(at(0, 0)[3] < 128);
+        assert_eq!(at(1, 1), &[255, 255, 255, 255]);
+        assert_eq!(at(2, 2), &[255, 255, 255, 255]);
+        assert_eq!(circle(&[], 0, 0).1, 0);
     }
 }

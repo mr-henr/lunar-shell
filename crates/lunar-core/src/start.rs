@@ -54,6 +54,57 @@ pub fn move_app(cols: &mut [StartCollection], c: usize, index: usize, edit: PinM
     cols.get_mut(c).is_some_and(|col| move_pin(&mut col.apps, index, edit))
 }
 
+/// Puts `target` into collection `to` before its app `before` (the end
+/// when `None`), as a drag and drop does. With `from` (collection, index)
+/// the app moves from there; without it (dragged from "All apps") it is
+/// added, or moved if `to` already has it. Returns whether anything changed.
+pub fn place_at(
+    cols: &mut [StartCollection],
+    from: Option<(usize, usize)>,
+    target: &str,
+    to: usize,
+    before: Option<usize>,
+) -> bool {
+    if to >= cols.len() {
+        return false;
+    }
+    let mut before = before.map(|b| b.min(cols[to].apps.len()));
+    // Where the app is now in `to`, if it is there.
+    let existing = match from {
+        Some((c, i)) if c == to => Some(i),
+        Some(_) => None,
+        None => cols[to].apps.iter().position(|a| a.eq_ignore_ascii_case(target)),
+    };
+    if let Some((c, i)) = from.filter(|(c, _)| *c != to) {
+        if cols.get(c).is_none_or(|col| i >= col.apps.len()) {
+            return false;
+        }
+        cols[c].apps.remove(i);
+        if is_pinned(&cols[to].apps, target) {
+            // Already there: only the move out happened.
+            return true;
+        }
+    }
+    let app = match existing {
+        Some(i) => {
+            if i >= cols[to].apps.len() || before == Some(i) || before == Some(i + 1) {
+                return false;
+            }
+            let app = cols[to].apps.remove(i);
+            if let Some(b) = before.as_mut() {
+                if *b > i {
+                    *b -= 1;
+                }
+            }
+            app
+        }
+        None => target.to_string(),
+    };
+    let at = before.unwrap_or(cols[to].apps.len()).min(cols[to].apps.len());
+    cols[to].apps.insert(at, app);
+    true
+}
+
 /// Moves app `index` of collection `from` to the end of collection `to`.
 pub fn move_to(cols: &mut [StartCollection], from: usize, index: usize, to: usize) -> bool {
     if from == to || to >= cols.len() || cols.get(from).is_none_or(|c| index >= c.apps.len()) {
@@ -375,5 +426,39 @@ mod tests {
         assert_eq!(slide_from(work, Some((0, 200, 70, 880))), (-1, 0));
         assert_eq!(slide_from(work, Some((1850, 200, 1920, 880))), (1, 0));
         assert_eq!(slide_from(work, None), (0, 1));
+    }
+
+    #[test]
+    fn drag_and_drop_places_apps() {
+        let mk = || {
+            vec![StartCollection::new("A", "#7AA2FF", &["a", "b", "c"]), StartCollection::new("B", "#F2C14E", &["x"])]
+        };
+        let names = |c: &StartCollection| c.apps.join("");
+        // Within a collection, forward and back.
+        let mut cols = mk();
+        assert!(place_at(&mut cols, Some((0, 0)), "a", 0, Some(2)));
+        assert_eq!(names(&cols[0]), "bac");
+        let mut cols = mk();
+        assert!(place_at(&mut cols, Some((0, 2)), "c", 0, Some(0)));
+        assert_eq!(names(&cols[0]), "cab");
+        let mut cols = mk();
+        assert!(place_at(&mut cols, Some((0, 0)), "a", 0, None));
+        assert_eq!(names(&cols[0]), "bca");
+        // Onto itself: nothing.
+        let mut cols = mk();
+        assert!(!place_at(&mut cols, Some((0, 1)), "b", 0, Some(1)));
+        assert!(!place_at(&mut cols, Some((0, 1)), "b", 0, Some(2)));
+        // To another collection, at a place.
+        let mut cols = mk();
+        assert!(place_at(&mut cols, Some((0, 1)), "b", 1, Some(0)));
+        assert_eq!((names(&cols[0]).as_str(), names(&cols[1]).as_str()), ("ac", "bx"));
+        // From "All apps": added where dropped, or moved if already there.
+        let mut cols = mk();
+        assert!(place_at(&mut cols, None, "z", 0, Some(1)));
+        assert_eq!(names(&cols[0]), "azbc");
+        let mut cols = mk();
+        assert!(place_at(&mut cols, None, "C", 0, Some(0)));
+        assert_eq!(names(&cols[0]), "cab");
+        assert!(!place_at(&mut cols, None, "a", 5, None));
     }
 }

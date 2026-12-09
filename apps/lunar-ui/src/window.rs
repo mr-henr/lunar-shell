@@ -478,6 +478,10 @@ impl App {
                     self.cfg.start.collections = cols;
                     save = true;
                 }
+                Request::SetAvatar(path) => {
+                    self.cfg.start.avatar = path;
+                    save = true;
+                }
                 Request::PinToDock { path, name } => {
                     if !self.cfg.pinned.iter().any(|p| p.path.eq_ignore_ascii_case(&path)) {
                         self.cfg.pinned.push(config::PinnedApp { path, args: None, name: Some(name) });
