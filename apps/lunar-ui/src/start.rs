@@ -374,6 +374,8 @@ impl StartMenu {
         self.lines = Vec::new();
         self.recent = Vec::new();
         self.hits = Vec::new();
+        self.comp.graphics.trim();
+        shell_win::sysinfo::compact_heap();
     }
 
     /// Closes the menu once another window has the focus (see the launcher).
@@ -442,7 +444,7 @@ impl StartMenu {
     fn resolve_pins(&mut self) {
         let mut shown = Vec::new();
         for target in &self.cfg.pinned {
-            if target.len() > 17 && target[..17].eq_ignore_ascii_case("shell:AppsFolder\\") {
+            if target.get(..17).is_some_and(|p| p.eq_ignore_ascii_case("shell:AppsFolder\\")) {
                 if let Some((name, _)) = self.apps.iter().find(|(_, t)| t.eq_ignore_ascii_case(target)) {
                     shown.push(Shown { target: target.clone(), name: name.clone() });
                 }
@@ -510,7 +512,7 @@ impl StartMenu {
             return b.clone();
         }
         let size = px.ceil() as u32;
-        let pixels = if target.len() > 6 && target[..6].eq_ignore_ascii_case("shell:") {
+        let pixels = if target.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("shell:")) {
             icons::for_shell_item(target, 64).or_else(|| icons::for_path(target))
         } else {
             icons::for_path(target)

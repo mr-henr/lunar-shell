@@ -412,6 +412,8 @@ impl Launcher {
         self.icons.shrink_to_fit();
         self.clip_thumbs = HashMap::new();
         self.render();
+        self.comp.graphics.trim();
+        shell_win::sysinfo::compact_heap();
     }
 
     /// Closes the panel once another window has the focus. Activation

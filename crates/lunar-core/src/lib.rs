@@ -15,6 +15,7 @@ pub mod launcher;
 pub mod layout;
 pub mod logging;
 pub mod lyrics;
+pub mod plate;
 pub mod settings;
 pub mod start;
 pub mod theme;

@@ -203,9 +203,20 @@ fn take_shell_bitmap(bitmap: HBITMAP) -> Option<IconPixels> {
 pub fn for_shell_item(parsing_name: &str, size: i32) -> Option<IconPixels> {
     let name = wide(parsing_name);
     let factory: IShellItemImageFactory = unsafe { SHCreateItemFromParsingName(PCWSTR(name.as_ptr()), None) }.ok()?;
-    let bitmap =
-        unsafe { factory.GetImage(SIZE { cx: size, cy: size }, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK) }.ok()?;
-    take_shell_bitmap(bitmap)
+    // Windows 10 gives Store apps as a small logo on a colored tile: asked
+    // for at a larger size so the logo, cropped out, stays sharp.
+    let app = parsing_name.get(..17).is_some_and(|p| p.eq_ignore_ascii_case("shell:AppsFolder\\"));
+    let ask = if app { size.max(128) } else { size };
+    let bitmap = unsafe { factory.GetImage(SIZE { cx: ask, cy: ask }, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK) }.ok()?;
+    let px = take_shell_bitmap(bitmap)?;
+    if !app {
+        return Some(px);
+    }
+    let plated = lunar_core::plate::Pixels { width: px.width, height: px.height, bgra: px.bgra };
+    Some(match lunar_core::plate::unplate(&plated) {
+        Some(p) => IconPixels { width: p.width, height: p.height, bgra: p.bgra },
+        None => IconPixels { width: plated.width, height: plated.height, bgra: plated.bgra },
+    })
 }
 
 /// A picture file's thumbnail, at most `size` pixels on its longer side,

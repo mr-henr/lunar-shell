@@ -777,7 +777,7 @@ impl Dock {
             None => {}
         }
         // Apps pinned from the Start menu are named by the "All apps" folder.
-        let shell_item = path.len() > 6 && path[..6].eq_ignore_ascii_case("shell:");
+        let shell_item = path.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("shell:"));
         let pixels = (!path.is_empty())
             .then(|| if shell_item { icons::for_shell_item(path, 64) } else { icons::for_path(path) })
             .flatten()

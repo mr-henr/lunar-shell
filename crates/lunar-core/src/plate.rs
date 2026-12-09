@@ -1,0 +1,123 @@
+//! Store app icons on Windows 10 come as a tile: a small logo in the middle
+//! of a square of the app's color. [`unplate`] crops such a tile around the
+//! logo and rounds its corners, so the logo fills the icon like a program's.
+
+/// Pixels in BGRA order, premultiplied alpha, rows top to bottom.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pixels {
+    pub width: u32,
+    pub height: u32,
+    pub bgra: Vec<u8>,
+}
+
+/// Share of the cropped icon the logo spans.
+const LOGO_SHARE: f32 = 0.66;
+/// A tile whose logo spans more than this share needs no crop.
+const SMALL_LOGO: f32 = 0.6;
+/// Color distance (sum over B, G, R) still counted as the plate.
+const TOLERANCE: u32 = 36;
+/// Corner radius of the cropped tile, as a share of its side.
+const RADIUS: f32 = 0.22;
+
+/// The cropped tile, or `None` when `px` is not a plated logo (corners not
+/// opaque and alike, or the logo already large).
+pub fn unplate(px: &Pixels) -> Option<Pixels> {
+    let (w, h) = (px.width as usize, px.height as usize);
+    if w < 8 || h < 8 || px.bgra.len() < w * h * 4 {
+        return None;
+    }
+    let at = |x: usize, y: usize| {
+        let i = (y * w + x) * 4;
+        [px.bgra[i], px.bgra[i + 1], px.bgra[i + 2], px.bgra[i + 3]]
+    };
+    let plate = at(0, 0);
+    let differs =
+        |p: [u8; 4]| p[3] < 250 || (0..3).map(|c| u32::from(p[c].abs_diff(plate[c]))).sum::<u32>() > TOLERANCE;
+    if plate[3] < 250 || [at(w - 1, 0), at(0, h - 1), at(w - 1, h - 1)].into_iter().any(differs) {
+        return None;
+    }
+    let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
+    for y in 0..h {
+        for x in 0..w {
+            if differs(at(x, y)) {
+                x0 = x0.min(x);
+                y0 = y0.min(y);
+                x1 = x1.max(x + 1);
+                y1 = y1.max(y + 1);
+            }
+        }
+    }
+    if x1 <= x0 || y1 <= y0 {
+        return None;
+    }
+    let logo = (x1 - x0).max(y1 - y0) as f32;
+    if logo > SMALL_LOGO * w.min(h) as f32 {
+        return None;
+    }
+    let side = ((logo / LOGO_SHARE).round() as usize).clamp(1, w.min(h));
+    let cx = (x0 + x1) as f32 / 2.0;
+    let cy = (y0 + y1) as f32 / 2.0;
+    let left = ((cx - side as f32 / 2.0).round().max(0.0) as usize).min(w - side);
+    let top = ((cy - side as f32 / 2.0).round().max(0.0) as usize).min(h - side);
+    let r = side as f32 * RADIUS;
+    let mut out = vec![0u8; side * side * 4];
+    for y in 0..side {
+        for x in 0..side {
+            let p = at(left + x, top + y);
+            let k = coverage(x as f32 + 0.5, y as f32 + 0.5, side as f32, r);
+            let o = (y * side + x) * 4;
+            for c in 0..4 {
+                out[o + c] = (f32::from(p[c]) * k).round() as u8;
+            }
+        }
+    }
+    Some(Pixels { width: side as u32, height: side as u32, bgra: out })
+}
+
+/// How much of the pixel centered at `x, y` lies inside a `side` square
+/// with corners rounded by `r` (soft one-pixel edge).
+fn coverage(x: f32, y: f32, side: f32, r: f32) -> f32 {
+    let cx = x.clamp(r, side - r);
+    let cy = y.clamp(r, side - r);
+    let d = ((x - cx).powi(2) + (y - cy).powi(2)).sqrt();
+    (r - d + 0.5).clamp(0.0, 1.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A `size` tile of `plate` color with a white square logo of `logo`
+    /// pixels in the middle.
+    fn tile(size: u32, logo: u32) -> Pixels {
+        let mut bgra = Vec::new();
+        let start = (size - logo) / 2;
+        for y in 0..size {
+            for x in 0..size {
+                let inside = (start..start + logo).contains(&x) && (start..start + logo).contains(&y);
+                bgra.extend_from_slice(if inside { &[255, 255, 255, 255] } else { &[215, 120, 0, 255] });
+            }
+        }
+        Pixels { width: size, height: size, bgra }
+    }
+
+    #[test]
+    fn small_logo_on_a_plate_is_cropped_and_rounded() {
+        let out = unplate(&tile(64, 20)).expect("cropped");
+        assert_eq!(out.width, 30);
+        assert_eq!(out.height, 30);
+        // Corners are cut away, the middle is the logo.
+        assert_eq!(out.bgra[3], 0);
+        let mid = ((15 * 30 + 15) * 4) as usize;
+        assert_eq!(&out.bgra[mid..mid + 4], &[255, 255, 255, 255]);
+    }
+
+    #[test]
+    fn large_logos_and_transparent_icons_stay() {
+        assert_eq!(unplate(&tile(64, 50)), None);
+        let clear = Pixels { width: 16, height: 16, bgra: vec![0; 16 * 16 * 4] };
+        assert_eq!(unplate(&clear), None);
+        // Plain plate with no logo.
+        assert_eq!(unplate(&tile(32, 0)), None);
+    }
+}

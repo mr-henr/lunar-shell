@@ -215,3 +215,12 @@ pub fn process_usage() -> ProcessUsage {
 pub fn processor_count() -> u32 {
     std::thread::available_parallelism().map(|n| n.get() as u32).unwrap_or(1)
 }
+
+/// Hands free blocks of the process heap back to Windows, so memory freed
+/// by a closed panel shows up as freed. Cheap; call after a panel closes.
+pub fn compact_heap() {
+    use windows::Win32::System::Memory::{GetProcessHeap, HeapCompact, HEAP_FLAGS};
+    if let Ok(heap) = unsafe { GetProcessHeap() } {
+        unsafe { HeapCompact(heap, HEAP_FLAGS(0)) };
+    }
+}

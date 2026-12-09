@@ -22,7 +22,7 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
-use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+use windows::Win32::Graphics::Dxgi::{IDXGIDevice, IDXGIDevice3};
 use windows::Win32::System::WinRT::Composition::{ICompositionDrawingSurfaceInterop, ICompositorInterop};
 use windows::UI::Color;
 use windows::UI::Composition::{
@@ -35,6 +35,7 @@ pub struct Graphics {
     pub device: CompositionGraphicsDevice,
     compositor: Compositor,
     _d2d: ID2D1Device,
+    d3d: ID3D11Device,
     dwrite: IDWriteFactory,
     /// Font family asked for -> family installed (see [`Graphics::family`]).
     families: std::cell::RefCell<std::collections::HashMap<String, Vec<u16>>>,
@@ -102,7 +103,22 @@ impl Graphics {
         let interop: ICompositorInterop = compositor.cast()?;
         let device = unsafe { interop.CreateGraphicsDevice(&d2d)? };
         let dwrite: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
-        Ok(Self { device, compositor: compositor.clone(), _d2d: d2d, dwrite, families: Default::default() })
+        Ok(Self { device, compositor: compositor.clone(), _d2d: d2d, d3d, dwrite, families: Default::default() })
+    }
+
+    /// Gives back the memory the renderer keeps for reuse after surfaces
+    /// are dropped (with the software renderer it is process memory). Call
+    /// after a panel closes.
+    pub fn trim(&self) {
+        if let Ok(ctx) = unsafe { self.d3d.GetImmediateContext() } {
+            unsafe {
+                ctx.ClearState();
+                ctx.Flush();
+            }
+        }
+        if let Ok(dxgi) = self.d3d.cast::<IDXGIDevice3>() {
+            unsafe { dxgi.Trim() };
+        }
     }
 
     /// Draws `text` on one line (cut with an ellipsis at `max_width`) into a

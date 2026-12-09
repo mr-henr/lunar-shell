@@ -243,6 +243,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Store app icons on Windows 10 (Settings, Calculator, Photos, ...) no
+  longer show as a tiny logo on a colored square in the Start menu, the
+  launcher and the dock: the logo is cropped out of its tile, sharp.
+- Closing the Start menu or the launcher gives back the memory their
+  images used (the renderer's caches are trimmed and the heap compacted).
 - Windows' "Transparency effects" off now makes every surface solid with
   any theme, not only with "Integrated with Windows".
 - Tray icons: the host asks apps to add their icons again once it is the
