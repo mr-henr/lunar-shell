@@ -10,6 +10,7 @@
 //! poll is a cheap in-process call.
 
 use crate::media::{decode, Artwork};
+use lunar_core::badges::AppCount;
 use std::collections::HashSet;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
@@ -53,6 +54,8 @@ pub enum Event {
     Arrived(Toast),
     /// Ids of notifications that are no longer in the action center.
     Removed(Vec<u32>),
+    /// Notifications in the action center per app, sent when they change.
+    Counts(Vec<AppCount>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,7 +129,14 @@ fn run(rx: Receiver<Command>, hwnd: isize, msg: u32, started: i64) {
         .filter(|n| n.CreationTime().is_ok_and(|t| t.universal_time < started))
         .filter_map(|n| n.Id().ok())
         .collect();
+    let mut counts: Vec<AppCount> = Vec::new();
     loop {
+        let current = list(&listener);
+        let now = count(&current);
+        if now != counts {
+            post(hwnd, msg, Event::Counts(now.clone()));
+            counts = now;
+        }
         match rx.recv_timeout(POLL) {
             Ok(Command::Quit) | Err(RecvTimeoutError::Disconnected) => return,
             Ok(Command::Dismiss(id)) => {
@@ -150,6 +160,25 @@ fn run(rx: Receiver<Command>, hwnd: isize, msg: u32, started: i64) {
         }
         known = ids;
     }
+}
+
+/// Notifications per app, in a stable order.
+fn count(list: &[UserNotification]) -> Vec<AppCount> {
+    let mut out: Vec<AppCount> = Vec::new();
+    for n in list {
+        let Ok(info) = n.AppInfo() else { continue };
+        let app_id = info.AppUserModelId().map(|s| s.to_string_lossy()).unwrap_or_default();
+        match out.iter_mut().find(|c| c.app_id == app_id) {
+            Some(c) => c.count += 1,
+            None => {
+                let name =
+                    info.DisplayInfo().and_then(|d| d.DisplayName()).map(|s| s.to_string_lossy()).unwrap_or_default();
+                out.push(AppCount { name, app_id, count: 1 });
+            }
+        }
+    }
+    out.sort_by(|a, b| a.app_id.cmp(&b.app_id));
+    out
 }
 
 /// Current time as a Windows `DateTime` (100 ns ticks since 1601).

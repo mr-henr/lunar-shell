@@ -270,6 +270,17 @@ struct Item {
     shown: Option<ItemLayout>,
     /// Lift highlight, 0 (rest) to 1 (raised).
     lift: f32,
+    /// Notification count and its badge visuals, once it had one.
+    badge: Option<Badge>,
+}
+
+/// A red circle with a white count over an icon's corner.
+struct Badge {
+    count: u32,
+    disc: Rounded,
+    text: SpriteVisual,
+    /// Text size in pixels.
+    size: (f32, f32),
 }
 
 /// Everything needed to create the visuals of a dock item.
@@ -297,6 +308,10 @@ pub struct Dock {
     label: Label,
     /// Rendered app names: brush, width and height.
     label_cache: HashMap<String, (CompositionSurfaceBrush, f32, f32)>,
+    /// What the badges were last computed from.
+    badge_items: Vec<String>,
+    badge_counts: Vec<lunar_core::badges::AppCount>,
+    badge_on: bool,
     /// Extra window thickness, beyond the magnified icons, for the label.
     label_room: f32,
     press: Option<Press>,
@@ -397,6 +412,9 @@ impl Dock {
             glass,
             label,
             label_cache: HashMap::new(),
+            badge_items: Vec::new(),
+            badge_counts: Vec::new(),
+            badge_on: false,
             label_room: 0.0,
             press: None,
             incoming: None,
@@ -748,7 +766,19 @@ impl Dock {
         if let Some(brush) = self.brush_for(&key, &path, hwnd) {
             visual.SetBrush(&brush)?;
         }
-        Ok(Item { key, path, args, name, pinned, windows: Vec::new(), visual, dot, shown: None, lift: 0.0 })
+        Ok(Item {
+            key,
+            path,
+            args,
+            name,
+            pinned,
+            windows: Vec::new(),
+            visual,
+            dot,
+            shown: None,
+            lift: 0.0,
+            badge: None,
+        })
     }
 
     fn drop_item(&self, item: &Item) {
@@ -758,6 +788,12 @@ impl Dock {
             }
             if let Ok(d) = item.dot.cast::<Visual>() {
                 let _ = layer.Remove(&d);
+            }
+            if let Some(b) = &item.badge {
+                let _ = layer.Remove(&b.disc.visual);
+                if let Ok(t) = b.text.cast::<Visual>() {
+                    let _ = layer.Remove(&t);
+                }
             }
         }
     }
@@ -1205,6 +1241,27 @@ impl Dock {
             it.dot.SetOffset(Vector3 { x: dx, y: dy, z: 0.0 })?;
             let hide_dot = it.windows.is_empty() || dragged.is_some_and(|d| d.0 == i);
             it.dot.SetOpacity(if hide_dot { 0.0 } else { 1.0 })?;
+            if let Some(b) = it.badge.as_ref() {
+                let show = b.count > 0 && dragged.is_none_or(|d| d.0 != i);
+                b.disc.visual.SetOpacity(if show { 1.0 } else { 0.0 })?;
+                b.text.SetOpacity(if show { 1.0 } else { 0.0 })?;
+                if show {
+                    // The icon's corner away from the screen edge and the
+                    // start, after scaling about its center point.
+                    let size = m.icon * scale;
+                    let left = x + center.x * (1.0 - scale);
+                    let top = y + center.y * (1.0 - scale);
+                    let d = (m.icon * 0.36).max(b.size.1 + 2.0);
+                    let w = d.max(b.size.0 + d * 0.5);
+                    let (bx, by) = (left + size - w * 0.75, top - d * 0.2);
+                    b.disc.set_rect(bx, by, w, d, d / 2.0)?;
+                    b.text.SetOffset(Vector3 {
+                        x: (bx + (w - b.size.0) / 2.0).round(),
+                        y: (by + (d - b.size.1) / 2.0).round(),
+                        z: 0.0,
+                    })?;
+                }
+            }
         }
 
         self.render_glow(icon_cross)?;
@@ -1960,6 +2017,73 @@ impl Dock {
             (CMD_QUIT, _) => request_exit(self.hwnd, 0, "Quit chosen in the dock menu"),
             _ => {}
         }
+    }
+
+    /// Updates the notification counts on the icons from the action
+    /// center's list; redraws only when a count changed.
+    pub fn set_badges(&mut self, counts: &[lunar_core::badges::AppCount]) {
+        let on = self.cfg.dock.badges;
+        // Called after every message: skip when nothing it depends on moved.
+        let same_items = self.badge_items.len() == self.items.len()
+            && self.badge_items.iter().zip(&self.items).all(|(k, it)| *k == it.key);
+        if same_items && self.badge_counts == counts && self.badge_on == on {
+            return;
+        }
+        self.badge_items = self.items.iter().map(|it| it.key.clone()).collect();
+        self.badge_counts = counts.to_vec();
+        self.badge_on = on;
+        let mut changed = false;
+        for i in 0..self.items.len() {
+            let it = &self.items[i];
+            let n = if on && it.key != POWER_KEY && config::tile_of(&it.key).is_none() {
+                lunar_core::badges::count_for(&it.name, &it.path, counts)
+            } else {
+                0
+            };
+            if it.badge.as_ref().map_or(0, |b| b.count) == n {
+                continue;
+            }
+            changed = true;
+            if let Err(e) = self.set_badge(i, n) {
+                log::warn!("dock badge: {e}");
+            }
+        }
+        if changed {
+            self.render();
+        }
+    }
+
+    fn set_badge(&mut self, i: usize, count: u32) -> Result<()> {
+        if count == 0 {
+            if let Some(b) = self.items[i].badge.as_mut() {
+                b.count = 0;
+            }
+            return Ok(());
+        }
+        let s = self.dpi_scale() * self.cfg.dock.scale;
+        let img = self.comp.graphics.text(
+            &lunar_core::badges::label(count),
+            &TextStyle {
+                font: LABEL_FONT,
+                size: 10.5 * s,
+                weight: Weight::SemiBold,
+                color: argb(255, 255, 255, 255),
+                max_width: 60.0 * s,
+            },
+        )?;
+        if self.items[i].badge.is_none() {
+            let c = &self.comp.compositor;
+            let disc = Rounded::filled(c, &self.icons_layer, argb(255, 232, 64, 64))?;
+            let text = c.CreateSpriteVisual()?;
+            self.icons_layer.Children()?.InsertAtTop(&text)?;
+            self.items[i].badge = Some(Badge { count: 0, disc, text, size: (0.0, 0.0) });
+        }
+        let b = self.items[i].badge.as_mut().expect("badge just created");
+        b.count = count;
+        b.text.SetBrush(&img.brush)?;
+        b.text.SetSize(Vector2 { x: img.width, y: img.height })?;
+        b.size = (img.width, img.height);
+        Ok(())
     }
 
     /// Adds a spacer or separator after the pinned item `target`, or at the

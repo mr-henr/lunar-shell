@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Widgets: the weather card is followed by the next six hours (time,
+  sky and temperature), fetched in the same Open-Meteo request.
+- Notification counts on dock icons (`[dock] badges`, on by default):
+  a red badge with the number of the app's notifications in the action
+  center, matched by app name or executable.
 - Arrange the top bar like a KDE panel: `[topbar] left` and `right` list
   its items in order, and Settings > Top bar and island moves, removes and
   adds them with a click. New `disk` item shows the system drive's use.

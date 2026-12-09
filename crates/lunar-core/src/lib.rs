@@ -1,6 +1,7 @@
 //! Platform-independent parts of Lunar: settings, dock layout math, search,
 //! clipboard history, the file converter model, widgets and logging. Everything here is testable on any OS.
 
+pub mod badges;
 pub mod calc;
 pub mod clipboard;
 pub mod config;

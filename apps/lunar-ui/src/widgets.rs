@@ -795,6 +795,7 @@ impl Widgets {
         self.weather_card(pad, y, half, top_h)?;
         self.pomodoro_card(pad + half + gap, y, half, top_h)?;
         y += top_h + gap;
+        y += self.hours_card(pad, y, inner)?;
         y += self.tasks_card(pad, y, inner)? + gap;
         y += self.note_card(pad, y, inner)? + gap;
         y += self.board_card(pad, y, inner)? + gap;
@@ -891,6 +892,37 @@ impl Widgets {
         let city = place.name.split(',').next().unwrap_or(&place.name).trim().to_string();
         self.text(&city, Style(TEXT_FONT, 11.0, Weight::Regular, 150), max, x + p, y + h - p - 15.0 * s)?;
         Ok(())
+    }
+
+    /// The next hours of the forecast in one row; returns the height used
+    /// with the gap below, or 0 when there is no forecast.
+    fn hours_card(&mut self, x: f32, y: f32, w: f32) -> Result<f32> {
+        let hours = match (&self.weather, self.field) {
+            (Some(wx), f) if f != Field::City && !wx.hours.is_empty() => wx.hours.clone(),
+            _ => return Ok(0.0),
+        };
+        let s = self.scale;
+        let p = CARD_PAD * s;
+        let h = 74.0 * s;
+        self.rect(x, y, w, h, 14.0 * s, card_color())?;
+        let col = (w - 2.0 * p) / hours.len() as f32;
+        for (i, hour) in hours.iter().enumerate() {
+            let cx = x + p + col * (i as f32 + 0.5);
+            let label = format!("{}h", hour.hour);
+            let small = Style(TEXT_FONT, 11.0, Weight::Regular, 170);
+            let (lw, _) = self.measure(&label, small, col)?;
+            self.text(&label, small, col, cx - lw / 2.0, y + 8.0 * s)?;
+            let (emoji, _) = describe(hour.code, hour.is_day, self.lang);
+            let icon = Style(EMOJI_FONT, 16.0, Weight::Regular, 255);
+            let (ew, _) = self.measure(emoji, icon, col)?;
+            self.text(emoji, icon, col, cx - ew / 2.0, y + 25.0 * s)?;
+            let temp = format!("{:.0}°", hour.temperature);
+            let bold = Style(TEXT_FONT, 12.5, Weight::SemiBold, 235);
+            let (tw, _) = self.measure(&temp, bold, col)?;
+            self.text(&temp, bold, col, cx - tw / 2.0, y + 50.0 * s)?;
+        }
+        self.hits.push((x, y, x + w, y + h, Hit::City));
+        Ok(h + GAP * s)
     }
 
     fn pomodoro_card(&mut self, x: f32, y: f32, w: f32, h: f32) -> Result<()> {

@@ -352,7 +352,22 @@ pub struct Weather {
     pub low: f32,
     pub humidity: f32,
     pub wind: f32,
+    /// The next hours, starting with the current one.
+    pub hours: Vec<HourForecast>,
 }
+
+/// One hour of the forecast.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HourForecast {
+    /// Local hour of day, 0 to 23.
+    pub hour: u32,
+    pub temperature: f32,
+    pub code: u32,
+    pub is_day: bool,
+}
+
+/// Hours of forecast fetched with the current weather.
+pub const FORECAST_HOURS: usize = 6;
 
 /// Open-Meteo forecast request (no key needed).
 pub fn forecast_url(place: &Place, fahrenheit: bool) -> String {
@@ -360,6 +375,7 @@ pub fn forecast_url(place: &Place, fahrenheit: bool) -> String {
     format!(
         "https://api.open-meteo.com/v1/forecast?latitude={:.4}&longitude={:.4}\
          &current=temperature_2m,apparent_temperature,relative_humidity_2m,is_day,weather_code,wind_speed_10m\
+         &hourly=temperature_2m,weather_code,is_day&forecast_hours={FORECAST_HOURS}\
          &daily=temperature_2m_max,temperature_2m_min&forecast_days=1&timezone=auto{unit}",
         place.latitude, place.longitude
     )
@@ -395,7 +411,31 @@ pub fn parse_forecast(json: &str) -> Option<Weather> {
         low: first("temperature_2m_min").unwrap_or(f32::NAN),
         humidity: num(cur, "relative_humidity_2m").unwrap_or(f32::NAN),
         wind: num(cur, "wind_speed_10m").unwrap_or(f32::NAN),
+        hours: parse_hours(&v),
     })
+}
+
+/// The `hourly` block: local times like "2026-12-09T13:00" with their
+/// temperature and code. Missing or short blocks give fewer hours.
+fn parse_hours(v: &serde_json::Value) -> Vec<HourForecast> {
+    let Some(h) = v.get("hourly") else { return Vec::new() };
+    let list = |k: &str| h.get(k).and_then(|x| x.as_array()).cloned().unwrap_or_default();
+    let (times, temps, codes, days) = (list("time"), list("temperature_2m"), list("weather_code"), list("is_day"));
+    times
+        .iter()
+        .zip(&temps)
+        .zip(&codes)
+        .enumerate()
+        .filter_map(|(i, ((t, temp), code))| {
+            Some(HourForecast {
+                hour: t.as_str()?.get(11..13)?.parse().ok()?,
+                temperature: temp.as_f64()? as f32,
+                code: code.as_u64()? as u32,
+                is_day: days.get(i).and_then(|d| d.as_u64()).unwrap_or(1) == 1,
+            })
+        })
+        .take(FORECAST_HOURS)
+        .collect()
 }
 
 /// First geocoding result, named "City, Region, Country" without repeats.
@@ -547,6 +587,14 @@ mod tests {
         assert!(!w.is_day);
         assert!((w.high - 27.1).abs() < 0.01);
         assert!(parse_forecast("{}").is_none());
+        assert!(w.hours.is_empty());
+        let with_hours = r#"{"current":{"temperature_2m":20,"weather_code":0},
+            "hourly":{"time":["2026-12-09T13:00","2026-12-09T14:00"],"temperature_2m":[21.4,22.0],
+            "weather_code":[1,61],"is_day":[1,0]}}"#;
+        let h = parse_forecast(with_hours).unwrap().hours;
+        assert_eq!(h.len(), 2);
+        assert_eq!((h[0].hour, h[1].code, h[1].is_day), (13, 61, false));
+        assert!((h[0].temperature - 21.4).abs() < 0.01);
         let geo = r#"{"results":[{"name":"São Paulo","admin1":"São Paulo","country":"Brasil",
             "latitude":-23.55,"longitude":-46.63}]}"#;
         let p = parse_geocode(geo).unwrap();

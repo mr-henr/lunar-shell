@@ -295,6 +295,9 @@ pub struct DockConfig {
     /// A Windows button at the start of the dock with the power options
     /// (lock, sign out, sleep, hibernate, restart, shut down).
     pub power_button: bool,
+    /// A red count on an app's icon for its notifications in the action
+    /// center (needs notification access, like the island).
+    pub badges: bool,
 }
 
 impl Default for DockConfig {
@@ -328,6 +331,7 @@ impl Default for DockConfig {
             hide_when_covered: true,
             this_display_only: false,
             power_button: true,
+            badges: true,
         }
     }
 }

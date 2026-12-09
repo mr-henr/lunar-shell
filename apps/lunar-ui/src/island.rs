@@ -192,6 +192,8 @@ pub struct Island {
     lang: Lang,
     /// Notifications from other apps are held.
     quiet: bool,
+    /// Notifications in the action center per app, for the dock's badges.
+    counts: Vec<lunar_core::badges::AppCount>,
     /// Double-clicked open: stays open when the pointer leaves.
     pinned: bool,
     last_click: Option<(Instant, f32, f32)>,
@@ -339,6 +341,7 @@ impl Island {
             polling: false,
             lang: Lang::En,
             quiet: false,
+            counts: Vec::new(),
             pinned: false,
             last_click: None,
             show_lyrics: true,
@@ -1241,6 +1244,7 @@ impl Island {
                     self.next_toast();
                 }
             }
+            Event::Counts(counts) => self.counts = counts,
             Event::Removed(ids) => {
                 let showing = self.toasts.front().map(|t| t.id);
                 self.toasts.retain(|t| !ids.contains(&t.id));
@@ -1248,6 +1252,15 @@ impl Island {
                     self.next_toast();
                 }
             }
+        }
+    }
+
+    /// Notifications in the action center per app (empty without access).
+    pub fn notification_counts(&self) -> &[lunar_core::badges::AppCount] {
+        if self.notifications.is_some() {
+            &self.counts
+        } else {
+            &[]
         }
     }
 

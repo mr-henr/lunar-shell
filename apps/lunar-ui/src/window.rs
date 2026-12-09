@@ -382,6 +382,8 @@ impl App {
         let hovering = self.previews.key().is_some_and(|k| self.dock.hovered_app() == Some(k));
         self.previews.keep_alive(hovering && !fullscreen);
         self.dock.set_previews_open(self.previews.key().map(String::from));
+        let counts = self.island.as_ref().map(|i| i.notification_counts()).unwrap_or(&[]);
+        self.dock.set_badges(counts);
         if self.previews.take_acted() {
             self.dock.refresh_soon();
         }
