@@ -14,4 +14,4 @@ lunar-core.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-core.workspace = true
-windows = { workspace = true, features = ["Win32_Foundation", "Win32_System_Registry"] }
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_System_Recovery", "Win32_System_Registry"] }

@@ -34,11 +34,12 @@ use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, KillTimer, LoadCursorW,
-    PostMessageW, PostQuitMessage, RegisterClassW, SetTimer, TranslateMessage, CS_DBLCLKS, IDC_ARROW, MA_ACTIVATE,
-    MA_NOACTIVATE, MSG, WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
-    WM_ENDSESSION, WM_HOTKEY, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE,
-    WM_MOUSEMOVE, WM_QUERYENDSESSION, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW,
-    WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    PostMessageW, PostQuitMessage, RegisterClassW, SetTimer, TranslateMessage, CS_DBLCLKS, ENDSESSION_CLOSEAPP,
+    IDC_ARROW, MA_ACTIVATE, MA_NOACTIVATE, MSG, WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY,
+    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION, WM_HOTKEY, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
+    WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_QUERYENDSESSION, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETTINGCHANGE,
+    WM_TIMER, WNDCLASSW, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_POPUP,
 };
 
 /// Not exported by the `windows` crate under this feature set.
@@ -747,9 +748,19 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             log::info!("Windows is signing out or shutting down (flags {:#x})", lparam.0);
         }
         WM_ENDSESSION if DOCK_HWND.with(|h| h.get()) == hwnd.0 as isize && wparam.0 != 0 => {
-            log::info!("session ending; restoring the native taskbar");
+            // ENDSESSION_CLOSEAPP: an installer asked running apps to close;
+            // the session goes on, so the supervisor starts Lunar again.
+            let installer = lparam.0 as u32 & ENDSESSION_CLOSEAPP != 0;
+            if installer {
+                log::info!("an installer asked Lunar to close; restoring the native taskbar until it starts again");
+            } else {
+                log::info!("session ending; restoring the native taskbar");
+            }
             if let Some(app) = APP.with(|a| a.try_borrow_mut().ok().and_then(|mut a| a.take())) {
                 app.shutdown();
+            }
+            if installer {
+                std::process::exit(lunar_core::RESTART_EXIT_CODE);
             }
             return LRESULT(0);
         }

@@ -246,6 +246,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- When an installer asks running apps to close (Windows Restart Manager,
+  for example while another app updates), Lunar gives the taskbar back,
+  then starts again by itself a few seconds later instead of staying
+  closed until the next sign-in.
 - The settings window no longer flashes a black frame when it opens.
 - The dock's power and context menus no longer open over the hovered
   icon's name.

@@ -17,6 +17,8 @@ use std::time::{Duration, Instant};
 
 const MAX_CRASHES: usize = 3;
 const CRASH_WINDOW: Duration = Duration::from_secs(60);
+/// Pause before starting the UI again after an installer closed it.
+const RESTART_DELAY: Duration = Duration::from_secs(5);
 
 /// Restart bookkeeping, kept separate from process handling so it can be tested.
 #[derive(Default)]
@@ -61,6 +63,11 @@ fn supervise(name: &str) {
             log::info!("{name} exited normally");
             return;
         }
+        if status.code() == Some(lunar_core::RESTART_EXIT_CODE) {
+            log::info!("{name} was closed by an installer; starting it again in {RESTART_DELAY:?}");
+            std::thread::sleep(RESTART_DELAY);
+            continue;
+        }
         log::warn!("{name} crashed ({status})");
         if !tracker.record(Instant::now()) {
             log::error!("{name} crashed {MAX_CRASHES} times in {CRASH_WINDOW:?}; restoring the native taskbar");
@@ -104,6 +111,20 @@ mod autostart {
     }
 }
 
+/// Asks Windows to start the supervisor again when an installer closes it
+/// (Restart Manager), but not after a crash, a hang or a reboot.
+#[cfg(windows)]
+fn restart_after_updates() {
+    use windows::core::PCWSTR;
+    use windows::Win32::System::Recovery::{
+        RegisterApplicationRestart, RESTART_NO_CRASH, RESTART_NO_HANG, RESTART_NO_REBOOT,
+    };
+    let flags = RESTART_NO_CRASH | RESTART_NO_HANG | RESTART_NO_REBOOT;
+    if let Err(e) = unsafe { RegisterApplicationRestart(PCWSTR::null(), flags) } {
+        log::warn!("cannot register for restart after updates: {e}");
+    }
+}
+
 fn main() {
     lunar_core::logging::init(&lunar_core::config::log_dir(), "supervisor");
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -121,6 +142,8 @@ fn main() {
         }
     }
     let _ = args;
+    #[cfg(windows)]
+    restart_after_updates();
     supervise("lunar-ui");
 }
 

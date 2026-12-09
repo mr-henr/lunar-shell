@@ -23,3 +23,7 @@ pub mod tray;
 pub mod wallpaper;
 pub mod widgets;
 pub mod winkey;
+
+/// Exit code with which the UI tells the supervisor that an installer
+/// (Windows Restart Manager) closed it, so it should be started again.
+pub const RESTART_EXIT_CODE: i32 = 75;
