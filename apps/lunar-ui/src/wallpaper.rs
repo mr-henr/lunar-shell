@@ -407,74 +407,41 @@ fn cache_dir() -> std::path::PathBuf {
         .join("wallpapers")
 }
 
-/// Finds or makes the light copy of `source` for a `mon_w`×`mon_h`
-/// monitor on a background thread (low priority work: one encode per
-/// video, then cached), and posts [`WM_WALLPAPER_LIGHT`] when there is one.
+/// Has the light copy of `source` for a `mon_w`×`mon_h` monitor made in
+/// a separate, short-lived Lunar process at idle priority (the encoder
+/// and Media Foundation load tens of MB that all go away with it), and
+/// posts [`WM_WALLPAPER_LIGHT`] when there is one.
 fn spawn_light(hwnd: HWND, source: String, mon_w: u32, mon_h: u32) {
-    use lunar_core::wallpaper::{cache_name, plan};
     let raw = hwnd.0 as isize;
     let job = move || {
-        use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
-        use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN};
-        unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-            // Background mode: lower CPU and disk priority, so the one-time
-            // encode never competes with what the user is doing.
-            let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
-        }
-        let path = std::path::Path::new(&source);
-        let Some((w, h, fps, codec)) = shell_win::convert::video_info(path) else {
-            log::warn!("wallpaper: could not read the video format; playing the original");
-            return;
+        use std::os::windows::process::CommandExt;
+        const IDLE_PRIORITY_CLASS: u32 = 0x0000_0040;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let exe = match std::env::current_exe() {
+            Ok(e) => e,
+            Err(e) => {
+                log::warn!("wallpaper: {e}");
+                return;
+            }
         };
-        let Some(enc) = plan(w, h, fps, &codec, mon_w, mon_h) else {
-            log::info!("wallpaper: {codec} {w}x{h} at {fps:.0} fps is already light");
-            return;
+        let out = std::process::Command::new(exe)
+            .args([LIGHT_ARG, &source, &mon_w.to_string(), &mon_h.to_string()])
+            .creation_flags(IDLE_PRIORITY_CLASS | CREATE_NO_WINDOW)
+            .output();
+        let light = match out {
+            Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).trim().to_string(),
+            Ok(o) => {
+                log::warn!("wallpaper: the light copy process failed ({}); playing the original", o.status);
+                return;
+            }
+            Err(e) => {
+                log::warn!("wallpaper: cannot start the light copy process: {e}");
+                return;
+            }
         };
-        let meta = std::fs::metadata(path).ok();
-        let len = meta.as_ref().map(|m| m.len()).unwrap_or(0);
-        let modified = meta
-            .and_then(|m| m.modified().ok())
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        let dir = cache_dir();
-        let light = dir.join(cache_name(&source, len, modified, &enc));
+        let light = std::path::PathBuf::from(light);
         if !light.is_file() {
-            if let Err(e) = std::fs::create_dir_all(&dir) {
-                log::warn!("wallpaper cache: {e}");
-                return;
-            }
-            let part = light.with_extension("part.mp4");
-            let _ = std::fs::remove_file(&part);
-            let started = std::time::Instant::now();
-            log::info!(
-                "wallpaper: making a light copy ({codec} {w}x{h} {fps:.0} fps -> H.264 {}x{} {} fps, {} kbps)",
-                enc.width,
-                enc.height,
-                enc.fps,
-                enc.bitrate / 1000
-            );
-            if let Err(e) =
-                shell_win::convert::light_wallpaper(path, &part, enc.width, enc.height, enc.fps, enc.bitrate)
-            {
-                log::warn!("wallpaper: light copy failed ({e}); playing the original");
-                let _ = std::fs::remove_file(&part);
-                return;
-            }
-            if let Err(e) = std::fs::rename(&part, &light) {
-                log::warn!("wallpaper cache: {e}");
-                return;
-            }
-            log::info!("wallpaper: light copy ready in {:?}", started.elapsed());
-            // Only the current copy is kept, so the cache never grows.
-            if let Ok(entries) = std::fs::read_dir(&dir) {
-                for entry in entries.flatten() {
-                    if entry.path() != light {
-                        let _ = std::fs::remove_file(entry.path());
-                    }
-                }
-            }
+            return;
         }
         let ptr = Box::into_raw(Box::new((source, light)));
         let posted = unsafe {
@@ -493,4 +460,93 @@ fn spawn_light(hwnd: HWND, source: String, mon_w: u32, mon_h: u32) {
     if let Err(e) = std::thread::Builder::new().name("lunar-wallpaper".into()).spawn(job) {
         log::error!("wallpaper thread: {e}");
     }
+}
+
+/// Command-line switch of the light copy process.
+pub const LIGHT_ARG: &str = "--light-wallpaper";
+
+/// Entry of the light copy process: `--light-wallpaper <video> <width>
+/// <height>`. Prints the light copy's path (nothing when the video is
+/// already light) and exits.
+pub fn light_main(args: &[String]) -> i32 {
+    let (Some(source), Some(mon_w), Some(mon_h)) =
+        (args.first(), args.get(1).and_then(|v| v.parse().ok()), args.get(2).and_then(|v| v.parse().ok()))
+    else {
+        log::error!("light copy: bad arguments {args:?}");
+        return 2;
+    };
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+    use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN};
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        // Background mode: lower CPU and disk priority, so the one-time
+        // encode never competes with what the user is doing.
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+    }
+    match make_light(source.clone(), mon_w, mon_h) {
+        Some(light) => {
+            println!("{}", light.display());
+            0
+        }
+        None => 0,
+    }
+}
+
+/// Finds or makes the light copy of `source`; `None` when the source is
+/// already light or the copy failed (the original then plays).
+fn make_light(source: String, mon_w: u32, mon_h: u32) -> Option<std::path::PathBuf> {
+    use lunar_core::wallpaper::{cache_name, plan};
+    let path = std::path::Path::new(&source);
+    let Some((w, h, fps, codec)) = shell_win::convert::video_info(path) else {
+        log::warn!("wallpaper: could not read the video format; playing the original");
+        return None;
+    };
+    let Some(enc) = plan(w, h, fps, &codec, mon_w, mon_h) else {
+        log::info!("wallpaper: {codec} {w}x{h} at {fps:.0} fps is already light");
+        return None;
+    };
+    let meta = std::fs::metadata(path).ok();
+    let len = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+    let modified = meta
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let dir = cache_dir();
+    let light = dir.join(cache_name(&source, len, modified, &enc));
+    if !light.is_file() {
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            log::warn!("wallpaper cache: {e}");
+            return None;
+        }
+        let part = light.with_extension("part.mp4");
+        let _ = std::fs::remove_file(&part);
+        let started = std::time::Instant::now();
+        log::info!(
+            "wallpaper: making a light copy ({codec} {w}x{h} {fps:.0} fps -> H.264 {}x{} {} fps, {} kbps)",
+            enc.width,
+            enc.height,
+            enc.fps,
+            enc.bitrate / 1000
+        );
+        if let Err(e) = shell_win::convert::light_wallpaper(path, &part, enc.width, enc.height, enc.fps, enc.bitrate) {
+            log::warn!("wallpaper: light copy failed ({e}); playing the original");
+            let _ = std::fs::remove_file(&part);
+            return None;
+        }
+        if let Err(e) = std::fs::rename(&part, &light) {
+            log::warn!("wallpaper cache: {e}");
+            return None;
+        }
+        log::info!("wallpaper: light copy ready in {:?}", started.elapsed());
+        // Only the current copy is kept, so the cache never grows.
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                if entry.path() != light {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+        }
+    }
+    Some(light)
 }

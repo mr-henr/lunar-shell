@@ -251,6 +251,9 @@ All notable changes to this project are documented here. The format follows
   default) and when several windows together hide the desktop, not only
   a maximized one; videos in VP9, AV1 or HEVC are re-encoded to H.264,
   which every GPU decodes in hardware.
+- The light copy of a wallpaper video is made in a separate, short-lived
+  process at idle priority, so the encoder's memory is given back as soon
+  as the copy is ready instead of staying in Lunar.
 - When an installer asks running apps to close (Windows Restart Manager,
   for example while another app updates), Lunar gives the taskbar back,
   then starts again by itself a few seconds later instead of staying

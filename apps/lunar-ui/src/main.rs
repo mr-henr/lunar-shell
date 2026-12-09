@@ -41,6 +41,12 @@ mod window;
 
 #[cfg(windows)]
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some(wallpaper::LIGHT_ARG) {
+        // The short-lived process that makes a wallpaper's light copy.
+        lunar_core::logging::init(&lunar_core::config::log_dir(), "wallpaper");
+        std::process::exit(wallpaper::light_main(&args[1..]));
+    }
     lunar_core::logging::init(&lunar_core::config::log_dir(), "ui");
     if std::env::args().any(|a| a == "--restore-taskbar") {
         shell_win::taskbar::restore();
