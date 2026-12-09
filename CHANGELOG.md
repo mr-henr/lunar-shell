@@ -13,6 +13,9 @@ All notable changes to this project are documented here. The format follows
   to pin them. Collections can be compacted to one row of small icons that
   opens on a click, and each Orbit card now shows one row of three apps,
   with "+N" opening the rest.
+- The dock stays on screen while the Start menu is open, even when it
+  autohides or a window covers it (`[start] show_dock`, on by default, also
+  in Settings > Start menu).
 - Start menu profile picture: the Windows account picture by default, or a
   photo chosen with a click on it (`[start] avatar`).
 - The dock's right-click menu is Lunar's own (glass, icons, rounded

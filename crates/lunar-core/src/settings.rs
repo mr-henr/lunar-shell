@@ -228,6 +228,7 @@ pub const SECTIONS: &[Section] = &[
                 &[("orbit", w("Orbit", "Órbita")), ("phases", w("Phases", "Fases"))],
             ),
             toggle("start.recommended", w("Recent files (Continue)", "Arquivos recentes (Continuar)")),
+            toggle("start.show_dock", w("Show the dock with the menu", "Mostrar a dock junto com o menu")),
         ],
     },
     Section {

@@ -385,6 +385,7 @@ impl App {
             self.toggle_start();
         }
         self.start_requests();
+        self.dock.hold(self.cfg.start.show_dock && self.start.is_visible());
         if self.dock.take_settings_request() | self.launcher.take_settings_request() {
             self.launcher.hide();
             self.start.hide();

@@ -579,6 +579,9 @@ pub struct StartConfig {
     pub collections: Vec<StartCollection>,
     /// Show recently opened files ("Continue").
     pub recommended: bool,
+    /// Keep the dock on screen while the menu is open, even when it
+    /// hides itself (autohide or covered by a window).
+    pub show_dock: bool,
     /// The profile picture: an image file, or empty for the Windows
     /// account picture.
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -597,6 +600,7 @@ impl Default for StartConfig {
                 StartCollection::new("Ferramentas", COLLECTION_COLORS[1], &DEFAULT_TOOLS),
             ],
             recommended: true,
+            show_dock: true,
             avatar: String::new(),
             pinned: Vec::new(),
         }

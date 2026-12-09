@@ -369,6 +369,8 @@ pub struct Dock {
     hide_t: f32,
     hidden: f32,
     hide_goal: bool,
+    /// Kept on screen whatever would hide it; see [`Dock::hold`].
+    held: bool,
     /// A window overlaps the dock (with `hide_when_covered`).
     covered: bool,
     /// A Lunar window open over the dock's area (the settings window),
@@ -471,6 +473,7 @@ impl Dock {
             hidden: 0.0,
             hide_t: 0.0,
             hide_goal: false,
+            held: false,
             covered: false,
             own_cover: None,
             preview_hover: None,
@@ -1999,7 +2002,26 @@ impl Dock {
     /// The dock may slide away now: always with `autohide`, or while a
     /// window overlaps it with `hide_when_covered`.
     fn hides(&self) -> bool {
-        self.cfg.dock.autohide || self.covered
+        !self.held && (self.cfg.dock.autohide || self.covered)
+    }
+
+    /// Keeps the dock on screen (the Start menu is open, with
+    /// `[start] show_dock`) or lets it hide again.
+    pub fn hold(&mut self, on: bool) {
+        if on == self.held {
+            return;
+        }
+        self.held = on;
+        if on {
+            self.hide_goal = false;
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), TIMER_AUTOHIDE);
+            }
+            self.update_region();
+        } else {
+            self.schedule_autohide();
+        }
+        self.render();
     }
 
     fn schedule_autohide(&self) {
