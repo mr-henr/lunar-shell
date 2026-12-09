@@ -67,6 +67,7 @@ implementadas; veja o [roadmap](docs/roadmap.md).
 | Temas: cor de destaque do Windows ou personalizada, cores de vidro prontas e uma opção de transparência para todas as superfícies | Pronto |
 | Papel de parede animado atrás dos ícones: vídeo decodificado pela GPU, ou estilos aurora e gradiente desenhados pelo compositor; pausado quando coberto, bloqueado, na bateria ou na economia de bateria | Pronto |
 | Janela de configurações: as opções mais usadas como chaves, escolhas e botões de − e +, aplicadas na hora | Pronto |
+| `Win + Esc` desliga o Lunar (volta à barra do Windows) e liga de novo; opção de iniciar com o Windows | Pronto |
 | Instalador por usuário (sem admin) e publicação automática de versões | Pronto |
 | Ícones da bandeja dos outros apps na barra superior (experimental) | Pronto |
 | Atualização automática, builds assinados | Planejado |
