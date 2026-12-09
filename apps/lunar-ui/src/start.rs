@@ -225,6 +225,8 @@ pub struct StartMenu {
     hover: Option<Hit>,
     user: String,
     requests: Vec<Request>,
+    /// The dock plate and Windows button the menu opened next to.
+    anchor: (Option<RECT>, Option<i32>),
 }
 
 impl StartMenu {
@@ -281,6 +283,7 @@ impl StartMenu {
             hover: None,
             user,
             requests: Vec::new(),
+            anchor: (None, None),
         };
         // Ready before the first press, so the pins show at once.
         menu.load_apps();
@@ -319,17 +322,8 @@ impl StartMenu {
         self.load_apps();
         self.load_recent();
         self.resolve_pins();
-        let dpi = unsafe { GetDpiForWindow(self.hwnd) };
-        self.scale = if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 };
-        self.width = (2.0 * PAD + self.columns() as f32 * CELL_W) * self.scale;
-        self.height = self.content_height();
-        let work = shell_win::monitors::chosen().work;
-        let r = |r: RECT| (r.left, r.top, r.right, r.bottom);
-        let (w, h) = (self.width.ceil() as i32, self.height.ceil() as i32);
-        let (x, y) = place(r(work), dock.map(r), anchor, (w, h), (12.0 * self.scale) as i32);
-        unsafe {
-            let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);
-        }
+        self.anchor = (dock, anchor);
+        self.place_window();
         self.visible = true;
         self.render();
         self.shown_at = Instant::now();
@@ -340,6 +334,22 @@ impl StartMenu {
         windows_list::force_foreground(self.hwnd);
         unsafe {
             SetTimer(Some(self.hwnd), TIMER_FOCUS, FOCUS_POLL_MS, None);
+        }
+    }
+
+    /// Sizes the window to its content, next to the dock.
+    fn place_window(&mut self) {
+        let dpi = unsafe { GetDpiForWindow(self.hwnd) };
+        self.scale = if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 };
+        self.width = (2.0 * PAD + self.columns() as f32 * CELL_W) * self.scale;
+        self.height = self.content_height();
+        let work = shell_win::monitors::chosen().work;
+        let r = |r: RECT| (r.left, r.top, r.right, r.bottom);
+        let (w, h) = (self.width.ceil() as i32, self.height.ceil() as i32);
+        let (dock, anchor) = self.anchor;
+        let (x, y) = place(r(work), dock.map(r), anchor, (w, h), (12.0 * self.scale) as i32);
+        unsafe {
+            let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);
         }
     }
 
@@ -386,8 +396,11 @@ impl StartMenu {
     }
 
     /// Height of the part between the search box and the footer.
+    /// The grid is only as tall as its pins (two rows at least, so "All
+    /// apps" has room), up to `rows`.
     fn body_height(&self) -> f32 {
-        let mut h = HEADER_H + 8.0 + self.cfg.rows.max(1) as f32 * CELL_H;
+        let rows = self.pin_rows().max(2.min(self.cfg.rows.max(1) as usize));
+        let mut h = HEADER_H + 8.0 + rows as f32 * CELL_H;
         if self.cfg.recommended {
             h += 18.0 + HEADER_H + 6.0 + 3.0 * REC_H;
         }
@@ -654,7 +667,7 @@ impl StartMenu {
             let pages = rows_total - rows_fit + 1;
             let dot = 5.0 * s;
             let dx = x + w + 10.0 * s;
-            let span = self.cfg.rows.max(1) as f32 * ch;
+            let span = rows_fit as f32 * ch;
             let dy0 = grid_y + (span - pages as f32 * dot * 2.0) / 2.0;
             for p in 0..pages {
                 let alpha = if p == self.pin_row { 200 } else { 60 };
@@ -669,7 +682,8 @@ impl StartMenu {
         if !self.cfg.recommended {
             return Ok(());
         }
-        let ry = grid_y + self.cfg.rows.max(1) as f32 * ch + 18.0 * s;
+        let rows = self.pin_rows().max(2.min(self.cfg.rows.max(1) as usize));
+        let ry = grid_y + rows as f32 * ch + 18.0 * s;
         let img = self.image(tr(self.lang, Text::Recommended), TEXT_FONT, 14.5, Weight::SemiBold, 240, w)?;
         self.put(&img, x + 4.0 * s, ry + (HEADER_H * s - img.2) / 2.0)?;
         let list_y = ry + (HEADER_H + 6.0) * s;
@@ -946,6 +960,7 @@ impl StartMenu {
         self.cfg.pinned = pins.clone();
         self.requests.push(Request::SavePins(pins));
         self.resolve_pins();
+        self.place_window();
         self.render();
     }
 
@@ -1045,6 +1060,7 @@ impl StartMenu {
                 self.resolve_pins();
                 if self.visible {
                     self.rebuild_lines();
+                    self.place_window();
                     self.render();
                 } else {
                     self.lines = Vec::new();
