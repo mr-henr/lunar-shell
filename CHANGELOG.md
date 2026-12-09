@@ -268,6 +268,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Started at sign-in before Explorer, Lunar now hides the Windows taskbar
+  the moment it appears instead of up to two seconds later.
 - Packaged apps that run inside Application Frame Host, such as Settings,
   show their own icon and name on the dock.
 - The live wallpaper uses even less: it pauses while the PC is locked or

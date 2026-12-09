@@ -124,6 +124,9 @@ pub fn any_visible() -> bool {
 }
 
 static GUARD: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+/// The guard watches every process: Explorer had no taskbar yet when
+/// Lunar started (Lunar starts at sign-in before Explorer).
+static WAITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn is_tray_class(hwnd: HWND) -> bool {
     let mut buf = [0u16; 64];
@@ -144,6 +147,14 @@ unsafe extern "system" fn on_show(
         unsafe {
             let _ = ShowWindow(hwnd, SW_HIDE);
         }
+        if WAITING.swap(false, Ordering::Relaxed) && primary().is_some() {
+            // Explorer's taskbar just appeared: hide it for good and watch
+            // only Explorer from now on.
+            log::info!("Explorer's taskbar appeared; hiding it");
+            hide();
+            stop_guard();
+            start_guard();
+        }
     }
 }
 
@@ -154,9 +165,17 @@ pub fn start_guard() {
     if GUARD.load(Ordering::Relaxed) != 0 {
         return;
     }
-    let Some(tray) = primary() else { return };
+    // Without Explorer's taskbar yet, watch every process until it shows.
     let mut pid = 0u32;
-    unsafe { GetWindowThreadProcessId(tray, Some(&mut pid)) };
+    match primary() {
+        Some(tray) => unsafe {
+            GetWindowThreadProcessId(tray, Some(&mut pid));
+        },
+        None => {
+            log::info!("waiting for Explorer's taskbar, to hide it as soon as it shows");
+            WAITING.store(true, Ordering::Relaxed);
+        }
+    }
     let hook = unsafe {
         SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, None, Some(on_show), pid, 0, WINEVENT_OUTOFCONTEXT)
     };
@@ -169,6 +188,7 @@ pub fn start_guard() {
 
 /// Stops re-hiding the native taskbar.
 pub fn stop_guard() {
+    WAITING.store(false, Ordering::Relaxed);
     let h = GUARD.swap(0, Ordering::Relaxed);
     if h != 0 {
         unsafe {
