@@ -38,6 +38,8 @@ $wanted = [ordered]@{
     'ShowControls' = '4-controls'
     'ShowWidgets'  = '5-widgets'
     'Notify'       = '6-island'
+    'ShowStart'    = '6b-start'
+    'StartAllApps' = '6c-start-all'
     'StartIdle'    = '7-idle'
 }
 

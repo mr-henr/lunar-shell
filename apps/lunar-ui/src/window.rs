@@ -14,6 +14,7 @@ use crate::launcher::Launcher;
 use crate::previews::Previews;
 use crate::radial::Radial;
 use crate::settings::SettingsWindow;
+use crate::start::StartMenu;
 use crate::topbar::TopBar;
 use crate::wallpaper::Wallpaper;
 use crate::widgets::Widgets;
@@ -48,6 +49,7 @@ const CLASS_TOPBAR: PCWSTR = w!("LunarShell.TopBar");
 const CLASS_WALLPAPER: PCWSTR = w!("LunarShell.Wallpaper");
 const CLASS_SETTINGS: PCWSTR = w!("LunarShell.Settings");
 const CLASS_LAUNCHER: PCWSTR = w!("LunarShell.Launcher");
+const CLASS_START: PCWSTR = w!("LunarShell.Start");
 const CLASS_ISLAND: PCWSTR = w!("LunarShell.Island");
 const CLASS_CONTROLS: PCWSTR = w!("LunarShell.Controls");
 const CLASS_RADIAL: PCWSTR = w!("LunarShell.Radial");
@@ -62,6 +64,7 @@ thread_local! {
     /// Raw handles, readable while the app is borrowed (e.g. during WM_DESTROY).
     static DOCK_HWND: Cell<isize> = const { Cell::new(0) };
     static LAUNCHER_HWND: Cell<isize> = const { Cell::new(0) };
+    static START_HWND: Cell<isize> = const { Cell::new(0) };
     static CONTROLS_HWND: Cell<isize> = const { Cell::new(0) };
     static WIDGETS_HWND: Cell<isize> = const { Cell::new(0) };
     static SETTINGS_HWND: Cell<isize> = const { Cell::new(0) };
@@ -209,6 +212,7 @@ struct App {
     wallpaper: Option<Wallpaper>,
     settings: SettingsWindow,
     launcher: Launcher,
+    start: StartMenu,
     controls: ControlCenter,
     radial: Option<Radial>,
     widgets: Widgets,
@@ -230,6 +234,9 @@ impl App {
             if hwnd != self.launcher.hwnd() {
                 self.launcher.hide();
             }
+            if hwnd != self.start.hwnd() {
+                self.start.hide();
+            }
             if hwnd != self.previews.hwnd() {
                 self.previews.hide();
             }
@@ -249,6 +256,11 @@ impl App {
                 self.launcher.on_display_change();
             }
             self.launcher.handle(msg, wparam, lparam)
+        } else if hwnd == self.start.hwnd() {
+            if display {
+                self.start.on_display_change();
+            }
+            self.start.handle(msg, wparam, lparam)
         } else if hwnd == self.controls.hwnd() {
             if display {
                 self.controls.on_display_change();
@@ -335,7 +347,10 @@ impl App {
                 } else if wparam.0 == shell_win::keyboard::WIN_W {
                     self.toggle_widgets();
                 } else if self.cfg.shell.win_key == WinKeyAction::Launcher {
+                    self.start.hide();
                     self.launcher.toggle();
+                } else if self.cfg.shell.win_key == WinKeyAction::Menu {
+                    self.toggle_start();
                 }
             }
             WM_APPBAR => d.on_appbar_notify(wparam.0 as u32, lparam),
@@ -364,8 +379,13 @@ impl App {
         if self.dock.take_reload_request() | self.settings.take_changed() | crate::theme::take_changed() {
             self.reload();
         }
+        if self.dock.take_start_request() {
+            self.toggle_start();
+        }
+        self.start_requests();
         if self.dock.take_settings_request() | self.launcher.take_settings_request() {
             self.launcher.hide();
+            self.start.hide();
             self.controls.hide();
             self.widgets.hide();
             self.settings.show(Some(self.dock.footprint()));
@@ -432,12 +452,58 @@ impl App {
         }
     }
 
+    /// Opens the Lunar Start menu over the dock's Windows button, or
+    /// closes it.
+    fn toggle_start(&mut self) {
+        if !self.start.is_visible() {
+            self.launcher.hide();
+            self.controls.hide();
+            self.widgets.hide();
+        }
+        let plate = self.dock.footprint();
+        self.start.toggle(Some(plate), self.dock.start_anchor());
+    }
+
+    /// Searches, pins and settings asked for by the Start menu.
+    fn start_requests(&mut self) {
+        use crate::start::Request;
+        let mut save = false;
+        for request in self.start.take_requests() {
+            match request {
+                Request::Search(text) => self.launcher.show_query(&text),
+                Request::SavePins(pins) => {
+                    self.cfg.start.pinned = pins;
+                    save = true;
+                }
+                Request::PinToDock { path, name } => {
+                    if !self.cfg.pinned.iter().any(|p| p.path.eq_ignore_ascii_case(&path)) {
+                        self.cfg.pinned.push(config::PinnedApp { path, args: None, name: Some(name) });
+                        save = true;
+                    }
+                }
+                Request::Settings => {
+                    self.launcher.hide();
+                    self.controls.hide();
+                    self.widgets.hide();
+                    self.settings.show(Some(self.dock.footprint()));
+                }
+            }
+        }
+        if save {
+            if let Err(e) = self.cfg.save(&config::config_path()) {
+                log::error!("could not save settings: {e}");
+            }
+            self.reload();
+        }
+    }
+
     fn toggle_widgets(&mut self) {
         if !self.cfg.widgets.enabled {
             return;
         }
         if !self.widgets.is_visible() {
             self.launcher.hide();
+            self.start.hide();
             self.controls.hide();
         }
         self.widgets.toggle();
@@ -459,6 +525,9 @@ impl App {
             Step::HideControls => self.controls.hide(),
             Step::ShowWidgets => self.widgets.show(),
             Step::HideWidgets => self.widgets.hide(),
+            Step::ShowStart => self.toggle_start(),
+            Step::StartAllApps => self.start.show_all_apps(),
+            Step::HideStart => self.start.hide(),
             Step::Diagnostics => {
                 crate::diagnostics::write_report_to(&config::log_dir());
             }
@@ -554,6 +623,7 @@ impl App {
             (false, None) => {}
         }
         self.launcher.apply_config(cfg.launcher.clone(), cfg.clipboard.clone(), lang);
+        self.start.apply_config(cfg.start.clone(), lang);
         self.controls.set_lang(lang);
         if let Some(radial) = self.radial.as_mut() {
             radial.apply_config(cfg.converter.clone(), lang);
@@ -584,6 +654,7 @@ impl App {
         self.controls.on_display_change();
         self.widgets.on_display_change();
         self.launcher.hide();
+        self.start.hide();
         self.previews.hide();
     }
 
@@ -642,8 +713,10 @@ impl App {
         unsafe {
             let _ = DestroyWindow(self.settings.hwnd());
         }
+        self.start.hide();
         unsafe {
             let _ = DestroyWindow(self.launcher.hwnd());
+            let _ = DestroyWindow(self.start.hwnd());
         }
         self.dock.shutdown();
     }
@@ -659,6 +732,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             // Only the launcher takes focus; the dock and bar never steal it.
             let raw = hwnd.0 as isize;
             let launcher = LAUNCHER_HWND.with(|h| h.get()) == raw
+                || START_HWND.with(|h| h.get()) == raw
                 || CONTROLS_HWND.with(|h| h.get()) == raw
                 || WIDGETS_HWND.with(|h| h.get()) == raw
                 || SETTINGS_HWND.with(|h| h.get()) == raw;
@@ -741,6 +815,7 @@ pub fn run() -> Result<i32> {
         CLASS_TOPBAR,
         CLASS_ISLAND,
         CLASS_LAUNCHER,
+        CLASS_START,
         CLASS_CONTROLS,
         CLASS_RADIAL,
         CLASS_WIDGETS,
@@ -762,6 +837,10 @@ pub fn run() -> Result<i32> {
     let launcher_hwnd = create_window(CLASS_LAUNCHER, w!("Lunar Launcher"), launcher_ex)?;
     LAUNCHER_HWND.with(|h| h.set(launcher_hwnd.0 as isize));
     let launcher = Launcher::new(launcher_hwnd, comp.clone(), cfg.launcher.clone(), cfg.clipboard.clone(), lang)?;
+
+    let start_hwnd = create_window(CLASS_START, w!("Lunar Start"), launcher_ex)?;
+    START_HWND.with(|h| h.set(start_hwnd.0 as isize));
+    let start = StartMenu::new(start_hwnd, comp.clone(), cfg.start.clone(), lang)?;
 
     let controls_hwnd = create_window(CLASS_CONTROLS, w!("Lunar Control Center"), launcher_ex)?;
     CONTROLS_HWND.with(|h| h.set(controls_hwnd.0 as isize));
@@ -796,6 +875,7 @@ pub fn run() -> Result<i32> {
         wallpaper,
         settings,
         launcher,
+        start,
         controls,
         radial,
         widgets,

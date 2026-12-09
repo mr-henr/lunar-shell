@@ -351,6 +351,14 @@ impl Launcher {
         self.show_with(0);
     }
 
+    /// Opens with `text` already typed (the Start menu hands its typing over).
+    pub fn show_query(&mut self, text: &str) {
+        self.show_with(0);
+        if !text.is_empty() {
+            self.set_query(text.to_string());
+        }
+    }
+
     fn show_with(&mut self, chip: usize) {
         if !self.visible {
             self.previous = unsafe { GetForegroundWindow() };
@@ -1445,7 +1453,7 @@ fn thumbnail(width: u32, height: u32, bgra: &[u8], side: u32) -> Vec<u8> {
 }
 
 /// Start menu entries that are not apps: uninstallers, readmes, web links.
-fn is_noise(name: &str) -> bool {
+pub(crate) fn is_noise(name: &str) -> bool {
     let n = name.to_lowercase();
     ["uninstall", "desinstalar", "readme", "leia-me", "release notes", "website"].iter().any(|w| n.contains(w))
 }

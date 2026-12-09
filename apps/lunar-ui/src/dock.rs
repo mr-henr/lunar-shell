@@ -95,8 +95,6 @@ const CMD_FOLDER_OPEN: usize = 18;
 const CMD_FOLDER: usize = 200;
 /// Items listed in a pinned folder's menu.
 const FOLDER_MENU_ITEMS: usize = 20;
-/// Power menu entries: this plus their index in `power::available()`.
-const CMD_POWER: usize = 100;
 
 const DOT: f32 = 5.0;
 
@@ -339,6 +337,8 @@ pub struct Dock {
     /// Set when the user asked to reload the settings from the menu.
     reload_requested: bool,
     settings_requested: bool,
+    /// The Windows button asked for the Start menu.
+    start_requested: bool,
     glass: Glass,
     label: Label,
     /// Rendered app names: brush, width and height.
@@ -447,6 +447,7 @@ impl Dock {
             saved: None,
             reload_requested: false,
             settings_requested: false,
+            start_requested: false,
             glass,
             label,
             label_cache: HashMap::new(),
@@ -775,8 +776,12 @@ impl Dock {
             }
             None => {}
         }
-        let pixels =
-            (!path.is_empty()).then(|| icons::for_path(path)).flatten().or_else(|| hwnd.and_then(icons::for_window));
+        // Apps pinned from the Start menu are named by the "All apps" folder.
+        let shell_item = path.len() > 6 && path[..6].eq_ignore_ascii_case("shell:");
+        let pixels = (!path.is_empty())
+            .then(|| if shell_item { icons::for_shell_item(path, 64) } else { icons::for_path(path) })
+            .flatten()
+            .or_else(|| hwnd.and_then(icons::for_window));
         let size = (self.metrics.icon * self.metrics.max_scale).ceil() as u32;
         let brush: Option<CompositionBrush> = match pixels {
             Some(px) => self
@@ -2154,51 +2159,15 @@ impl Dock {
         }
     }
 
-    /// The power options under the power button, like the Start menu's.
+    /// The Windows button: the Lunar Start menu when the Windows key opens
+    /// it, the power options otherwise.
     fn power_menu(&mut self) {
-        use shell_win::power::Action;
-        let Ok(menu) = (unsafe { CreatePopupMenu() }) else {
+        if self.cfg.shell.win_key == WinKeyAction::Menu {
+            self.start_requested = true;
             return;
-        };
-        let actions = shell_win::power::available();
-        let mut separated = false;
-        for (n, action) in actions.iter().enumerate() {
-            let text = match action {
-                Action::Lock => Text::Lock,
-                Action::SignOut => Text::SignOut,
-                Action::Sleep => Text::Sleep,
-                Action::Hibernate => Text::Hibernate,
-                Action::Restart => Text::Restart,
-                Action::ShutDown => Text::ShutDown,
-            };
-            let t = wide(tr(self.lang, text));
-            unsafe {
-                // A line between the session actions and the power ones.
-                if !separated && !matches!(action, Action::Lock | Action::SignOut) {
-                    separated = true;
-                    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-                }
-                let _ = AppendMenuW(menu, MF_STRING, CMD_POWER + n, windows::core::PCWSTR(t.as_ptr()));
-            }
         }
-        let mut cursor = POINT::default();
-        let cmd = unsafe {
-            let _ = GetCursorPos(&mut cursor);
-            let _ = SetForegroundWindow(self.hwnd);
-            let r = TrackPopupMenu(
-                menu,
-                TPM_RETURNCMD | TPM_LEFTBUTTON | TPM_BOTTOMALIGN,
-                cursor.x,
-                cursor.y,
-                None,
-                self.hwnd,
-                None,
-            );
-            let _ = DestroyMenu(menu);
-            r.0 as usize
-        };
-        if let Some(action) = cmd.checked_sub(CMD_POWER).and_then(|i| actions.get(i)) {
-            shell_win::power::run(*action);
+        if crate::start::power_menu(self.hwnd, self.lang, true) {
+            self.settings_requested = true;
         }
     }
 
@@ -2636,6 +2605,25 @@ impl Dock {
 
     pub fn take_settings_request(&mut self) -> bool {
         std::mem::take(&mut self.settings_requested)
+    }
+
+    pub fn take_start_request(&mut self) -> bool {
+        std::mem::take(&mut self.start_requested)
+    }
+
+    /// The Windows button's center along the dock, in screen pixels, when
+    /// the dock has one: the Start menu opens over it.
+    pub fn start_anchor(&self) -> Option<i32> {
+        if self.items.first().is_none_or(|i| i.key != POWER_KEY) {
+            return None;
+        }
+        let rest = layout::compute_aligned(self.items.len(), &self.metrics, self.axis_len, None, self.align());
+        let center = rest.items.first()?.center.round() as i32;
+        let mut win = RECT::default();
+        unsafe {
+            let _ = GetWindowRect(self.hwnd, &mut win);
+        }
+        Some(if self.vertical() { win.top + center } else { win.left + center })
     }
 
     pub fn take_reload_request(&mut self) -> bool {

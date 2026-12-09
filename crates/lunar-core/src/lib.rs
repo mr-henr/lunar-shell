@@ -16,6 +16,7 @@ pub mod layout;
 pub mod logging;
 pub mod lyrics;
 pub mod settings;
+pub mod start;
 pub mod theme;
 pub mod tray;
 pub mod wallpaper;

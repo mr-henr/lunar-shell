@@ -20,7 +20,7 @@ version 1 files get `dock.reserve_space = false` and `shell.win_key =
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `hide_taskbar` | bool | `true` | Hide the native taskbar while Lunar runs |
-| `win_key` | `"launcher"` \| `"start"` \| `"none"` | `"launcher"` | What tapping the Windows key does: open the Lunar launcher, the native Start menu, or nothing. `Win + <key>` shortcuts always keep working |
+| `win_key` | `"launcher"` \| `"menu"` \| `"start"` \| `"none"` | `"launcher"` | What tapping the Windows key does: open the Lunar launcher, the Lunar Start menu (see `[start]`), the native Start menu, or nothing. With `"menu"` the dock's Windows button opens the Lunar Start menu as well. `Win + <key>` shortcuts always keep working |
 | `language` | `"auto"` \| `"en"` \| `"pt-BR"` | `"auto"` | Interface language. `auto` follows the Windows display language |
 | `display` | integer | `0` | Monitor for the dock, top bar and island. `0` is the primary monitor; `1`, `2`, ... count monitors from left to right (then top to bottom). A monitor that is not connected falls back to the primary one |
 | `respect_do_not_disturb` | bool | `true` | Hold notifications from other apps in the island while Windows' Do Not Disturb, presentation mode or a full-screen game is on. They stay in the Windows notification center. Lunar's own notices (a finished conversion, a timer) still show. Do Not Disturb is detected on Windows 11; on Windows 10, Focus Assist is detected only through its full-screen and presentation rules |
@@ -217,6 +217,24 @@ exclude_dirs = ["node_modules", ".git", "target", "bin", "obj"]
 
 The launch history used for ranking is stored in
 `%APPDATA%\Lunar\launcher_history.toml`.
+
+## `[start]`
+
+The Lunar Start menu, opened by the Windows key with `shell.win_key =
+"menu"` and by the dock's Windows button. It opens over that button, so with
+the Windows 10 layouts it sits at the left and with the Windows 11 one in
+the middle. Typing anything in it opens the launcher with that text.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `pinned` | list | Edge, Explorer, Settings, Store, Photos, Calculator, Notepad, Terminal, Paint, Snipping Tool | Pinned apps in order: targets as the "All apps" folder names them (`'shell:AppsFolder\<app id>'`) or paths to programs and files. Apps this PC does not have are not shown. The right-click menu of a pin moves it to the front, left or right, unpins it or pins it to the dock; the menu of an app in "All apps" pins it |
+| `columns` | integer | `6` | Pinned apps per row (4 to 8); the menu is as wide as the grid |
+| `rows` | integer | `3` | Rows of pinned apps shown (1 to 6); more pins scroll with the wheel |
+| `recommended` | bool | `true` | Show the six files opened most recently (from Windows' Recent items) under the pins; their right-click menu opens the file location |
+| `folders` | bool | `true` | Buttons for Documents, Downloads, Pictures and Windows Settings next to the power button |
+
+The power button lists lock, sign out, sleep, hibernate (where Windows
+allows them), restart and shut down, and opens Lunar's settings.
 
 ## `[clipboard]`
 

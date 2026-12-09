@@ -100,8 +100,9 @@ pub const SECTIONS: &[Section] = &[
                 "shell.win_key",
                 w("Windows key opens", "A tecla Windows abre"),
                 &[
+                    ("menu", w("Lunar Start", "Iniciar do Lunar")),
                     ("launcher", w("Launcher", "Launcher")),
-                    ("start", w("Start", "Iniciar")),
+                    ("start", w("Windows Start", "Iniciar do Windows")),
                     ("none", w("Nothing", "Nada")),
                 ],
             ),
@@ -216,6 +217,15 @@ pub const SECTIONS: &[Section] = &[
             toggle("island.show_media", w("Now playing", "Tocando agora")),
             toggle("island.lyrics", w("Synced lyrics (LRCLIB)", "Letras sincronizadas (LRCLIB)")),
             toggle("island.show_notifications", w("Notifications", "Notificações")),
+        ],
+    },
+    Section {
+        title: w("Start menu", "Menu Iniciar"),
+        rows: &[
+            integer("start.columns", w("Pinned apps per row", "Apps fixados por linha"), 4.0, 8.0, 1.0),
+            integer("start.rows", w("Rows of pinned apps", "Linhas de apps fixados"), 1.0, 6.0, 1.0),
+            toggle("start.recommended", w("Recent files", "Arquivos recentes")),
+            toggle("start.folders", w("Folder buttons", "Botões de pastas")),
         ],
     },
     Section {

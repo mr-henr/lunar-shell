@@ -31,6 +31,9 @@ pub enum WinKeyAction {
     /// Open the Lunar launcher (default).
     #[default]
     Launcher,
+    /// Open the Lunar Start menu: pinned apps, all apps, recent files and
+    /// the power options.
+    Menu,
 }
 
 /// One item of the top bar, placed with `[topbar] left` and `right`.
@@ -494,6 +497,59 @@ pub struct WidgetsConfig {
     pub device_batteries: bool,
 }
 
+/// Apps pinned to the Lunar Start menu when the user has pinned nothing yet.
+/// Apps this PC does not have are left out when the menu opens.
+pub const DEFAULT_START_PINS: [&str; 12] = [
+    r"shell:AppsFolder\MSEdge",
+    r"shell:AppsFolder\Microsoft.Windows.Explorer",
+    r"shell:AppsFolder\windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel",
+    r"shell:AppsFolder\Microsoft.WindowsStore_8wekyb3d8bbwe!App",
+    r"shell:AppsFolder\Microsoft.Windows.Photos_8wekyb3d8bbwe!App",
+    r"shell:AppsFolder\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App",
+    r"shell:AppsFolder\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App",
+    r"shell:AppsFolder\{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\notepad.exe",
+    r"shell:AppsFolder\Microsoft.WindowsTerminal_8wekyb3d8bbwe!App",
+    r"shell:AppsFolder\Microsoft.Paint_8wekyb3d8bbwe!App",
+    r"shell:AppsFolder\{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\mspaint.exe",
+    r"shell:AppsFolder\Microsoft.ScreenSketch_8wekyb3d8bbwe!App",
+];
+
+/// Allowed pinned apps per row in the Start menu (inclusive).
+pub const START_COLUMNS: (u32, u32) = (4, 8);
+/// Most rows of pinned apps shown at once; more scroll with the wheel.
+pub const START_MAX_ROWS: u32 = 6;
+
+/// The Lunar Start menu, opened by the Windows key with
+/// `shell.win_key = "menu"` and by the dock's Windows button.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StartConfig {
+    /// Pinned apps, in order: targets as the "All apps" folder names them
+    /// (`shell:AppsFolder\...`) or paths to programs and files.
+    pub pinned: Vec<String>,
+    /// Pinned apps per row (4 to 8).
+    pub columns: u32,
+    /// Rows of pinned apps shown before the grid scrolls (1 to 6).
+    pub rows: u32,
+    /// Show recently opened files under the pinned apps.
+    pub recommended: bool,
+    /// Buttons for Documents, Downloads, Pictures and Settings next to the
+    /// power button.
+    pub folders: bool,
+}
+
+impl Default for StartConfig {
+    fn default() -> Self {
+        Self {
+            pinned: DEFAULT_START_PINS.iter().map(|s| s.to_string()).collect(),
+            columns: 6,
+            rows: 3,
+            recommended: true,
+            folders: true,
+        }
+    }
+}
+
 impl Default for WidgetsConfig {
     fn default() -> Self {
         Self {
@@ -839,6 +895,7 @@ pub struct Config {
     pub converter: ConverterConfig,
     pub widgets: WidgetsConfig,
     pub launcher: LauncherConfig,
+    pub start: StartConfig,
     pub pinned: Vec<PinnedApp>,
 }
 
@@ -856,6 +913,7 @@ impl Default for Config {
             converter: ConverterConfig::default(),
             widgets: WidgetsConfig::default(),
             launcher: LauncherConfig::default(),
+            start: StartConfig::default(),
             pinned: vec![
                 PinnedApp { path: r"C:\Windows\explorer.exe".into(), args: None, name: Some("File Explorer".into()) },
                 PinnedApp { path: r"C:\Windows\System32\notepad.exe".into(), args: None, name: Some("Notepad".into()) },
@@ -948,6 +1006,8 @@ impl Config {
         self.wallpaper.speed =
             if self.wallpaper.speed.is_finite() { self.wallpaper.speed.clamp(0.25, 4.0) } else { 1.0 };
         self.theme.glass = if self.theme.glass.is_finite() { self.theme.glass.clamp(0.2, 2.0) } else { 1.0 };
+        self.start.columns = self.start.columns.clamp(START_COLUMNS.0, START_COLUMNS.1);
+        self.start.rows = self.start.rows.clamp(1, START_MAX_ROWS);
         let d = &mut self.dock;
         d.icon_size = d.icon_size.clamp(16.0, 256.0);
         d.spacing = d.spacing.clamp(0.0, 64.0);

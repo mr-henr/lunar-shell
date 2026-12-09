@@ -27,6 +27,8 @@ mod settings;
 #[cfg(windows)]
 mod smoke;
 #[cfg(windows)]
+mod start;
+#[cfg(windows)]
 mod theme;
 #[cfg(windows)]
 mod topbar;
