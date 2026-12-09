@@ -29,8 +29,17 @@ pub struct LightEncode {
 ///
 /// A source in another codec than H.264 is always re-encoded: H.264 is the
 /// one every GPU decodes in fixed-function hardware, while VP9, AV1 or
-/// HEVC may fall back to decoding on the CPU.
-pub fn plan(src_w: u32, src_h: u32, src_fps: f64, codec: &str, mon_w: u32, mon_h: u32) -> Option<LightEncode> {
+/// HEVC may fall back to decoding on the CPU. A source with sound is
+/// re-encoded too: a muted track is still decoded while it plays.
+pub fn plan(
+    src_w: u32,
+    src_h: u32,
+    src_fps: f64,
+    codec: &str,
+    audio: bool,
+    mon_w: u32,
+    mon_h: u32,
+) -> Option<LightEncode> {
     if src_w == 0 || src_h == 0 || mon_w == 0 || mon_h == 0 {
         return None;
     }
@@ -42,7 +51,7 @@ pub fn plan(src_w: u32, src_h: u32, src_fps: f64, codec: &str, mon_w: u32, mon_h
     let too_big = scale < 0.95;
     let too_fast = src_fps.is_finite() && src_fps > MAX_FPS as f64 + 0.5;
     let foreign = !is_h264(codec);
-    if !too_big && !too_fast && !foreign {
+    if !too_big && !too_fast && !foreign && !audio {
         return None;
     }
     let bitrate = ((width as f64 * height as f64 * fps as f64 * BITS_PER_PIXEL) as u32).max(MIN_BITRATE);
@@ -98,31 +107,31 @@ mod tests {
 
     #[test]
     fn big_video_is_scaled_to_cover_the_monitor() {
-        let e = plan(3840, 2160, 60.0, "H264", 1920, 1080).unwrap();
+        let e = plan(3840, 2160, 60.0, "H264", false, 1920, 1080).unwrap();
         assert_eq!((e.width, e.height, e.fps), (1920, 1080, 30));
         // An ultrawide video on a 16:9 monitor keeps its shape and covers it.
-        let e = plan(5120, 2160, 30.0, "H264", 1920, 1080).unwrap();
+        let e = plan(5120, 2160, 30.0, "H264", false, 1920, 1080).unwrap();
         assert_eq!(e.height, 1080);
         assert!(e.width >= 1920 && e.width % 2 == 0);
     }
 
     #[test]
     fn light_sources_are_left_alone() {
-        assert_eq!(plan(1920, 1080, 30.0, "H264", 1920, 1080), None);
-        assert_eq!(plan(1280, 720, 24.0, "H264", 2560, 1440), None);
-        assert_eq!(plan(1980, 1110, 29.97, "H264", 1920, 1080), None);
+        assert_eq!(plan(1920, 1080, 30.0, "H264", false, 1920, 1080), None);
+        assert_eq!(plan(1280, 720, 24.0, "H264", false, 2560, 1440), None);
+        assert_eq!(plan(1980, 1110, 29.97, "H264", false, 1920, 1080), None);
     }
 
     #[test]
     fn high_frame_rate_alone_triggers_an_encode() {
-        let e = plan(1920, 1080, 60.0, "H264", 1920, 1080).unwrap();
+        let e = plan(1920, 1080, 60.0, "H264", false, 1920, 1080).unwrap();
         assert_eq!((e.width, e.height, e.fps), (1920, 1080, 30));
         assert!(e.bitrate >= MIN_BITRATE);
     }
 
     #[test]
     fn cache_name_tracks_the_source() {
-        let e = plan(3840, 2160, 60.0, "H264", 1920, 1080).unwrap();
+        let e = plan(3840, 2160, 60.0, "H264", false, 1920, 1080).unwrap();
         let a = cache_name("C:\\v\\sea.mp4", 10, 20, &e);
         assert_eq!(a, cache_name("c:\\V\\SEA.mp4", 10, 20, &e));
         assert_ne!(a, cache_name("C:\\v\\sea.mp4", 11, 20, &e));
@@ -132,16 +141,16 @@ mod tests {
 
     #[test]
     fn bad_input_plans_nothing() {
-        assert_eq!(plan(0, 1080, 30.0, "H264", 1920, 1080), None);
-        assert_eq!(plan(1920, 1080, 30.0, "H264", 0, 0), None);
+        assert_eq!(plan(0, 1080, 30.0, "H264", false, 1920, 1080), None);
+        assert_eq!(plan(1920, 1080, 30.0, "H264", false, 0, 0), None);
     }
 
     #[test]
     fn other_codecs_are_re_encoded_even_when_small() {
-        let e = plan(1920, 1080, 30.0, "VP90", 1920, 1080).unwrap();
+        let e = plan(1920, 1080, 30.0, "VP90", false, 1920, 1080).unwrap();
         assert_eq!((e.width, e.height, e.fps), (1920, 1080, 30));
-        assert!(plan(1280, 720, 24.0, "AV01", 2560, 1440).is_some());
-        assert_eq!(plan(1280, 720, 24.0, "avc1", 2560, 1440), None);
+        assert!(plan(1280, 720, 24.0, "AV01", false, 2560, 1440).is_some());
+        assert_eq!(plan(1280, 720, 24.0, "avc1", false, 2560, 1440), None);
     }
 
     #[test]
@@ -155,5 +164,10 @@ mod tests {
         assert_eq!(both, 1.0);
         // A second monitor's window does not count.
         assert_eq!(coverage(m, &[(1920, 0, 3840, 1080)]), 0.0);
+    }
+
+    #[test]
+    fn a_sound_track_is_dropped_by_an_encode() {
+        assert!(plan(1920, 1080, 30.0, "H264", true, 1920, 1080).is_some());
     }
 }

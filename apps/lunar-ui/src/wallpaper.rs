@@ -101,6 +101,8 @@ impl Wallpaper {
         player.SetIsMuted(true)?;
         player.SetIsLoopingEnabled(true)?;
         player.SetAutoPlay(false)?;
+        // Fewer frames queued ahead: less memory, same picture.
+        player.SetRealTimePlayback(true)?;
         self.player = Some(player.clone());
         Ok(player)
     }
@@ -340,7 +342,7 @@ impl Wallpaper {
         match result {
             Ok(()) => {
                 self.playing = play;
-                log::debug!("wallpaper: {}", if play { "playing" } else { "paused" });
+                log::info!("wallpaper: {}", if play { "playing" } else { "paused" });
             }
             Err(e) => log::warn!("wallpaper: {e}"),
         }
@@ -476,12 +478,10 @@ pub fn light_main(args: &[String]) -> i32 {
         return 2;
     };
     use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
-    use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN};
+    // The process runs at idle priority, so the one-time encode never
+    // competes with what the user is doing.
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        // Background mode: lower CPU and disk priority, so the one-time
-        // encode never competes with what the user is doing.
-        let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
     }
     match make_light(source.clone(), mon_w, mon_h) {
         Some(light) => {
@@ -497,11 +497,11 @@ pub fn light_main(args: &[String]) -> i32 {
 fn make_light(source: String, mon_w: u32, mon_h: u32) -> Option<std::path::PathBuf> {
     use lunar_core::wallpaper::{cache_name, plan};
     let path = std::path::Path::new(&source);
-    let Some((w, h, fps, codec)) = shell_win::convert::video_info(path) else {
+    let Some((w, h, fps, codec, audio)) = shell_win::convert::video_info(path) else {
         log::warn!("wallpaper: could not read the video format; playing the original");
         return None;
     };
-    let Some(enc) = plan(w, h, fps, &codec, mon_w, mon_h) else {
+    let Some(enc) = plan(w, h, fps, &codec, audio, mon_w, mon_h) else {
         log::info!("wallpaper: {codec} {w}x{h} at {fps:.0} fps is already light");
         return None;
     };

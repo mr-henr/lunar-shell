@@ -442,7 +442,9 @@ fn transcode(source: &Path, dest: &Path, target: Target) -> windows::core::Resul
 
 /// Frame size and frame rate of a video, read from its encoding profile.
 /// Blocks; COM must be initialized on the calling thread.
-pub fn video_info(source: &Path) -> Option<(u32, u32, f64, String)> {
+/// Width, height, frame rate, video codec (subtype such as "H264") and
+/// whether there is an audio track.
+pub fn video_info(source: &Path) -> Option<(u32, u32, f64, String, bool)> {
     let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(source.as_os_str())).ok()?.join().ok()?;
     let profile = MediaEncodingProfile::CreateFromFileAsync(&file).ok()?.join().ok()?;
     let video = profile.Video().ok()?;
@@ -450,7 +452,8 @@ pub fn video_info(source: &Path) -> Option<(u32, u32, f64, String)> {
     let (num, den) = (rate.Numerator().ok()?, rate.Denominator().ok()?);
     let fps = if den == 0 { 0.0 } else { f64::from(num) / f64::from(den) };
     let codec = video.Subtype().map(|c| c.to_string_lossy()).unwrap_or_default();
-    Some((video.Width().ok()?, video.Height().ok()?, fps, codec))
+    let audio = profile.Audio().is_ok_and(|a| a.Subtype().is_ok_and(|s| !s.is_empty()));
+    Some((video.Width().ok()?, video.Height().ok()?, fps, codec, audio))
 }
 
 /// Re-encodes `source` into `dest` as a light wallpaper: H.264 in MP4 at
@@ -468,8 +471,7 @@ pub fn light_wallpaper(
     let dir = dest.parent().unwrap_or_else(|| Path::new("."));
     let folder = StorageFolder::GetFolderFromPathAsync(&HSTRING::from(dir.as_os_str()))?.join()?;
     let name = dest.file_name().map(HSTRING::from).unwrap_or_default();
-    let output = folder.CreateFileAsync(&name, CreationCollisionOption::FailIfExists)?.join()?;
-    let run = || -> windows::core::Result<()> {
+    let run = |output: &StorageFile, hardware: bool| -> windows::core::Result<()> {
         let profile = MediaEncodingProfile::CreateMp4(VideoEncodingQuality::HD1080p)?;
         let video = profile.Video()?;
         video.SetWidth(width)?;
@@ -481,8 +483,8 @@ pub fn light_wallpaper(
         // A wallpaper is always muted: no audio track at all.
         profile.SetAudio(None)?;
         let transcoder = MediaTranscoder::new()?;
-        transcoder.SetHardwareAccelerationEnabled(true)?;
-        let prepared = transcoder.PrepareFileTranscodeAsync(&input, &output, &profile)?.join()?;
+        transcoder.SetHardwareAccelerationEnabled(hardware)?;
+        let prepared = transcoder.PrepareFileTranscodeAsync(&input, output, &profile)?.join()?;
         if !prepared.CanTranscode()? {
             let reason = prepared.FailureReason()?;
             return Err(windows::core::Error::new(
@@ -492,11 +494,21 @@ pub fn light_wallpaper(
         }
         prepared.TranscodeAsync()?.join()
     };
-    let result = run();
-    if result.is_err() {
-        if let Ok(op) = output.DeleteAsyncOverloadDefaultOptions() {
-            let _ = op.join();
+    // Some drivers refuse a hardware encode (for example with a frame rate
+    // change): the software encoder then does it, more slowly.
+    let mut last = Ok(());
+    for hardware in [true, false] {
+        let output = folder.CreateFileAsync(&name, CreationCollisionOption::ReplaceExisting)?.join()?;
+        last = run(&output, hardware);
+        match &last {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                log::warn!("light wallpaper ({}): {e}", if hardware { "hardware" } else { "software" });
+                if let Ok(op) = output.DeleteAsyncOverloadDefaultOptions() {
+                    let _ = op.join();
+                }
+            }
         }
     }
-    result
+    last
 }
