@@ -119,7 +119,7 @@ pub fn moon_pixels(size: u32, phase: f64, lit: (u8, u8, u8), dark: (u8, u8, u8))
             // Signed distance (in pixels) into the lit part.
             let edge = if phase < 0.5 { fx - k * half } else { -k * half - fx };
             // A faint earthshine rim keeps a new moon readable as a moon.
-            let rim = ((d - 1.0) * r / 2.0 + 1.0).clamp(0.0, 1.0) * 0.4;
+            let rim = ((d - 1.0) * r / 3.0 + 1.0).clamp(0.0, 1.0) * 0.7;
             let light = (edge * r + 0.5).clamp(0.0, 1.0).max(rim);
             let mix = |l: u8, dk: u8| f64::from(l) * light + f64::from(dk) * (1.0 - light);
             let i = (y * n + x) * 4;

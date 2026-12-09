@@ -17,8 +17,8 @@
 use lunar_core::config::{StartCollection, StartConfig, StartStyle, COLLECTION_COLORS};
 use lunar_core::i18n::{tr, Lang, Text};
 use lunar_core::start::{
-    add_to, greeting, group_by_letter, moon_phase, moon_pixels, move_app, move_collection, move_to, new_collection,
-    place, slide_from, ListLine, PinMove,
+    add_to, greeting, group_by_letter, letter_of, moon_phase, moon_pixels, move_app, move_collection, move_to,
+    new_collection, place, slide_from, ListLine, PinMove,
 };
 use shell_win::{apps, icons, launch, recent, sysinfo, windows_list};
 use std::collections::HashMap;
@@ -52,6 +52,10 @@ pub const WM_START_RECENT: u32 = WM_APP + 81;
 const TIMER_FOCUS: usize = 80;
 /// Redraws the clock while the menu is open.
 const TIMER_CLOCK: usize = 81;
+/// Puts the rounded window shape back once the slide-in is over.
+const TIMER_SETTLE: usize = 82;
+/// How long the slide-in runs, in ms.
+const SLIDE_MS: u32 = 260;
 const FOCUS_POLL_MS: u32 = 150;
 const FOCUS_GRACE: Duration = Duration::from_millis(1000);
 /// A toggle this soon after closing is the click that closed it.
@@ -82,7 +86,8 @@ const TILE_ROW: f32 = 64.0;
 const TILE_GAP: f32 = 10.0;
 const ROW_H: f32 = 52.0;
 const LINE_APP: f32 = 44.0;
-const LINE_HEADER: f32 = 34.0;
+/// Width of the column the letters of "All apps" sit in.
+const LETTER_GUTTER: f32 = 34.0;
 const RAIL_H: f32 = 44.0;
 const BUTTON: f32 = 34.0;
 const WHEEL_LINES: usize = 3;
@@ -280,6 +285,12 @@ pub struct StartMenu {
     /// Where the menu comes from: a unit step toward the dock, and the
     /// point it grows from, in window pixels.
     slide: ((i32, i32), (f32, f32)),
+    /// Where the panel sits in its window. The window is longer than the
+    /// panel on the dock's side by the slide distance, so the panel can
+    /// travel in from the dock without being cut at the window's edge.
+    base: (f32, f32),
+    /// The slide-in is running; the window has no rounded shape until it ends.
+    sliding: bool,
 }
 
 fn rgb(hex: &str) -> (u8, u8, u8) {
@@ -350,6 +361,8 @@ impl StartMenu {
             requests: Vec::new(),
             anchor: (None, None),
             slide: ((0, 1), (0.0, 0.0)),
+            base: (0.0, 0.0),
+            sliding: false,
         };
         // Ready before the first press, so the collections show at once.
         menu.load_apps();
@@ -438,16 +451,53 @@ impl StartMenu {
             (dx, _) => (if dx > 0 { w } else { 0.0 }, h / 2.0),
         };
         self.slide = (step, origin);
+        // Room on the dock's side for the panel to travel in from.
+        let reach = if crate::theme::animations() { self.reach() } else { 0.0 } as i32;
+        let (dx, dy) = step;
+        let (wx, wy) = (x - if dx < 0 { reach } else { 0 }, y - if dy < 0 { reach } else { 0 });
+        let (ww, wh) = (size.0 + if dx != 0 { reach } else { 0 }, size.1 + if dy != 0 { reach } else { 0 });
+        self.base = ((x - wx) as f32, (y - wy) as f32);
         unsafe {
-            let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, size.0, size.1, SWP_NOACTIVATE);
+            let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), wx, wy, ww, wh, SWP_NOACTIVATE);
+        }
+    }
+
+    /// How far the panel travels in: a long dash from a side dock, a short
+    /// rise from a bottom one.
+    fn reach(&self) -> f32 {
+        (if self.slide.0 .0 != 0 { 120.0 } else { 40.0 } * self.scale).round()
+    }
+
+    /// Clips the window to the panel's rounded shape (clicks outside it go
+    /// to the windows below), or to nothing while the panel slides in.
+    fn shape(&self) {
+        let (bx, by) = (self.base.0 as i32, self.base.1 as i32);
+        let r = (RADIUS * self.scale * 2.0) as i32;
+        unsafe {
+            if self.sliding {
+                SetWindowRgn(self.hwnd, None, true);
+            } else {
+                let rgn =
+                    CreateRoundRectRgn(bx, by, bx + self.width as i32 + 1, by + self.height.ceil() as i32 + 1, r, r);
+                SetWindowRgn(self.hwnd, Some(rgn), true);
+            }
         }
     }
 
     /// Brings the content in from the dock: a short slide (longer from a
     /// side dock, like a dash), growing from the Windows button and
     /// fading in. Off when Windows' animations are off.
-    fn animate_in(&self) {
+    fn animate_in(&mut self) {
+        self.sliding = crate::theme::animations();
+        self.shape();
+        if self.sliding {
+            unsafe {
+                SetTimer(Some(self.hwnd), TIMER_SETTLE, SLIDE_MS + 20, None);
+            }
+        }
         let root = &self.win.root;
+        let (bx, by) = self.base;
+        let reach = self.reach();
         let c = &self.comp.compositor;
         let ((dx, dy), (ox, oy)) = self.slide;
         let run = || -> Result<()> {
@@ -455,18 +505,17 @@ impl StartMenu {
             for p in [h!("Offset"), h!("Scale"), h!("Opacity")] {
                 root.StopAnimation(p)?;
             }
-            root.SetOffset(Vector3 { x: 0.0, y: 0.0, z: 0.0 })?;
+            root.SetOffset(Vector3 { x: bx, y: by, z: 0.0 })?;
             root.SetScale(Vector3 { x: 1.0, y: 1.0, z: 1.0 })?;
             root.SetOpacity(1.0)?;
             if !crate::theme::animations() {
                 return Ok(());
             }
             let ease = ui_kit::anim::ease(c)?;
-            let span = TimeSpan { duration: 2_600_000 };
-            let reach = if dx != 0 { 120.0 } else { 40.0 } * self.scale;
+            let span = TimeSpan { duration: i64::from(SLIDE_MS) * 10_000 };
             let offset = c.CreateVector3KeyFrameAnimation()?;
-            offset.InsertKeyFrame(0.0, Vector3 { x: dx as f32 * reach, y: dy as f32 * reach, z: 0.0 })?;
-            offset.InsertKeyFrameWithEasingFunction(1.0, Vector3 { x: 0.0, y: 0.0, z: 0.0 }, &ease)?;
+            offset.InsertKeyFrame(0.0, Vector3 { x: bx + dx as f32 * reach, y: by + dy as f32 * reach, z: 0.0 })?;
+            offset.InsertKeyFrameWithEasingFunction(1.0, Vector3 { x: bx, y: by, z: 0.0 }, &ease)?;
             offset.SetDuration(span)?;
             let scale = c.CreateVector3KeyFrameAnimation()?;
             let from = if dx != 0 { 0.97 } else { 0.9 };
@@ -492,10 +541,12 @@ impl StartMenu {
         }
         self.commit_rename();
         self.visible = false;
+        self.sliding = false;
         self.hidden_at = Instant::now();
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_FOCUS);
             let _ = KillTimer(Some(self.hwnd), TIMER_CLOCK);
+            let _ = KillTimer(Some(self.hwnd), TIMER_SETTLE);
             let _ = ShowWindow(self.hwnd, SW_HIDE);
         }
         // A closed menu keeps only the collections' icons.
@@ -698,7 +749,6 @@ impl StartMenu {
     }
 
     fn try_render(&mut self) -> Result<()> {
-        let s = self.scale;
         let (w, h) = (self.width, self.height);
         self.hits.clear();
         self.pool.begin();
@@ -709,11 +759,7 @@ impl StartMenu {
         }
         self.pool.end()?;
         self.glass.set_bounds(0.0, 0.0, w, h)?;
-        let r = (RADIUS * s * 2.0) as i32;
-        unsafe {
-            let rgn = CreateRoundRectRgn(0, 0, w as i32 + 1, h.ceil() as i32 + 1, r, r);
-            SetWindowRgn(self.hwnd, Some(rgn), true);
-        }
+        self.shape();
         Ok(())
     }
 
@@ -891,7 +937,8 @@ impl StartMenu {
     }
 
     fn tile_columns(w: f32, s: f32) -> usize {
-        (((w - 24.0 * s) / (58.0 * s)).floor() as usize).max(3)
+        // Wide enough cells that most names fit under their icons.
+        (((w - 24.0 * s) / (76.0 * s)).floor() as usize).max(3)
     }
 
     fn render_cards(&mut self, x: f32, top: f32, w: f32, bottom: f32) -> Result<()> {
@@ -1003,7 +1050,7 @@ impl StartMenu {
         let mut n = 0;
         for i in first..self.list_len(kind) {
             let h = match (kind, self.lines.get(i)) {
-                (ListKind::All, Some(ListLine::Header(_))) => LINE_HEADER,
+                (ListKind::All, Some(ListLine::Header(_))) => 0.0,
                 (ListKind::All, _) => LINE_APP,
                 _ => ROW_H,
             } * s;
@@ -1031,27 +1078,18 @@ impl StartMenu {
         for i in self.list_first..self.list_first + fit {
             match kind {
                 ListKind::All => match self.lines[i] {
-                    ListLine::Header(letter) => {
-                        let lh = LINE_HEADER * s;
-                        let side = 24.0 * s;
-                        let (bx, by) = (x + 8.0 * s, y + (lh - side) / 2.0);
-                        let (r, g, b) = crate::theme::accent_rgb();
-                        self.rect(bx, by, side, side, 7.0 * s, argb(150, r, g, b))?;
-                        let img = self.image(
-                            &letter.to_string(),
-                            TEXT_FONT,
-                            12.5,
-                            Weight::SemiBold,
-                            argb(255, 255, 255, 255),
-                            side,
-                        )?;
-                        self.put(&img, bx + (side - img.1) / 2.0, by + (side - img.2) / 2.0)?;
-                        y += lh;
-                    }
+                    // The letter sits in a gutter beside its first app
+                    // instead of taking a line of its own.
+                    ListLine::Header(letter) => self.letter_badge(letter, x, y)?,
                     ListLine::App(a) => {
                         let lh = LINE_APP * s;
                         let (name, target) = self.apps[a].clone();
-                        self.app_row(&target, &name, None, x, y, w, lh - 2.0 * s, 26.0 * s, Hit::App(a))?;
+                        if i == self.list_first {
+                            // Scrolled into a group: keep its letter in sight.
+                            self.letter_badge(letter_of(&name).to_ascii_uppercase(), x, y)?;
+                        }
+                        let g = LETTER_GUTTER * s;
+                        self.app_row(&target, &name, None, x + g, y, w - g, lh - 2.0 * s, 26.0 * s, Hit::App(a))?;
                         y += lh;
                     }
                 },
@@ -1086,6 +1124,17 @@ impl StartMenu {
             self.rect(x + w + 8.0 * s, bar_y, 3.0 * s, bar_h, 1.5 * s, crate::theme::ink(70))?;
         }
         Ok(())
+    }
+
+    /// The accent badge of a letter of "All apps", beside the row at `y`.
+    fn letter_badge(&mut self, letter: char, x: f32, y: f32) -> Result<()> {
+        let s = self.scale;
+        let side = 24.0 * s;
+        let (bx, by) = (x + 4.0 * s, y + (LINE_APP * s - 2.0 * s - side) / 2.0);
+        let (r, g, b) = crate::theme::accent_rgb();
+        self.rect(bx, by, side, side, 7.0 * s, argb(150, r, g, b))?;
+        let img = self.image(&letter.to_string(), TEXT_FONT, 12.5, Weight::SemiBold, argb(255, 255, 255, 255), side)?;
+        self.put(&img, bx + (side - img.1) / 2.0, by + (side - img.2) / 2.0)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1701,16 +1750,23 @@ impl StartMenu {
                 return None;
             }
             WM_TIMER if wparam.0 == TIMER_FOCUS => self.check_focus(),
+            WM_TIMER if wparam.0 == TIMER_SETTLE => {
+                unsafe {
+                    let _ = KillTimer(Some(self.hwnd), TIMER_SETTLE);
+                }
+                self.sliding = false;
+                self.shape();
+            }
             WM_TIMER if wparam.0 == TIMER_CLOCK => {
                 unsafe {
                     SetTimer(Some(self.hwnd), TIMER_CLOCK, sysinfo::ms_until_next(false) + 15, None);
                 }
                 self.render();
             }
-            WM_MOUSEMOVE => self.on_mouse_move(point(lparam)),
+            WM_MOUSEMOVE => self.on_mouse_move(self.panel_point(lparam)),
             WM_LBUTTONDOWN => {}
-            WM_LBUTTONUP => self.on_click(point(lparam)),
-            WM_RBUTTONUP => self.on_right_click(point(lparam)),
+            WM_LBUTTONUP => self.on_click(self.panel_point(lparam)),
+            WM_RBUTTONUP => self.on_right_click(self.panel_point(lparam)),
             WM_MOUSEWHEEL => self.on_wheel(((wparam.0 >> 16) & 0xFFFF) as u16 as i16),
             WM_START_APPS => {
                 // SAFETY: posted by `post_box` with a leaked `Box<Vec<(String, String)>>`.
@@ -1838,6 +1894,14 @@ pub fn power_menu(hwnd: HWND, lang: Lang, settings: bool) -> bool {
         shell_win::power::run(*action);
     }
     false
+}
+
+impl StartMenu {
+    /// A mouse position in the panel's own pixels.
+    fn panel_point(&self, lparam: LPARAM) -> (i32, i32) {
+        let (x, y) = point(lparam);
+        (x - self.base.0 as i32, y - self.base.1 as i32)
+    }
 }
 
 fn point(lparam: LPARAM) -> (i32, i32) {
