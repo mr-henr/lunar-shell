@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Bluetooth device batteries in the widgets (`[widgets] device_batteries`).
 - World clocks (`[widgets] world_clocks`) and a photo frame
   (`[widgets] photos`, `photo_minutes`) in the widgets. The panel scrolls
   with the wheel when it is taller than the screen.

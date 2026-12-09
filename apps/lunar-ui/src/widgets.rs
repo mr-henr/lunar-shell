@@ -29,14 +29,16 @@ use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, KillTimer, SetTimer, SetWindowPos, ShowWindow, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, WM_ACTIVATEAPP, WM_APP,
-    WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEWHEEL, WM_RBUTTONUP, WM_TIMER,
+    GetForegroundWindow, KillTimer, PostMessageW, SetTimer, SetWindowPos, ShowWindow, HWND_BOTTOM, HWND_NOTOPMOST,
+    HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE,
+    WM_ACTIVATEAPP, WM_APP, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEWHEEL, WM_RBUTTONUP, WM_TIMER,
 };
 use windows::UI::Composition::{CompositionSurfaceBrush, ContainerVisual, SpriteVisual};
 
 /// A weather request finished (`lparam`: `Box<weather::Reply>`).
 pub const WM_WIDGETS_WEATHER: u32 = WM_APP + 60;
+/// Device batteries were read (`lparam`: `Box<Vec<DeviceBattery>>`).
+pub const WM_WIDGETS_DEVICES: u32 = WM_APP + 61;
 
 const TIMER_FOCUS: usize = 60;
 const TIMER_POMODORO: usize = 61;
@@ -44,6 +46,9 @@ const TIMER_WEATHER: usize = 62;
 const TIMER_PHOTO: usize = 63;
 /// Minutes the clocks are redrawn on while the widgets show.
 const TIMER_MINUTE: usize = 64;
+const TIMER_DEVICES: usize = 65;
+/// Device batteries are read again this often while the widgets show.
+const DEVICES_MS: u32 = 5 * 60_000;
 const FOCUS_POLL_MS: u32 = 150;
 const FOCUS_GRACE: Duration = Duration::from_millis(1000);
 
@@ -198,6 +203,7 @@ pub struct Widgets {
     /// The picture shown, by index in the folder, and its brush and size.
     photo_index: usize,
     photo: Option<(String, CompositionSurfaceBrush, f32, f32)>,
+    devices: Vec<shell_win::bluetooth::DeviceBattery>,
     was_on_desktop: bool,
     field: Field,
     input: String,
@@ -321,6 +327,7 @@ impl Widgets {
             clock_error: None,
             photo_index: 0,
             photo: None,
+            devices: Vec::new(),
             was_on_desktop: false,
             field: Field::None,
             input: String::new(),
@@ -359,7 +366,9 @@ impl Widgets {
             self.load_photo();
             self.render();
             self.minute_timer();
+            self.refresh_devices();
             unsafe {
+                SetTimer(Some(self.hwnd), TIMER_DEVICES, DEVICES_MS, None);
                 let _ = KillTimer(Some(self.hwnd), TIMER_FOCUS);
                 let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
             }
@@ -471,6 +480,10 @@ impl Widgets {
         self.render();
         self.visible = true;
         self.minute_timer();
+        self.refresh_devices();
+        unsafe {
+            SetTimer(Some(self.hwnd), TIMER_DEVICES, DEVICES_MS, None);
+        }
         self.shown_at = Instant::now();
         self.had_focus = false;
         unsafe {
@@ -976,6 +989,9 @@ impl Widgets {
         if self.cfg.world_clocks {
             y += self.clocks_card(pad, y, inner)? + gap;
         }
+        if self.cfg.device_batteries && !self.devices.is_empty() {
+            y += self.devices_card(pad, y, inner)? + gap;
+        }
         if self.cfg.photos {
             y += self.photo_card(pad, y, inner)? + gap;
         }
@@ -1226,6 +1242,58 @@ impl Widgets {
             ty += row;
         }
         Ok(h)
+    }
+
+    /// Bluetooth devices and their battery; returns the height.
+    fn devices_card(&mut self, x: f32, y: f32, w: f32) -> Result<f32> {
+        let s = self.scale;
+        let p = CARD_PAD * s;
+        let devices = self.devices.clone();
+        let row = 24.0 * s;
+        let h = p + 22.0 * s + devices.len() as f32 * row + p - 4.0 * s;
+        self.rect(x, y, w, h, 14.0 * s, card_color())?;
+        let max = w - 2.0 * p;
+        self.header(tr(self.lang, Text::Devices), x + p, y + p, max)?;
+        let mut ty = y + p + 26.0 * s;
+        let bar_w = 70.0 * s;
+        for d in devices {
+            let pct = format!("{}%", d.percent);
+            let style = Style(TEXT_FONT, 12.0, Weight::SemiBold, 235);
+            let (pw, _) = self.measure(&pct, style, max)?;
+            let right = x + w - p;
+            self.text(&pct, style, max, right - pw, ty)?;
+            let bx = right - pw - 10.0 * s - bar_w;
+            let by = ty + 6.0 * s;
+            self.rect(bx, by, bar_w, 5.0 * s, 2.5 * s, crate::theme::ink(40))?;
+            let fill = (bar_w * f32::from(d.percent) / 100.0).max(5.0 * s);
+            let color = if d.percent <= 20 { argb(255, 232, 64, 64) } else { crate::theme::ink(230) };
+            self.rect(bx, by, fill, 5.0 * s, 2.5 * s, color)?;
+            let name_max = bx - (x + p) - 10.0 * s;
+            self.text(&d.name, Style(TEXT_FONT, 12.5, Weight::Regular, 225), name_max, x + p, ty)?;
+            ty += row;
+        }
+        Ok(h)
+    }
+
+    /// Reads the device batteries on a short-lived thread.
+    fn refresh_devices(&self) {
+        if !self.cfg.device_batteries {
+            return;
+        }
+        let target = self.hwnd.0 as isize;
+        let spawned = std::thread::Builder::new().name("lunar-devices".into()).spawn(move || {
+            let list = Box::into_raw(Box::new(shell_win::bluetooth::batteries()));
+            let posted = unsafe {
+                PostMessageW(Some(HWND(target as *mut _)), WM_WIDGETS_DEVICES, WPARAM(0), LPARAM(list as isize))
+            };
+            if posted.is_err() {
+                // SAFETY: not queued, so still owned here.
+                drop(unsafe { Box::from_raw(list) });
+            }
+        });
+        if let Err(e) = spawned {
+            log::warn!("devices thread: {e}");
+        }
     }
 
     /// One picture from the chosen folder; returns the height.
@@ -1611,6 +1679,25 @@ impl Widgets {
             WM_TIMER if wparam.0 == TIMER_WEATHER => {
                 self.refresh_weather();
                 self.check_clocks();
+            }
+            WM_TIMER if wparam.0 == TIMER_DEVICES => {
+                if self.visible {
+                    self.refresh_devices();
+                } else {
+                    unsafe {
+                        let _ = KillTimer(Some(self.hwnd), TIMER_DEVICES);
+                    }
+                }
+            }
+            WM_WIDGETS_DEVICES => {
+                // SAFETY: posted by the devices thread with a leaked box.
+                let list = *unsafe { Box::from_raw(lparam.0 as *mut Vec<shell_win::bluetooth::DeviceBattery>) };
+                if list != self.devices {
+                    self.devices = list;
+                    if self.visible {
+                        self.render();
+                    }
+                }
             }
             WM_TIMER if wparam.0 == TIMER_PHOTO => {
                 self.photo_index += 1;

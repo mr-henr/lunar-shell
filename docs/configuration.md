@@ -273,6 +273,7 @@ Esc closes the panel. Tasks, the note, the cards and the city are saved to
 | `world_clocks` | bool | `true` | | Up to four other cities' clocks: **+** adds one by name (its time zone comes from Open-Meteo, checked once a day for summer time), right-click removes it |
 | `photos` | bool | `true` | | Pictures from a folder chosen with a click; a click shows the next, right-click picks another folder |
 | `photo_minutes` | number | `10` | 1 to 1440 | Minutes between pictures |
+| `device_batteries` | bool | `true` | | Battery of Bluetooth headsets, mice and keyboards that report it to Windows; read when the widgets open and every 5 minutes while they show |
 
 ## `[converter]`
 

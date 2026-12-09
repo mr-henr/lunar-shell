@@ -258,6 +258,7 @@ pub const SECTIONS: &[Section] = &[
             toggle("widgets.calendar", w("Month calendar", "Calendário do mês")),
             toggle("widgets.world_clocks", w("World clocks", "Relógios mundiais")),
             toggle("widgets.photos", w("Photos from a folder", "Fotos de uma pasta")),
+            toggle("widgets.device_batteries", w("Bluetooth device batteries", "Bateria dos aparelhos Bluetooth")),
             toggle("widgets.fahrenheit", w("Fahrenheit", "Fahrenheit")),
             toggle("converter.enabled", w("File converter (Ctrl + drag)", "Conversor de arquivos (Ctrl + arrastar)")),
         ],

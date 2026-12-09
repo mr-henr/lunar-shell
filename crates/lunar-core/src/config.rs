@@ -460,6 +460,8 @@ pub struct WidgetsConfig {
     pub photos: bool,
     /// Minutes between pictures.
     pub photo_minutes: u32,
+    /// Battery of Bluetooth headsets, mice and keyboards that report it.
+    pub device_batteries: bool,
 }
 
 impl Default for WidgetsConfig {
@@ -480,6 +482,7 @@ impl Default for WidgetsConfig {
             world_clocks: true,
             photos: true,
             photo_minutes: 10,
+            device_batteries: true,
         }
     }
 }
