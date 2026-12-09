@@ -55,9 +55,14 @@ Live wallpaper behind the desktop icons. Off by default.
 | `speed` | number | `1.0` | Speed of the animated styles, 0.25 to 4.0 |
 | `video` | string | `""` | Full path to a video file (MP4, MKV, WebM, anything Windows plays). It loops, muted, decoded by the GPU |
 | `fit` | `"fill"` \| `"fit"` \| `"stretch"` \| `"center"` | `"fill"` | Fill crops to cover the monitor, fit shows the whole video, stretch ignores the aspect ratio, center keeps the original size |
-| `pause_when_covered` | bool | `true` | Pause while a maximized or full-screen window hides the desktop on that monitor |
-| `pause_on_battery_saver` | bool | `true` | Pause while the Windows battery saver is on |
-| `optimize` | bool | `true` | When the video is larger than the monitor or above 30 fps, re-encode it once in the background (H.264, scaled to cover the monitor, at most 30 fps, no audio) and play that light copy. The original plays until the copy is ready. One copy is kept in `%LOCALAPPDATA%\Lunar\wallpapers` |
+| `pause_when_covered` | bool | `true` | Pause while windows hide the desktop on that monitor: a maximized or full-screen window, or several windows that together leave less than 5% of it in sight |
+| `pause_on_battery` | bool | `true` | Pause whenever the PC runs on battery |
+| `pause_on_battery_saver` | bool | `true` | Pause while the Windows battery saver is on (or the battery is at 20% or less) |
+| `optimize` | bool | `true` | When the video is larger than the monitor, above 30 fps or in another codec than H.264 (VP9, AV1 and HEVC may be decoded by the CPU on some PCs), re-encode it once in the background (H.264, scaled to cover the monitor, at most 30 fps, no audio) and play that light copy. The original plays until the copy is ready. One copy is kept in `%LOCALAPPDATA%\Lunar\wallpapers` |
+
+The wallpaper always pauses while the PC is locked or a UAC prompt is in
+front, while a full-screen game runs, and when Windows' animation effects
+are off. A paused video costs no CPU or GPU time.
 
 The wallpaper uses the monitor chosen in `[shell] display`. When it is
 turned off or Lunar quits, the normal Windows wallpaper is repainted.

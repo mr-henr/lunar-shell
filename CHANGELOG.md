@@ -246,6 +246,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The live wallpaper uses even less: it pauses while the PC is locked or
+  a UAC prompt is in front, on battery (new `pause_on_battery`, on by
+  default) and when several windows together hide the desktop, not only
+  a maximized one; videos in VP9, AV1 or HEVC are re-encoded to H.264,
+  which every GPU decodes in hardware.
 - When an installer asks running apps to close (Windows Restart Manager,
   for example while another app updates), Lunar gives the taskbar back,
   then starts again by itself a few seconds later instead of staying

@@ -442,14 +442,15 @@ fn transcode(source: &Path, dest: &Path, target: Target) -> windows::core::Resul
 
 /// Frame size and frame rate of a video, read from its encoding profile.
 /// Blocks; COM must be initialized on the calling thread.
-pub fn video_info(source: &Path) -> Option<(u32, u32, f64)> {
+pub fn video_info(source: &Path) -> Option<(u32, u32, f64, String)> {
     let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(source.as_os_str())).ok()?.join().ok()?;
     let profile = MediaEncodingProfile::CreateFromFileAsync(&file).ok()?.join().ok()?;
     let video = profile.Video().ok()?;
     let rate = video.FrameRate().ok()?;
     let (num, den) = (rate.Numerator().ok()?, rate.Denominator().ok()?);
     let fps = if den == 0 { 0.0 } else { f64::from(num) / f64::from(den) };
-    Some((video.Width().ok()?, video.Height().ok()?, fps))
+    let codec = video.Subtype().map(|c| c.to_string_lossy()).unwrap_or_default();
+    Some((video.Width().ok()?, video.Height().ok()?, fps, codec))
 }
 
 /// Re-encodes `source` into `dest` as a light wallpaper: H.264 in MP4 at

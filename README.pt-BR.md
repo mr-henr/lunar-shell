@@ -65,7 +65,7 @@ implementadas; veja o [roadmap](docs/roadmap.md).
 | Conversor radial de arquivos no Ctrl + arrastar: imagens para PNG, JPG, PDF, ICO, BMP, TIFF; áudio e vídeo para MP3, M4A, WAV, FLAC, MP4, WMV | Implementado |
 | Widgets no Win + W ou na barra superior: clima, pomodoro, tarefas, nota rápida, quadro kanban | Implementado |
 | Temas: cor de destaque do Windows ou personalizada, cores de vidro prontas e uma opção de transparência para todas as superfícies | Pronto |
-| Papel de parede animado atrás dos ícones: vídeo decodificado pela GPU, ou estilos aurora e gradiente desenhados pelo compositor; pausado quando coberto ou na economia de bateria | Pronto |
+| Papel de parede animado atrás dos ícones: vídeo decodificado pela GPU, ou estilos aurora e gradiente desenhados pelo compositor; pausado quando coberto, bloqueado, na bateria ou na economia de bateria | Pronto |
 | Janela de configurações: as opções mais usadas como chaves, escolhas e botões de − e +, aplicadas na hora | Pronto |
 | Instalador por usuário (sem admin) e publicação automática de versões | Pronto |
 | Ícones da bandeja dos outros apps na barra superior (experimental) | Pronto |

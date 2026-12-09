@@ -311,7 +311,10 @@ impl Wallpaper {
             self.attach();
         }
         let hidden = self.parent.is_none()
+            // Locked, or a UAC prompt in front: nobody sees the desktop.
+            || desktop::locked()
             || (self.cfg.pause_when_covered && desktop::covered(monitors::chosen().rect))
+            || (self.cfg.pause_on_battery && desktop::on_battery())
             || (self.cfg.pause_on_battery_saver && desktop::battery_saver())
             // Windows' animation effects off: a still frame, no motion.
             || !crate::theme::animations();
@@ -420,12 +423,12 @@ fn spawn_light(hwnd: HWND, source: String, mon_w: u32, mon_h: u32) {
             let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
         }
         let path = std::path::Path::new(&source);
-        let Some((w, h, fps)) = shell_win::convert::video_info(path) else {
+        let Some((w, h, fps, codec)) = shell_win::convert::video_info(path) else {
             log::warn!("wallpaper: could not read the video format; playing the original");
             return;
         };
-        let Some(enc) = plan(w, h, fps, mon_w, mon_h) else {
-            log::info!("wallpaper: {w}x{h} at {fps:.0} fps is already light");
+        let Some(enc) = plan(w, h, fps, &codec, mon_w, mon_h) else {
+            log::info!("wallpaper: {codec} {w}x{h} at {fps:.0} fps is already light");
             return;
         };
         let meta = std::fs::metadata(path).ok();
@@ -446,7 +449,7 @@ fn spawn_light(hwnd: HWND, source: String, mon_w: u32, mon_h: u32) {
             let _ = std::fs::remove_file(&part);
             let started = std::time::Instant::now();
             log::info!(
-                "wallpaper: making a light copy ({w}x{h} {fps:.0} fps -> {}x{} {} fps, {} kbps)",
+                "wallpaper: making a light copy ({codec} {w}x{h} {fps:.0} fps -> H.264 {}x{} {} fps, {} kbps)",
                 enc.width,
                 enc.height,
                 enc.fps,

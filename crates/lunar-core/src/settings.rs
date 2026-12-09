@@ -268,6 +268,7 @@ pub const SECTIONS: &[Section] = &[
             ),
             toggle("wallpaper.pause_when_covered", w("Pause when covered", "Pausar quando coberto")),
             toggle("wallpaper.pause_on_battery_saver", w("Pause on battery saver", "Pausar na economia de bateria")),
+            toggle("wallpaper.pause_on_battery", w("Pause on battery", "Pausar na bateria")),
             toggle("wallpaper.optimize", w("Light copy of heavy videos", "Cópia leve de vídeos pesados")),
         ],
     },

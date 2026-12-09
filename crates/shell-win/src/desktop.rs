@@ -61,13 +61,17 @@ fn class_of(hwnd: HWND) -> String {
     String::from_utf16_lossy(&buf[..n])
 }
 
-/// True when a visible window of another process is maximized on `monitor`
-/// or covers it, so a wallpaper there cannot be seen.
+/// Share of `monitor` that must be hidden for the wallpaper to pause.
+const HIDDEN_ENOUGH: f32 = 0.95;
+
+/// True when windows of other processes hide (almost) all of `monitor`, so
+/// a wallpaper there can hardly be seen: a maximized or full-screen
+/// window, or several windows that together leave less than 5% of it.
 pub fn covered(monitor: RECT) -> bool {
     struct Search {
         monitor: RECT,
         me: u32,
-        found: bool,
+        rects: Vec<(i32, i32, i32, i32)>,
     }
     unsafe extern "system" fn check(hwnd: HWND, data: LPARAM) -> BOOL {
         // SAFETY: `data` is the address of the Search below, alive for the call.
@@ -86,29 +90,71 @@ pub fn covered(monitor: RECT) -> bool {
                 return BOOL(1);
             }
             let m = s.monitor;
-            let center = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
-            let on_monitor = center.0 >= m.left && center.0 < m.right && center.1 >= m.top && center.1 < m.bottom;
-            if !on_monitor {
+            if r.right <= m.left || r.left >= m.right || r.bottom <= m.top || r.top >= m.bottom {
                 return BOOL(1);
             }
-            let fills = r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom;
-            if !(IsZoomed(hwnd).as_bool() || fills) {
-                return BOOL(1);
-            }
-            if matches!(class_of(hwnd).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
+            // Overlays that let the clicks through hide nothing.
+            let ex = WINDOW_EX_STYLE(GetWindowLongW(hwnd, GWL_EXSTYLE) as u32);
+            if ex.contains(WS_EX_TRANSPARENT)
+                || matches!(class_of(hwnd).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
                 || crate::windows_list::is_cloaked(hwnd)
             {
                 return BOOL(1);
             }
+            let center = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+            let on_monitor = center.0 >= m.left && center.0 < m.right && center.1 >= m.top && center.1 < m.bottom;
+            if on_monitor && IsZoomed(hwnd).as_bool() {
+                // Maximized: what is left around it is only the dock.
+                r = m;
+            }
+            s.rects.push((r.left, r.top, r.right, r.bottom));
         }
-        s.found = true;
-        BOOL(0)
+        BOOL(1)
     }
-    let mut s = Search { monitor, me: std::process::id(), found: false };
+    let mut s = Search { monitor, me: std::process::id(), rects: Vec::new() };
     unsafe {
         let _ = EnumWindows(Some(check), LPARAM(&mut s as *mut _ as isize));
     }
-    s.found
+    let m = (monitor.left, monitor.top, monitor.right, monitor.bottom);
+    lunar_core::wallpaper::coverage(m, &s.rects) >= HIDDEN_ENOUGH
+}
+
+/// True while the PC runs on battery.
+pub fn on_battery() -> bool {
+    let mut st = SYSTEM_POWER_STATUS::default();
+    unsafe { GetSystemPowerStatus(&mut st) }.is_ok() && st.ACLineStatus == 0
+}
+
+/// True while the user cannot see the desktop: the PC is locked, or the
+/// secure desktop (a UAC prompt, Ctrl+Alt+Del) is in front.
+pub fn locked() -> bool {
+    use windows::Win32::System::StationsAndDesktops::{
+        CloseDesktop, GetUserObjectInformationW, OpenInputDesktop, DESKTOP_ACCESS_FLAGS, DESKTOP_CONTROL_FLAGS,
+        UOI_NAME,
+    };
+    let Ok(desk) = (unsafe { OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_ACCESS_FLAGS(0)) }) else {
+        // Not allowed to open the input desktop: it is not the user's.
+        return true;
+    };
+    let mut name = [0u16; 64];
+    let mut needed = 0u32;
+    let ok = unsafe {
+        GetUserObjectInformationW(
+            windows::Win32::Foundation::HANDLE(desk.0),
+            UOI_NAME,
+            Some(name.as_mut_ptr() as *mut _),
+            (name.len() * 2) as u32,
+            Some(&mut needed),
+        )
+    };
+    unsafe {
+        let _ = CloseDesktop(desk);
+    }
+    if ok.is_err() {
+        return false;
+    }
+    let len = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+    !String::from_utf16_lossy(&name[..len]).eq_ignore_ascii_case("Default")
 }
 
 /// True when a normal window of another app overlaps `area` (screen
