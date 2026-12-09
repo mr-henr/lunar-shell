@@ -254,6 +254,9 @@ All notable changes to this project are documented here. The format follows
 - The live wallpaper runs in a process of its own: turning it off gives
   all of its memory back (Media Foundation and the decoded frames stay
   out of the shell), and the Task Manager shows its cost apart.
+- A video wallpaper hidden for more than 10 seconds (a game, a maximized
+  window, the lock screen) gives its decoder and frames back, and takes
+  them again in under half a second when the desktop shows.
 - The aurora and gradient wallpapers move 12 times a second instead of
   60, a fifth of the work for the system compositor.
 - A video's sound track is dropped by the light copy (a muted track is
@@ -262,6 +265,9 @@ All notable changes to this project are documented here. The format follows
 - The light copy of a wallpaper video is made in a separate, short-lived
   process at idle priority, so the encoder's memory is given back as soon
   as the copy is ready instead of staying in Lunar.
+- "Close window" in the dock menu and the X of a window preview close
+  windows the way their own X does (`SC_CLOSE`), which apps that ignored
+  a bare close message also follow.
 - When an installer asks running apps to close (Windows Restart Manager,
   for example while another app updates), Lunar gives the taskbar back,
   then starts again by itself a few seconds later instead of staying

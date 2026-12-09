@@ -137,9 +137,19 @@ pub fn minimize(hwnd: HWND) {
     }
 }
 
+/// Asks a window to close, the way its title bar's X and the Windows
+/// taskbar do (`SC_CLOSE`). An app may still choose to stay in the tray.
 pub fn close(hwnd: HWND) {
+    use windows::Win32::UI::WindowsAndMessaging::{SC_CLOSE, WM_SYSCOMMAND};
     unsafe {
-        if IsWindow(Some(hwnd)).as_bool() {
+        if !IsWindow(Some(hwnd)).as_bool() {
+            log::info!("close: the window is already gone");
+            return;
+        }
+        if let Err(e) = PostMessageW(Some(hwnd), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0)) {
+            // Refused (for example a window of an app run as administrator):
+            // try the plain close message.
+            log::warn!("close: {e}");
             let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
         }
     }

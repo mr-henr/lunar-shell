@@ -30,6 +30,11 @@ const TIMER_FRAME: usize = 2;
 /// The animated styles drift so slowly that 12 frames per second look
 /// as smooth as 60, for a fifth of the composition work.
 const FRAME_MS: u32 = 83;
+/// Shows the video again once its first frames are drawn.
+const TIMER_REVEAL: usize = 3;
+const REVEAL_MS: u32 = 450;
+/// A video hidden this long gives its decoder and frames back.
+const RELEASE_AFTER: std::time::Duration = std::time::Duration::from_secs(10);
 /// Posted by the encoder thread with a `Box<(String, PathBuf)>`: the
 /// source it worked on and the light copy to play.
 pub const WM_WALLPAPER_LIGHT: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 70;
@@ -61,6 +66,12 @@ pub struct Wallpaper {
     clock: f64,
     /// When the clock last moved, while playing.
     last_tick: Option<Instant>,
+    /// The light copy playing instead of the original, if any.
+    light: Option<std::path::PathBuf>,
+    /// Since when nothing of the desktop has been seen.
+    unseen_since: Option<Instant>,
+    /// The video player was let go while unseen; it comes back on play.
+    released: bool,
     /// The (width, height, style, speed, accent) the animation was built for.
     built: Option<BuildKey>,
 }
@@ -90,6 +101,9 @@ impl Wallpaper {
             movers: Vec::new(),
             clock: 0.0,
             last_tick: None,
+            light: None,
+            unseen_since: None,
+            released: false,
             built: None,
         };
         w.load()?;
@@ -128,6 +142,8 @@ impl Wallpaper {
     }
 
     fn load(&mut self) -> Result<()> {
+        self.light = None;
+        self.released = false;
         let path = self.cfg.video.trim().to_string();
         if self.cfg.style != WallpaperStyle::Video || path.is_empty() || !std::path::Path::new(&path).is_file() {
             if self.cfg.style == WallpaperStyle::Video {
@@ -158,6 +174,7 @@ impl Wallpaper {
             .and_then(|m| player.SetSource(&m));
         match result {
             Ok(()) => {
+                self.light = Some(light.to_path_buf());
                 log::info!("wallpaper: playing the light copy {}", light.display());
                 if self.playing {
                     let _ = player.Play();
@@ -314,6 +331,49 @@ impl Wallpaper {
             // Windows' animation effects off: a still frame, no motion.
             || !crate::theme::animations();
         self.set_playing(!hidden);
+        // Locked or covered for a while: let the decoder and its frames go.
+        // Still frames on battery or with animations off stay, as they can
+        // be seen.
+        let unseen = self.parent.is_none()
+            || desktop::locked()
+            || (self.cfg.pause_when_covered && desktop::covered(monitors::chosen().rect));
+        if self.playing || !unseen {
+            self.unseen_since = None;
+        } else if self.unseen_since.get_or_insert_with(Instant::now).elapsed() >= RELEASE_AFTER && self.player.is_some()
+        {
+            self.release();
+        }
+    }
+
+    /// Lets the video player go while nobody can see the wallpaper: the
+    /// decoder, its frames and their surfaces are freed.
+    fn release(&mut self) {
+        log::info!("wallpaper: unseen for a while; releasing the video");
+        self.drop_player();
+        self.released = true;
+        shell_win::sysinfo::compact_heap();
+        shell_win::sysinfo::trim_working_set();
+    }
+
+    /// Brings the video back after [`Self::release`], where it was
+    /// playing (the light copy when there is one). The picture shows once
+    /// the first frames are drawn, so no black frame flashes.
+    fn revive(&mut self) -> Result<()> {
+        self.released = false;
+        let path = match &self.light {
+            Some(l) if l.is_file() => l.to_string_lossy().into_owned(),
+            _ => self.cfg.video.trim().to_string(),
+        };
+        let uri = Uri::CreateUri(&HSTRING::from(format!("file:///{}", path.replace('\\', "/"))))?;
+        self.player()?.SetSource(&MediaSource::CreateFromUri(&uri)?)?;
+        let mon = monitors::chosen().rect;
+        self.visual.SetIsVisible(false)?;
+        self.bind_surface(mon.right - mon.left, mon.bottom - mon.top)?;
+        unsafe {
+            SetTimer(Some(self.hwnd), TIMER_REVEAL, REVEAL_MS, None);
+        }
+        log::info!("wallpaper: video back");
+        Ok(())
     }
 
     fn set_playing(&mut self, play: bool) {
@@ -332,6 +392,11 @@ impl Wallpaper {
             self.playing = play;
             log::info!("wallpaper: {}", if play { "playing" } else { "paused" });
             return;
+        }
+        if play && self.released {
+            if let Err(e) = self.revive() {
+                log::warn!("wallpaper: {e}");
+            }
         }
         let Some(player) = self.player.clone() else {
             self.playing = play;
@@ -382,6 +447,13 @@ impl Wallpaper {
             // SAFETY: posted by `spawn_light` with a leaked `Box<(String, PathBuf)>`.
             let (source, light) = *unsafe { Box::from_raw(lparam.0 as *mut (String, std::path::PathBuf)) };
             self.use_light(&source, &light);
+            return true;
+        }
+        if msg == windows::Win32::UI::WindowsAndMessaging::WM_TIMER && wparam.0 == TIMER_REVEAL {
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), TIMER_REVEAL);
+            }
+            let _ = self.visual.SetIsVisible(self.cfg.style == WallpaperStyle::Video);
             return true;
         }
         if msg == windows::Win32::UI::WindowsAndMessaging::WM_TIMER && wparam.0 == TIMER_FRAME {

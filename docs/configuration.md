@@ -66,6 +66,10 @@ turning it off gives all of its memory back. The animated styles move
 12 times a second, which looks the same for such slow motion and costs
 the system compositor a fifth of 60.
 
+A video hidden for more than 10 seconds (PC locked, or windows over the
+whole desktop) also lets its decoder and frames go, so its memory is
+given back; it comes back in under half a second when the desktop shows.
+
 The wallpaper always pauses while the PC is locked or a UAC prompt is in
 front, while a full-screen game runs, and when Windows' animation effects
 are off. A paused video costs no CPU or GPU time.

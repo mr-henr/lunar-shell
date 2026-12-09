@@ -228,6 +228,16 @@ pub fn processor_count() -> u32 {
     std::thread::available_parallelism().map(|n| n.get() as u32).unwrap_or(1)
 }
 
+/// Hands this process's unused pages back to Windows (they come back from
+/// memory or the page file if touched again). For a process that just
+/// freed a lot, such as a wallpaper that stopped its video.
+pub fn trim_working_set() {
+    use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
+    unsafe {
+        let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+    }
+}
+
 /// Hands free blocks of the process heap back to Windows, so memory freed
 /// by a closed panel shows up as freed. Cheap; call after a panel closes.
 pub fn compact_heap() {
