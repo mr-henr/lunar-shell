@@ -206,6 +206,19 @@ fn power_icon(size: u32, tile: (u8, u8, u8)) -> Vec<u8> {
     px
 }
 
+/// The hide and show slide lasts this many times `animation_ms`.
+const HIDE_SLIDE: f32 = 2.0;
+
+/// Cubic ease-in-out over 0..1.
+fn ease_in_out(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    if t < 0.5 {
+        4.0 * t * t * t
+    } else {
+        1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
+    }
+}
+
 fn approach(value: &mut f32, goal: f32, k: f32, epsilon: f32) -> bool {
     *value += (goal - *value) * k;
     if (goal - *value).abs() < epsilon {
@@ -266,6 +279,8 @@ pub struct Dock {
     /// Corner radius of the glass, in pixels.
     radius: f32,
     /// How hidden the dock is now, 0 (shown) to 1 (off screen), and the goal.
+    /// Linear progress of the hide slide, 0 (shown) to 1 (hidden).
+    hide_t: f32,
     hidden: f32,
     hide_goal: bool,
     /// A window overlaps the dock (with `hide_when_covered`).
@@ -362,6 +377,7 @@ impl Dock {
             gap: 0.0,
             radius: 0.0,
             hidden: 0.0,
+            hide_t: 0.0,
             hide_goal: false,
             covered: false,
             own_cover: None,
@@ -869,7 +885,9 @@ impl Dock {
     /// while something still moves.
     fn advance(&mut self) -> bool {
         let now = Instant::now();
-        let dt = (now - self.last_frame).as_secs_f32().min(0.05);
+        // Coming from rest, the time since the last render is not animation
+        // time: count one display frame, or the first step would jump.
+        let dt = if self.animating { (now - self.last_frame).as_secs_f32().min(0.05) } else { 1.0 / 60.0 };
         self.last_frame = now;
         // No motion at all when Windows' animation effects are off.
         let tau = if crate::theme::animations() { self.cfg.dock.animation_ms as f32 / 1000.0 / 3.0 } else { 0.0 };
@@ -945,7 +963,19 @@ impl Dock {
         }
         moving |= approach(&mut self.glow_alpha, if glow_target.is_some() { 1.0 } else { 0.0 }, k, 0.002);
         let hide = self.hides() && self.hide_goal && !hovering && !dragging;
-        moving |= approach(&mut self.hidden, if hide { 1.0 } else { 0.0 }, ease(tau * 1.5), 0.001);
+        // Sliding away and back runs on a fixed duration with an ease-in-out
+        // curve, so it glides evenly instead of lunging on the first frame.
+        let goal = if hide { 1.0 } else { 0.0 };
+        let slide = tau * 3.0 * HIDE_SLIDE;
+        if slide <= 0.0 {
+            self.hide_t = goal;
+        } else if self.hide_t != goal {
+            let step = dt / slide;
+            self.hide_t =
+                if goal > self.hide_t { (self.hide_t + step).min(1.0) } else { (self.hide_t - step).max(0.0) };
+        }
+        self.hidden = ease_in_out(self.hide_t);
+        moving |= self.hide_t != goal;
         moving
     }
 
@@ -2225,6 +2255,15 @@ fn intersects(a: RECT, b: RECT) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ease_in_out_starts_and_ends_gently() {
+        assert_eq!(ease_in_out(0.0), 0.0);
+        assert_eq!(ease_in_out(1.0), 1.0);
+        assert!((ease_in_out(0.5) - 0.5).abs() < 1e-6);
+        // The first display frame of a 220 ms slide moves under 0.2%.
+        assert!(ease_in_out(16.7 / 220.0) < 0.002);
+    }
 
     #[test]
     fn power_icon_is_a_rounded_tile_with_white_panes() {

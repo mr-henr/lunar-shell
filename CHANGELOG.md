@@ -201,6 +201,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The dock glides away and back on a fixed 220 ms ease-in-out instead of
+  lunging on the first frame: an animation starting from rest no longer
+  counts the idle time as its first step (measured frame by frame on a
+  Windows 10 PC: a 44 px jump, now gone).
 - Dock animations run at the display's refresh rate on a still screen.
   The frame clock waited on `DwmFlush`, which on a real Windows 10 PC
   returned about once a second while nothing else moved, so the dock slid
