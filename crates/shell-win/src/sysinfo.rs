@@ -77,12 +77,13 @@ pub fn date_text() -> String {
 }
 
 /// Current local date in a `GetDateFormatEx` picture such as
-/// `"dddd, d 'de' MMMM"`, in the user's language.
-pub fn date_with(picture: &str) -> String {
+/// `"dddd, d 'de' MMMM"`, spelled in `locale` (such as `pt-BR`).
+pub fn date_with(picture: &str, locale: &str) -> String {
     let mut buf = [0u16; 96];
     let pic = crate::wide(picture);
+    let loc = crate::wide(locale);
     let n = unsafe {
-        GetDateFormatEx(PCWSTR::null(), Default::default(), None, PCWSTR(pic.as_ptr()), Some(&mut buf), None)
+        GetDateFormatEx(PCWSTR(loc.as_ptr()), Default::default(), None, PCWSTR(pic.as_ptr()), Some(&mut buf), None)
     };
     String::from_utf16_lossy(&buf[..(n.max(1) - 1) as usize])
 }

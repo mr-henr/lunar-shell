@@ -802,8 +802,9 @@ impl StartMenu {
         let clock =
             self.image(&sysinfo::time_text(false), DISPLAY_FONT, 38.0, Weight::SemiBold, crate::theme::ink(250), side)?;
         let tx = x + moon + 16.0 * s;
-        let picture = if self.lang == Lang::PtBr { "dddd, d 'de' MMMM" } else { "dddd, MMMM d" };
-        let date = self.ink(&sysinfo::date_with(picture), 12.5, Weight::Regular, 150, side - tx - 16.0 * s)?;
+        let (picture, locale) =
+            if self.lang == Lang::PtBr { ("dddd, d 'de' MMMM", "pt-BR") } else { ("dddd, MMMM d", "en-US") };
+        let date = self.ink(&sysinfo::date_with(picture, locale), 12.5, Weight::Regular, 150, side - tx - 16.0 * s)?;
         let block = clock.2 + date.2;
         self.put(&clock, tx, y + (moon - block) / 2.0)?;
         self.put(&date, tx, y + (moon - block) / 2.0 + clock.2)?;
