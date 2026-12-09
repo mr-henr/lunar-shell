@@ -35,6 +35,8 @@ mod topbar;
 #[cfg(windows)]
 mod wallpaper;
 #[cfg(windows)]
+mod wallpaper_host;
+#[cfg(windows)]
 mod widgets;
 #[cfg(windows)]
 mod window;
@@ -46,6 +48,11 @@ fn main() {
         // The short-lived process that makes a wallpaper's light copy.
         lunar_core::logging::init(&lunar_core::config::log_dir(), "wallpaper");
         std::process::exit(wallpaper::light_main(&args[1..]));
+    }
+    if args.first().map(String::as_str) == Some(wallpaper_host::ARG) {
+        // The live wallpaper's own process.
+        lunar_core::logging::init(&lunar_core::config::log_dir(), "wallpaper");
+        std::process::exit(wallpaper_host::run(&args[1..]));
     }
     lunar_core::logging::init(&lunar_core::config::log_dir(), "ui");
     if std::env::args().any(|a| a == "--restore-taskbar") {

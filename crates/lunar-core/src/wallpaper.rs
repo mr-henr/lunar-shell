@@ -83,6 +83,21 @@ pub fn coverage(monitor: (i32, i32, i32, i32), windows: &[(i32, i32, i32, i32)])
     hidden as f32 / (COLS * ROWS) as f32
 }
 
+/// Where something gliding around the closed `path` is at `cycles`
+/// (1.0 = one lap): eased between the points, so it slows down at each.
+pub fn glide(path: &[(f32, f32)], cycles: f32) -> (f32, f32) {
+    let n = path.len();
+    if n == 0 {
+        return (0.0, 0.0);
+    }
+    let at = cycles.rem_euclid(1.0) * n as f32;
+    let i = (at.floor() as usize).min(n - 1);
+    let f = at - i as f32;
+    let ease = (1.0 - (std::f32::consts::PI * f).cos()) / 2.0;
+    let (a, b) = (path[i], path[(i + 1) % n]);
+    (a.0 + (b.0 - a.0) * ease, a.1 + (b.1 - a.1) * ease)
+}
+
 /// File name of the cached light encode: changes when the source's path,
 /// size or modification time, or the encode itself, changes.
 pub fn cache_name(path: &str, len: u64, modified_secs: u64, enc: &LightEncode) -> String {
@@ -169,5 +184,16 @@ mod tests {
     #[test]
     fn a_sound_track_is_dropped_by_an_encode() {
         assert!(plan(1920, 1080, 30.0, "H264", true, 1920, 1080).is_some());
+    }
+
+    #[test]
+    fn glide_passes_every_point_and_loops() {
+        let path = [(0.0, 0.0), (100.0, 0.0), (100.0, 50.0)];
+        assert_eq!(glide(&path, 0.0), (0.0, 0.0));
+        assert_eq!(glide(&path, 1.0 / 3.0), (100.0, 0.0));
+        assert_eq!(glide(&path, 1.0), (0.0, 0.0));
+        let (x, _) = glide(&path, 1.0 / 6.0);
+        assert!((x - 50.0).abs() < 0.01);
+        assert_eq!(glide(&[], 0.5), (0.0, 0.0));
     }
 }

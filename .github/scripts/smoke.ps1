@@ -27,7 +27,7 @@ $summary = @()
 # What each scenario changes: Windows app mode and Lunar's config.toml.
 $setup = @{
     'dark-en'  = @{ Light = 0; Config = "[shell]`nlanguage = `"en`"`n" }
-    'light-pt' = @{ Light = 1; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nfollow_windows = true`n[dock]`nlayout = `"windows10-centered`"`nmode = `"attached`"`nhighlight = `"windows`"`n" }
+    'light-pt' = @{ Light = 1; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nfollow_windows = true`n[dock]`nlayout = `"windows10-centered`"`nmode = `"attached`"`nhighlight = `"windows`"`n[wallpaper]`nenabled = true`nstyle = `"aurora`"`n" }
     'left-pt'  = @{ Light = 0; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nfollow_windows = true`n[start]`nstyle = `"phases`"`n[dock]`nposition = `"left`"`n[topbar]`nleft = [`"clock`", `"disk`"]`nright = [`"stats`", `"quick`", `"notifications`"]`n" }
 }
 
@@ -78,6 +78,8 @@ function Invoke-Scenario([string]$name) {
     Save-Screen "$name-1-start"
 
     $seen = @{}
+    $started = Get-Date
+    $wallMeasured = $false
     $deadline = (Get-Date).AddSeconds(180)
     while (-not $p.HasExited) {
         if ((Get-Date) -gt $deadline) { $p.Kill(); throw "$name`: smoke run timed out" }
@@ -100,9 +102,35 @@ function Invoke-Scenario([string]$name) {
                 }
             }
         }
+        if ($name -eq 'light-pt' -and -not $wallMeasured -and ((Get-Date) - $started).TotalSeconds -gt 10) {
+            # The live wallpaper runs in its own process: report what it uses.
+            $wallMeasured = $true
+            $wp = Get-CimInstance Win32_Process -Filter "Name='lunar-ui.exe'" |
+                Where-Object { $_.CommandLine -match '--wallpaper' } | Select-Object -First 1
+            if ($wp) {
+                $proc = Get-Process -Id $wp.ProcessId
+                $cpu0 = $proc.TotalProcessorTime.TotalMilliseconds
+                Start-Sleep -Seconds 5
+                $proc.Refresh()
+                $cpu = ($proc.TotalProcessorTime.TotalMilliseconds - $cpu0) / 5000 / [Environment]::ProcessorCount * 100
+                $wallLine = 'wallpaper process (aurora): private_mb={0:N1} cpu_percent_of_machine={1:N3}' -f ($proc.PrivateMemorySize64 / 1MB), $cpu
+                Write-Host $wallLine
+                $script:summary += $wallLine
+            }
+        }
         Start-Sleep -Milliseconds 150
     }
     $p.WaitForExit()
+    if ($name -eq 'light-pt') {
+        # It must end by itself with Lunar.
+        Start-Sleep -Seconds 4
+        $wl = Join-Path $logs 'wallpaper.log'
+        if (Test-Path $wl) { Get-Content $wl | Write-Host }
+        if (-not $wallMeasured -or -not (Test-Path $wl) -or -not (Select-String -Path $wl -Pattern 'wallpaper process started' -Quiet)) {
+            throw "$name`: the wallpaper process did not start"
+        }
+        if (-not (Select-String -Path $wl -Pattern 'wallpaper process ended' -Quiet)) { throw "$name`: the wallpaper process outlived Lunar" }
+    }
 
     $lines = Get-Content $log | Select-Object -Skip $skip
     $lines

@@ -16,7 +16,6 @@ use crate::radial::Radial;
 use crate::settings::SettingsWindow;
 use crate::start::StartMenu;
 use crate::topbar::TopBar;
-use crate::wallpaper::Wallpaper;
 use crate::widgets::Widgets;
 use lunar_core::config::{self, Config, WinKeyAction};
 use lunar_core::i18n::Lang;
@@ -47,7 +46,6 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 
 const CLASS_DOCK: PCWSTR = w!("LunarShell.Dock");
 const CLASS_TOPBAR: PCWSTR = w!("LunarShell.TopBar");
-const CLASS_WALLPAPER: PCWSTR = w!("LunarShell.Wallpaper");
 const CLASS_SETTINGS: PCWSTR = w!("LunarShell.Settings");
 const CLASS_LAUNCHER: PCWSTR = w!("LunarShell.Launcher");
 const CLASS_START: PCWSTR = w!("LunarShell.Start");
@@ -157,22 +155,18 @@ fn create_island(comp: &Rc<Composition>, cfg: &Config) -> Option<Island> {
     }
 }
 
-fn create_wallpaper(comp: &Rc<Composition>, cfg: &Config) -> Option<Wallpaper> {
-    let ex = WINDOW_EX_STYLE(WS_EX_NOREDIRECTIONBITMAP.0 | WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0);
-    let hwnd = match create_window(CLASS_WALLPAPER, w!("Lunar Wallpaper"), ex) {
-        Ok(h) => h,
-        Err(e) => {
-            log::error!("wallpaper window: {e}");
-            return None;
+/// Starts the wallpaper's own process (see `wallpaper_host`). It reads
+/// the settings itself and ends when the wallpaper is turned off or this
+/// process is gone.
+fn start_wallpaper() -> Option<std::process::Child> {
+    let exe = std::env::current_exe().ok()?;
+    match std::process::Command::new(exe).args([crate::wallpaper_host::ARG, &std::process::id().to_string()]).spawn() {
+        Ok(child) => {
+            log::info!("wallpaper process started (pid {})", child.id());
+            Some(child)
         }
-    };
-    match Wallpaper::new(hwnd, comp.clone(), cfg.wallpaper.clone()) {
-        Ok(w) => Some(w),
         Err(e) => {
-            log::error!("wallpaper: {e}");
-            unsafe {
-                let _ = DestroyWindow(hwnd);
-            }
+            log::error!("cannot start the wallpaper process: {e}");
             None
         }
     }
@@ -213,7 +207,8 @@ struct App {
     dock: Dock,
     topbar: Option<TopBar>,
     island: Option<Island>,
-    wallpaper: Option<Wallpaper>,
+    /// The wallpaper's own process, while the wallpaper is on.
+    wallpaper: Option<std::process::Child>,
     settings: SettingsWindow,
     launcher: Launcher,
     start: StartMenu,
@@ -284,12 +279,6 @@ impl App {
             self.widgets.handle(msg, wparam, lparam)
         } else if hwnd == self.settings.hwnd() {
             self.settings.handle(msg, wparam, lparam)
-        } else if let Some(wp) = self.wallpaper.as_mut().filter(|w| w.hwnd() == hwnd) {
-            if wp.handle(msg, wparam, lparam) {
-                Some(LRESULT(0))
-            } else {
-                None
-            }
         } else if let Some(radial) = self.radial.as_mut().filter(|r| r.hwnd() == hwnd) {
             radial.handle(msg, wparam, lparam)
         } else if let Some(island) = self.island.as_mut().filter(|i| i.hwnd() == hwnd) {
@@ -629,11 +618,13 @@ impl App {
             (false, Some(_)) => self.close_island(),
             (false, None) => {}
         }
-        match (cfg.wallpaper.enabled, self.wallpaper.as_mut()) {
-            (true, Some(wp)) => wp.apply_config(cfg.wallpaper.clone()),
-            (true, None) => self.wallpaper = create_wallpaper(&self.comp, &cfg),
-            (false, Some(_)) => self.close_wallpaper(),
-            (false, None) => {}
+        // The wallpaper process follows the settings by itself; start it
+        // again when it is turned on (or ended).
+        let running = self.wallpaper.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None)));
+        if !cfg.wallpaper.enabled {
+            self.wallpaper = None;
+        } else if !running {
+            self.wallpaper = start_wallpaper();
         }
         self.launcher.apply_config(cfg.launcher.clone(), cfg.clipboard.clone(), lang);
         self.start.apply_config(cfg.start.clone(), lang);
@@ -664,23 +655,11 @@ impl App {
         if let Some(island) = self.island.as_mut() {
             island.on_display_change();
         }
-        if let Some(wp) = self.wallpaper.as_mut() {
-            wp.on_display_change();
-        }
         self.controls.on_display_change();
         self.widgets.on_display_change();
         self.launcher.hide();
         self.start.hide();
         self.previews.hide();
-    }
-
-    fn close_wallpaper(&mut self) {
-        if let Some(mut wp) = self.wallpaper.take() {
-            wp.shutdown();
-            unsafe {
-                let _ = DestroyWindow(wp.hwnd());
-            }
-        }
     }
 
     fn close_topbar(&mut self) {
@@ -724,7 +703,6 @@ impl App {
         }
         self.close_island();
         self.close_topbar();
-        self.close_wallpaper();
         self.settings.hide();
         unsafe {
             let _ = DestroyWindow(self.settings.hwnd());
@@ -846,7 +824,6 @@ pub fn run() -> Result<i32> {
         CLASS_RADIAL,
         CLASS_WIDGETS,
         CLASS_PREVIEWS,
-        CLASS_WALLPAPER,
         CLASS_SETTINGS,
     ] {
         register_class(class)?;
@@ -881,7 +858,7 @@ pub fn run() -> Result<i32> {
     let widgets = Widgets::new(widgets_hwnd, comp.clone(), cfg.widgets.clone(), lang)?;
 
     let radial = create_radial(&comp, &cfg, lang);
-    let wallpaper = if cfg.wallpaper.enabled { create_wallpaper(&comp, &cfg) } else { None };
+    let wallpaper = if cfg.wallpaper.enabled { start_wallpaper() } else { None };
 
     let settings_ex = WINDOW_EX_STYLE(WS_EX_NOREDIRECTIONBITMAP.0 | WS_EX_APPWINDOW.0);
     let settings_hwnd = create_window(CLASS_SETTINGS, w!("Lunar Settings"), settings_ex)?;

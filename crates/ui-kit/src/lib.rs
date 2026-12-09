@@ -57,13 +57,43 @@ impl Composition {
     /// Binds a visual tree to `hwnd`. The window needs
     /// `WS_EX_NOREDIRECTIONBITMAP` to be transparent.
     pub fn attach(&self, hwnd: HWND) -> Result<WindowRoot> {
-        let interop: ICompositorDesktopInterop = self.compositor.cast()?;
-        let target = unsafe { interop.CreateDesktopWindowTarget(hwnd, true)? };
-        let root = self.compositor.CreateContainerVisual()?;
-        root.SetRelativeSizeAdjustment(Vector2 { x: 1.0, y: 1.0 })?;
-        target.SetRoot(&root)?;
-        Ok(WindowRoot { _target: target, root })
+        attach_to(&self.compositor, hwnd)
     }
+}
+
+/// Composition without drawing resources (no Direct3D or Direct2D
+/// device): enough for a process that only shows visuals and video.
+pub struct LiteComposition {
+    _queue: DispatcherQueueController,
+    pub compositor: Compositor,
+}
+
+impl LiteComposition {
+    /// Sets up composition for the calling thread, once per UI thread.
+    pub fn new() -> Result<Self> {
+        let queue = unsafe {
+            CreateDispatcherQueueController(DispatcherQueueOptions {
+                dwSize: size_of::<DispatcherQueueOptions>() as u32,
+                threadType: DQTYPE_THREAD_CURRENT,
+                apartmentType: DQTAT_COM_STA,
+            })?
+        };
+        Ok(Self { _queue: queue, compositor: Compositor::new()? })
+    }
+
+    /// Binds a visual tree to `hwnd`, like [`Composition::attach`].
+    pub fn attach(&self, hwnd: HWND) -> Result<WindowRoot> {
+        attach_to(&self.compositor, hwnd)
+    }
+}
+
+fn attach_to(compositor: &Compositor, hwnd: HWND) -> Result<WindowRoot> {
+    let interop: ICompositorDesktopInterop = compositor.cast()?;
+    let target = unsafe { interop.CreateDesktopWindowTarget(hwnd, true)? };
+    let root = compositor.CreateContainerVisual()?;
+    root.SetRelativeSizeAdjustment(Vector2 { x: 1.0, y: 1.0 })?;
+    target.SetRoot(&root)?;
+    Ok(WindowRoot { _target: target, root })
 }
 
 /// The visual tree of one window.

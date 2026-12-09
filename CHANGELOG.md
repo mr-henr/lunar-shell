@@ -251,6 +251,14 @@ All notable changes to this project are documented here. The format follows
   default) and when several windows together hide the desktop, not only
   a maximized one; videos in VP9, AV1 or HEVC are re-encoded to H.264,
   which every GPU decodes in hardware.
+- The live wallpaper runs in a process of its own: turning it off gives
+  all of its memory back (Media Foundation and the decoded frames stay
+  out of the shell), and the Task Manager shows its cost apart.
+- The aurora and gradient wallpapers move 12 times a second instead of
+  60, a fifth of the work for the system compositor.
+- A video's sound track is dropped by the light copy (a muted track is
+  still decoded), fewer frames are queued ahead, and a light copy the
+  hardware encoder refuses is made by the software encoder.
 - The light copy of a wallpaper video is made in a separate, short-lived
   process at idle priority, so the encoder's memory is given back as soon
   as the copy is ready instead of staying in Lunar.

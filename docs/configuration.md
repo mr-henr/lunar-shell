@@ -60,6 +60,12 @@ Live wallpaper behind the desktop icons. Off by default.
 | `pause_on_battery_saver` | bool | `true` | Pause while the Windows battery saver is on (or the battery is at 20% or less) |
 | `optimize` | bool | `true` | When the video is larger than the monitor, above 30 fps or in another codec than H.264 (VP9, AV1 and HEVC may be decoded by the CPU on some PCs), re-encode it once in the background (H.264, scaled to cover the monitor, at most 30 fps, no audio) and play that light copy. The original plays until the copy is ready. One copy is kept in `%LOCALAPPDATA%\Lunar\wallpapers` |
 
+The wallpaper runs in a process of its own (a second `lunar-ui.exe`,
+started with `--wallpaper`), so the Task Manager shows its cost apart and
+turning it off gives all of its memory back. The animated styles move
+12 times a second, which looks the same for such slow motion and costs
+the system compositor a fifth of 60.
+
 The wallpaper always pauses while the PC is locked or a UAC prompt is in
 front, while a full-screen game runs, and when Windows' animation effects
 are off. A paused video costs no CPU or GPU time.

@@ -1,15 +1,17 @@
-//! Live video wallpaper: a window behind the desktop icons showing a
-//! looping, muted video decoded by the GPU (`MediaPlayer` rendering into a
-//! composition surface). It pauses while nothing of the desktop can be
-//! seen, so at rest it costs nothing.
+//! Live wallpaper: a window behind the desktop icons showing a looping,
+//! muted video decoded by the GPU (`MediaPlayer` rendering into a
+//! composition surface) or an animated style. It runs in its own process
+//! (`lunar-ui --wallpaper`), so turning it off gives all its memory back,
+//! and it pauses while nothing of the desktop can be seen, so at rest it
+//! costs nothing.
 
 use lunar_core::config::{WallpaperConfig, WallpaperFit, WallpaperStyle};
 use lunar_core::theme::rotate_hue;
 use shell_win::{desktop, monitors};
-use std::rc::Rc;
-use ui_kit::{argb, Composition, Vector2, Vector3, WindowRoot};
-use windows::core::{h, Result, HSTRING};
-use windows::Foundation::{Size, TimeSpan as Duration, Uri};
+use std::time::Instant;
+use ui_kit::{argb, LiteComposition, Vector2, Vector3, WindowRoot};
+use windows::core::{Result, HSTRING};
+use windows::Foundation::{Size, Uri};
 use windows::Media::Core::MediaSource;
 use windows::Media::Playback::{MediaPlayer, MediaPlayerSurface};
 use windows::Win32::Foundation::{HWND, POINT};
@@ -19,11 +21,15 @@ use windows::Win32::UI::WindowsAndMessaging::{
     ShowWindow, GWL_STYLE, HWND_TOP, SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE, WS_CHILD, WS_POPUP,
 };
 use windows::UI::Composition::{
-    AnimationController, AnimationIterationBehavior, CompositionStretch, CompositionSurfaceBrush, ContainerVisual,
-    SpriteVisual,
+    CompositionLinearGradientBrush, CompositionStretch, CompositionSurfaceBrush, ContainerVisual, SpriteVisual,
 };
 
 const TIMER_CHECK: usize = 1;
+/// Moves the animated styles along.
+const TIMER_FRAME: usize = 2;
+/// The animated styles drift so slowly that 12 frames per second look
+/// as smooth as 60, for a fifth of the composition work.
+const FRAME_MS: u32 = 83;
 /// Posted by the encoder thread with a `Box<(String, PathBuf)>`: the
 /// source it worked on and the light copy to play.
 pub const WM_WALLPAPER_LIGHT: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 70;
@@ -36,7 +42,7 @@ type BuildKey = (i32, i32, WallpaperStyle, u32, (u8, u8, u8));
 
 pub struct Wallpaper {
     hwnd: HWND,
-    comp: Rc<Composition>,
+    comp: LiteComposition,
     _win: WindowRoot,
     visual: SpriteVisual,
     /// Only exists for the video style: Media Foundation is not loaded
@@ -49,14 +55,19 @@ pub struct Wallpaper {
     playing: bool,
     /// Holds the animated styles' visuals.
     layer: ContainerVisual,
-    /// Running animations of an animated style, paused with the wallpaper.
-    animations: Vec<AnimationController>,
+    /// What the animated style moves on every frame.
+    movers: Vec<Mover>,
+    /// Seconds the animated style has run (it stops while paused).
+    clock: f64,
+    /// When the clock last moved, while playing.
+    last_tick: Option<Instant>,
     /// The (width, height, style, speed, accent) the animation was built for.
     built: Option<BuildKey>,
 }
 
 impl Wallpaper {
-    pub fn new(hwnd: HWND, comp: Rc<Composition>, cfg: WallpaperConfig) -> Result<Self> {
+    pub fn new(hwnd: HWND, cfg: WallpaperConfig) -> Result<Self> {
+        let comp = LiteComposition::new()?;
         let win = comp.attach(hwnd)?;
         let visual = comp.compositor.CreateSpriteVisual()?;
         visual.SetRelativeSizeAdjustment(Vector2 { x: 1.0, y: 1.0 })?;
@@ -76,7 +87,9 @@ impl Wallpaper {
             parent: None,
             playing: false,
             layer,
-            animations: Vec::new(),
+            movers: Vec::new(),
+            clock: 0.0,
+            last_tick: None,
             built: None,
         };
         w.load()?;
@@ -86,10 +99,6 @@ impl Wallpaper {
         }
         w.check();
         Ok(w)
-    }
-
-    pub fn hwnd(&self) -> HWND {
-        self.hwnd
     }
 
     /// The video player, created on first use.
@@ -212,9 +221,10 @@ impl Wallpaper {
         Ok(())
     }
 
-    /// Builds the animated style for a `w`×`h` monitor. Everything moves in
-    /// the system compositor through key-frame animations, so the Lunar
-    /// process does no work per frame; colors come from the accent.
+    /// Builds the animated style for a `w`×`h` monitor; colors come from
+    /// the accent. It moves 12 times a second from a timer: the system
+    /// compositor then redraws the screen 12 times a second instead of 60,
+    /// and moving a few visuals costs this process next to nothing.
     fn build_animated(&mut self, w: i32, h: i32) -> Result<()> {
         let accent = crate::theme::accent_rgb();
         let key = (w, h, self.cfg.style, (self.cfg.speed * 100.0) as u32, accent);
@@ -222,11 +232,12 @@ impl Wallpaper {
             return Ok(());
         }
         self.layer.Children()?.RemoveAll()?;
-        self.animations.clear();
+        self.movers.clear();
+        self.stop_frames();
         self.playing = false;
         let c = &self.comp.compositor;
         let (w, h) = (w as f32, h as f32);
-        let seconds = |base: f32| Duration { duration: (base / self.cfg.speed * 10_000_000.0) as i64 };
+        let speed = self.cfg.speed.max(0.05);
         let color = |(r, g, b): (u8, u8, u8), a: u8| argb(a, r, g, b);
         let dim = |(r, g, b): (u8, u8, u8), k: f32| ((r as f32 * k) as u8, (g as f32 * k) as u8, (b as f32 * k) as u8);
         let base = c.CreateSpriteVisual()?;
@@ -251,17 +262,8 @@ impl Wallpaper {
                     cloud.SetSize(Vector2 { x: w * 0.9, y: h * 1.1 })?;
                     cloud.SetBrush(&brush)?;
                     self.layer.Children()?.InsertAtTop(&cloud)?;
-                    let anim = c.CreateVector3KeyFrameAnimation()?;
-                    let n = path.len() as f32;
-                    for (k, (px, py)) in path.iter().chain(path.first()).enumerate() {
-                        anim.InsertKeyFrame(k as f32 / n, Vector3 { x: px * w, y: py * h, z: 0.0 })?;
-                    }
-                    anim.SetDuration(seconds(period))?;
-                    anim.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
-                    cloud.StartAnimation(h!("Offset"), &anim)?;
-                    if let Ok(ctl) = cloud.TryGetAnimationController(h!("Offset")) {
-                        self.animations.push(ctl);
-                    }
+                    let path = path.iter().map(|(px, py)| (px * w, py * h)).collect();
+                    self.movers.push(Mover::Cloud { visual: cloud, path, period: period / speed });
                 }
             }
             WallpaperStyle::Gradient | WallpaperStyle::Video => {
@@ -283,21 +285,12 @@ impl Wallpaper {
                 plate.SetRelativeSizeAdjustment(Vector2 { x: 1.0, y: 1.0 })?;
                 plate.SetBrush(&brush)?;
                 self.layer.Children()?.InsertAtTop(&plate)?;
-                let anim = c.CreateScalarKeyFrameAnimation()?;
-                anim.InsertKeyFrameWithEasingFunction(0.0, 0.0, &c.CreateLinearEasingFunction()?)?;
-                anim.InsertKeyFrameWithEasingFunction(1.0, 360.0, &c.CreateLinearEasingFunction()?)?;
-                anim.SetDuration(seconds(90.0))?;
-                anim.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
-                brush.StartAnimation(h!("RotationAngleInDegrees"), &anim)?;
-                if let Ok(ctl) = brush.TryGetAnimationController(h!("RotationAngleInDegrees")) {
-                    self.animations.push(ctl);
-                }
+                self.movers.push(Mover::Turn { brush, period: 90.0 / speed });
             }
         }
-        // Start paused; `check` resumes it when the desktop can be seen.
-        for ctl in &self.animations {
-            let _ = ctl.Pause();
-        }
+        // Drawn where the clock stands; `check` starts the frames when the
+        // desktop can be seen.
+        self.step();
         self.built = Some(key);
         Ok(())
     }
@@ -328,10 +321,16 @@ impl Wallpaper {
             return;
         }
         if self.cfg.style != WallpaperStyle::Video {
-            for ctl in &self.animations {
-                let _ = if play { ctl.Resume() } else { ctl.Pause() };
+            if play {
+                self.last_tick = Some(Instant::now());
+                unsafe {
+                    SetTimer(Some(self.hwnd), TIMER_FRAME, FRAME_MS, None);
+                }
+            } else {
+                self.stop_frames();
             }
             self.playing = play;
+            log::info!("wallpaper: {}", if play { "playing" } else { "paused" });
             return;
         }
         let Some(player) = self.player.clone() else {
@@ -355,7 +354,8 @@ impl Wallpaper {
             self.playing = false;
             // A style change starts from a clean slate.
             let _ = self.layer.Children().and_then(|c| c.RemoveAll());
-            self.animations.clear();
+            self.movers.clear();
+            self.stop_frames();
             self.built = None;
             if let Err(e) = self.load() {
                 log::error!("wallpaper: {e}");
@@ -384,6 +384,14 @@ impl Wallpaper {
             self.use_light(&source, &light);
             return true;
         }
+        if msg == windows::Win32::UI::WindowsAndMessaging::WM_TIMER && wparam.0 == TIMER_FRAME {
+            let now = Instant::now();
+            if let Some(last) = self.last_tick.replace(now) {
+                self.clock += now.duration_since(last).as_secs_f64();
+            }
+            self.step();
+            return true;
+        }
         if msg == windows::Win32::UI::WindowsAndMessaging::WM_TIMER && wparam.0 == TIMER_CHECK {
             self.check();
             return true;
@@ -391,13 +399,52 @@ impl Wallpaper {
         false
     }
 
+    /// Stops moving the animated style.
+    fn stop_frames(&mut self) {
+        self.last_tick = None;
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), TIMER_FRAME);
+        }
+    }
+
+    /// Puts every moving part where the clock says.
+    fn step(&self) {
+        for m in &self.movers {
+            let _ = m.place(self.clock);
+        }
+    }
+
     pub fn shutdown(&mut self) {
+        self.stop_frames();
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_CHECK);
             let _ = ShowWindow(self.hwnd, SW_HIDE);
         }
         self.drop_player();
         desktop::repaint_wallpaper();
+    }
+}
+
+/// A moving part of an animated style.
+enum Mover {
+    /// A cloud gliding through `path` (pixels) once every `period` seconds.
+    Cloud { visual: SpriteVisual, path: Vec<(f32, f32)>, period: f32 },
+    /// A gradient turning once every `period` seconds.
+    Turn { brush: CompositionLinearGradientBrush, period: f32 },
+}
+
+impl Mover {
+    fn place(&self, clock: f64) -> Result<()> {
+        match self {
+            Mover::Cloud { visual, path, period } => {
+                let (x, y) = lunar_core::wallpaper::glide(path, (clock / f64::from(*period)) as f32);
+                visual.SetOffset(Vector3 { x: x.round(), y: y.round(), z: 0.0 })
+            }
+            Mover::Turn { brush, period } => {
+                let turn = (clock / f64::from(*period)).fract() as f32;
+                brush.SetRotationAngleInDegrees(turn * 360.0)
+            }
+        }
     }
 }
 
