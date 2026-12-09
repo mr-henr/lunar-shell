@@ -143,7 +143,11 @@ impl Tray {
         let found = self.icons.iter().position(|i| i.same(c));
         match (c.message, found) {
             (NIM_ADD, Some(_)) => false,
-            (NIM_ADD, None) => {
+            // Apps that already added their icon to Explorer's tray only
+            // send changes to a host started later (the forwarded call
+            // succeeds, so they never re-add): a change with an icon for an
+            // unknown entry adds it.
+            (NIM_ADD, None) | (NIM_MODIFY, None) if c.message == NIM_ADD || c.flags & NIF_ICON != 0 => {
                 let mut icon = Icon {
                     hwnd: c.hwnd,
                     uid: c.uid,
@@ -270,6 +274,17 @@ mod tests {
         assert!(!t.apply(&parse(&payload(NIM_DELETE, 1, 1, 0, 0, "")).unwrap()));
         assert!(t.retain_alive(|h| h != 2));
         assert!(t.icons.is_empty());
+    }
+
+    #[test]
+    fn a_change_with_an_icon_adds_an_unknown_entry() {
+        let mut tray = Tray::default();
+        let modify = parse(&payload(NIM_MODIFY, 0x10, 7, NIF_TIP, 0, "tip")).unwrap();
+        assert!(!tray.apply(&modify));
+        let modify = parse(&payload(NIM_MODIFY, 0x10, 7, NIF_ICON | NIF_TIP, 0x55, "tip")).unwrap();
+        assert!(tray.apply(&modify));
+        assert_eq!(tray.visible().count(), 1);
+        assert_eq!(tray.icons[0].tip, "tip");
     }
 
     #[test]

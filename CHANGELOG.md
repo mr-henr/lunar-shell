@@ -211,6 +211,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Tray icons: apps that had already added their icon to Explorer's tray
+  only send changes to Lunar's host; a change that carries an icon for an
+  unknown entry now adds it.
+
 - Glass strength and color changes reach every panel at once (settings,
   widgets and others kept the old tint until Lunar restarted), and a weak
   glass setting keeps a minimum tint so text stays readable over a light

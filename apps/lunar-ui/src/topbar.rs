@@ -389,6 +389,9 @@ impl TopBar {
             let px = (TRAY_ICON * self.scale).round() as u32;
             let image = icons::hicon_to_pixels(HICON(handle as usize as *mut _))
                 .and_then(|p| self.comp.graphics.image_brush(p.width, p.height, &p.bgra, px).ok());
+            if image.is_none() {
+                log::info!("tray icon {handle:#x}: image could not be read");
+            }
             self.tray_images.insert(handle, image);
         }
         self.tray_images.get(&handle).cloned().flatten()
@@ -413,8 +416,11 @@ impl TopBar {
         // Forget images of handles no icon uses any more.
         let used: Vec<u32> = self.tray.icons.iter().map(|i| i.icon).collect();
         self.tray_images.retain(|h, _| used.contains(h));
-        if changed && !self.hidden {
-            self.render();
+        if changed {
+            log::debug!("tray: {} icons, {} visible", self.tray.icons.len(), self.tray.visible().count());
+            if !self.hidden {
+                self.render();
+            }
         }
     }
 

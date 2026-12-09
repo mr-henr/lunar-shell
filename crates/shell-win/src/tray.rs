@@ -87,7 +87,26 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             if copy.dwData == COPY_TRAY && !copy.lpData.is_null() {
                 // SAFETY: `lpData` points at `cbData` bytes for this call.
                 let data = unsafe { std::slice::from_raw_parts(copy.lpData as *const u8, copy.cbData as usize) };
-                if let Some(cmd) = tray::parse(data) {
+                let parsed = tray::parse(data);
+                if seen < 12 {
+                    match &parsed {
+                        Some(c) => log::info!(
+                            "tray host: message {} is call {} flags {:#x} icon {:#x} state {:#x}/{:#x}",
+                            seen + 1,
+                            c.message,
+                            c.flags,
+                            c.icon,
+                            c.state,
+                            c.state_mask
+                        ),
+                        None => log::info!(
+                            "tray host: message {} not understood, starts {:02x?}",
+                            seen + 1,
+                            &data[..data.len().min(16)]
+                        ),
+                    }
+                }
+                if let Some(cmd) = parsed {
                     PENDING.with(|p| p.borrow_mut().push(cmd));
                     let notify = NOTIFY.load(Ordering::Relaxed);
                     unsafe {
