@@ -31,6 +31,7 @@ pub mod power;
 pub mod prefs;
 pub mod radios;
 pub mod recent;
+pub mod recycle;
 pub mod sysinfo;
 pub mod taskbar;
 pub mod thumbnail;

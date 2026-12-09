@@ -17,11 +17,12 @@ use ui_kit::surface::{TextStyle, Weight};
 use ui_kit::{argb, Composition, Vector2, Vector3, WindowRoot};
 use windows::core::Result;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, GetCursorPos, GetWindowThreadProcessId, IsWindow, KillTimer, PostMessageW, SetTimer,
     SetWindowPos, ShowWindow, HICON, HWND_TOPMOST, SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE, WM_APP, WM_LBUTTONUP,
-    WM_RBUTTONUP, WM_TIMER,
+    WM_MOUSEWHEEL, WM_RBUTTONUP, WM_TIMER,
 };
 use windows::UI::Composition::{CompositionSurfaceBrush, SpriteVisual};
 
@@ -39,6 +40,10 @@ const GLYPH_VOLUME: char = '\u{E767}';
 const GLYPH_BELL: char = '\u{EA8F}';
 const GLYPH_WIDGETS: char = '\u{F0E2}';
 const GLYPH_TIMER: char = '\u{E916}';
+const GLYPH_BRIGHTNESS: char = '\u{E706}';
+/// The brightness is read again this often (in stats ticks) while the bar
+/// shows it: WMI and DDC/CI are slow, so not every tick.
+const BRIGHTNESS_EVERY: u32 = 15;
 
 /// Tray icon changes, posted by `shell_win::tray`.
 pub const WM_TOPBAR_TRAY: u32 = WM_APP + 13;
@@ -54,6 +59,7 @@ enum Zone {
     Pomodoro,
     Stats,
     Disk,
+    Brightness,
     Clock,
     QuickSettings,
     Notifications,
@@ -67,6 +73,13 @@ pub struct TopBar {
     glass: Glass,
     stats: SpriteVisual,
     disk: SpriteVisual,
+    brightness_icon: SpriteVisual,
+    brightness_text: SpriteVisual,
+    brightness: Option<u32>,
+    /// Scroll steps over the brightness, for the host to apply.
+    brightness_steps: i32,
+    /// Ticks until the brightness is read again; 0 asks now.
+    brightness_due: u32,
     clock: SpriteVisual,
     quick: SpriteVisual,
     bell: SpriteVisual,
@@ -106,6 +119,7 @@ impl TopBar {
         };
         let (stats, clock, quick, bell) = (sprite()?, sprite()?, sprite()?, sprite()?);
         let (widgets, pomodoro, pomodoro_icon, disk) = (sprite()?, sprite()?, sprite()?, sprite()?);
+        let (brightness_icon, brightness_text) = (sprite()?, sprite()?);
         let mut bar = Self {
             hwnd,
             comp: comp.clone(),
@@ -114,6 +128,11 @@ impl TopBar {
             glass,
             stats,
             disk,
+            brightness_icon,
+            brightness_text,
+            brightness: None,
+            brightness_steps: 0,
+            brightness_due: 0,
             clock,
             quick,
             bell,
@@ -283,6 +302,16 @@ impl TopBar {
                 let text = format!("{} {}%", sysinfo::system_drive(), sysinfo::disk_load());
                 Some(self.put_text(&self.disk, &text, TEXT_FONT, 12.0, Weight::Regular, 215)?.0)
             }
+            BarItem::Brightness => match self.brightness {
+                Some(pct) => {
+                    let icon = GLYPH_BRIGHTNESS.to_string();
+                    let (iw, _) = self.put_text(&self.brightness_icon, &icon, ICON_FONT, 12.5, Weight::Regular, 225)?;
+                    let text = format!("{pct}%");
+                    let (tw, _) = self.put_text(&self.brightness_text, &text, TEXT_FONT, 12.0, Weight::Regular, 215)?;
+                    Some(iw + 5.0 * s + tw)
+                }
+                None => None,
+            },
             BarItem::Tray => {
                 let count = self.tray_icons().len();
                 let (size, gap) = ((TRAY_ICON * s).round(), TRAY_GAP * s);
@@ -329,6 +358,12 @@ impl TopBar {
             BarItem::Disk => {
                 show(self, &self.disk, x)?;
                 Zone::Disk
+            }
+            BarItem::Brightness => {
+                show(self, &self.brightness_icon, x)?;
+                let iw = self.brightness_icon.Size()?.x;
+                show(self, &self.brightness_text, x + iw + 5.0 * s)?;
+                Zone::Brightness
             }
             BarItem::Clock => {
                 show(self, &self.clock, x)?;
@@ -459,7 +494,7 @@ impl TopBar {
 
     fn schedule_stats(&self) {
         unsafe {
-            if self.cfg.show_cpu || self.cfg.show_ram {
+            if self.cfg.show_cpu || self.cfg.show_ram || self.shows_brightness() {
                 SetTimer(Some(self.hwnd), TIMER_STATS, STATS_INTERVAL_MS, None);
             } else {
                 let _ = KillTimer(Some(self.hwnd), TIMER_STATS);
@@ -485,7 +520,7 @@ impl TopBar {
                 launch::open("explorer.exe", Some("shell:MyComputerFolder"));
             }
             Zone::Clock | Zone::Notifications => keyboard::send_win_combo(b'N' as u16),
-            Zone::QuickSettings => self.controls_requested = true,
+            Zone::QuickSettings | Zone::Brightness => self.controls_requested = true,
             Zone::Widgets | Zone::Pomodoro => self.widgets_requested = true,
         }
     }
@@ -499,6 +534,48 @@ impl TopBar {
     /// True once after the widgets button (or the pomodoro) was clicked.
     pub fn take_widgets_request(&mut self) -> bool {
         std::mem::take(&mut self.widgets_requested)
+    }
+
+    /// Whether the bar shows the brightness item.
+    fn shows_brightness(&self) -> bool {
+        self.cfg.left.contains(&BarItem::Brightness) || self.cfg.right.contains(&BarItem::Brightness)
+    }
+
+    /// The screen brightness to show; `None` hides the item.
+    pub fn set_brightness(&mut self, pct: Option<u32>) {
+        if pct != self.brightness {
+            self.brightness = pct;
+            if !self.hidden && self.shows_brightness() {
+                self.render();
+            }
+        }
+    }
+
+    /// True once when the brightness should be read again.
+    pub fn take_brightness_refresh(&mut self) -> bool {
+        if !self.shows_brightness() || self.brightness_due > 0 {
+            return false;
+        }
+        self.brightness_due = BRIGHTNESS_EVERY;
+        true
+    }
+
+    /// Scroll steps over the brightness since the last call (up is positive).
+    pub fn take_brightness_steps(&mut self) -> i32 {
+        std::mem::take(&mut self.brightness_steps)
+    }
+
+    fn on_wheel(&mut self, screen_x: i32, delta: i16) {
+        let mut pt = POINT { x: screen_x, y: 0 };
+        unsafe {
+            let _ = ScreenToClient(self.hwnd, &mut pt);
+        }
+        let x = pt.x as f32;
+        let over = self.zones.iter().any(|(a, b, z)| *z == Zone::Brightness && x >= *a && x <= *b);
+        if over && delta != 0 {
+            // One step per notch; a fine-grained wheel still gives one.
+            self.brightness_steps += delta.signum() as i32 * (delta.unsigned_abs() as i32 / 120).max(1);
+        }
     }
 
     /// Shows or hides the widgets button.
@@ -573,6 +650,7 @@ impl TopBar {
                 }
             }
             WM_TIMER if wparam.0 == TIMER_STATS => {
+                self.brightness_due = self.brightness_due.saturating_sub(1);
                 self.prune_tray();
                 self.cpu_pct = self.cpu.sample();
                 if !self.hidden {
@@ -580,6 +658,10 @@ impl TopBar {
                 }
             }
             WM_LBUTTONUP => self.on_click((lparam.0 & 0xFFFF) as u16 as i16 as f32, false),
+            WM_MOUSEWHEEL => {
+                let x = (lparam.0 & 0xFFFF) as u16 as i16 as i32;
+                self.on_wheel(x, ((wparam.0 >> 16) & 0xFFFF) as u16 as i16);
+            }
             WM_RBUTTONUP => self.on_click((lparam.0 & 0xFFFF) as u16 as i16 as f32, true),
             WM_TOPBAR_TRAY => self.on_tray_commands(),
             WM_TOPBAR_APPBAR if wparam.0 as u32 == 1 => self.on_display_change(),

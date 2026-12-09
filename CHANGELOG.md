@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Recycle Bin at the end of the dock (`[dock] trash`, on by default):
+  shows whether it is empty, opens on click, takes dropped files and
+  empties from its menu.
+- `brightness` top bar item: the screen brightness, changed with the
+  mouse wheel; read every 30 s while it is on the bar.
 - Widgets: the weather card is followed by the next six hours (time,
   sky and temperature), fetched in the same Open-Meteo request.
 - Notification counts on dock icons (`[dock] badges`, on by default):

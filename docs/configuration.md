@@ -78,6 +78,7 @@ turned off or Lunar quits, the normal Windows wallpaper is repainted.
 | `this_display_only` | bool | `false` | | Show only windows on the dock's monitor. Apps whose windows are all on other monitors leave the dock; pinned apps stay without the running dot. The dock updates when a window is dragged to another monitor |
 | `power_button` | bool | `true` | A button at the start of the dock (a tile in the accent color) that opens the power options: lock, sign out, sleep, hibernate (where Windows allows them), restart and shut down |
 | `badges` | bool | `true` | A red count on an app's icon for its notifications in the action center. Needs notification access, like the island's notifications |
+| `trash` | bool | `true` | The Recycle Bin at the end of the dock: its icon shows whether it is empty, a click opens it, files dropped on it go to it, and its menu empties it (with Windows' confirmation) |
 | `icon_size` | number | `48` | 16 to 256 | Icon size at rest, in logical pixels |
 | `spacing` | number | `6` | 0 to 64 | Gap between icons |
 | `padding` | number | `8` | 0 to 64 | Gap between plate edge and icons |
@@ -126,6 +127,7 @@ dropped, the left part wins); an item left out of both lists is hidden:
 | `clock` | Date and time | Notification center (`Win + N`) |
 | `quick` | Wi-Fi and volume | Lunar control center |
 | `notifications` | Bell | Notification center (`Win + N`) |
+| `brightness` | Screen brightness, on laptops and DDC/CI monitors (read every 30 s) | Lunar control center; scroll to change by 5% |
 
 Settings > Top bar and island arranges both lists: click an item to move it
 left or right (past the inner end it crosses to the other part), send it to

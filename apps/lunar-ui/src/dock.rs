@@ -12,11 +12,11 @@ use shell_win::dragdrop::{self, DropEvent, DropKind, ACCEPT, REFUSE};
 use shell_win::frames::FrameClock;
 use shell_win::monitors;
 use shell_win::windows_list::{self, AppWindow};
-use shell_win::{apps, icons, keyboard, launch, taskbar};
+use shell_win::{apps, icons, keyboard, launch, recycle, taskbar};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use ui_kit::glass::{Glass, GlassStyle};
 use ui_kit::rounded::Rounded;
 use ui_kit::surface::{TextStyle, Weight};
@@ -30,10 +30,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowRect,
-    IsZoomed, KillTimer, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TrackPopupMenu, HWND_TOPMOST,
-    MF_SEPARATOR, MF_STRING, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE,
-    TPM_BOTTOMALIGN, TPM_LEFTBUTTON, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, EnableMenuItem, GetClassNameW, GetCursorPos, GetForegroundWindow,
+    GetWindowRect, IsZoomed, KillTimer, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TrackPopupMenu,
+    HWND_TOPMOST, MF_GRAYED, MF_SEPARATOR, MF_STRING, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
+    SW_HIDE, SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_LEFTBUTTON, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP,
 };
 use windows::UI::Composition::{
     CompositionBrush, CompositionSurfaceBrush, ContainerVisual, ImplicitAnimationCollection, SpriteVisual, Visual,
@@ -88,6 +88,8 @@ const CMD_SETTINGS: usize = 13;
 const CMD_QUIT: usize = 12;
 const CMD_ADD_SPACER: usize = 14;
 const CMD_ADD_SEPARATOR: usize = 15;
+const CMD_OPEN_TRASH: usize = 16;
+const CMD_EMPTY_TRASH: usize = 17;
 /// Power menu entries: this plus their index in `power::available()`.
 const CMD_POWER: usize = 100;
 
@@ -125,6 +127,8 @@ struct Incoming {
     paths: Vec<PathBuf>,
     /// Pointer along the dock axis, while over the dock.
     pos: Option<f32>,
+    /// Over the Recycle Bin: dropping sends the files there.
+    on_trash: bool,
 }
 
 /// The app name shown next to the icon under the cursor.
@@ -181,6 +185,9 @@ thread_local! {
 
 /// The dock item that opens the power menu (`dock.power_button`).
 const POWER_KEY: &str = "lunar:power";
+const TRASH_KEY: &str = "lunar:trash";
+/// The Recycle Bin is asked whether it is empty at most this often.
+const TRASH_POLL: Duration = Duration::from_secs(2);
 
 /// The power button's icon: a rounded tile in `tile` color holding a 2 x 2
 /// grid of white panes, as premultiplied BGRA pixels, `size` x `size`.
@@ -312,6 +319,9 @@ pub struct Dock {
     badge_items: Vec<String>,
     badge_counts: Vec<lunar_core::badges::AppCount>,
     badge_on: bool,
+    /// Recycle Bin state, and when it was last asked.
+    trash_empty: Option<bool>,
+    trash_checked: Option<Instant>,
     /// Extra window thickness, beyond the magnified icons, for the label.
     label_room: f32,
     press: Option<Press>,
@@ -415,6 +425,8 @@ impl Dock {
             badge_items: Vec::new(),
             badge_counts: Vec::new(),
             badge_on: false,
+            trash_empty: None,
+            trash_checked: None,
             label_room: 0.0,
             press: None,
             incoming: None,
@@ -710,6 +722,16 @@ impl Dock {
             }
             return brush;
         }
+        if key == TRASH_KEY {
+            let size = (self.metrics.icon * self.metrics.max_scale).ceil() as u32;
+            let brush: Option<CompositionBrush> = icons::for_shell_item(recycle::PARSING_NAME, size as i32)
+                .and_then(|px| self.comp.graphics.image_brush(px.width, px.height, &px.bgra, size).ok())
+                .and_then(|b| b.cast().ok());
+            if let Some(b) = &brush {
+                self.icon_cache.insert(key.to_string(), b.clone());
+            }
+            return brush;
+        }
         match config::tile_of(path) {
             Some(DockTile::Spacer) => return None,
             Some(DockTile::Separator) => {
@@ -841,6 +863,7 @@ impl Dock {
         let previous_order: Vec<String> = old.iter().map(|i| i.key.clone()).collect();
         let mut next: Vec<Item> = Vec::new();
         let power_old = old.iter().position(|i| i.key == POWER_KEY).map(|i| old.remove(i));
+        let trash_old = old.iter().position(|i| i.key == TRASH_KEY).map(|i| old.remove(i));
         let mut take_old = |key: &str| old.iter().position(|i| i.key == key).map(|i| old.remove(i));
 
         let pinned = self.cfg.pinned.clone();
@@ -945,7 +968,64 @@ impl Dock {
         if let Some(it) = power {
             next.insert(0, it);
         }
+        if let Some(it) = self.trash_item(trash_old) {
+            next.push(it);
+        }
         self.items = next;
+    }
+
+    /// The Recycle Bin item when it is on, with its icon following whether
+    /// the bin is empty.
+    fn trash_item(&mut self, old: Option<Item>) -> Option<Item> {
+        if !self.cfg.dock.trash {
+            if let Some(it) = old {
+                self.drop_item(&it);
+            }
+            self.trash_empty = None;
+            return None;
+        }
+        let due = self.trash_checked.is_none_or(|t| t.elapsed() >= TRASH_POLL);
+        let mut changed = false;
+        if due {
+            self.trash_checked = Some(Instant::now());
+            let empty = recycle::is_empty();
+            changed = self.trash_empty.is_some_and(|e| e != empty);
+            self.trash_empty = Some(empty);
+        }
+        let name = tr(self.lang, Text::RecycleBin).to_string();
+        match old {
+            Some(mut it) => {
+                it.name = name;
+                if changed {
+                    self.icon_cache.remove(TRASH_KEY);
+                    if let Some(b) = self.brush_for(TRASH_KEY, "", None) {
+                        let _ = it.visual.SetBrush(&b);
+                    }
+                }
+                Some(it)
+            }
+            None => self
+                .new_item(ItemSpec {
+                    key: TRASH_KEY.into(),
+                    path: String::new(),
+                    args: None,
+                    name,
+                    pinned: false,
+                    hwnd: None,
+                })
+                .map_err(|e| log::warn!("could not create the Recycle Bin: {e}"))
+                .ok(),
+        }
+    }
+
+    /// Whether main-axis position `pos` is over the Recycle Bin at rest.
+    fn over_trash(&self, pos: f32) -> bool {
+        let n = self.items.len();
+        if n == 0 || self.items[n - 1].key != TRASH_KEY {
+            return false;
+        }
+        let l = layout::compute(n, &self.metrics, self.axis_len, None);
+        (pos - l.items[n - 1].center).abs() <= self.metrics.slot() / 2.0
     }
 
     // --------------------------------------------------------------- render
@@ -1094,7 +1174,11 @@ impl Dock {
 
     /// Where dropped files would be pinned: a slot within the pinned group.
     fn incoming_slot(&self) -> Option<usize> {
-        let pos = self.incoming.as_ref()?.pos?;
+        let incoming = self.incoming.as_ref()?;
+        if incoming.on_trash {
+            return None;
+        }
+        let pos = incoming.pos?;
         let slot = layout::slot_at(self.items.len() + 1, &self.metrics, self.axis_len, pos);
         Some(slot.min(self.pinned_count()))
     }
@@ -1558,7 +1642,7 @@ impl Dock {
         if p.index >= n {
             return;
         }
-        if self.items[p.index].key == POWER_KEY {
+        if self.items[p.index].key == POWER_KEY || self.items[p.index].key == TRASH_KEY {
             return;
         }
         let to = layout::slot_at(n, &self.metrics, self.axis_len, p.main);
@@ -1614,7 +1698,7 @@ impl Dock {
                 if paths.is_empty() {
                     return REFUSE;
                 }
-                self.incoming = Some(Incoming { paths, pos: None });
+                self.incoming = Some(Incoming { paths, pos: None, on_trash: false });
                 self.drop_over(local)
             }
             DropKind::Over => self.drop_over(local),
@@ -1625,6 +1709,15 @@ impl Dock {
                 REFUSE
             }
             DropKind::Drop => {
+                if self.incoming.as_ref().is_some_and(|i| i.on_trash) {
+                    let paths = self.incoming.take().map(|i| i.paths).unwrap_or_default();
+                    recycle::move_to_bin(self.hwnd, &paths);
+                    self.trash_checked = None;
+                    self.sync_items();
+                    self.render();
+                    self.settle();
+                    return ACCEPT;
+                }
                 let at = self.incoming_slot();
                 let incoming = self.incoming.take();
                 let (Some(at), Some(incoming)) = (at, incoming) else {
@@ -1653,8 +1746,10 @@ impl Dock {
 
     fn drop_over(&mut self, local: (i32, i32)) -> isize {
         let main = self.main_axis(local);
+        let on_trash = self.over_trash(main);
         let Some(incoming) = self.incoming.as_mut() else { return REFUSE };
         incoming.pos = Some(main);
+        incoming.on_trash = on_trash;
         self.cursor = None;
         self.expanded = true;
         self.render();
@@ -1868,6 +1963,10 @@ impl Dock {
         if config::tile_of(&it.key).is_some() {
             return;
         }
+        if it.key == TRASH_KEY {
+            launch::open("explorer.exe", Some("shell:RecycleBinFolder"));
+            return;
+        }
         if middle || it.windows.is_empty() {
             if !it.path.is_empty() {
                 launch::open(&it.path, it.args.as_deref());
@@ -1896,7 +1995,18 @@ impl Dock {
                 let _ = AppendMenuW(menu, MF_STRING, id, windows::core::PCWSTR(t.as_ptr()));
             }
         };
-        if let Some(i) = target.filter(|&i| self.items[i].key != POWER_KEY) {
+        if target.is_some_and(|i| self.items[i].key == TRASH_KEY) {
+            add(CMD_OPEN_TRASH, tr(self.lang, Text::OpenRecycleBin));
+            add(CMD_EMPTY_TRASH, tr(self.lang, Text::EmptyRecycleBin));
+            if self.trash_empty == Some(true) {
+                unsafe {
+                    let _ = EnableMenuItem(menu, CMD_EMPTY_TRASH as u32, MF_GRAYED);
+                }
+            }
+            unsafe {
+                let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+            }
+        } else if let Some(i) = target.filter(|&i| self.items[i].key != POWER_KEY) {
             let it = &self.items[i];
             let tile = config::tile_of(&it.key).is_some();
             let pin_text = match (tile, it.pinned) {
@@ -2007,6 +2117,14 @@ impl Dock {
                 }
                 self.schedule_refresh();
             }
+            (CMD_OPEN_TRASH, _) => {
+                launch::open("explorer.exe", Some("shell:RecycleBinFolder"));
+            }
+            (CMD_EMPTY_TRASH, _) => {
+                recycle::empty(self.hwnd);
+                self.trash_checked = None;
+                self.schedule_refresh();
+            }
             (CMD_ADD_SPACER, _) => self.add_tile(DockTile::Spacer, target),
             (CMD_ADD_SEPARATOR, _) => self.add_tile(DockTile::Separator, target),
             (CMD_EDIT_CONFIG, _) => {
@@ -2035,7 +2153,7 @@ impl Dock {
         let mut changed = false;
         for i in 0..self.items.len() {
             let it = &self.items[i];
-            let n = if on && it.key != POWER_KEY && config::tile_of(&it.key).is_none() {
+            let n = if on && it.key != POWER_KEY && it.key != TRASH_KEY && config::tile_of(&it.key).is_none() {
                 lunar_core::badges::count_for(&it.name, &it.path, counts)
             } else {
                 0
@@ -2104,7 +2222,7 @@ impl Dock {
 
     fn toggle_pin(&mut self, i: usize) {
         let it = &self.items[i];
-        if it.key == POWER_KEY {
+        if it.key == POWER_KEY || it.key == TRASH_KEY {
             return;
         }
         if it.pinned {

@@ -397,6 +397,14 @@ impl App {
             let open_widgets = bar.take_widgets_request();
             bar.set_widgets_button(self.cfg.widgets.enabled);
             bar.set_pomodoro(self.widgets.topbar_label());
+            if bar.take_brightness_refresh() {
+                self.controls.refresh();
+            }
+            let steps = bar.take_brightness_steps();
+            if steps != 0 {
+                self.controls.adjust_brightness(steps * 5);
+            }
+            bar.set_brightness(self.controls.brightness());
             if open_widgets {
                 self.toggle_widgets();
             }

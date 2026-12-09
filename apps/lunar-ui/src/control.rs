@@ -202,6 +202,29 @@ impl ControlCenter {
         }
     }
 
+    /// Screen brightness as last read or set; `None` when no screen can
+    /// be controlled (or it was not read yet).
+    pub fn brightness(&self) -> Option<u32> {
+        self.brightness.or(self.state.brightness)
+    }
+
+    /// Asks the worker to read the radios and the brightness again.
+    pub fn refresh(&self) {
+        self.service.send(Request::Refresh);
+    }
+
+    /// Changes the brightness by `delta` percent (from the top bar).
+    pub fn adjust_brightness(&mut self, delta: i32) {
+        let Some(now) = self.brightness() else { return };
+        let pct = (now as i32 + delta).clamp(0, 100) as u32;
+        self.brightness = Some(pct);
+        self.state.brightness = Some(pct);
+        self.service.send(Request::SetBrightness(pct));
+        if self.visible {
+            self.render();
+        }
+    }
+
     pub fn show(&mut self) {
         self.service.send(Request::Refresh);
         if let Some(v) = &self.volume {

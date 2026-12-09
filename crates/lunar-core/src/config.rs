@@ -53,11 +53,13 @@ pub enum BarItem {
     Quick,
     /// Opens Windows' notification center.
     Notifications,
+    /// Screen brightness (laptops and DDC/CI monitors); scroll to change.
+    Brightness,
 }
 
 impl BarItem {
     /// Every item, in the order the settings offer them.
-    pub const ALL: [BarItem; 8] = [
+    pub const ALL: [BarItem; 9] = [
         BarItem::Widgets,
         BarItem::Pomodoro,
         BarItem::Stats,
@@ -65,6 +67,7 @@ impl BarItem {
         BarItem::Tray,
         BarItem::Clock,
         BarItem::Quick,
+        BarItem::Brightness,
         BarItem::Notifications,
     ];
 
@@ -79,6 +82,7 @@ impl BarItem {
             BarItem::Clock => "clock",
             BarItem::Quick => "quick",
             BarItem::Notifications => "notifications",
+            BarItem::Brightness => "brightness",
         }
     }
 
@@ -298,6 +302,9 @@ pub struct DockConfig {
     /// A red count on an app's icon for its notifications in the action
     /// center (needs notification access, like the island).
     pub badges: bool,
+    /// The Recycle Bin at the end of the dock: shows whether it is empty,
+    /// opens it, takes dropped files and empties from its menu.
+    pub trash: bool,
 }
 
 impl Default for DockConfig {
@@ -332,6 +339,7 @@ impl Default for DockConfig {
             this_display_only: false,
             power_button: true,
             badges: true,
+            trash: true,
         }
     }
 }
