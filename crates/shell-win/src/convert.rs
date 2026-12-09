@@ -484,7 +484,11 @@ pub fn light_wallpaper(
         profile.SetAudio(None)?;
         let transcoder = MediaTranscoder::new()?;
         transcoder.SetHardwareAccelerationEnabled(hardware)?;
-        let prepared = transcoder.PrepareFileTranscodeAsync(&input, output, &profile)?.join()?;
+        // Streams, not files: the file path of the transcoder asks for
+        // opportunistic locks that fail while the video is playing.
+        let source = input.OpenAsync(windows::Storage::FileAccessMode::Read)?.join()?;
+        let sink = output.OpenAsync(windows::Storage::FileAccessMode::ReadWrite)?.join()?;
+        let prepared = transcoder.PrepareStreamTranscodeAsync(&source, &sink, &profile)?.join()?;
         if !prepared.CanTranscode()? {
             let reason = prepared.FailureReason()?;
             return Err(windows::core::Error::new(
@@ -492,7 +496,11 @@ pub fn light_wallpaper(
                 format!("cannot transcode ({reason:?})"),
             ));
         }
-        prepared.TranscodeAsync()?.join()
+        let done = prepared.TranscodeAsync()?.join();
+        let _ = sink.FlushAsync().and_then(|f| f.join());
+        let _ = sink.Close();
+        let _ = source.Close();
+        done
     };
     // Some drivers refuse a hardware encode (for example with a frame rate
     // change): the software encoder then does it, more slowly.

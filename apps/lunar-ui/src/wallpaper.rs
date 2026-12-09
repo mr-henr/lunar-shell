@@ -72,6 +72,8 @@ pub struct Wallpaper {
     unseen_since: Option<Instant>,
     /// The video player was let go while unseen; it comes back on play.
     released: bool,
+    /// Where the video was when it was let go, to go on from there.
+    resume_at: Option<windows::Foundation::TimeSpan>,
     /// The (width, height, style, speed, accent) the animation was built for.
     built: Option<BuildKey>,
 }
@@ -104,6 +106,7 @@ impl Wallpaper {
             light: None,
             unseen_since: None,
             released: false,
+            resume_at: None,
             built: None,
         };
         w.load()?;
@@ -143,6 +146,7 @@ impl Wallpaper {
 
     fn load(&mut self) -> Result<()> {
         self.light = None;
+        self.resume_at = None;
         self.released = false;
         let path = self.cfg.video.trim().to_string();
         if self.cfg.style != WallpaperStyle::Video || path.is_empty() || !std::path::Path::new(&path).is_file() {
@@ -349,6 +353,7 @@ impl Wallpaper {
     /// decoder, its frames and their surfaces are freed.
     fn release(&mut self) {
         log::info!("wallpaper: unseen for a while; releasing the video");
+        self.resume_at = self.player.as_ref().and_then(|p| p.PlaybackSession().and_then(|s| s.Position()).ok());
         self.drop_player();
         self.released = true;
         shell_win::sysinfo::compact_heap();
@@ -452,6 +457,17 @@ impl Wallpaper {
         if msg == windows::Win32::UI::WindowsAndMessaging::WM_TIMER && wparam.0 == TIMER_REVEAL {
             unsafe {
                 let _ = KillTimer(Some(self.hwnd), TIMER_REVEAL);
+            }
+            // Opened by now: go on from where it was let go, then show it
+            // once that frame is drawn.
+            if let Some(at) = self.resume_at.take() {
+                if let Some(session) = self.player.as_ref().and_then(|p| p.PlaybackSession().ok()) {
+                    let _ = session.SetPosition(at);
+                }
+                unsafe {
+                    SetTimer(Some(self.hwnd), TIMER_REVEAL, 150, None);
+                }
+                return true;
             }
             let _ = self.visual.SetIsVisible(self.cfg.style == WallpaperStyle::Video);
             return true;

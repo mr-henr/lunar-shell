@@ -205,13 +205,14 @@ impl Previews {
                     size: 12.5 * s,
                     weight: Weight::Regular,
                     color: if win.minimized { crate::theme::ink(150) } else { crate::theme::ink(235) },
-                    max_width: tw - (CLOSE + GAP) * s * 2.0,
+                    // Starts at the left edge and stops before the close button.
+                    max_width: tw - (CLOSE + GAP * 2.0) * s,
                 },
             )?;
             title.SetBrush(&img.brush)?;
             title.SetSize(Vector2 { x: img.width, y: img.height })?;
             title.SetOffset(Vector3 {
-                x: (cx + pad + (tw - img.width) / 2.0).round(),
+                x: (cx + pad + 2.0 * s).round(),
                 y: (cy + pad + th + gap + (title_h - img.height) / 2.0).round(),
                 z: 0.0,
             })?;

@@ -261,8 +261,13 @@ All notable changes to this project are documented here. The format follows
   all of its memory back (Media Foundation and the decoded frames stay
   out of the shell), and the Task Manager shows its cost apart.
 - A video wallpaper hidden for more than 10 seconds (a game, a maximized
-  window, the lock screen) gives its decoder and frames back, and takes
-  them again in under half a second when the desktop shows.
+  window, the lock screen) gives its decoder and frames back (about 10 MB
+  left instead of 180), and when the desktop shows again it goes on from
+  where it was.
+- The light copy of a wallpaper video works while the video plays: it
+  reads and writes streams instead of files, whose locks the transcoder
+  could not get.
+- The title of a window preview stops before its close button.
 - The aurora and gradient wallpapers move 12 times a second instead of
   60, a fifth of the work for the system compositor.
 - A video's sound track is dropped by the light copy (a muted track is
