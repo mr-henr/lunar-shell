@@ -171,8 +171,10 @@ pub const SECTIONS: &[Section] = &[
                 w("Hover effect", "Efeito ao passar o mouse"),
                 &[
                     ("magnify", w("Magnify", "Ampliar")),
+                    ("subtle", w("Subtle", "Sutil")),
                     ("lift", w("Lift", "Erguer")),
                     ("glow", w("Glow", "Brilho")),
+                    ("windows", w("Windows", "Windows")),
                     ("none", w("None", "Nenhum")),
                 ],
             ),

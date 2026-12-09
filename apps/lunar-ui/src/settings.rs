@@ -324,10 +324,21 @@ impl SettingsWindow {
                 }
                 Control::Choice(options) => {
                     let current = value.as_ref().and_then(|v| v.as_str()).unwrap_or_default().to_string();
-                    let mut widths = Vec::with_capacity(options.len());
-                    for (_, words) in options {
-                        widths.push(self.measure(label(words), 12.5, false, white(230))?.0 + 20.0 * s);
-                    }
+                    // Shrink the segments until they fit beside the label.
+                    let (lw, _) = self.measure(label(&row.label), 14.0, false, white(230))?;
+                    let room = x1 - (x0 + lw + 16.0 * s);
+                    let (mut size, mut inner) = (12.5, 20.0 * s);
+                    let widths = loop {
+                        let mut widths = Vec::with_capacity(options.len());
+                        for (_, words) in options {
+                            widths.push(self.measure(label(words), size, false, white(230))?.0 + inner);
+                        }
+                        if widths.iter().sum::<f32>() <= room || size <= 10.0 {
+                            break widths;
+                        }
+                        size -= 0.5;
+                        inner = (inner - 2.0 * s).max(10.0 * s);
+                    };
                     let total: f32 = widths.iter().sum();
                     let sh = 26.0 * s;
                     let top = y + (rh - sh) / 2.0;
@@ -339,10 +350,10 @@ impl SettingsWindow {
                         if picked {
                             self.rect(seg, 6.0 * s, accent(200))?;
                         }
-                        let (tw, th) = self.measure(label(words), 12.5, picked, white(235))?;
+                        let (tw, th) = self.measure(label(words), size, picked, white(235))?;
                         self.text(
                             label(words),
-                            12.5,
+                            size,
                             picked,
                             white(235),
                             x + (sw - tw) / 2.0,

@@ -11,6 +11,11 @@ All notable changes to this project are documented here. The format follows
 - Arrange the top bar like a KDE panel: `[topbar] left` and `right` list
   its items in order, and Settings > Top bar and island moves, removes and
   adds them with a click. New `disk` item shows the system drive's use.
+- Two more dock hover effects (`[dock] highlight`, also in Settings >
+  Dock): `subtle`, a gentle growth of the icon and its nearest neighbors,
+  and `windows`, a plate under the icon that dips while pressed, like the
+  Windows taskbar. `magnify` stays the default.
+- Settings: choice rows shrink their text to fit beside the label.
 - Spaces and separators in the dock (right-click > Add a space / Add a
   separator), moved and removed like pins.
 - Power button at the start of the dock (`[dock] power_button`, on by

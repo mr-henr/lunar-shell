@@ -84,7 +84,7 @@ turned off or Lunar quits, the normal Windows wallpaper is repainted.
 | `previews` | bool | `true` | | Show live previews of an app's windows when hovering its icon; click one to switch to it, or the × on the hovered card to close it |
 | `preview_delay_ms` | integer | `450` | | Hover time before the previews appear. While they are open, resting 300 ms on another app switches to it, so crossing icons on the way to the panel does not |
 | `preview_middle_click_close` | bool | `false` | | Middle-click on a card closes its window, once the pointer has rested on that card for 0.4 s |
-| `highlight` | string | `"magnify"` | `magnify`, `lift`, `glow`, `none` | Effect on the icon under the cursor: `magnify` grows it and its neighbors (macOS style), `lift` raises only that icon, `glow` slides a soft light behind it, `none` does nothing |
+| `highlight` | string | `"magnify"` | `magnify`, `subtle`, `lift`, `glow`, `windows`, `none` | Effect on the icon under the cursor: `magnify` grows it and its neighbors (macOS style), `subtle` grows only it and its nearest neighbors, by a third of `magnification` (at most 1.25×), `lift` raises only that icon, `glow` slides a soft light behind it, `windows` shows a rounded plate under it and dips it while pressed (Windows taskbar style), `none` does nothing |
 | `magnification` | number | `1.6` | 1.0 to 3.0 | Scale of the icon under the cursor with `highlight = "magnify"`; `1.0` turns it off |
 | `magnify_range` | number | `2.5` | 0.5 to 8 | Icons affected on each side of the cursor |
 | `corner_radius` | number | `18` | 0 to 128 | Plate corner radius |

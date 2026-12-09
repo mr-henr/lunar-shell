@@ -200,8 +200,37 @@ pub enum Highlight {
     Lift,
     /// A soft light glides behind the icon.
     Glow,
+    /// A gentle macOS-style growth: only the icon and its nearest
+    /// neighbors grow, and by a third of `magnification`.
+    Subtle,
+    /// Like the Windows taskbar: a rounded plate under the icon, no growth,
+    /// and the icon dips while pressed.
+    Windows,
     /// No effect.
     None,
+}
+
+impl Highlight {
+    /// Largest icon scale under the cursor, given `[dock] magnification`.
+    pub fn max_scale(self, magnification: f32) -> f32 {
+        match self {
+            Highlight::Magnify => magnification,
+            Highlight::Subtle => (1.0 + (magnification - 1.0) / 3.0).min(1.25),
+            _ => 1.0,
+        }
+    }
+
+    /// Magnification reach in icon slots, given `[dock] magnify_range`.
+    pub fn range(self, range: f32) -> f32 {
+        match self {
+            Highlight::Subtle => range.min(1.6),
+            _ => range,
+        }
+    }
+
+    pub fn magnifies(self) -> bool {
+        matches!(self, Highlight::Magnify | Highlight::Subtle)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -978,6 +1007,16 @@ mod tests {
         assert_eq!(cfg.dock.icon_size, DockConfig::default().icon_size);
         assert_eq!(cfg.shell.win_key, WinKeyAction::Launcher);
         assert_eq!(cfg.launcher.default_kinds.len(), 5);
+    }
+
+    #[test]
+    fn subtle_highlight_grows_less_and_reaches_less() {
+        assert_eq!(Highlight::Magnify.max_scale(1.6), 1.6);
+        assert!((Highlight::Subtle.max_scale(1.6) - 1.2).abs() < 1e-6);
+        assert_eq!(Highlight::Subtle.max_scale(3.0), 1.25);
+        assert_eq!(Highlight::Windows.max_scale(1.6), 1.0);
+        assert_eq!(Highlight::Subtle.range(2.5), 1.6);
+        assert!(Highlight::Subtle.magnifies() && !Highlight::Windows.magnifies());
     }
 
     #[test]

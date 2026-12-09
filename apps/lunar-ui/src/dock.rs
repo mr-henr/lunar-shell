@@ -159,6 +159,8 @@ const DOT_ACTIVE: f32 = 14.0;
 /// How far the icon under the cursor rises with `highlight = "lift"`, as a
 /// fraction of the icon size.
 const LIFT: f32 = 0.22;
+/// Scale of a pressed icon with the Windows hover effect.
+const PRESS_DIP: f32 = 0.86;
 /// Time constant of the glow following the cursor, in seconds.
 const GLOW_FOLLOW: f32 = 0.03;
 /// Time for Windows to apply a widened window region (about two frames).
@@ -622,8 +624,8 @@ impl Dock {
             icon: (d.icon_size * s).round(),
             spacing: (d.spacing * s).round(),
             padding: (d.padding * s).round(),
-            max_scale: if d.highlight == Highlight::Magnify { d.magnification } else { 1.0 },
-            range: d.magnify_range,
+            max_scale: d.highlight.max_scale(d.magnification),
+            range: d.highlight.range(d.magnify_range),
         };
         self.lift_px = if d.highlight == Highlight::Lift { (self.metrics.icon * LIFT).round() } else { 0.0 };
         let margin = if d.mode == DockMode::Attached { 0 } else { (d.margin * s).round() as i32 };
@@ -949,7 +951,7 @@ impl Dock {
         if hovering && !grow {
             moving = true;
         }
-        if self.cfg.dock.highlight == Highlight::Magnify {
+        if self.cfg.dock.highlight.magnifies() {
             moving |= approach(&mut self.amount, if grow { 1.0 } else { 0.0 }, k, 0.002);
         } else {
             self.amount = 0.0;
@@ -1001,11 +1003,13 @@ impl Dock {
             let goal = if hovered == Some(i) && self.lift_px > 0.0 { 1.0 } else { 0.0 };
             moving |= approach(&mut it.lift, goal, lift_k, 0.002);
         }
-        let glowing = self.cfg.dock.highlight == Highlight::Glow;
+        let glowing = matches!(self.cfg.dock.highlight, Highlight::Glow | Highlight::Windows);
+        // The Windows plate jumps to the icon; the glow glides after it.
+        let glides = self.cfg.dock.highlight == Highlight::Glow;
         let glow_target = hovered.filter(|_| glowing).and_then(|i| self.items[i].shown).map(|s| s.center);
         if let Some(goal) = glow_target {
             match self.glow_at.as_mut() {
-                Some(at) if self.glow_alpha > 0.01 => moving |= approach(at, goal, ease(GLOW_FOLLOW), 0.05),
+                Some(at) if glides && self.glow_alpha > 0.01 => moving |= approach(at, goal, ease(GLOW_FOLLOW), 0.05),
                 _ => self.glow_at = Some(goal),
             }
         }
@@ -1187,7 +1191,11 @@ impl Dock {
             it.visual.SetSize(Vector2 { x: m.icon, y: m.icon })?;
             it.visual.SetCenterPoint(center)?;
             it.visual.SetOffset(Vector3 { x, y, z: 0.0 })?;
-            it.visual.SetScale(Vector3 { x: lay.scale, y: lay.scale, z: 1.0 })?;
+            // Windows style: the pressed icon dips, as on the taskbar.
+            let pressed = self.cfg.dock.highlight == Highlight::Windows
+                && self.press.as_ref().is_some_and(|p| p.index == i && !p.dragging);
+            let scale = if pressed { lay.scale * PRESS_DIP } else { lay.scale };
+            it.visual.SetScale(Vector3 { x: scale, y: scale, z: 1.0 })?;
 
             let active = it.windows.iter().any(|w| w.hwnd == fg);
             let len = if active { DOT_ACTIVE } else { DOT };
@@ -1257,8 +1265,10 @@ impl Dock {
         let m = self.metrics;
         let size = m.icon + m.padding * 1.2;
         let (x, y) = self.to_window(at - size / 2.0, icon_cross + (m.icon - size) / 2.0);
-        self.glow.set_rect(x, y, size, size, size * 0.28)?;
-        self.glow.visual.SetOpacity(0.16 * self.glow_alpha)
+        // Windows' taskbar plate is fainter and less round than the glow.
+        let (round, strength) = if self.cfg.dock.highlight == Highlight::Windows { (0.16, 0.11) } else { (0.28, 0.16) };
+        self.glow.set_rect(x, y, size, size, size * round)?;
+        self.glow.visual.SetOpacity(strength * self.glow_alpha)
     }
 
     /// Shows the name of the icon under the cursor beside it, on the side
@@ -1386,6 +1396,9 @@ impl Dock {
         });
         unsafe {
             SetCapture(self.hwnd);
+        }
+        if self.cfg.dock.highlight == Highlight::Windows {
+            self.render();
         }
     }
 
