@@ -43,6 +43,9 @@ const GLYPH_VPN: char = '\u{E72E}';
 const GLYPH_WARNING: char = '\u{E7BA}';
 const GLYPH_SPEAKER: char = '\u{E7F5}';
 const GLYPH_CHECK: char = '\u{E73E}';
+const GLYPH_AIRPLANE: char = '\u{E709}';
+const GLYPH_QUIET: char = '\u{E708}';
+const GLYPH_COPY: char = '\u{E8C8}';
 const GLYPH_BLUETOOTH: char = '\u{E702}';
 const GLYPH_BRIGHTNESS: char = '\u{E706}';
 const GLYPH_MUTE: char = '\u{E74F}';
@@ -66,6 +69,10 @@ const CMD_VPN: usize = 7;
 const CMD_SIGN_IN: usize = 8;
 const CMD_DIAGNOSE: usize = 9;
 const CMD_SOUND_SETTINGS: usize = 10;
+const CMD_HOTSPOT_TOGGLE: usize = 11;
+const CMD_COPY_SSID: usize = 12;
+const CMD_COPY_PASS: usize = 13;
+const CMD_HOTSPOT_SETTINGS: usize = 14;
 const CMD_OUTPUT: usize = 300;
 const CMD_APP: usize = 400;
 /// The volumes an app can be set to from the list (0 mutes it).
@@ -75,6 +82,7 @@ const APP_LEVELS: [u32; 6] = [100, 75, 50, 25, 10, 0];
 const WIDTH: f32 = 372.0;
 const PAD: f32 = 16.0;
 const TILE_H: f32 = 64.0;
+const SMALL_H: f32 = 58.0;
 const SLIDER_H: f32 = 36.0;
 const FOOTER_H: f32 = 30.0;
 
@@ -93,6 +101,10 @@ enum Hit {
     VolumeBar,
     /// The arrow beside the volume.
     Sound,
+    Hotspot,
+    HotspotList,
+    Airplane,
+    Quiet,
     BrightnessBar,
     More,
     Settings,
@@ -132,6 +144,13 @@ pub struct ControlCenter {
     glass: Glass,
     wifi: Tile,
     bluetooth: Tile,
+    /// The second row: hotspot, airplane mode, Do Not Disturb.
+    hotspot_tile: Tile,
+    airplane_tile: Tile,
+    quiet_tile: Tile,
+    /// Lunar's own Do Not Disturb, as last set; a click asks the host.
+    quiet: bool,
+    quiet_request: Option<bool>,
     volume_row: Slider,
     brightness_row: Slider,
     more: SpriteVisual,
@@ -185,6 +204,7 @@ impl ControlCenter {
             Ok(Slider { icon, track, fill, value: sprite()? })
         };
         let (wifi, bluetooth) = (tile()?, tile()?);
+        let (hotspot_tile, airplane_tile, quiet_tile) = (tile()?, tile()?, tile()?);
         let (volume_row, brightness_row) = (slider()?, slider()?);
         let (more, settings, sound_more) = (sprite()?, sprite()?, sprite()?);
 
@@ -201,6 +221,11 @@ impl ControlCenter {
             glass,
             wifi,
             bluetooth,
+            hotspot_tile,
+            airplane_tile,
+            quiet_tile,
+            quiet: false,
+            quiet_request: None,
             volume_row,
             brightness_row,
             more,
@@ -320,7 +345,7 @@ impl ControlCenter {
 
     fn height(&self) -> f32 {
         let sliders = if self.shows_brightness() { 2.0 } else { 1.0 };
-        PAD + TILE_H + 14.0 + sliders * SLIDER_H + 10.0 + FOOTER_H + 10.0
+        PAD + TILE_H + 10.0 + SMALL_H + 14.0 + sliders * SLIDER_H + 10.0 + FOOTER_H + 10.0
     }
 
     fn shows_brightness(&self) -> bool {
@@ -334,7 +359,7 @@ impl ControlCenter {
         // Under the top bar, at the right edge of the work area.
         let work = shell_win::monitors::chosen().work;
         let w = (WIDTH * s).round() as i32;
-        let h = ((PAD + TILE_H + 14.0 + 2.0 * SLIDER_H + 10.0 + FOOTER_H + 10.0) * s).ceil() as i32;
+        let h = ((PAD + TILE_H + 10.0 + SMALL_H + 14.0 + 2.0 * SLIDER_H + 10.0 + FOOTER_H + 10.0) * s).ceil() as i32;
         let margin = (10.0 * s) as i32;
         self.width = w as f32;
         unsafe {
@@ -464,7 +489,9 @@ impl ControlCenter {
         }
 
         // Sliders.
-        let mut y = pad + tile_h + 14.0 * s;
+        let row_y = pad + tile_h + 10.0 * s;
+        self.render_small_row(row_y)?;
+        let mut y = row_y + SMALL_H * s + 14.0 * s;
         let vol_glyph = if self.muted || self.level <= 0.0 {
             GLYPH_MUTE
         } else {
@@ -697,6 +724,124 @@ impl ControlCenter {
         }
     }
 
+    /// Airplane mode, as Windows shows it: every radio off.
+    fn airplane(&self) -> bool {
+        self.state.wifi == Some(false) && self.state.bluetooth != Some(true)
+    }
+
+    /// Lunar's own Do Not Disturb was switched here (once).
+    pub fn take_quiet_request(&mut self) -> Option<bool> {
+        self.quiet_request.take()
+    }
+
+    /// Lunar's own Do Not Disturb, for its tile.
+    pub fn set_quiet(&mut self, on: bool) {
+        if on != self.quiet {
+            self.quiet = on;
+            if self.visible {
+                self.render();
+            }
+        }
+    }
+
+    /// Hotspot, airplane mode and Do Not Disturb, as smaller tiles.
+    fn render_small_row(&mut self, y: f32) -> Result<()> {
+        let s = self.scale;
+        let lang = self.lang;
+        let (pad, gap) = (PAD * s, 8.0 * s);
+        let tw = (self.width - 2.0 * pad - 2.0 * gap) / 3.0;
+        let th = SMALL_H * s;
+        let airplane = self.state.wifi.map(|_| self.airplane());
+        let tiles = [
+            (&self.hotspot_tile, GLYPH_HOTSPOT, tr(lang, Text::HotspotShort), self.state.hotspot, Hit::Hotspot),
+            (&self.airplane_tile, GLYPH_AIRPLANE, tr(lang, Text::Airplane), airplane, Hit::Airplane),
+            (&self.quiet_tile, GLYPH_QUIET, tr(lang, Text::DoNotDisturb), Some(self.quiet), Hit::Quiet),
+        ];
+        let mut hits = Vec::new();
+        for (i, (tile, glyph, label, on, hit)) in tiles.into_iter().enumerate() {
+            let x = pad + i as f32 * (tw + gap);
+            let color = match on {
+                Some(true) => accent(),
+                Some(false) => crate::theme::ink(26),
+                None => crate::theme::ink(12),
+            };
+            tile.bg.set_color(&self.comp.compositor, color)?;
+            tile.bg.set_rect(x, y, tw, th, 12.0 * s)?;
+            let alpha = if on.is_some() { 245 } else { 110 };
+            let (iw, _) =
+                self.text(&tile.icon, &glyph.to_string(), Style(ICON_FONT, 15.0, Weight::Regular, alpha), 30.0 * s)?;
+            Self::at(&tile.icon, x + (tw - iw) / 2.0, y + 11.0 * s)?;
+            let (lw, lh) =
+                self.text(&tile.label, label, Style(TEXT_FONT, 11.5, Weight::SemiBold, alpha), tw - 12.0 * s)?;
+            Self::at(&tile.label, x + (tw - lw) / 2.0, y + th - lh - 9.0 * s)?;
+            tile.sub.SetSize(Vector2 { x: 0.0, y: 0.0 })?;
+            // The hotspot's arrow shows its network, password and devices.
+            if i == 0 && on.is_some() {
+                let (aw, _) = self.text(
+                    &tile.more,
+                    &GLYPH_CHEVRON.to_string(),
+                    Style(ICON_FONT, 9.0, Weight::Regular, 220),
+                    20.0 * s,
+                )?;
+                Self::at(&tile.more, x + tw - aw - 9.0 * s, y + 9.0 * s)?;
+                hits.push((x + tw - 30.0 * s, y, x + tw, y + th * 0.55, Hit::HotspotList));
+            } else {
+                tile.more.SetSize(Vector2 { x: 0.0, y: 0.0 })?;
+            }
+            if on.is_some() {
+                hits.push((x, y, x + tw, y + th, hit));
+            }
+        }
+        self.hits.extend(hits);
+        Ok(())
+    }
+
+    /// The hotspot's network name and password (to copy), and devices on it.
+    fn hotspot_menu(&mut self) {
+        use crate::menu::Entry;
+        let lang = self.lang;
+        let on = self.state.hotspot == Some(true);
+        let info = self.state.hotspot_info.clone().unwrap_or_default();
+        let note = if on {
+            format!("{} {}", info.clients, tr(lang, Text::ConnectedCount))
+        } else {
+            tr(lang, Text::Off).to_string()
+        };
+        let mut entries = vec![Entry::Header { icon: None, title: tr(lang, Text::Hotspot).into(), note: Some(note) }];
+        let toggle = tr(lang, if on { Text::TurnOff } else { Text::TurnOn });
+        entries.push(Entry::item(CMD_HOTSPOT_TOGGLE, GLYPH_HOTSPOT, toggle));
+        if !info.ssid.is_empty() {
+            entries.push(Entry::Line);
+            let name = format!("{}: {} · {}", tr(lang, Text::Network), info.ssid, tr(lang, Text::Copy));
+            entries.push(Entry::item(CMD_COPY_SSID, GLYPH_COPY, &name));
+            if !info.passphrase.is_empty() {
+                let pass = format!("{}: •••••••• · {}", tr(lang, Text::Password), tr(lang, Text::Copy));
+                entries.push(Entry::item(CMD_COPY_PASS, GLYPH_COPY, &pass));
+            }
+        }
+        entries.push(Entry::Line);
+        entries.push(Entry::item(CMD_HOTSPOT_SETTINGS, GLYPH_SETTINGS, tr(lang, Text::HotspotSettings)));
+        let y = (PAD + TILE_H + 10.0 + SMALL_H / 2.0) * self.scale;
+        match self.list(entries, y) {
+            Some(CMD_HOTSPOT_TOGGLE) => {
+                self.state.hotspot = Some(!on);
+                self.service.send(Request::SetHotspot(!on));
+                self.render();
+            }
+            Some(CMD_COPY_SSID) => {
+                shell_win::clipboard::set_text(self.hwnd, &info.ssid);
+            }
+            Some(CMD_COPY_PASS) => {
+                shell_win::clipboard::set_text(self.hwnd, &info.passphrase);
+            }
+            Some(CMD_HOTSPOT_SETTINGS) => {
+                self.hide();
+                launch::open("ms-settings:network-mobilehotspot", None);
+            }
+            _ => {}
+        }
+    }
+
     /// Outputs to switch between, and the volume of each app with sound.
     fn sound_menu(&mut self) {
         use crate::menu::Entry;
@@ -734,7 +879,7 @@ impl ControlCenter {
         }
         entries.push(Entry::Line);
         entries.push(Entry::item(CMD_SOUND_SETTINGS, GLYPH_SETTINGS, tr(lang, Text::SoundSettings)));
-        let y = PAD * self.scale + TILE_H * self.scale + 14.0 * self.scale;
+        let y = (PAD + TILE_H + 10.0 + SMALL_H + 14.0) * self.scale;
         match self.list(entries, y) {
             Some(n) if (CMD_OUTPUT..CMD_OUTPUT + 10).contains(&n) => {
                 if let Some(o) = outputs.get(n - CMD_OUTPUT).filter(|o| !o.default) {
@@ -859,6 +1004,28 @@ impl ControlCenter {
             }
             Some(Hit::WiFiList) => self.wifi_menu(),
             Some(Hit::Sound) => self.sound_menu(),
+            Some(Hit::HotspotList) => self.hotspot_menu(),
+            Some(Hit::Hotspot) => {
+                if let Some(on) = self.state.hotspot {
+                    self.state.hotspot = Some(!on);
+                    self.service.send(Request::SetHotspot(!on));
+                    self.render();
+                }
+            }
+            Some(Hit::Airplane) => {
+                let on = self.airplane();
+                self.state.wifi = self.state.wifi.map(|_| on);
+                if !on {
+                    self.state.bluetooth = self.state.bluetooth.map(|_| false);
+                }
+                self.service.send(Request::SetAirplane(!on));
+                self.render();
+            }
+            Some(Hit::Quiet) => {
+                self.quiet = !self.quiet;
+                self.quiet_request = Some(self.quiet);
+                self.render();
+            }
             Some(Hit::BluetoothList) => self.bluetooth_menu(),
             Some(Hit::WiFi) => {
                 if let Some(on) = self.state.wifi {

@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- A second row of tiles in the control center: mobile hotspot (its arrow
+  shows the network name and password to copy, and how many devices are on
+  it), airplane mode (every radio off) and Lunar's own Do Not Disturb, which
+  holds the island's notifications and turns the bell into a moon.
 - Sound list: the arrow beside the volume lists the sound outputs (speakers,
   headphones, HDMI) to switch with one click, and the volume of each app
   playing sound (100% to mute). Paired Bluetooth devices show their battery.

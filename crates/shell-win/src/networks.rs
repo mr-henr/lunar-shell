@@ -120,6 +120,25 @@ pub fn hotspot() -> Option<bool> {
     Some(manager.TetheringOperationalState().ok()? == TetheringOperationalState::On)
 }
 
+/// The mobile hotspot's network, password and the devices on it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HotspotInfo {
+    pub ssid: String,
+    pub passphrase: String,
+    pub clients: u32,
+}
+
+/// Details of the mobile hotspot; `None` when this PC cannot share now.
+pub fn hotspot_info() -> Option<HotspotInfo> {
+    let manager = tethering()?;
+    let config = manager.GetCurrentAccessPointConfiguration().ok()?;
+    Some(HotspotInfo {
+        ssid: config.Ssid().map(|s| s.to_string_lossy()).unwrap_or_default(),
+        passphrase: config.Passphrase().map(|s| s.to_string_lossy()).unwrap_or_default(),
+        clients: manager.ClientCount().unwrap_or(0),
+    })
+}
+
 /// Turns the mobile hotspot on or off. Returns whether it worked.
 pub fn set_hotspot(on: bool) -> bool {
     let Some(manager) = tethering() else { return false };

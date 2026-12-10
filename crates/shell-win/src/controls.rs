@@ -23,6 +23,8 @@ pub struct ControlsState {
     pub networks: Vec<networks::Network>,
     /// Mobile hotspot on or off; `None` when the PC cannot share now.
     pub hotspot: Option<bool>,
+    /// The hotspot's network name, password and devices on it.
+    pub hotspot_info: Option<networks::HotspotInfo>,
     /// Paired Bluetooth devices.
     pub devices: Vec<networks::Device>,
     /// A Wi-Fi network that could not be joined from here (it needs a
@@ -45,6 +47,8 @@ pub enum Request {
     Disconnect,
     SetHotspot(bool),
     SetRadio(RadioKind, bool),
+    /// Airplane mode: every radio off (true) or Wi-Fi back on (false).
+    SetAirplane(bool),
     SetBrightness(u32),
     Quit,
 }
@@ -124,6 +128,13 @@ fn run(rx: Receiver<Request>, hwnd: isize, msg: u32) {
                     scan = true;
                 }
                 Request::SetBrightness(p) => set_brightness = Some(p),
+                Request::SetAirplane(on) => {
+                    set_radio.retain(|_| false);
+                    set_radio.push((RadioKind::WiFi, !on));
+                    if on {
+                        set_radio.push((RadioKind::Bluetooth, false));
+                    }
+                }
                 Request::SetRadio(kind, on) => {
                     set_radio.retain(|(k, _)| *k != kind);
                     set_radio.push((kind, on));
@@ -162,6 +173,7 @@ fn run(rx: Receiver<Request>, hwnd: isize, msg: u32) {
             state.failed = failed;
             state.networks = if state.wifi == Some(true) { networks::scan() } else { Vec::new() };
             state.hotspot = networks::hotspot();
+            state.hotspot_info = if state.hotspot.is_some() { networks::hotspot_info() } else { None };
             state.devices = if state.bluetooth.is_some() { networks::devices() } else { Vec::new() };
             if !state.devices.is_empty() {
                 let batteries = crate::bluetooth::batteries();
