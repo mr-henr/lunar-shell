@@ -934,10 +934,25 @@ impl ControlCenter {
             entries.push(Entry::Line);
         }
         entries.push(Entry::item(CMD_BT_SETTINGS, GLYPH_ADD, tr(lang, Text::AddDevice)));
-        // Windows has no call to connect a paired device: its settings do it.
-        if self.list(entries, PAD * self.scale + TILE_H * self.scale / 2.0).is_some() {
-            self.hide();
-            launch::open("ms-settings:bluetooth", None);
+        let devices = self.state.devices.clone();
+        match self.list(entries, PAD * self.scale + TILE_H * self.scale / 2.0) {
+            // Headsets and speakers connect from here; for other devices
+            // Windows has no such call, and its settings do it.
+            Some(n) if n >= CMD_DEVICE => {
+                let Some(d) = devices.get(n - CMD_DEVICE) else { return };
+                if shell_win::sound::bluetooth_audio(&d.name, !d.connected) {
+                    log::info!("bluetooth: {} {}", if d.connected { "disconnecting" } else { "connecting" }, d.name);
+                    self.service.send(Request::Scan);
+                } else {
+                    self.hide();
+                    launch::open("ms-settings:bluetooth", None);
+                }
+            }
+            Some(_) => {
+                self.hide();
+                launch::open("ms-settings:bluetooth", None);
+            }
+            None => {}
         }
     }
 

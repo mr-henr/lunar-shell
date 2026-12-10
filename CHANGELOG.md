@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Paired Bluetooth headphones and speakers connect or disconnect from the
+  Bluetooth list; other devices still open Windows' Bluetooth settings.
 - A second row of tiles in the control center: mobile hotspot (its arrow
   shows the network name and password to copy, and how many devices are on
   it), airplane mode (every radio off) and Lunar's own Do Not Disturb, which

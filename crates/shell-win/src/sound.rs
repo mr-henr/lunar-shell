@@ -178,3 +178,60 @@ pub fn set_app(pid: u32, level: f32) {
         }
     }
 }
+
+/// Connects or disconnects a paired Bluetooth headset or speaker, found by
+/// its name among the sound outputs (connected or not). Windows has no
+/// general call to connect a paired device; for audio devices the Bluetooth
+/// audio driver takes a one-shot reconnect or disconnect request on the
+/// endpoint's kernel streaming filter. Returns whether the request went in.
+pub fn bluetooth_audio(name: &str, connect: bool) -> bool {
+    use windows::Win32::Media::Audio::{IDeviceTopology, IPart, DEVICE_STATEMASK_ALL};
+    use windows::Win32::Media::KernelStreaming::{
+        IKsControl, KSPROPSETID_BtAudio, KSIDENTIFIER, KSIDENTIFIER_0, KSIDENTIFIER_0_0, KSPROPERTY_ONESHOT_DISCONNECT,
+        KSPROPERTY_ONESHOT_RECONNECT, KSPROPERTY_TYPE_GET,
+    };
+    use windows::Win32::System::Com::CLSCTX_INPROC_SERVER;
+    let wanted = name.to_lowercase();
+    let Ok(e) = enumerator() else { return false };
+    let Ok(list) =
+        (unsafe { e.EnumAudioEndpoints(eRender, windows::Win32::Media::Audio::DEVICE_STATE(DEVICE_STATEMASK_ALL)) })
+    else {
+        return false;
+    };
+    let count = unsafe { list.GetCount() }.unwrap_or(0);
+    let mut sent = false;
+    for i in 0..count {
+        let Ok(device) = (unsafe { list.Item(i) }) else { continue };
+        if !friendly_name(&device).is_some_and(|n| n.to_lowercase().contains(&wanted)) {
+            continue;
+        }
+        let request = || -> Result<()> {
+            let topology: IDeviceTopology = unsafe { device.Activate(CLSCTX_ALL, None)? };
+            let connector = unsafe { topology.GetConnector(0)? };
+            let part: IPart = unsafe { connector.GetConnectedTo()? }.cast()?;
+            let mut raw = std::ptr::null_mut();
+            unsafe { part.Activate(CLSCTX_INPROC_SERVER.0, &IKsControl::IID, Some(&mut raw))? };
+            // SAFETY: Activate returned an IKsControl with one reference.
+            let ks = unsafe { IKsControl::from_raw(raw) };
+            let id = if connect { KSPROPERTY_ONESHOT_RECONNECT } else { KSPROPERTY_ONESHOT_DISCONNECT };
+            let property = KSIDENTIFIER {
+                Anonymous: KSIDENTIFIER_0 {
+                    Anonymous: KSIDENTIFIER_0_0 {
+                        Set: KSPROPSETID_BtAudio,
+                        Id: id.0 as u32,
+                        Flags: KSPROPERTY_TYPE_GET,
+                    },
+                },
+            };
+            let mut returned = 0u32;
+            unsafe {
+                ks.KsProperty(&property, size_of::<KSIDENTIFIER>() as u32, std::ptr::null_mut(), 0, &mut returned)
+            }
+        };
+        match request() {
+            Ok(()) => sent = true,
+            Err(e) => log::info!("bluetooth audio {name}: {e}"),
+        }
+    }
+    sent
+}
