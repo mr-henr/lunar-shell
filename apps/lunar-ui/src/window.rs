@@ -243,6 +243,8 @@ struct App {
     quiet: shell_win::focus::Quiet,
     /// Lunar runs at low priority while a game plays.
     background: bool,
+    /// Do Not Disturb or presentation mode is on (the bell shows a moon).
+    do_not_disturb: bool,
     /// `--smoke` self-test in progress.
     smoke: Option<crate::smoke::Smoke>,
 }
@@ -435,6 +437,7 @@ impl App {
         self.dock.set_previews_open(self.previews.key().map(String::from));
         let counts = self.island.as_ref().map(|i| i.notification_counts()).unwrap_or(&[]);
         self.dock.set_badges(counts);
+        let unread: u32 = counts.iter().map(|c| c.count).sum();
         if self.previews.take_acted() {
             self.dock.refresh_soon();
         }
@@ -457,6 +460,7 @@ impl App {
             }
             bar.set_brightness(self.controls.brightness());
             bar.set_link(self.controls.link());
+            bar.set_notifications(unread, self.do_not_disturb);
             if open_widgets {
                 self.toggle_widgets();
             }
@@ -597,6 +601,7 @@ impl App {
     /// Follows Do Not Disturb and full-screen games (every watch tick, 2 s).
     fn check_quiet(&mut self) {
         let q = shell_win::focus::read();
+        self.do_not_disturb = q.do_not_disturb || q.presentation;
         let hold = self.cfg.shell.respect_do_not_disturb && q.hold_notifications();
         if let Some(island) = self.island.as_mut() {
             island.set_quiet(hold);
@@ -925,6 +930,7 @@ pub fn run() -> Result<i32> {
         previews,
         quiet: shell_win::focus::Quiet::default(),
         background: false,
+        do_not_disturb: false,
         smoke: crate::smoke::Smoke::from_args(),
     };
     APP.with(|a| *a.borrow_mut() = Some(app));

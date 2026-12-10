@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- The top bar's bell shows how many notifications are waiting, and turns
+  into a moon while Do Not Disturb or presentation mode is on.
 - The network is shown as it is: the top bar's icon is a cable on
   Ethernet, Wi-Fi with its real signal on Wi-Fi, and carries a warning when
   the internet does not answer. The control center's first tile names the

@@ -43,6 +43,7 @@ const GLYPH_WARNING: char = '\u{E7BA}';
 const GLYPH_SIGNAL: [char; 5] = ['\u{E872}', '\u{E872}', '\u{E873}', '\u{E874}', '\u{E701}'];
 const GLYPH_VOLUME: char = '\u{E767}';
 const GLYPH_BELL: char = '\u{EA8F}';
+const GLYPH_QUIET: char = '\u{E708}';
 const GLYPH_WIDGETS: char = '\u{F0E2}';
 const GLYPH_TIMER: char = '\u{E916}';
 const GLYPH_BRIGHTNESS: char = '\u{E706}';
@@ -90,6 +91,11 @@ pub struct TopBar {
     clock: SpriteVisual,
     quick: SpriteVisual,
     bell: SpriteVisual,
+    /// Unread notifications, beside the bell.
+    bell_count: SpriteVisual,
+    unread: u32,
+    /// Do Not Disturb is on: the bell becomes a moon.
+    quiet: bool,
     widgets: SpriteVisual,
     pomodoro: SpriteVisual,
     pomodoro_icon: SpriteVisual,
@@ -125,6 +131,7 @@ impl TopBar {
             Ok(v)
         };
         let (stats, clock, quick, bell) = (sprite()?, sprite()?, sprite()?, sprite()?);
+        let bell_count = sprite()?;
         let (widgets, pomodoro, pomodoro_icon, disk) = (sprite()?, sprite()?, sprite()?, sprite()?);
         let (brightness_icon, brightness_text) = (sprite()?, sprite()?);
         let mut bar = Self {
@@ -144,6 +151,9 @@ impl TopBar {
             clock,
             quick,
             bell,
+            bell_count,
+            unread: 0,
+            quiet: false,
             widgets,
             pomodoro,
             pomodoro_icon,
@@ -246,6 +256,7 @@ impl TopBar {
             &self.clock,
             &self.quick,
             &self.bell,
+            &self.bell_count,
         ]) {
             sprite.SetOpacity(0.0)?;
         }
@@ -334,7 +345,15 @@ impl TopBar {
                 Some(self.put_text(&self.quick, &quick, ICON_FONT, 13.0, Weight::Regular, 230)?.0)
             }
             BarItem::Notifications => {
-                Some(self.put_text(&self.bell, &GLYPH_BELL.to_string(), ICON_FONT, 13.0, Weight::Regular, 230)?.0)
+                let glyph = if self.quiet { GLYPH_QUIET } else { GLYPH_BELL };
+                let (bw, _) = self.put_text(&self.bell, &glyph.to_string(), ICON_FONT, 13.0, Weight::Regular, 230)?;
+                if self.unread == 0 {
+                    Some(bw)
+                } else {
+                    let count = if self.unread > 9 { "9+".to_string() } else { self.unread.to_string() };
+                    let (cw, _) = self.put_text(&self.bell_count, &count, TEXT_FONT, 11.5, Weight::SemiBold, 235)?;
+                    Some(bw + 4.0 * s + cw)
+                }
             }
             BarItem::Widgets => None,
         })
@@ -383,6 +402,10 @@ impl TopBar {
             }
             BarItem::Notifications => {
                 show(self, &self.bell, x)?;
+                if self.unread > 0 {
+                    let bw = self.bell.Size()?.x;
+                    show(self, &self.bell_count, x + bw + 4.0 * s)?;
+                }
                 Zone::Notifications
             }
             // The tray adds one zone per icon.
@@ -576,6 +599,16 @@ impl TopBar {
     /// Whether the bar shows the brightness item.
     fn shows_brightness(&self) -> bool {
         self.cfg.left.contains(&BarItem::Brightness) || self.cfg.right.contains(&BarItem::Brightness)
+    }
+
+    /// Unread notifications and Do Not Disturb, for the bell.
+    pub fn set_notifications(&mut self, unread: u32, quiet: bool) {
+        if (unread, quiet) != (self.unread, self.quiet) {
+            (self.unread, self.quiet) = (unread, quiet);
+            if !self.hidden {
+                self.render();
+            }
+        }
     }
 
     /// The connection in use; the network icon follows it.
