@@ -353,6 +353,8 @@ impl ControlCenter {
             (None, _) => tr(self.lang, no_radio).to_string(),
             (Some(false), _) => tr(self.lang, Text::Off).to_string(),
             (Some(true), Some(name)) if self.state.wlan => name.clone(),
+            // Online through a cable: say so rather than "not connected".
+            (Some(_), Some(_)) => tr(self.lang, Text::Wired).to_string(),
             (Some(true), _) => tr(self.lang, Text::NotConnected).to_string(),
         };
         let bt_sub = match self.state.bluetooth {

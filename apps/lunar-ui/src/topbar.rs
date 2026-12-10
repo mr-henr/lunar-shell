@@ -537,7 +537,12 @@ impl TopBar {
             Zone::Disk => {
                 launch::open("explorer.exe", Some("shell:MyComputerFolder"));
             }
-            Zone::Clock | Zone::Notifications => keyboard::send_win_combo(b'N' as u16),
+            // The notification center: Win+N on Windows 11; Windows 10
+            // keeps notifications in the Action Center, Win+A.
+            Zone::Clock | Zone::Notifications => {
+                let key = if shell_win::sysinfo::is_windows11() { b'N' } else { b'A' };
+                keyboard::send_win_combo(u16::from(key));
+            }
             Zone::QuickSettings | Zone::Brightness => self.controls_requested = true,
             Zone::Widgets | Zone::Pomodoro => self.widgets_requested = true,
         }

@@ -275,6 +275,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The top bar's bell and clock open the Action Center on Windows 10 (Win+A);
+  Win+N, used before, only exists on Windows 11. The Wi-Fi tile says when
+  the PC is online through a cable.
 - Control center: when Windows' privacy settings keep apps from the radios,
   the Wi-Fi and Bluetooth tiles say so ("Allow in Settings") and open that
   settings page, instead of "Unavailable".
