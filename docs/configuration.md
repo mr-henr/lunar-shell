@@ -142,21 +142,27 @@ dropped, the left part wins); an item left out of both lists is hidden:
 | `stats` | CPU and memory use (`show_cpu`, `show_ram`) | Opens Task Manager |
 | `disk` | Use of the system drive, such as `C: 83%` | Opens This PC |
 | `tray` | Other apps' tray icons (`tray_icons`) | Reaches the app |
-| `clock` | Date and time | Notification center (`Win + N`) |
-| `quick` | Wi-Fi and volume | Lunar control center |
-| `notifications` | Bell | Notification center (`Win + N`) |
+| `clock` | Date and time | Notification center |
+| `quick` | The connection in use (cable, Wi-Fi with its signal, a warning without internet) and volume | Lunar control center |
+| `notifications` | Bell | Notification center |
 | `brightness` | Screen brightness, on laptops and DDC/CI monitors (read every 30 s) | Lunar control center; scroll to change by 5% |
 
 Settings > Top bar and island arranges both lists: click an item to move it
 left or right (past the inner end it crosses to the other part), send it to
 the other side or remove it; **+** adds the items not on the bar.
 
-By default the date and time sit on the right, next to the Wi-Fi and volume
+By default the date and time sit on the right, next to the network and volume
 icons; the center always stays free for the dynamic island. Clicking the stats opens Task
 Manager. Clicking the clock or the bell opens the
-notification center (`Win + N`). Clicking the Wi-Fi and volume icons opens the
-Lunar control center (Wi-Fi, Bluetooth, volume, brightness); its
-**More settings** link opens the native Quick Settings (`Win + A`).
+notification center (`ms-actioncenter:`). The network icon shows the
+connection in use: a cable for Ethernet, Wi-Fi with its real signal, and a
+warning sign when the internet does not answer. Clicking it or the volume icon
+opens the Lunar control center. Its network tile names the connection
+(Ethernet or the Wi-Fi network) and whether it reaches the internet; it opens
+the network list, which shows the cable, Wi-Fi (turned on or off there), any
+VPN, a "Sign in to network" or "No internet" warning, the networks in range
+and the mobile hotspot. The icon and the tile follow changes as they happen.
+**More settings** opens the native Quick Settings.
 
 ## `[island]`
 

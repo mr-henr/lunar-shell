@@ -8,6 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- The network is shown as it is: the top bar's icon is a cable on
+  Ethernet, Wi-Fi with its real signal on Wi-Fi, and carries a warning when
+  the internet does not answer. The control center's first tile names the
+  connection in use (Ethernet or the Wi-Fi network) and whether it reaches
+  the internet, and opens the network list. The list starts with every
+  connection (cable, Wi-Fi with its on/off switch, VPN) and says when a
+  network wants a sign-in page or has no internet. Both follow network
+  changes as they happen, from Windows' own change notice.
 - Control center lists: the arrow of the Wi-Fi tile lists the networks in
   range (join one, disconnect, turn the mobile hotspot on or off, Windows'
   own list for networks that need a password); the Bluetooth tile's lists

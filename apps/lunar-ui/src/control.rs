@@ -6,7 +6,7 @@
 
 use lunar_core::i18n::{tr, Lang, Text};
 use shell_win::audio::Volume;
-use shell_win::controls::{ControlsService, ControlsState, RadioKind, Request};
+use shell_win::controls::{ControlsService, ControlsState, LinkKind, RadioKind, Reach, Request};
 use shell_win::{keyboard, launch, windows_list};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -37,6 +37,10 @@ const FOCUS_GRACE: Duration = Duration::from_millis(1000);
 const TEXT_FONT: &str = "Segoe UI Variable Text";
 const ICON_FONT: &str = "Segoe MDL2 Assets";
 const GLYPH_WIFI: char = '\u{E701}';
+const GLYPH_ETHERNET: char = '\u{E839}';
+const GLYPH_CELLULAR: char = '\u{E774}';
+const GLYPH_VPN: char = '\u{E72E}';
+const GLYPH_WARNING: char = '\u{E7BA}';
 const GLYPH_BLUETOOTH: char = '\u{E702}';
 const GLYPH_BRIGHTNESS: char = '\u{E706}';
 const GLYPH_MUTE: char = '\u{E74F}';
@@ -54,9 +58,14 @@ const CMD_DISCONNECT: usize = 1;
 const CMD_HOTSPOT: usize = 2;
 const CMD_MORE_NETWORKS: usize = 3;
 const CMD_BT_SETTINGS: usize = 4;
+const CMD_WIFI_TOGGLE: usize = 5;
+const CMD_ETHERNET: usize = 6;
+const CMD_VPN: usize = 7;
+const CMD_SIGN_IN: usize = 8;
+const CMD_DIAGNOSE: usize = 9;
 
 // Layout in logical pixels.
-const WIDTH: f32 = 340.0;
+const WIDTH: f32 = 372.0;
 const PAD: f32 = 16.0;
 const TILE_H: f32 = 64.0;
 const SLIDER_H: f32 = 36.0;
@@ -226,6 +235,11 @@ impl ControlCenter {
 
     /// Screen brightness as last read or set; `None` when no screen can
     /// be controlled (or it was not read yet).
+    /// The connections, as last read (kept current while hidden too).
+    pub fn link(&self) -> &shell_win::controls::Link {
+        &self.state.link
+    }
+
     pub fn brightness(&self) -> Option<u32> {
         self.brightness.or(self.state.brightness)
     }
@@ -372,25 +386,23 @@ impl ControlCenter {
         let tile_w = (w - 2.0 * pad - 10.0 * s) / 2.0;
         let tile_h = TILE_H * s;
         let no_radio = if self.state.radios_denied { Text::RadiosDenied } else { Text::NoRadio };
-        let wifi_sub = match (self.state.wifi, &self.state.network) {
-            (None, _) => tr(self.lang, no_radio).to_string(),
-            (Some(false), _) => tr(self.lang, Text::Off).to_string(),
-            (Some(true), Some(name)) if self.state.wlan => name.clone(),
-            // Online through a cable: say so rather than "not connected".
-            (Some(_), Some(_)) => tr(self.lang, Text::Wired).to_string(),
-            (Some(true), _) => tr(self.lang, Text::NotConnected).to_string(),
-        };
+        let (net_glyph, net_label, net_sub) = self.network_tile();
         let bt_sub = match self.state.bluetooth {
             None => tr(self.lang, no_radio),
             Some(true) => tr(self.lang, Text::On),
             Some(false) => tr(self.lang, Text::Off),
         };
+        // The network tile shows the connection in use (cable or Wi-Fi) and
+        // is lit while there is one; it opens the network list, where Wi-Fi
+        // is turned on or off.
+        let net_on = Some(self.state.link.reach != Reach::None);
+        let net_hit = if self.state.radios_denied && net_on == Some(false) { Hit::WiFi } else { Hit::WiFiList };
         let tiles = [
-            (0, GLYPH_WIFI, "Wi-Fi", wifi_sub, self.state.wifi, Hit::WiFi),
+            (0, net_glyph, net_label, net_sub, net_on, net_hit),
             (
                 1,
                 GLYPH_BLUETOOTH,
-                tr(self.lang, Text::Bluetooth),
+                tr(self.lang, Text::Bluetooth).to_string(),
                 bt_sub.to_string(),
                 self.state.bluetooth,
                 Hit::Bluetooth,
@@ -414,7 +426,7 @@ impl ControlCenter {
             let arrow = 26.0 * s;
             // The arrow opens the list: networks while Wi-Fi is on; the
             // Bluetooth list also offers "add a device" while it is off.
-            let listed = on == Some(true) || (i == 1 && on.is_some());
+            let listed = i == 0 || on.is_some();
             let max = tile_w - 42.0 * s - 10.0 * s - if listed { arrow } else { 0.0 };
             if listed {
                 let (aw, ah) = self.text(
@@ -429,7 +441,7 @@ impl ControlCenter {
             } else {
                 tile.more.SetSize(Vector2 { x: 0.0, y: 0.0 })?;
             }
-            let (_, lh) = self.text(&tile.label, label, Style(TEXT_FONT, 13.0, Weight::SemiBold, alpha), max)?;
+            let (_, lh) = self.text(&tile.label, &label, Style(TEXT_FONT, 13.0, Weight::SemiBold, alpha), max)?;
             let (_, sh) = self.text(&tile.sub, &sub, Style(TEXT_FONT, 11.5, Weight::Regular, alpha.min(190)), max)?;
             let top = pad + (tile_h - lh - sh) / 2.0;
             Self::at(&tile.label, tx, top)?;
@@ -524,18 +536,91 @@ impl ControlCenter {
         chosen
     }
 
+    /// Glyph, title and subtitle of the network tile.
+    fn network_tile(&self) -> (char, String, String) {
+        let lang = self.lang;
+        let link = &self.state.link;
+        let glyph = match link.kind {
+            LinkKind::Ethernet => GLYPH_ETHERNET,
+            LinkKind::WiFi => GLYPH_SIGNAL[usize::from(link.bars.min(4))],
+            LinkKind::Cellular => GLYPH_CELLULAR,
+            LinkKind::None => GLYPH_WIFI,
+        };
+        let title = match link.kind {
+            LinkKind::Ethernet => "Ethernet".to_string(),
+            LinkKind::WiFi => link.ssid.clone().unwrap_or_else(|| link.name.clone()),
+            LinkKind::Cellular => link.name.clone(),
+            LinkKind::None if self.state.wifi.is_some() => "Wi-Fi".to_string(),
+            LinkKind::None => tr(lang, Text::Network).to_string(),
+        };
+        let sub = match link.reach {
+            Reach::Internet => tr(lang, Text::Internet),
+            Reach::Local => tr(lang, Text::NoInternet),
+            Reach::SignIn => tr(lang, Text::SignIn),
+            Reach::None => match self.state.wifi {
+                None if self.state.radios_denied => tr(lang, Text::RadiosDenied),
+                Some(false) => tr(lang, Text::Off),
+                _ => tr(lang, Text::NotConnected),
+            },
+        };
+        (glyph, title, sub.to_string())
+    }
+
     fn wifi_menu(&mut self) {
         use crate::menu::Entry;
         let lang = self.lang;
-        let note = match self.state.networks.iter().find(|n| n.connected) {
-            Some(n) => n.ssid.clone(),
-            None => tr(lang, Text::NotConnected).to_string(),
+        let link = self.state.link.clone();
+        let wifi = self.state.wifi;
+        let reach_text = |reach: Reach| match reach {
+            Reach::Internet => tr(lang, Text::Internet),
+            Reach::Local => tr(lang, Text::NoInternet),
+            Reach::SignIn => tr(lang, Text::SignIn),
+            Reach::None => tr(lang, Text::NotConnected),
         };
-        let mut entries = vec![Entry::Header { icon: None, title: "Wi-Fi".into(), note: Some(note) }];
-        if self.state.networks.is_empty() {
-            entries.push(Entry::item(0, GLYPH_WIFI, tr(lang, Text::Searching)).disabled(true));
+        let (_, title, note) = self.network_tile();
+        let mut entries = vec![Entry::Header {
+            icon: None,
+            title: tr(lang, Text::Network).into(),
+            note: Some(format!("{title} · {note}")),
+        }];
+        // Every connection, so a cable and Wi-Fi are never mixed up.
+        if link.wired {
+            let reach =
+                if link.kind == LinkKind::Ethernet { reach_text(link.reach) } else { tr(lang, Text::Connected) };
+            entries.push(Entry::item(CMD_ETHERNET, GLYPH_ETHERNET, &format!("Ethernet · {reach}")));
         }
-        for (i, n) in self.state.networks.iter().take(12).enumerate() {
+        let wifi_label = match (wifi, &link.ssid) {
+            (Some(true), Some(ssid)) => format!("Wi-Fi · {ssid}"),
+            (Some(true), None) => format!("Wi-Fi · {}", tr(lang, Text::WifiNoNetwork)),
+            (Some(false), _) => {
+                format!("Wi-Fi · {} ({})", tr(lang, Text::Off).to_lowercase(), tr(lang, Text::TurnOn).to_lowercase())
+            }
+            (None, _) => format!(
+                "Wi-Fi · {}",
+                tr(lang, if self.state.radios_denied { Text::RadiosDenied } else { Text::NoRadio })
+            ),
+        };
+        let wifi_glyph = if link.ssid.is_some() { GLYPH_SIGNAL[usize::from(link.bars.min(4))] } else { GLYPH_WIFI };
+        entries.push(Entry::item(CMD_WIFI_TOGGLE, wifi_glyph, &wifi_label));
+        if link.vpn {
+            entries.push(Entry::item(CMD_VPN, GLYPH_VPN, tr(lang, Text::VpnOn)));
+        }
+        // Something stands between the PC and the internet: say what.
+        match link.reach {
+            Reach::SignIn => entries.push(Entry::item(CMD_SIGN_IN, GLYPH_WARNING, tr(lang, Text::SignIn))),
+            Reach::Local => entries.push(Entry::item(CMD_DIAGNOSE, GLYPH_WARNING, tr(lang, Text::NoInternet))),
+            _ => {}
+        }
+        if wifi == Some(true) {
+            entries.push(Entry::Line);
+            if self.state.networks.is_empty() {
+                entries.push(Entry::item(0, GLYPH_WIFI, tr(lang, Text::Searching)).disabled(true));
+            }
+        }
+        // The joined network first.
+        let mut networks = if wifi == Some(true) { self.state.networks.clone() } else { Vec::new() };
+        networks.sort_by_key(|n| !n.connected);
+        for (i, n) in networks.iter().take(12).enumerate() {
             let mut label = n.ssid.clone();
             if n.connected {
                 label = format!("{label} · {}", tr(lang, Text::Connected));
@@ -545,7 +630,7 @@ impl ControlCenter {
             entries.push(Entry::item(CMD_NETWORK + i, GLYPH_SIGNAL[usize::from(n.bars.min(4))], &label));
         }
         entries.push(Entry::Line);
-        if self.state.networks.iter().any(|n| n.connected) {
+        if networks.iter().any(|n| n.connected) {
             entries.push(Entry::item(CMD_DISCONNECT, GLYPH_DISCONNECT, tr(lang, Text::Disconnect)));
         }
         if let Some(on) = self.state.hotspot {
@@ -553,17 +638,32 @@ impl ControlCenter {
             entries.push(Entry::item(CMD_HOTSPOT, GLYPH_HOTSPOT, &format!("{}: {state}", tr(lang, Text::Hotspot))));
         }
         entries.push(Entry::item(CMD_MORE_NETWORKS, GLYPH_SETTINGS, tr(lang, Text::MoreNetworks)));
-        let networks = self.state.networks.clone();
+        let open = |this: &mut Self, uri: &str| {
+            this.hide();
+            launch::open(uri, None);
+        };
         match self.list(entries, PAD * self.scale + TILE_H * self.scale / 2.0) {
             Some(CMD_DISCONNECT) => self.service.send(Request::Disconnect),
             Some(CMD_HOTSPOT) => {
                 let on = self.state.hotspot == Some(true);
                 self.service.send(Request::SetHotspot(!on));
             }
-            Some(CMD_MORE_NETWORKS) => {
-                self.hide();
-                launch::open("ms-availablenetworks:", None);
-            }
+            Some(CMD_WIFI_TOGGLE) => match wifi {
+                Some(on) => {
+                    self.state.wifi = Some(!on);
+                    self.service.send(Request::SetRadio(RadioKind::WiFi, !on));
+                    self.render();
+                }
+                None if self.state.radios_denied => open(self, "ms-settings:privacy-radios"),
+                None => {}
+            },
+            Some(CMD_ETHERNET) => open(self, "ms-settings:network-ethernet"),
+            Some(CMD_VPN) => open(self, "ms-settings:network-vpn"),
+            // Windows' own probe page: a network that wants a sign-in
+            // redirects it to its login page.
+            Some(CMD_SIGN_IN) => open(self, "http://www.msftconnecttest.com/redirect"),
+            Some(CMD_DIAGNOSE) => open(self, "ms-settings:network-status"),
+            Some(CMD_MORE_NETWORKS) => open(self, "ms-availablenetworks:"),
             Some(n) if n >= CMD_NETWORK => {
                 if let Some(net) = networks.get(n - CMD_NETWORK).filter(|net| !net.connected) {
                     self.service.send(Request::Connect(net.ssid.clone()));
@@ -680,7 +780,9 @@ impl ControlCenter {
             }
             Some(Hit::More) => {
                 self.hide();
-                keyboard::send_win_combo(b'A' as u16);
+                if !launch::open("ms-actioncenter:", None) {
+                    keyboard::send_win_combo(b'A' as u16);
+                }
             }
             Some(Hit::Settings) => {
                 self.hide();

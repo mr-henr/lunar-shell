@@ -456,6 +456,7 @@ impl App {
                 self.controls.adjust_brightness(steps * 5);
             }
             bar.set_brightness(self.controls.brightness());
+            bar.set_link(self.controls.link());
             if open_widgets {
                 self.toggle_widgets();
             }

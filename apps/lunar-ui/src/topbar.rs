@@ -36,6 +36,11 @@ const STATS_INTERVAL_MS: u32 = 2000;
 const TEXT_FONT: &str = "Segoe UI Variable Text";
 const ICON_FONT: &str = "Segoe MDL2 Assets";
 const GLYPH_WIFI: char = '\u{E701}';
+const GLYPH_ETHERNET: char = '\u{E839}';
+const GLYPH_GLOBE: char = '\u{E774}';
+const GLYPH_WARNING: char = '\u{E7BA}';
+/// Wi-Fi signal, by bars (none and one bar share the faintest glyph).
+const GLYPH_SIGNAL: [char; 5] = ['\u{E872}', '\u{E872}', '\u{E873}', '\u{E874}', '\u{E701}'];
 const GLYPH_VOLUME: char = '\u{E767}';
 const GLYPH_BELL: char = '\u{EA8F}';
 const GLYPH_WIDGETS: char = '\u{F0E2}';
@@ -76,6 +81,8 @@ pub struct TopBar {
     brightness_icon: SpriteVisual,
     brightness_text: SpriteVisual,
     brightness: Option<u32>,
+    /// The connection in use, for the network icon.
+    link: shell_win::controls::Link,
     /// Scroll steps over the brightness, for the host to apply.
     brightness_steps: i32,
     /// Ticks until the brightness is read again; 0 asks now.
@@ -131,6 +138,7 @@ impl TopBar {
             brightness_icon,
             brightness_text,
             brightness: None,
+            link: Default::default(),
             brightness_steps: 0,
             brightness_due: 0,
             clock,
@@ -322,7 +330,7 @@ impl TopBar {
                 Some(self.put_text(&self.clock, &clock, TEXT_FONT, 12.5, Weight::SemiBold, 240)?.0)
             }
             BarItem::Quick => {
-                let quick = format!("{GLYPH_WIFI}   {GLYPH_VOLUME}");
+                let quick = format!("{}   {GLYPH_VOLUME}", network_glyphs(&self.link));
                 Some(self.put_text(&self.quick, &quick, ICON_FONT, 13.0, Weight::Regular, 230)?.0)
             }
             BarItem::Notifications => {
@@ -570,6 +578,16 @@ impl TopBar {
         self.cfg.left.contains(&BarItem::Brightness) || self.cfg.right.contains(&BarItem::Brightness)
     }
 
+    /// The connection in use; the network icon follows it.
+    pub fn set_link(&mut self, link: &shell_win::controls::Link) {
+        if *link != self.link {
+            self.link = link.clone();
+            if !self.hidden {
+                self.render();
+            }
+        }
+    }
+
     /// The screen brightness to show; `None` hides the item.
     pub fn set_brightness(&mut self, pct: Option<u32>) {
         if pct != self.brightness {
@@ -719,5 +737,21 @@ impl TopBar {
         if let Some(mut bar) = self.appbar.take() {
             bar.remove();
         }
+    }
+}
+
+/// The network icon: a cable, Wi-Fi with its real signal, or a globe for a
+/// mobile network, with a warning when the internet does not answer.
+fn network_glyphs(link: &shell_win::controls::Link) -> String {
+    use shell_win::controls::{LinkKind, Reach};
+    let base = match link.kind {
+        LinkKind::Ethernet => GLYPH_ETHERNET,
+        LinkKind::WiFi => GLYPH_SIGNAL[usize::from(link.bars.min(4))],
+        LinkKind::Cellular => GLYPH_GLOBE,
+        LinkKind::None => GLYPH_WIFI,
+    };
+    match link.reach {
+        Reach::Internet => base.to_string(),
+        _ => format!("{base}{GLYPH_WARNING}"),
     }
 }

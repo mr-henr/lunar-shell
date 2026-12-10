@@ -313,7 +313,13 @@ window takes the focus. Radios (`Windows.Devices.Radios`), the connection
 profile (`Windows.Networking.Connectivity`) and brightness are slow, blocking
 APIs, so `shell_win::controls` runs them on one worker thread that coalesces
 requests (a slider drag sends many values; only the last is applied) and
-posts the resulting state back. Brightness uses WMI
+posts the resulting state back. `radios::link` looks at every connection
+profile: the one that carries the internet and its connectivity level (none,
+local, sign-in needed, internet), whether an Ethernet profile is connected,
+the joined SSID with its signal bars, and VPN interfaces (PPP, tunnel,
+virtual). `NetworkInformation::NetworkStatusChanged` asks the worker for a
+network-only read, so the top bar's icon follows a cable pulled out without
+any polling; an unchanged read posts nothing. Brightness uses WMI
 (`WmiMonitorBrightnessMethods`) for laptop panels and DDC/CI through
 `dxva2` for external monitors; the slider is hidden when neither answers.
 Volume uses the same `IAudioEndpointVolume` as the island, on the UI thread.

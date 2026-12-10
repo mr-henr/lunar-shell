@@ -10,6 +10,7 @@ use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 pub use crate::radios::Kind as RadioKind;
+pub use crate::radios::{Link, LinkKind, Reach};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ControlsState {
@@ -27,10 +28,8 @@ pub struct ControlsState {
     /// A Wi-Fi network that could not be joined from here (it needs a
     /// password): the UI hands it to Windows' own network list.
     pub failed: Option<String>,
-    /// Name of the network used for the internet, if connected.
-    pub network: Option<String>,
-    /// True when that network is Wi-Fi.
-    pub wlan: bool,
+    /// The connections: which one carries the internet, cable, VPN.
+    pub link: radios::Link,
     /// Percent; `None` when no screen can be controlled.
     pub brightness: Option<u32>,
 }
@@ -38,6 +37,8 @@ pub struct ControlsState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
     Refresh,
+    /// A connection came, went or changed: read the network only.
+    Network,
     /// Look for Wi-Fi networks, the hotspot and Bluetooth devices.
     Scan,
     Connect(String),
@@ -50,6 +51,9 @@ pub enum Request {
 
 pub struct ControlsService {
     tx: Sender<Request>,
+    /// Windows tells of network changes here, so the bar follows a cable
+    /// pulled out without polling.
+    watch: Option<i64>,
 }
 
 impl ControlsService {
@@ -60,7 +64,14 @@ impl ControlsService {
         if let Err(e) = spawned {
             log::warn!("controls service not started: {e}");
         }
-        Self { tx }
+        let on_change = std::sync::Mutex::new(tx.clone());
+        let watch = radios::watch(move || {
+            if let Ok(tx) = on_change.lock() {
+                let _ = tx.send(Request::Network);
+            }
+        });
+        let _ = tx.send(Request::Network);
+        Self { tx, watch }
     }
 
     pub fn send(&self, request: Request) {
@@ -70,6 +81,9 @@ impl ControlsService {
 
 impl Drop for ControlsService {
     fn drop(&mut self) {
+        if let Some(token) = self.watch.take() {
+            radios::unwatch(token);
+        }
         let _ = self.tx.send(Request::Quit);
     }
 }
@@ -85,11 +99,13 @@ fn run(rx: Receiver<Request>, hwnd: isize, msg: u32) {
         let mut set_brightness = None;
         let mut set_radio: Vec<(RadioKind, bool)> = Vec::new();
         let mut scan = false;
+        let mut network = false;
         state.failed = None;
         for request in std::iter::once(first).chain(rx.try_iter()) {
             match request {
                 Request::Quit => return,
                 Request::Refresh => refresh = true,
+                Request::Network => network = true,
                 Request::Scan => scan = true,
                 Request::Connect(ssid) => {
                     if !networks::connect(&ssid) {
@@ -126,9 +142,15 @@ fn run(rx: Receiver<Request>, hwnd: isize, msg: u32) {
             state.wifi = radios::state(RadioKind::WiFi);
             state.bluetooth = radios::state(RadioKind::Bluetooth);
             state.radios_denied = radios::denied();
-            let connection = radios::connection();
-            state.wlan = connection.as_ref().is_some_and(|c| c.1);
-            state.network = connection.map(|c| c.0);
+        }
+        if refresh || network || !set_radio.is_empty() {
+            let link = radios::link();
+            let only_network =
+                !refresh && set_radio.is_empty() && set_brightness.is_none() && !scan && state.failed.is_none();
+            if only_network && link == state.link {
+                continue;
+            }
+            state.link = link;
         }
         if refresh {
             state.brightness = brightness::get();
