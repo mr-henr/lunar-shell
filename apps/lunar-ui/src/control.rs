@@ -41,6 +41,8 @@ const GLYPH_ETHERNET: char = '\u{E839}';
 const GLYPH_CELLULAR: char = '\u{E774}';
 const GLYPH_VPN: char = '\u{E72E}';
 const GLYPH_WARNING: char = '\u{E7BA}';
+const GLYPH_SPEAKER: char = '\u{E7F5}';
+const GLYPH_CHECK: char = '\u{E73E}';
 const GLYPH_BLUETOOTH: char = '\u{E702}';
 const GLYPH_BRIGHTNESS: char = '\u{E706}';
 const GLYPH_MUTE: char = '\u{E74F}';
@@ -63,6 +65,11 @@ const CMD_ETHERNET: usize = 6;
 const CMD_VPN: usize = 7;
 const CMD_SIGN_IN: usize = 8;
 const CMD_DIAGNOSE: usize = 9;
+const CMD_SOUND_SETTINGS: usize = 10;
+const CMD_OUTPUT: usize = 300;
+const CMD_APP: usize = 400;
+/// The volumes an app can be set to from the list (0 mutes it).
+const APP_LEVELS: [u32; 6] = [100, 75, 50, 25, 10, 0];
 
 // Layout in logical pixels.
 const WIDTH: f32 = 372.0;
@@ -84,6 +91,8 @@ enum Hit {
     BluetoothList,
     Mute,
     VolumeBar,
+    /// The arrow beside the volume.
+    Sound,
     BrightnessBar,
     More,
     Settings,
@@ -126,6 +135,8 @@ pub struct ControlCenter {
     volume_row: Slider,
     brightness_row: Slider,
     more: SpriteVisual,
+    /// The arrow beside the volume: outputs and app volumes.
+    sound_more: SpriteVisual,
     settings: SpriteVisual,
     service: ControlsService,
     volume: Option<Volume>,
@@ -175,7 +186,7 @@ impl ControlCenter {
         };
         let (wifi, bluetooth) = (tile()?, tile()?);
         let (volume_row, brightness_row) = (slider()?, slider()?);
-        let (more, settings) = (sprite()?, sprite()?);
+        let (more, settings, sound_more) = (sprite()?, sprite()?, sprite()?);
 
         let mut volume = Volume::open().ok();
         let (level, muted) = volume.as_ref().map_or((0.0, false), |v| (v.level(), v.muted()));
@@ -193,6 +204,7 @@ impl ControlCenter {
             volume_row,
             brightness_row,
             more,
+            sound_more,
             settings,
             service: ControlsService::start(hwnd, WM_CONTROLS_STATE),
             volume,
@@ -463,6 +475,7 @@ impl ControlCenter {
         self.hits.push((pad, y, pad + 30.0 * s, y + SLIDER_H * s, Hit::Mute));
         let (x0, x1) = self.bars[0];
         self.hits.push((x0 - 8.0 * s, y, x1 + 8.0 * s, y + SLIDER_H * s, Hit::VolumeBar));
+        self.hits.push((x1 + 8.0 * s, y, self.width, y + SLIDER_H * s, Hit::Sound));
         y += SLIDER_H * s;
 
         let brightness = self.brightness.or(self.state.brightness);
@@ -509,11 +522,22 @@ impl ControlCenter {
         let (_, ih) =
             self.text(&row.icon, &glyph.to_string(), Style(ICON_FONT, 15.0, Weight::Regular, 235), 30.0 * s)?;
         Self::at(&row.icon, pad + 2.0 * s, cy - ih / 2.0)?;
+        // The volume row ends with an arrow to the outputs and app volumes.
+        let arrow = if index == 0 { 22.0 * s } else { 0.0 };
+        if index == 0 {
+            let (aw, ah) = self.text(
+                &self.sound_more,
+                &GLYPH_CHEVRON.to_string(),
+                Style(ICON_FONT, 11.0, Weight::Regular, 220),
+                arrow,
+            )?;
+            Self::at(&self.sound_more, w - pad - aw, cy - ah / 2.0)?;
+        }
         let (vw, vh) =
             self.text(&row.value, &value.to_string(), Style(TEXT_FONT, 12.0, Weight::SemiBold, 220), 40.0 * s)?;
-        Self::at(&row.value, w - pad - vw, cy - vh / 2.0)?;
+        Self::at(&row.value, w - pad - arrow - vw, cy - vh / 2.0)?;
         let x0 = pad + 36.0 * s;
-        let x1 = w - pad - 36.0 * s;
+        let x1 = w - pad - arrow - 36.0 * s;
         let th = 6.0 * s;
         row.track.set_rect(x0, (cy - th / 2.0).round(), x1 - x0, th, th / 2.0)?;
         row.fill.set_rect(x0, (cy - th / 2.0).round(), ((x1 - x0) * value as f32 / 100.0).max(th), th, th / 2.0)?;
@@ -673,6 +697,79 @@ impl ControlCenter {
         }
     }
 
+    /// Outputs to switch between, and the volume of each app with sound.
+    fn sound_menu(&mut self) {
+        use crate::menu::Entry;
+        let lang = self.lang;
+        let outputs = shell_win::sound::outputs();
+        let apps = shell_win::sound::apps();
+        let note = outputs.iter().find(|o| o.default).map(|o| o.name.clone());
+        let mut entries = vec![Entry::Header { icon: None, title: tr(lang, Text::SoundOutput).into(), note }];
+        for (i, o) in outputs.iter().take(10).enumerate() {
+            let label = if o.default { format!("{} · {}", o.name, tr(lang, Text::InUse)) } else { o.name.clone() };
+            entries.push(Entry::item(CMD_OUTPUT + i, GLYPH_SPEAKER, &label));
+        }
+        if !apps.is_empty() {
+            entries.push(Entry::Line);
+            entries.push(Entry::Header { icon: None, title: tr(lang, Text::AppVolume).into(), note: None });
+            for (i, a) in apps.iter().take(10).enumerate() {
+                let pct = if a.muted { 0 } else { (a.level * 100.0).round() as u32 };
+                let levels = APP_LEVELS
+                    .iter()
+                    .enumerate()
+                    .map(|(k, &l)| {
+                        let label = if l == 0 { tr(lang, Text::Muted).to_string() } else { format!("{l}%") };
+                        let glyph =
+                            if l == pct { GLYPH_CHECK } else { GLYPH_VOLUME[(l as usize * 3).div_ceil(100).min(3)] };
+                        Entry::item(CMD_APP + i * 10 + k, glyph, &label)
+                    })
+                    .collect();
+                let glyph = if pct == 0 { GLYPH_MUTE } else { GLYPH_VOLUME[(pct as usize * 3).div_ceil(100).min(3)] };
+                entries.push(Entry::Page {
+                    glyph: Some(glyph),
+                    label: format!("{} · {pct}%", a.name),
+                    entries: levels,
+                });
+            }
+        }
+        entries.push(Entry::Line);
+        entries.push(Entry::item(CMD_SOUND_SETTINGS, GLYPH_SETTINGS, tr(lang, Text::SoundSettings)));
+        let y = PAD * self.scale + TILE_H * self.scale + 14.0 * self.scale;
+        match self.list(entries, y) {
+            Some(n) if (CMD_OUTPUT..CMD_OUTPUT + 10).contains(&n) => {
+                if let Some(o) = outputs.get(n - CMD_OUTPUT).filter(|o| !o.default) {
+                    if shell_win::sound::set_default(&o.id) {
+                        self.reopen_volume();
+                    }
+                }
+            }
+            Some(n) if n >= CMD_APP => {
+                let (app, k) = ((n - CMD_APP) / 10, (n - CMD_APP) % 10);
+                if let (Some(a), Some(&l)) = (apps.get(app), APP_LEVELS.get(k)) {
+                    shell_win::sound::set_app(a.pid, l as f32 / 100.0);
+                }
+            }
+            Some(CMD_SOUND_SETTINGS) => {
+                self.hide();
+                launch::open("ms-settings:apps-volume", None);
+            }
+            _ => {}
+        }
+    }
+
+    /// The default output changed: follow the new one.
+    fn reopen_volume(&mut self) {
+        self.volume = None;
+        self.volume = Volume::open().ok();
+        if let Some(v) = self.volume.as_mut() {
+            v.watch(self.hwnd, WM_CONTROLS_VOLUME);
+            (self.level, self.muted) = (v.level(), v.muted());
+        }
+        if self.visible {
+            self.render();
+        }
+    }
+
     fn bluetooth_menu(&mut self) {
         use crate::menu::Entry;
         let lang = self.lang;
@@ -681,8 +778,11 @@ impl ControlCenter {
         let mut entries =
             vec![Entry::Header { icon: None, title: tr(lang, Text::Bluetooth).to_string(), note: Some(note) }];
         for (i, d) in self.state.devices.iter().take(12).enumerate() {
-            let label =
+            let mut label =
                 if d.connected { format!("{} · {}", d.name, tr(lang, Text::Connected)) } else { d.name.clone() };
+            if let Some(pct) = d.battery {
+                label = format!("{label} · {pct}%");
+            }
             entries.push(Entry::item(CMD_DEVICE + i, GLYPH_BLUETOOTH, &label));
         }
         if !self.state.devices.is_empty() {
@@ -758,6 +858,7 @@ impl ControlCenter {
                 shell_win::launch::open("ms-settings:privacy-radios", None);
             }
             Some(Hit::WiFiList) => self.wifi_menu(),
+            Some(Hit::Sound) => self.sound_menu(),
             Some(Hit::BluetoothList) => self.bluetooth_menu(),
             Some(Hit::WiFi) => {
                 if let Some(on) = self.state.wifi {

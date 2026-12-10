@@ -163,6 +163,12 @@ fn run(rx: Receiver<Request>, hwnd: isize, msg: u32) {
             state.networks = if state.wifi == Some(true) { networks::scan() } else { Vec::new() };
             state.hotspot = networks::hotspot();
             state.devices = if state.bluetooth.is_some() { networks::devices() } else { Vec::new() };
+            if !state.devices.is_empty() {
+                let batteries = crate::bluetooth::batteries();
+                for d in &mut state.devices {
+                    d.battery = batteries.iter().find(|b| b.name == d.name).map(|b| b.percent);
+                }
+            }
         }
         post(hwnd, msg, state.clone());
     }

@@ -323,6 +323,11 @@ any polling; an unchanged read posts nothing. Brightness uses WMI
 (`WmiMonitorBrightnessMethods`) for laptop panels and DDC/CI through
 `dxva2` for external monitors; the slider is hidden when neither answers.
 Volume uses the same `IAudioEndpointVolume` as the island, on the UI thread.
+`shell_win::sound` lists the active playback endpoints and switches the
+default one through `IPolicyConfig`, the undocumented interface Windows'
+Sound settings use (there is no public call); app volumes are the audio
+sessions (`IAudioSessionManager2`, `ISimpleAudioVolume`) of the default
+output, named by the executable's file description.
 
 ## Launcher
 

@@ -29,6 +29,8 @@ pub struct Network {
 pub struct Device {
     pub name: String,
     pub connected: bool,
+    /// Battery percent, for devices that report it.
+    pub battery: Option<u8>,
 }
 
 fn adapter() -> Option<WiFiAdapter> {
@@ -170,6 +172,6 @@ fn push(out: &mut Vec<Device>, name: String, connected: bool) {
     }
     match out.iter_mut().find(|d| d.name == name) {
         Some(d) => d.connected |= connected,
-        None => out.push(Device { name, connected }),
+        None => out.push(Device { name, connected, battery: None }),
     }
 }

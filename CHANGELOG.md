@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Sound list: the arrow beside the volume lists the sound outputs (speakers,
+  headphones, HDMI) to switch with one click, and the volume of each app
+  playing sound (100% to mute). Paired Bluetooth devices show their battery.
 - The top bar's bell shows how many notifications are waiting, and turns
   into a moon while Do Not Disturb or presentation mode is on.
 - The network is shown as it is: the top bar's icon is a cable on
