@@ -27,6 +27,9 @@ All notable changes to this project are documented here. The format follows
   the desktop dragged anywhere, and a compact look per widget (no title).
 - Weather and focus as small widgets on the dock (right-click the dock to
   add them); a click opens the widgets panel.
+- Agenda widget: the next 14 days of a Google or Outlook calendar, from
+  its secret iCal address (no sign-in, read-only), with repeating events,
+  changed and cancelled occurrences, and the event under way marked.
 - Widget keys: Ctrl + 1 to 9 open a page, Ctrl + T adds a task, Ctrl + F
   starts or pauses the focus timer, Ctrl + E edits.
 - Lunar's own notification list: the bell lists the notifications waiting

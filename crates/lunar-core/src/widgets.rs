@@ -156,6 +156,9 @@ pub struct WidgetData {
     /// Pages of widgets and how they are arranged.
     #[serde(default)]
     pub layout: crate::widget_layout::Layout,
+    /// The secret .ics address of the calendar the Agenda widget shows.
+    #[serde(default)]
+    pub calendar_url: String,
     next_id: u64,
 }
 

@@ -11,6 +11,7 @@ pub mod display;
 pub mod files;
 pub mod hotkey;
 pub mod i18n;
+pub mod ical;
 pub mod launcher;
 pub mod layout;
 pub mod logging;

@@ -41,6 +41,8 @@ pub enum Reply {
     Place(Result<Place, Failure>),
     /// A world clock was added or checked again.
     Clock(Result<WorldClock, Failure>),
+    /// A calendar (.ics) was downloaded.
+    Calendar(Result<String, Failure>),
 }
 
 /// Closes a WinHTTP handle when dropped.
@@ -208,6 +210,12 @@ pub fn find_clock(hwnd: HWND, message: u32, name: String, lang: Lang, today: Str
         let place = get(&geocode_url(&name, lang)).and_then(|json| parse_geocode(&json).ok_or(Failure::NotFound));
         Reply::Clock(place.and_then(|p| clock_for(p, today)))
     });
+}
+
+/// Downloads a calendar shared as an .ics address. The address is secret:
+/// it is never logged.
+pub fn fetch_calendar(hwnd: HWND, message: u32, url: String) {
+    run(hwnd, message, move || Reply::Calendar(get(&url)));
 }
 
 /// Checks a world clock's offset again (summer time may have changed).

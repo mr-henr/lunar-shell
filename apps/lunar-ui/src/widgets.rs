@@ -112,6 +112,8 @@ enum Field {
     Reminder,
     /// A site for the Shortcuts widget.
     Site,
+    /// The calendar's secret address, for the Agenda widget.
+    CalendarUrl,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,6 +145,7 @@ enum Hit {
     Shortcut(usize),
     AddShortcut,
     Clip(usize),
+    AgendaField,
     City,
     PomodoroToggle,
     PomodoroReset,
@@ -290,6 +293,11 @@ pub struct Widgets {
     reminder_hint: bool,
     /// The widget being drawn is compact: no title.
     compact: bool,
+    /// Agenda: the next events, when they were read, and a problem.
+    events: Vec<lunar_core::ical::Event>,
+    agenda_at: Option<Instant>,
+    agenda_busy: bool,
+    agenda_error: Option<Text>,
 }
 
 fn phase_text(phase: Phase) -> Text {
@@ -428,6 +436,10 @@ impl Widgets {
             overdue_told: 0,
             reminder_hint: false,
             compact: false,
+            events: Vec::new(),
+            agenda_at: None,
+            agenda_busy: false,
+            agenda_error: None,
         };
         widgets.apply_tint();
         unsafe {
@@ -440,6 +452,7 @@ impl Widgets {
         }
         widgets.data.layout.sanitize();
         widgets.refresh_weather();
+        widgets.refresh_agenda();
         widgets.schedule_weather();
         widgets.check_clocks();
         widgets.schedule_photo();
@@ -574,6 +587,9 @@ impl Widgets {
         let stale = self.weather_at.is_none_or(|t| t.elapsed() > Duration::from_secs(600));
         if stale {
             self.refresh_weather();
+        }
+        if self.agenda_at.is_none_or(|t| t.elapsed() > Duration::from_secs(900)) {
+            self.refresh_agenda();
         }
         self.field = Field::None;
         self.input.clear();
@@ -782,6 +798,22 @@ impl Widgets {
             }
             Reply::Clock(Err(Failure::NotFound)) => self.clock_error = Some(Text::CityNotFound),
             Reply::Clock(Err(Failure::Network(_))) => self.clock_error = Some(Text::Offline),
+            Reply::Calendar(result) => {
+                self.agenda_busy = false;
+                self.agenda_at = Some(Instant::now());
+                match result {
+                    Ok(ics) => {
+                        let (_, offset) = sysinfo::utc_minutes_and_offset();
+                        let now = Self::now_civil();
+                        let today = lunar_core::reminders::days_from_civil(now.0, now.1, now.2) * 1440;
+                        let from = lunar_core::reminders::minutes(now).min(today + 1439);
+                        self.events = lunar_core::ical::parse(&ics, offset / 60, from, today + 14 * 1440);
+                        self.agenda_error = None;
+                        log::info!("agenda: {} events in the next 14 days", self.events.len());
+                    }
+                    Err(_) => self.agenda_error = Some(Text::Offline),
+                }
+            }
         }
         if self.visible {
             self.render();
@@ -860,6 +892,7 @@ impl Widgets {
                 self.data.set_note(&note);
             }
             Field::None => {}
+            Field::CalendarUrl => self.input.extend(text.chars().filter(|c| !c.is_control()).take(2000)),
             _ => self.input.extend(text.chars().filter(|c| !c.is_control()).take(200)),
         }
     }
@@ -889,9 +922,13 @@ impl Widgets {
             10 if self.field == Field::Note => self.focus(Field::None),
             9 => {
                 let next = match self.field {
-                    Field::None | Field::City | Field::Clock | Field::PageName | Field::Reminder | Field::Site => {
-                        Field::Task
-                    }
+                    Field::None
+                    | Field::City
+                    | Field::Clock
+                    | Field::PageName
+                    | Field::Reminder
+                    | Field::Site
+                    | Field::CalendarUrl => Field::Task,
                     Field::Task => Field::Note,
                     Field::Note => Field::Card,
                     Field::Card => Field::Task,
@@ -976,6 +1013,17 @@ impl Widgets {
                 }
                 self.focus(Field::None);
             }
+            Field::CalendarUrl => match lunar_core::ical::normalize_url(&self.input) {
+                Some(url) => {
+                    self.data.calendar_url = url;
+                    self.save();
+                    self.agenda_error = None;
+                    self.events.clear();
+                    self.focus(Field::None);
+                    self.refresh_agenda();
+                }
+                None => self.agenda_error = Some(Text::AgendaBadLink),
+            },
             Field::PageName => {
                 let name: String = self.input.trim().chars().take(24).collect();
                 if !name.is_empty() {
@@ -1144,6 +1192,7 @@ impl Widgets {
                 self.focus(Field::Note);
             }
             (Some(Hit::ReminderField), _) => self.focus(Field::Reminder),
+            (Some(Hit::AgendaField), _) => self.focus(Field::CalendarUrl),
             (Some(Hit::Reminder(id)), true) => {
                 self.data.reminders.retain(|r| r.id != id);
                 self.save();
@@ -1499,6 +1548,11 @@ impl Widgets {
                 v
             }
             WidgetKind::Tasks => vec![Entry::item(40, '\u{E74D}', tr(lang, Text::ClearDone))],
+            WidgetKind::Agenda if !self.data.calendar_url.is_empty() => vec![
+                Entry::item(71, '\u{E72C}', tr(lang, Text::RefreshCalendar)),
+                Entry::item(70, '\u{E8AC}', tr(lang, Text::ChangeCalendarLink)),
+                Entry::danger(72, '\u{E74D}', tr(lang, Text::RemoveCalendarLink)),
+            ],
             WidgetKind::Note => {
                 let mut v = Vec::new();
                 if self.data.notes.len() < lunar_core::widgets::MAX_NOTES {
@@ -1573,6 +1627,17 @@ impl Widgets {
                 windows_list::force_foreground(self.hwnd);
             }
             (WidgetKind::Shortcuts, 62) => self.focus(Field::Site),
+            (WidgetKind::Agenda, 70) => self.focus(Field::CalendarUrl),
+            (WidgetKind::Agenda, 71) => {
+                self.agenda_busy = false;
+                self.refresh_agenda();
+            }
+            (WidgetKind::Agenda, 72) => {
+                self.data.calendar_url.clear();
+                self.events.clear();
+                self.agenda_at = None;
+                self.save();
+            }
             _ => {}
         }
         if cfg != self.cfg {
@@ -1774,20 +1839,8 @@ impl Widgets {
             WidgetKind::Shortcuts => self.shortcuts_card(x, y, w),
             WidgetKind::Reminders => self.reminders_card(x, y, w, size),
             WidgetKind::Clipboard => self.clipboard_card(x, y, w, size),
-            other => self.coming_card(other, x, y, w),
+            WidgetKind::Agenda => self.agenda_card(x, y, w, size),
         }
-    }
-
-    /// A widget still on its way: its name and a short line.
-    fn coming_card(&mut self, kind: WidgetKind, x: f32, y: f32, w: f32) -> Result<f32> {
-        let s = self.scale;
-        let p = CARD_PAD * s;
-        let h = 64.0 * s;
-        self.rect(x, y, w, h, 14.0 * s, card_color())?;
-        self.header(tr(self.lang, kind_text(kind)), x + p, y + p - 2.0 * s, w - 2.0 * p)?;
-        let style = Style(TEXT_FONT, 12.0, Weight::Regular, 170);
-        self.text(tr(self.lang, Text::ComingSoon), style, w - 2.0 * p, x + p, y + p + 20.0 * s)?;
-        Ok(h)
     }
 
     /// Page tabs at the left, the edit button at the right; returns its height.
@@ -1906,8 +1959,7 @@ impl Widgets {
         self.hits.push((x + inner - bw - 8.0 * s, y - 4.0 * s, x + inner, y + bh + 6.0 * s, Hit::CloseGallery));
         y += hh.max(bh) + gap;
         let page = self.data.layout.page().clone();
-        let kinds: Vec<WidgetKind> =
-            WidgetKind::ALL.into_iter().filter(|k| *k != WidgetKind::Agenda && !page.contains(*k)).collect();
+        let kinds: Vec<WidgetKind> = WidgetKind::ALL.into_iter().filter(|k| !page.contains(*k)).collect();
         if kinds.is_empty() {
             let style = Style(TEXT_FONT, 12.0, Weight::Regular, 170);
             let (_, th) = self.text(tr(lang, Text::AllWidgetsAdded), style, inner, x, y)?;
@@ -3003,6 +3055,98 @@ impl Widgets {
         }
     }
 
+    /// Downloads the calendar when the Agenda widget is on a page.
+    fn refresh_agenda(&mut self) {
+        let wanted = self.data.layout.pages.iter().any(|p| p.contains(WidgetKind::Agenda));
+        if wanted && !self.agenda_busy && !self.data.calendar_url.is_empty() {
+            self.agenda_busy = true;
+            weather::fetch_calendar(self.hwnd, WM_WIDGETS_WEATHER, self.data.calendar_url.clone());
+        }
+    }
+
+    /// The next events of the calendar linked by its secret address.
+    fn agenda_card(&mut self, x: f32, y: f32, w: f32, size: WidgetSize) -> Result<f32> {
+        let s = self.scale;
+        let p = CARD_PAD * s;
+        let lang = self.lang;
+        let max = w - 2.0 * p;
+        let typing = self.field == Field::CalendarUrl || self.data.calendar_url.is_empty();
+        if typing {
+            let hint = Style(TEXT_FONT, 10.5, Weight::Regular, 170);
+            let (_, hh) = self.text_box(tr(lang, Text::AgendaHint), hint, max, Some(80.0 * s), -10_000.0, -10_000.0)?;
+            let err_h = if self.agenda_error.is_some() { 18.0 * s } else { 0.0 };
+            let h = p + self.head(26.0) + FIELD_H * s + 8.0 * s + hh + err_h + p;
+            self.rect(x, y, w, h, 14.0 * s, card_color())?;
+            self.header(tr(lang, Text::AgendaWidget), x + p, y + p, max)?;
+            let mut ty = y + p + self.head(26.0);
+            let placeholder = tr(lang, Text::AgendaPlaceholder);
+            ty += self.field(Field::CalendarUrl, placeholder, x + p - 4.0 * s, ty, max + 8.0 * s, Hit::AgendaField)?;
+            ty += 8.0 * s;
+            if let Some(err) = self.agenda_error {
+                let style = Style(TEXT_FONT, 11.0, Weight::Regular, 200);
+                self.text(tr(lang, err), style, max, x + p, ty)?;
+                ty += err_h;
+            }
+            self.text_box(tr(lang, Text::AgendaHint), hint, max, Some(80.0 * s), x + p, ty)?;
+            return Ok(h);
+        }
+        let limit = if size == WidgetSize::Large { 12 } else { 5 };
+        let events: Vec<_> = self.events.iter().take(limit).cloned().collect();
+        let row = ROW_H * s;
+        let body = if events.is_empty() { 22.0 * s } else { events.len() as f32 * row };
+        let err_h = if self.agenda_error.is_some() { 18.0 * s } else { 0.0 };
+        let h = (p + self.head(26.0) + err_h + body + p - 4.0 * s).max(TOP_H * s);
+        self.rect(x, y, w, h, 14.0 * s, card_color())?;
+        self.header(tr(lang, Text::AgendaWidget), x + p, y + p, max)?;
+        let mut ry = y + p + self.head(26.0);
+        if let Some(err) = self.agenda_error {
+            let style = Style(TEXT_FONT, 11.0, Weight::Regular, 190);
+            self.text(tr(lang, err), style, max, x + p, ry)?;
+            ry += err_h;
+        }
+        if events.is_empty() {
+            let style = Style(TEXT_FONT, 12.0, Weight::Regular, 150);
+            let text = if self.agenda_at.is_some() { Text::AgendaEmpty } else { Text::Loading };
+            self.text(tr(lang, text), style, max, x + p, ry)?;
+            return Ok(h);
+        }
+        let now = Self::now_civil();
+        let today = lunar_core::reminders::days_from_civil(now.0, now.1, now.2);
+        let when_w = if w < 260.0 * s { 64.0 * s } else { 104.0 * s };
+        for e in events {
+            let day = e.start.div_euclid(1440);
+            let date = if day <= today {
+                if day < today || w < 260.0 * s {
+                    String::new()
+                } else {
+                    format!("{} ", tr(lang, Text::Today))
+                }
+            } else if day == today + 1 {
+                format!("{} ", tr(lang, Text::Tomorrow))
+            } else {
+                let (_, m, d) = lunar_core::reminders::civil_from_days(day);
+                format!("{d:02}/{m:02} ")
+            };
+            let time = if e.all_day {
+                tr(lang, Text::AllDay).to_string()
+            } else {
+                let at = e.start.rem_euclid(1440);
+                format!("{:02}:{:02}", at / 60, at % 60)
+            };
+            let when = format!("{date}{time}");
+            let running = e.start <= lunar_core::reminders::minutes(now) && e.end > lunar_core::reminders::minutes(now);
+            let ws = Style(TEXT_FONT, 11.5, Weight::SemiBold, if running { 255 } else { 190 });
+            self.text(&when, ws, when_w - 6.0 * s, x + p, ry + (row - 16.0 * s) / 2.0)?;
+            if running {
+                self.rect(x + p - 8.0 * s, ry + 6.0 * s, 3.0 * s, row - 12.0 * s, 1.5 * s, accent())?;
+            }
+            let ts = Style(TEXT_FONT, 12.5, Weight::Regular, 230);
+            self.text(&e.title, ts, max - when_w, x + p + when_w, ry + (row - 17.0 * s) / 2.0)?;
+            ry += row;
+        }
+        Ok(h)
+    }
+
     /// Right click on a task: importance and delete.
     fn task_menu(&mut self, id: u64) {
         use crate::menu::Entry;
@@ -3115,6 +3259,7 @@ impl Widgets {
             WM_TIMER if wparam.0 == TIMER_POMODORO => self.on_pomodoro_tick(),
             WM_TIMER if wparam.0 == TIMER_WEATHER => {
                 self.refresh_weather();
+                self.refresh_agenda();
                 self.check_clocks();
             }
             WM_TIMER if wparam.0 == TIMER_DEVICES => {

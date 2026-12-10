@@ -359,6 +359,15 @@ interval, size, remove).
   left"). A notice appears when one comes due; right click removes it.
 - **Clipboard**: the newest copied texts from the clipboard history; a
   click copies one again.
+- **Agenda**: the next 14 days of a calendar, read from its secret iCal
+  address, with no sign-in: in Google Calendar, *Settings › (your
+  calendar) › Secret address in iCal format*; in Outlook, *Settings ›
+  Calendar › Shared calendars › Publish a calendar › ICS*. Paste it into
+  the widget and press Enter. It is read-only, refreshed every 30 minutes
+  and when the panel opens (at most every 15 minutes), and repeating
+  events are expanded. The address works like a password: it is kept only
+  in `widgets.toml` and never written to the logs. Right click to refresh,
+  change or forget it.
 
 In edit mode the palette button next to **Done** picks the panel's color
 (the theme's, or graphite, midnight, plum, forest, espresso), whether the
