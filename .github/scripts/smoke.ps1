@@ -9,7 +9,7 @@
 param(
     [string]$Exe = 'target/release/lunar-ui.exe',
     [int]$Seconds = 45,
-    [string[]]$Scenarios = @('dark-en', 'light-pt', 'left-pt', 'explorer-late')
+    [string[]]$Scenarios = @('dark-en', 'light-pt', 'left-pt', 'bismuth-pt', 'explorer-late')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -35,6 +35,7 @@ $setup = @{
     # Lunar started before Explorer, as at sign-in: the top bar must still
     # reserve its space and the Windows taskbar must end up hidden.
     'explorer-late' = @{ Light = 0; Config = "[shell]`nlanguage = `"en`"`n"; ExplorerLate = $true }
+    'bismuth-pt' = @{ Light = 0; Config = "[shell]`nlanguage = `"pt-BR`"`n[start]`nstyle = `"bismuth`"`ntint = `"#7A121A`"`ntint_opacity = 0.6`n[dock]`nindicator = `"line`"`nhighlight = `"none`"`n" }
     'left-pt'  = @{ Light = 0; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nfollow_windows = true`n[start]`nstyle = `"phases`"`n[dock]`nposition = `"left`"`n[topbar]`nleft = [`"clock`", `"disk`"]`nright = [`"stats`", `"quick`", `"notifications`"]`n" }
 }
 

@@ -240,6 +240,17 @@ pub enum Highlight {
     None,
 }
 
+/// Mark under a running app's icon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Indicator {
+    /// A small dot; longer for the app in front.
+    #[default]
+    Dot,
+    /// A short line; longer and in the accent color for the app in front.
+    Line,
+}
+
 impl Highlight {
     /// Largest icon scale under the cursor, given `[dock] magnification`.
     pub fn max_scale(self, magnification: f32) -> f32 {
@@ -294,6 +305,9 @@ pub struct DockConfig {
     pub labels: bool,
     /// Effect on the icon under the cursor.
     pub highlight: Highlight,
+    /// How running apps are marked: a dot, or a line (the app in front
+    /// gets a longer one in the accent color).
+    pub indicator: Indicator,
     /// Show live previews of an app's windows when hovering its icon.
     pub previews: bool,
     /// Hover time before the previews appear, in milliseconds.
@@ -360,6 +374,7 @@ impl Default for DockConfig {
             animation_ms: 110,
             labels: true,
             highlight: Highlight::Magnify,
+            indicator: Indicator::Dot,
             previews: true,
             preview_delay_ms: 450,
             preview_middle_click_close: false,
@@ -539,6 +554,10 @@ pub enum StartStyle {
     /// A compact panel: one moon phase per collection on a rail, the
     /// chosen collection's apps as a list.
     Phases,
+    /// Search and the user on top, the chosen collection's apps as a grid
+    /// with the collections listed beside it, apps or places and the power
+    /// actions at the bottom.
+    Bismuth,
 }
 
 /// A named group of apps in the Start menu, arranged by the user.
@@ -582,6 +601,11 @@ pub struct StartConfig {
     pub collections: Vec<StartCollection>,
     /// Show recently opened files ("Continue").
     pub recommended: bool,
+    /// Glass color of the menu: "default" (the theme's), a preset of
+    /// `[theme] tint` or "#RRGGBB". A color here wins over the theme's.
+    pub tint: String,
+    /// How opaque the menu's glass is with its own `tint`, 0.15 to 1.0.
+    pub tint_opacity: f32,
     /// Keep the dock on screen while the menu is open, even when it
     /// hides itself (autohide or covered by a window).
     pub show_dock: bool,
@@ -603,6 +627,8 @@ impl Default for StartConfig {
                 StartCollection::new("Ferramentas", COLLECTION_COLORS[1], &DEFAULT_TOOLS),
             ],
             recommended: true,
+            tint: "default".into(),
+            tint_opacity: 0.7,
             show_dock: true,
             avatar: String::new(),
             pinned: Vec::new(),
@@ -615,6 +641,7 @@ impl StartConfig {
     /// unless they were that build's defaults; fixes colors that are not
     /// `#RRGGBB` and empty names.
     fn sanitize(&mut self) {
+        self.tint_opacity = if self.tint_opacity.is_finite() { self.tint_opacity.clamp(0.15, 1.0) } else { 0.7 };
         let pins = std::mem::take(&mut self.pinned);
         let old_defaults =
             pins.len() == 12 && DEFAULT_FAVORITES.iter().chain(&DEFAULT_TOOLS).all(|d| pins.contains(&d.to_string()));

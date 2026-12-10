@@ -169,6 +169,11 @@ pub const SECTIONS: &[Section] = &[
                 ],
             ),
             choice(
+                "dock.indicator",
+                w("Running apps", "Apps abertos"),
+                &[("dot", w("Dot", "Ponto")), ("line", w("Line", "Traço"))],
+            ),
+            choice(
                 "dock.highlight",
                 w("Hover effect", "Efeito ao passar o mouse"),
                 &[
@@ -226,7 +231,31 @@ pub const SECTIONS: &[Section] = &[
             choice(
                 "start.style",
                 w("Look", "Visual"),
-                &[("orbit", w("Orbit", "Órbita")), ("phases", w("Phases", "Fases"))],
+                &[
+                    ("orbit", w("Orbit", "Órbita")),
+                    ("phases", w("Phases", "Fases")),
+                    ("bismuth", w("Bismuth", "Bismuth")),
+                ],
+            ),
+            choice(
+                "start.tint",
+                w("Glass color", "Cor do vidro"),
+                &[
+                    ("default", w("Theme", "Do tema")),
+                    ("graphite", w("Graphite", "Grafite")),
+                    ("midnight", w("Midnight", "Meia-noite")),
+                    ("#7A121A", w("Crimson", "Carmim")),
+                    ("plum", w("Plum", "Ameixa")),
+                    ("forest", w("Forest", "Floresta")),
+                    ("espresso", w("Espresso", "Café")),
+                ],
+            ),
+            number(
+                "start.tint_opacity",
+                w("Glass opacity (own color)", "Opacidade do vidro (cor própria)"),
+                0.15,
+                1.0,
+                0.05,
             ),
             toggle("start.recommended", w("Recent files (Continue)", "Arquivos recentes (Continuar)")),
             toggle("start.show_dock", w("Show the dock with the menu", "Mostrar a dock junto com o menu")),

@@ -113,6 +113,48 @@ fn set_run_value(on: bool) -> bool {
     })
 }
 
+/// The way Lunar starts at sign-in runs this copy of Lunar, not one in
+/// another folder (an older version, a moved install).
+pub fn points_here() -> bool {
+    let exe = supervisor().to_string_lossy().to_lowercase();
+    let task = Command::new("schtasks.exe")
+        .args(["/Query", "/TN", TASK, "/XML"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| {
+            // The XML comes as UTF-16 or the console code page.
+            let b = &o.stdout;
+            if b.len() >= 2 && b[1] == 0 {
+                String::from_utf16_lossy(
+                    &b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>(),
+                )
+            } else {
+                String::from_utf8_lossy(b).into_owned()
+            }
+        });
+    if let Some(xml) = task {
+        return xml.to_lowercase().contains(&exe);
+    }
+    let mut buf = [0u16; 1024];
+    let mut size = (buf.len() * 2) as u32;
+    let ok = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            RUN_KEY,
+            VALUE,
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr().cast()),
+            Some(&mut size),
+        )
+    }
+    .is_ok();
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(0);
+    ok && String::from_utf16_lossy(&buf[..len]).to_lowercase().contains(&exe)
+}
+
 /// Lunar starts at sign-in, by either way.
 pub fn enabled() -> bool {
     run_value_exists() || task_exists()

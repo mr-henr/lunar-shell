@@ -52,7 +52,7 @@ see the [roadmap](docs/roadmap.md).
 | Live-reloaded `config.toml`, English and Portuguese (Brazil) interface | Implemented |
 | Top bar: clock, date, CPU and RAM, Quick Settings and notifications | Implemented |
 | Top bar layout like a KDE panel: pick, order and remove items on each side, plus a disk usage item; spaces and separators in the dock | Implemented |
-| Lunar Start menu (optional, on the Windows key and the dock button), Orbit or Phases look: collections you create, name, color, arrange by dragging and compact, a profile picture, all apps by letter, recent files, the moon of the day, lock and power | Implemented |
+| Lunar Start menu (optional, on the Windows key and the dock button), Orbit, Phases or Bismuth look, with its own glass color: collections you create, name, color, arrange by dragging and compact, a profile picture, all apps by letter, recent files, the moon of the day, lock and power | Implemented |
 | Launcher on the Windows key: apps, settings, folders, files, recent files, calculator, web search, type filters and exclusions; optional extra hotkey | Implemented |
 | Dynamic island: now playing from any app, media controls, volume | Implemented |
 | Media card: progress bar with seeking, synced lyrics (LRCLIB), video thumbnails, double-click to pin | Implemented |

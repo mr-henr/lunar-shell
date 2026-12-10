@@ -3,7 +3,8 @@
 use crate::previews::PreviewRequest;
 use crate::window::request_exit;
 use lunar_core::config::{
-    self, Config, DockLayoutStyle, DockMode, DockPosition, DockShape, DockTile, Highlight, PinnedApp, WinKeyAction,
+    self, Config, DockLayoutStyle, DockMode, DockPosition, DockShape, DockTile, Highlight, Indicator, PinnedApp,
+    WinKeyAction,
 };
 use lunar_core::i18n::{tr, Lang, Text};
 use lunar_core::layout::{self, DockLayout, DockMetrics, DragOutcome, ItemLayout};
@@ -167,6 +168,10 @@ impl Label {
     }
 }
 const DOT_ACTIVE: f32 = 14.0;
+/// The line indicator: a running app's, the app in front's, and how thick.
+const LINE: f32 = 14.0;
+const LINE_ACTIVE: f32 = 26.0;
+const LINE_THICK: f32 = 3.0;
 
 /// How far the icon under the cursor rises with `highlight = "lift"`, as a
 /// fraction of the icon size.
@@ -304,6 +309,10 @@ struct Item {
     windows: Vec<AppWindow>,
     visual: SpriteVisual,
     dot: SpriteVisual,
+    /// The dot's own color, and whether it wears the accent instead
+    /// (the app in front, with the line indicator).
+    dot_ink: windows::UI::Composition::CompositionColorBrush,
+    dot_accent: std::cell::Cell<bool>,
     /// Where the icon is drawn now; eases toward its layout target.
     shown: Option<ItemLayout>,
     /// Lift highlight, 0 (rest) to 1 (raised).
@@ -817,7 +826,8 @@ impl Dock {
         visual.SetSize(Vector2 { x: self.metrics.icon, y: self.metrics.icon })?;
         visual.SetImplicitAnimations(&self.item_anim)?;
         let dot = c.CreateSpriteVisual()?;
-        dot.SetBrush(&ui_kit::ink::brush(c, 220)?)?;
+        let dot_ink = ui_kit::ink::brush(c, 220)?;
+        dot.SetBrush(&dot_ink)?;
         dot.SetSize(Vector2 { x: DOT, y: DOT })?;
         dot.SetImplicitAnimations(&self.item_anim)?;
         let geometry = c.CreateRoundedRectangleGeometry()?;
@@ -841,6 +851,8 @@ impl Dock {
             windows: Vec::new(),
             visual,
             dot,
+            dot_ink,
+            dot_accent: std::cell::Cell::new(false),
             shown: None,
             lift: 0.0,
             badge: None,
@@ -1387,9 +1399,26 @@ impl Dock {
             it.visual.SetScale(Vector3 { x: scale, y: scale, z: 1.0 })?;
 
             let active = it.windows.iter().any(|w| w.hwnd == fg);
-            let len = if active { DOT_ACTIVE } else { DOT };
-            let (dw, dh) = self.to_window(len, DOT);
-            let (dx, dy) = self.to_window(lay.center - len / 2.0, dot_cross);
+            let line = self.cfg.dock.indicator == Indicator::Line;
+            let (len, thick) = match (line, active) {
+                (false, false) => (DOT, DOT),
+                (false, true) => (DOT_ACTIVE, DOT),
+                (true, false) => (LINE, LINE_THICK),
+                (true, true) => (LINE_ACTIVE, LINE_THICK),
+            };
+            let (dw, dh) = self.to_window(len, thick);
+            let (dx, dy) = self.to_window(lay.center - len / 2.0, dot_cross + (DOT - thick) / 2.0);
+            let accent = line && active;
+            if accent != it.dot_accent.get() {
+                it.dot_accent.set(accent);
+                let brush = if accent {
+                    let (r, g, b) = crate::theme::accent_rgb();
+                    self.comp.compositor.CreateColorBrushWithColor(argb(255, r, g, b))?
+                } else {
+                    it.dot_ink.clone()
+                };
+                it.dot.SetBrush(&brush)?;
+            }
             it.dot.SetSize(Vector2 { x: dw, y: dh })?;
             it.dot.SetOffset(Vector3 { x: dx, y: dy, z: 0.0 })?;
             let hide_dot = it.windows.is_empty() || dragged.is_some_and(|d| d.0 == i);

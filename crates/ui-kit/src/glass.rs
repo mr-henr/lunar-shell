@@ -19,8 +19,18 @@ thread_local! {
     /// reaches every plate at once. Each plate removes its own entry when
     /// dropped. (Weak references did not upgrade for every plate, so some
     /// panels missed a live theme change until Lunar restarted.)
-    static TINTS: RefCell<Vec<(u64, CompositionColorBrush, Color)>> = const { RefCell::new(Vec::new()) };
+    static TINTS: RefCell<Vec<(u64, CompositionColorBrush, Color, bool)>> = const { RefCell::new(Vec::new()) };
     static NEXT_ID: Cell<u64> = const { Cell::new(1) };
+}
+
+/// A plate's tint as shown: its own color, chosen by the user for this
+/// plate (`own`), exactly; otherwise its designed one as the theme shows it.
+fn shown(c: Color, own: bool) -> Color {
+    if own {
+        c
+    } else {
+        themed(c)
+    }
 }
 
 /// A plate's designed tint as the theme shows it: recolored by the theme
@@ -43,8 +53,8 @@ fn themed_alpha(alpha: u8, strength: f32) -> u8 {
 
 fn retint() {
     TINTS.with(|t| {
-        for (_, brush, base) in t.borrow().iter() {
-            let _ = brush.SetColor(themed(*base));
+        for (_, brush, base, own) in t.borrow().iter() {
+            let _ = brush.SetColor(shown(*base, *own));
         }
     });
 }
@@ -98,7 +108,7 @@ impl Glass {
             n.set(id + 1);
             id
         });
-        TINTS.with(|t| t.borrow_mut().push((id, brush.clone(), style.tint)));
+        TINTS.with(|t| t.borrow_mut().push((id, brush.clone(), style.tint, false)));
         tint.SetBrush(&brush)?;
         tint.SetRelativeSizeAdjustment(full)?;
         visual.Children()?.InsertAtTop(&tint)?;
@@ -145,6 +155,21 @@ impl Glass {
         self.visual.SetSize(Vector2 { x: w, y: h })
     }
 
+    /// Gives the plate a color of its own (`Some`, shown as is, over the
+    /// theme's), or puts back its designed `tint` (`None`), which follows
+    /// the theme.
+    pub fn set_tint(&self, own: Option<Color>, designed: Color) {
+        TINTS.with(|t| {
+            for (i, brush, base, is_own) in t.borrow_mut().iter_mut() {
+                if *i == self.id {
+                    *base = own.unwrap_or(designed);
+                    *is_own = own.is_some();
+                    let _ = brush.SetColor(shown(*base, *is_own));
+                }
+            }
+        });
+    }
+
     pub fn set_corner_radius(&self, r: f32) -> Result<()> {
         self.geometry.SetCornerRadius(Vector2 { x: r, y: r })?;
         let b = (r - 0.5).max(0.0);
@@ -155,7 +180,7 @@ impl Glass {
 impl Drop for Glass {
     fn drop(&mut self) {
         let id = self.id;
-        let _ = TINTS.try_with(|t| t.borrow_mut().retain(|(i, _, _)| *i != id));
+        let _ = TINTS.try_with(|t| t.borrow_mut().retain(|(i, _, _, _)| *i != id));
     }
 }
 

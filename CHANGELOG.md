@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Bismuth**, a third Start menu look (`[start] style = "bismuth"`): search
+  and the user on top, the chosen collection as a grid of apps with the
+  collections listed beside it, "Applications" or "Places" and the power
+  actions at the bottom. The Start menu can have a glass color and opacity
+  of its own (`[start] tint`, `tint_opacity`), and the dock can mark running
+  apps with a line, the one in front in the accent color
+  (`[dock] indicator = "line"`).
 - `Win + Esc` turns Lunar off, giving the Windows taskbar and Start back
   (handy if something misbehaves), and on again. Starting Lunar while it is
   off turns it back on too.

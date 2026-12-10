@@ -94,7 +94,9 @@ fn sync_startup(cfg: &mut Config, before: Option<bool>) {
         Some(prev) if prev != want => {
             shell_win::startup::set(want);
         }
-        None if want && !shell_win::startup::enabled() => {
+        // On, but for a copy of Lunar in another folder (an older
+        // version): point it at this one.
+        None if want && !(shell_win::startup::enabled() && shell_win::startup::points_here()) => {
             shell_win::startup::set(true);
         }
         _ => {}

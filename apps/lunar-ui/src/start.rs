@@ -77,6 +77,31 @@ const ORBIT_SIDE: f32 = 290.0;
 const PHASES_W: f32 = 460.0;
 const PHASES_H: f32 = 620.0;
 const PHASES_RAIL: f32 = 76.0;
+const BISMUTH_W: f32 = 820.0;
+const BISMUTH_H: f32 = 640.0;
+const BISMUTH_SIDE: f32 = 270.0;
+const BISMUTH_COLS: usize = 4;
+const BISMUTH_CELL_H: f32 = 116.0;
+const BISMUTH_ICON: f32 = 46.0;
+const BISMUTH_BAR: f32 = 40.0;
+/// Bismuth's places: target, and the words for it.
+const PLACES: [(&str, Text); 7] = [
+    ("shell:Personal", Text::PlaceDocuments),
+    ("shell:Downloads", Text::PlaceDownloads),
+    ("shell:My Pictures", Text::PlacePictures),
+    ("shell:My Music", Text::PlaceMusic),
+    ("shell:My Video", Text::PlaceVideos),
+    ("shell:MyComputerFolder", Text::PlaceThisPc),
+    ("shell:RecycleBinFolder", Text::PlaceRecycleBin),
+];
+const GLYPH_SETTINGS: char = '\u{E713}';
+const GLYPH_APPS: char = '\u{E8A9}';
+const GLYPH_PLACES: char = '\u{E8B7}';
+const GLYPH_SLEEP: char = '\u{E708}';
+const GLYPH_RESTART: char = '\u{E777}';
+const GLYPH_SESSION: char = '\u{E77B}';
+const GLYPH_RECENT: char = '\u{E81C}';
+const GLYPH_CHEVRON: char = '\u{E70D}';
 const PAD: f32 = 26.0;
 const RADIUS: f32 = 22.0;
 const SEARCH_H: f32 = 46.0;
@@ -155,6 +180,16 @@ enum Hit {
     Expand(usize),
     /// The profile picture: a click offers to change it.
     Avatar,
+    /// Bismuth: Lunar's settings.
+    Gear,
+    /// Bismuth: apps (`false`) or places (`true`).
+    Mode(bool),
+    /// Bismuth: one of [`PLACES`].
+    Place(usize),
+    /// Bismuth: sleep, restart or shut down (index into the actions shown).
+    Act(usize),
+    /// Bismuth: lock, sign out and the other session actions.
+    Session,
 }
 
 /// Where a dragged app lands.
@@ -350,7 +385,14 @@ pub struct StartMenu {
     /// The collection shown whole after a click on its "+N" (or on a
     /// compact one); the others show one row.
     opened: Option<usize>,
+    /// Bismuth: showing places instead of apps.
+    places: bool,
+    /// Bismuth: rows of the app grid that fit, at the last render.
+    grid_fit: usize,
 }
+
+/// The menu's glass as designed, when `[start] tint` leaves it to the theme.
+const DESIGNED_TINT: Color = Color { A: 176, R: 18, G: 21, B: 29 };
 
 fn rgb(hex: &str) -> (u8, u8, u8) {
     let (_, r, g, b) = lunar_core::config::parse_color(hex);
@@ -366,7 +408,7 @@ impl StartMenu {
         ui_kit::backdrop::enable(hwnd);
         let win = comp.attach(hwnd)?;
         let c = &comp.compositor;
-        let style = GlassStyle { corner_radius: RADIUS, tint: argb(176, 18, 21, 29), edge_light: 0.3 };
+        let style = GlassStyle { corner_radius: RADIUS, tint: DESIGNED_TINT, edge_light: 0.3 };
         let glass = Glass::new(c, &style, &c.CreateImplicitAnimationCollection()?)?;
         win.root.Children()?.InsertAtTop(&glass.visual)?;
         let layer = || -> Result<ContainerVisual> {
@@ -429,7 +471,10 @@ impl StartMenu {
             drag: None,
             drops: Vec::new(),
             opened: None,
+            places: false,
+            grid_fit: 1,
         };
+        menu.apply_tint();
         // Ready before the first press, so the collections show at once.
         menu.load_apps();
         Ok(menu)
@@ -447,8 +492,20 @@ impl StartMenu {
         std::mem::take(&mut self.requests)
     }
 
-    fn phases(&self) -> bool {
-        self.cfg.style == StartStyle::Phases
+    /// A look with tabs (Phases, Bismuth) rather than Orbit's cards.
+    fn tabbed(&self) -> bool {
+        self.cfg.style != StartStyle::Orbit
+    }
+
+    fn bismuth(&self) -> bool {
+        self.cfg.style == StartStyle::Bismuth
+    }
+
+    /// The menu's own glass color, if `[start] tint` sets one.
+    fn apply_tint(&self) {
+        let own = lunar_core::theme::resolve_tint(&self.cfg.tint)
+            .map(|(r, g, b)| argb((self.cfg.tint_opacity * 255.0).round() as u8, r, g, b));
+        self.glass.set_tint(own, DESIGNED_TINT);
     }
 
     // ------------------------------------------------------------ show/hide
@@ -471,6 +528,7 @@ impl StartMenu {
     pub fn show(&mut self, dock: Option<RECT>, anchor: Option<i32>) {
         self.all = false;
         self.opened = None;
+        self.places = false;
         self.press = None;
         self.drag = None;
         self.card_row = 0;
@@ -481,7 +539,7 @@ impl StartMenu {
         self.load_recent();
         self.resolve();
         self.tab = if self.shown.is_empty() { Tab::All } else { Tab::Collection(0) };
-        if self.phases() && matches!(self.tab, Tab::All) {
+        if self.tabbed() && matches!(self.tab, Tab::All) {
             self.rebuild_lines();
         }
         self.anchor = (dock, anchor);
@@ -508,7 +566,11 @@ impl StartMenu {
         let s = self.scale;
         let work = shell_win::monitors::chosen().work;
         let room = (work.bottom - work.top) as f32 - 24.0 * s;
-        let (w, h) = if self.phases() { (PHASES_W, PHASES_H) } else { (ORBIT_W, ORBIT_H) };
+        let (w, h) = match self.cfg.style {
+            StartStyle::Orbit => (ORBIT_W, ORBIT_H),
+            StartStyle::Phases => (PHASES_W, PHASES_H),
+            StartStyle::Bismuth => (BISMUTH_W, BISMUTH_H),
+        };
         self.width = (w * s).round();
         self.height = (h * s).min(room).round();
         let r = |r: RECT| (r.left, r.top, r.right, r.bottom);
@@ -889,10 +951,10 @@ impl StartMenu {
         self.hits.clear();
         self.drops.clear();
         self.pool.begin();
-        if self.phases() {
-            self.render_phases()?;
-        } else {
-            self.render_orbit()?;
+        match self.cfg.style {
+            StartStyle::Orbit => self.render_orbit()?,
+            StartStyle::Phases => self.render_phases()?,
+            StartStyle::Bismuth => self.render_bismuth()?,
         }
         self.render_drag()?;
         self.pool.end()?;
@@ -1544,6 +1606,295 @@ impl StartMenu {
         self.put(&img, x, footer + (b - img.2) / 2.0)
     }
 
+    // -------------------------------------------------------------- Bismuth
+
+    fn render_bismuth(&mut self) -> Result<()> {
+        let s = self.scale;
+        let (w, h) = (self.width, self.height);
+        let pad = 16.0 * s;
+        let bar = BISMUTH_BAR * s;
+        let (ar, ag, ab) = crate::theme::accent_rgb();
+
+        // Top: settings, search, the user.
+        let top = 12.0 * s;
+        self.hover_fill(pad, top, bar, bar, Hit::Gear, 10.0 * s)?;
+        self.glyph(GLYPH_SETTINGS, 15.0, 215, pad, top, bar)?;
+        let avatar = 32.0 * s;
+        let ax = w - pad - avatar;
+        self.put_avatar(ax, top + (bar - avatar) / 2.0, avatar)?;
+        let user = self.user.clone();
+        let name = self.ink(&user, 14.0, Weight::Regular, 235, 220.0 * s)?;
+        let nx = ax - 12.0 * s - name.1;
+        self.put(&name, nx, top + (bar - name.2) / 2.0)?;
+        let sx = pad + bar + 8.0 * s;
+        let sw = (nx - 24.0 * s - sx).max(120.0 * s);
+        self.hover_fill(sx, top, sw, bar, Hit::Search, 10.0 * s)?;
+        self.glyph(GLYPH_SEARCH, 13.0, 190, sx + 4.0 * s, top, bar - 4.0 * s)?;
+        let hint = self.ink(tr(self.lang, Text::SearchShort), 13.0, Weight::Regular, 170, sw - bar)?;
+        self.put(&hint, sx + bar, top + (bar - hint.2) / 2.0)?;
+
+        // Bottom: apps or places, then the power actions.
+        let foot = h - 10.0 * s - bar;
+        let mut x = pad - 4.0 * s;
+        for (places, glyph, text) in [(false, GLYPH_APPS, Text::Applications), (true, GLYPH_PLACES, Text::Places)] {
+            let label = self.ink(tr(self.lang, text), 13.0, Weight::Regular, 230, 200.0 * s)?;
+            let bw = label.1 + bar + 10.0 * s;
+            if self.places == places {
+                self.rect(x, foot, bw, bar, 9.0 * s, crate::theme::ink(16))?;
+                self.hit_box(x, foot, bw, bar, Hit::Mode(places));
+            } else {
+                self.hover_fill(x, foot, bw, bar, Hit::Mode(places), 9.0 * s)?;
+            }
+            self.glyph(glyph, 14.0, 220, x + 4.0 * s, foot, bar - 4.0 * s)?;
+            self.put(&label, x + bar, foot + (bar - label.2) / 2.0)?;
+            x += bw + 6.0 * s;
+        }
+        let mut right = w - pad + 4.0 * s;
+        let session = self.ink(tr(self.lang, Text::Session), 13.0, Weight::Regular, 230, 200.0 * s)?;
+        let chevron = 18.0 * s;
+        let bw = session.1 + bar + chevron + 6.0 * s;
+        right -= bw;
+        self.hover_fill(right, foot, bw, bar, Hit::Session, 9.0 * s)?;
+        self.glyph(GLYPH_SESSION, 14.0, 220, right + 4.0 * s, foot, bar - 4.0 * s)?;
+        self.put(&session, right + bar, foot + (bar - session.2) / 2.0)?;
+        self.glyph(GLYPH_CHEVRON, 9.0, 200, right + bar + session.1 + 2.0 * s, foot, chevron)?;
+        for (i, action) in bismuth_actions().iter().enumerate().rev() {
+            use shell_win::power::Action;
+            let (glyph, text) = match action {
+                Action::Sleep => (GLYPH_SLEEP, Text::Sleep),
+                Action::Restart => (GLYPH_RESTART, Text::Restart),
+                _ => (GLYPH_POWER, Text::ShutDown),
+            };
+            let label = self.ink(tr(self.lang, text), 13.0, Weight::Regular, 230, 200.0 * s)?;
+            let bw = label.1 + bar + 6.0 * s;
+            right -= bw + 4.0 * s;
+            if right < x + 8.0 * s {
+                break;
+            }
+            self.hover_fill(right, foot, bw, bar, Hit::Act(i), 9.0 * s)?;
+            self.glyph(glyph, 14.0, 220, right + 4.0 * s, foot, bar - 4.0 * s)?;
+            self.put(&label, right + bar, foot + (bar - label.2) / 2.0)?;
+        }
+
+        // The list of collections on the right, an accent line before it.
+        let body = top + bar + 14.0 * s;
+        let bottom = foot - 12.0 * s;
+        let side = BISMUTH_SIDE * s;
+        let lx = w - pad - side;
+        self.rect(lx - 12.0 * s, body, (1.5 * s).max(1.0), bottom - body, 0.0, argb(200, ar, ag, ab))?;
+        let row = 38.0 * s;
+        let mut y = body;
+        let mut tabs: Vec<(Tab, String)> = Vec::new();
+        if let Some(first) = self.shown.first() {
+            tabs.push((Tab::Collection(0), first.name.clone()));
+        }
+        tabs.push((Tab::All, tr(self.lang, Text::AllApps).to_string()));
+        let line_after = tabs.len();
+        tabs.extend(self.shown.iter().enumerate().skip(1).map(|(i, c)| (Tab::Collection(i), c.name.clone())));
+        if self.cfg.recommended {
+            tabs.push((Tab::Recent, tr(self.lang, Text::Continue).to_string()));
+        }
+        for (n, (tab, name)) in tabs.into_iter().enumerate() {
+            if n == line_after {
+                y += 6.0 * s;
+                self.rect(lx, y, side, (1.5 * s).max(1.0), 0.0, argb(200, ar, ag, ab))?;
+                y += 10.0 * s;
+            }
+            if y + row > bottom {
+                break;
+            }
+            let hit = Hit::Tab(tab);
+            if self.tab == tab && !self.places {
+                self.rect(lx, y, side, row - 4.0 * s, 8.0 * s, crate::theme::ink(18))?;
+                self.hit_box(lx, y, side, row - 4.0 * s, hit);
+            } else {
+                self.hover_fill(lx, y, side, row - 4.0 * s, hit, 8.0 * s)?;
+            }
+            let mark = 22.0 * s;
+            match tab {
+                Tab::All => self.glyph(GLYPH_APPS, 13.0, 210, lx + 6.0 * s, y, row - 4.0 * s)?,
+                Tab::Recent => self.glyph(GLYPH_RECENT, 13.0, 210, lx + 6.0 * s, y, row - 4.0 * s)?,
+                Tab::Collection(c) => {
+                    let dot = 9.0 * s;
+                    let color = solid(self.shown[c].color, 255);
+                    self.rect(
+                        lx + 6.0 * s + (mark - dot) / 2.0,
+                        y + (row - 4.0 * s - dot) / 2.0,
+                        dot,
+                        dot,
+                        dot / 2.0,
+                        color,
+                    )?;
+                    self.drops.push(DropZone {
+                        area: (lx, y, side, row),
+                        bar: (lx - 4.0 * s, y + 4.0 * s, 3.0 * s, row - 12.0 * s),
+                        drop: Drop::Into { c, before: None },
+                    });
+                }
+            }
+            let name = match (&self.editing, tab) {
+                (Some((e, text)), Tab::Collection(c)) if *e == c => format!("{text}|"),
+                _ => name,
+            };
+            let img = self.ink(&name, 13.5, Weight::Regular, 235, side - mark - 24.0 * s)?;
+            self.put(&img, lx + 14.0 * s + mark, y + (row - 4.0 * s - img.2) / 2.0)?;
+            y += row;
+        }
+        if y + row <= bottom {
+            let label = format!("+ {}", tr(self.lang, Text::NewCollection));
+            self.link(&label, lx + side, y + 4.0 * s, Hit::NewCollection)?;
+        }
+
+        // The content: the chosen collection as a grid, a list, or places.
+        let cx = pad;
+        let cw = lx - 24.0 * s - cx;
+        if self.places {
+            return self.bismuth_places(cx, body, cw, bottom);
+        }
+        match self.tab {
+            Tab::Collection(c) if c < self.shown.len() => self.bismuth_grid(c, cx, body, cw, bottom),
+            Tab::Recent => {
+                if self.recent.is_empty() {
+                    let img = self.ink(tr(self.lang, Text::NoRecommended), 12.0, Weight::Regular, 140, cw)?;
+                    self.put(&img, cx + 8.0 * s, body + 8.0 * s)?;
+                }
+                self.render_list(cx, body, cw - 12.0 * s, bottom, ListKind::Recent)
+            }
+            _ => self.render_list(cx, body, cw - 12.0 * s, bottom, ListKind::All),
+        }
+    }
+
+    /// A collection's apps as tiles: icon above, name below.
+    fn bismuth_grid(&mut self, c: usize, x: f32, top: f32, w: f32, bottom: f32) -> Result<()> {
+        let s = self.scale;
+        let col = self.shown[c].clone();
+        if col.apps.is_empty() {
+            let img = self.ink(tr(self.lang, Text::EmptyCollection), 12.0, Weight::Regular, 140, w)?;
+            self.put(&img, x + 8.0 * s, top + 8.0 * s)?;
+            self.drops.push(DropZone {
+                area: (x, top, w, bottom - top),
+                bar: (x, top, 3.0 * s, 60.0 * s),
+                drop: Drop::Into { c, before: None },
+            });
+            return Ok(());
+        }
+        let cell_w = w / BISMUTH_COLS as f32;
+        let cell_h = BISMUTH_CELL_H * s;
+        self.grid_fit = (((bottom - top) / cell_h).floor() as usize).max(1);
+        let rows = col.apps.len().div_ceil(BISMUTH_COLS);
+        self.list_first = self.list_first.min(rows.saturating_sub(self.grid_fit));
+        let icon = BISMUTH_ICON * s;
+        let first = self.list_first * BISMUTH_COLS;
+        let last = (first + self.grid_fit * BISMUTH_COLS).min(col.apps.len());
+        for i in first..last {
+            let app = &col.apps[i];
+            let k = i - first;
+            let tx = x + (k % BISMUTH_COLS) as f32 * cell_w;
+            let ty = top + (k / BISMUTH_COLS) as f32 * cell_h;
+            self.hover_fill(tx + 2.0 * s, ty, cell_w - 4.0 * s, cell_h - 6.0 * s, Hit::Tile(c, i), 8.0 * s)?;
+            let next = col.apps.get(i + 1).map(|a| a.at);
+            self.drops.push(DropZone {
+                area: (tx, ty, cell_w / 2.0, cell_h),
+                bar: (tx, ty + 6.0 * s, 3.0 * s, cell_h - 18.0 * s),
+                drop: Drop::Into { c, before: Some(app.at) },
+            });
+            self.drops.push(DropZone {
+                area: (tx + cell_w / 2.0, ty, cell_w / 2.0, cell_h),
+                bar: (tx + cell_w - 3.0 * s, ty + 6.0 * s, 3.0 * s, cell_h - 18.0 * s),
+                drop: Drop::Into { c, before: next },
+            });
+            if self.drag.as_ref().is_some_and(|d| d.from == Some((c, app.at))) {
+                continue;
+            }
+            let (target, name) = (app.target.clone(), app.name.clone());
+            self.put_icon(&target, tx + (cell_w - icon) / 2.0, ty + 14.0 * s, icon)?;
+            let img = self.ink(&name, 12.5, Weight::Regular, 230, cell_w - 12.0 * s)?;
+            self.put(&img, tx + (cell_w - img.1) / 2.0, ty + 14.0 * s + icon + 8.0 * s)?;
+        }
+        // Past the last tile: appended at the end.
+        self.drops.push(DropZone {
+            area: (x, top, w, bottom - top),
+            bar: (x, bottom - 3.0 * s, w, 3.0 * s),
+            drop: Drop::Into { c, before: None },
+        });
+        // Move the catch-all zone first, so tiles win over it.
+        let all = self.drops.pop();
+        if let Some(z) = all {
+            let at = self.drops.len() - (last - first) * 2;
+            self.drops.insert(at, z);
+        }
+        if rows > self.grid_fit {
+            let track = bottom - top;
+            let bar_h = (track * self.grid_fit as f32 / rows as f32).max(24.0 * s);
+            let span = (rows - self.grid_fit).max(1) as f32;
+            let bar_y = top + (track - bar_h) * self.list_first as f32 / span;
+            self.rect(x + w + 4.0 * s, bar_y, 3.0 * s, bar_h, 1.5 * s, crate::theme::ink(70))?;
+        }
+        Ok(())
+    }
+
+    /// Folders as tiles, then the files opened last.
+    fn bismuth_places(&mut self, x: f32, top: f32, w: f32, bottom: f32) -> Result<()> {
+        let s = self.scale;
+        let cell_w = w / BISMUTH_COLS as f32;
+        let cell_h = 100.0 * s;
+        let icon = 40.0 * s;
+        for (i, (target, text)) in PLACES.iter().enumerate() {
+            let tx = x + (i % BISMUTH_COLS) as f32 * cell_w;
+            let ty = top + (i / BISMUTH_COLS) as f32 * cell_h;
+            self.hover_fill(tx + 2.0 * s, ty, cell_w - 4.0 * s, cell_h - 6.0 * s, Hit::Place(i), 8.0 * s)?;
+            self.put_icon(target, tx + (cell_w - icon) / 2.0, ty + 12.0 * s, icon)?;
+            let img = self.ink(tr(self.lang, *text), 12.5, Weight::Regular, 230, cell_w - 12.0 * s)?;
+            self.put(&img, tx + (cell_w - img.1) / 2.0, ty + 12.0 * s + icon + 8.0 * s)?;
+        }
+        let mut y = top + PLACES.len().div_ceil(BISMUTH_COLS) as f32 * cell_h + 8.0 * s;
+        let title = self.ink(&tr(self.lang, Text::Continue).to_uppercase(), 10.5, Weight::SemiBold, 150, w)?;
+        self.put(&title, x + 8.0 * s, y)?;
+        y += title.2 + 6.0 * s;
+        if self.recent.is_empty() {
+            let img = self.ink(tr(self.lang, Text::NoRecommended), 12.0, Weight::Regular, 140, w)?;
+            return self.put(&img, x + 8.0 * s, y + 4.0 * s);
+        }
+        let rh = 44.0 * s;
+        for i in 0..self.recent.len() {
+            if y + rh > bottom {
+                break;
+            }
+            let path = self.recent[i].path.clone();
+            self.recent_row(&path, x, y, w - 8.0 * s, rh - 4.0 * s, Hit::Recent(i))?;
+            y += rh;
+        }
+        Ok(())
+    }
+
+    /// Lock, sign out and the rest of the session's actions.
+    fn session_menu(&mut self) {
+        use shell_win::power::Action;
+        let lang = self.lang;
+        let actions: Vec<Action> = shell_win::power::available()
+            .into_iter()
+            .filter(|a| matches!(a, Action::Lock | Action::SignOut | Action::Hibernate))
+            .collect();
+        let entries: Vec<(usize, &str, bool)> = actions
+            .iter()
+            .enumerate()
+            .map(|(n, a)| {
+                let text = match a {
+                    Action::Lock => Text::Lock,
+                    Action::SignOut => Text::SignOut,
+                    _ => Text::Hibernate,
+                };
+                (CMD_POWER + n, tr(lang, text), true)
+            })
+            .collect();
+        let m = build(&entries);
+        let cmd = track(self.hwnd, m);
+        if let Some(action) = cmd.checked_sub(CMD_POWER).and_then(|n| actions.get(n)).copied() {
+            self.hide();
+            shell_win::power::run(action);
+        }
+    }
+
     // --------------------------------------------------------------- input
 
     fn hit_at(&self, (px, py): (i32, i32)) -> Option<Hit> {
@@ -1587,7 +1938,7 @@ impl StartMenu {
             _ => return false,
         };
         // From "All apps" in Orbit, the collections come back to drop on.
-        if from.is_none() && !self.phases() {
+        if from.is_none() && !self.tabbed() {
             self.all = false;
         }
         self.drag = Some(Drag { target, name, from, at, over: None });
@@ -1664,7 +2015,8 @@ impl StartMenu {
 
     /// Switches Orbit to the "All apps" list (Phases: its "All" tab).
     pub fn show_all_apps(&mut self) {
-        if self.phases() {
+        self.places = false;
+        if self.tabbed() {
             self.tab = Tab::All;
         } else {
             self.all = true;
@@ -1724,6 +2076,7 @@ impl StartMenu {
             Hit::Letter(ch) => self.jump_to(ch),
             Hit::Tab(tab) => {
                 self.tab = tab;
+                self.places = false;
                 self.list_first = 0;
                 if tab == Tab::All && self.lines.is_empty() {
                     self.rebuild_lines();
@@ -1754,6 +2107,29 @@ impl StartMenu {
                 shell_win::power::run(shell_win::power::Action::Lock);
             }
             Hit::Avatar => self.avatar_menu(),
+            Hit::Gear => {
+                self.hide();
+                self.requests.push(Request::Settings);
+            }
+            Hit::Mode(places) => {
+                self.places = places;
+                self.list_first = 0;
+                if places {
+                    self.load_recent();
+                }
+                self.render();
+            }
+            Hit::Place(i) => {
+                self.hide();
+                open(PLACES[i].0);
+            }
+            Hit::Act(i) => {
+                if let Some(action) = bismuth_actions().get(i).copied() {
+                    self.hide();
+                    shell_win::power::run(action);
+                }
+            }
+            Hit::Session => self.session_menu(),
             Hit::Power => {
                 if power_menu(self.hwnd, self.lang, true) {
                     self.hide();
@@ -1785,7 +2161,12 @@ impl StartMenu {
     fn on_right_click(&mut self, pt: (i32, i32)) {
         self.commit_rename();
         let lang = self.lang;
-        match self.hit_at(pt) {
+        // In Bismuth a collection's row in the list stands for its title.
+        let hit = self.hit_at(pt).map(|h| match h {
+            Hit::Tab(Tab::Collection(c)) if self.bismuth() => Hit::Title(c),
+            h => h,
+        });
+        match hit {
             Some(Hit::Tile(c, i)) => {
                 let Some(app) = self.shown.get(c).and_then(|col| col.apps.get(i)).cloned() else { return };
                 let last = i + 1 == self.shown[c].apps.len();
@@ -1855,7 +2236,7 @@ impl StartMenu {
                 let compact = self.cfg.collections.get(c).is_some_and(|col| col.compact);
                 let m = build(&[
                     (CMD_RENAME, tr(lang, Text::Rename), true),
-                    (CMD_COMPACT, tr(lang, if compact { Text::Expand } else { Text::Compact }), !self.phases()),
+                    (CMD_COMPACT, tr(lang, if compact { Text::Expand } else { Text::Compact }), !self.tabbed()),
                 ]);
                 let Ok(colors) = (unsafe { CreatePopupMenu() }) else { return };
                 let names = ["Azul", "Âmbar", "Menta", "Rosa", "Lavanda", "Pêssego"];
@@ -1982,7 +2363,8 @@ impl StartMenu {
             add_to(&mut cols, n, target);
         }
         self.save(cols);
-        if self.phases() {
+        if self.tabbed() {
+            self.places = false;
             self.tab = Tab::Collection(n);
         } else {
             self.all = false;
@@ -1995,7 +2377,7 @@ impl StartMenu {
     fn start_rename(&mut self, c: usize) {
         if let Some(col) = self.cfg.collections.get(c) {
             self.editing = Some((c, col.name.clone()));
-            if self.phases() {
+            if self.tabbed() {
                 self.tab = Tab::Collection(c);
             }
             self.render();
@@ -2016,7 +2398,23 @@ impl StartMenu {
 
     fn on_wheel(&mut self, delta: i16) {
         let up = delta > 0;
-        let list = if self.phases() {
+        if self.bismuth() && !self.places {
+            if let Tab::Collection(c) = self.tab {
+                // The grid scrolls a row at a time.
+                let rows = self.shown.get(c).map_or(0, |col| col.apps.len()).div_ceil(BISMUTH_COLS);
+                let max = rows.saturating_sub(self.grid_fit);
+                let next = if up { self.list_first.saturating_sub(1) } else { (self.list_first + 1).min(max) };
+                if next != self.list_first {
+                    self.list_first = next;
+                    self.render();
+                }
+                return;
+            }
+        }
+        if self.bismuth() && self.places {
+            return;
+        }
+        let list = if self.tabbed() {
             Some(match self.tab {
                 Tab::All => ListKind::All,
                 Tab::Recent => ListKind::Recent,
@@ -2109,6 +2507,10 @@ impl StartMenu {
         self.lang = lang;
         if !changed {
             return;
+        }
+        self.apply_tint();
+        if self.cfg.style != StartStyle::Bismuth {
+            self.places = false;
         }
         self.texts.clear();
         self.resolve();
@@ -2214,6 +2616,18 @@ fn open(target: &str) {
 }
 
 /// A new popup menu with `entries` (see [`build_into`]).
+/// Bismuth's power buttons: sleep (where the PC has it), restart, shut down.
+fn bismuth_actions() -> &'static [shell_win::power::Action] {
+    use shell_win::power::Action;
+    static ACTIONS: std::sync::OnceLock<Vec<Action>> = std::sync::OnceLock::new();
+    ACTIONS.get_or_init(|| {
+        shell_win::power::available()
+            .into_iter()
+            .filter(|a| matches!(a, Action::Sleep | Action::Restart | Action::ShutDown))
+            .collect()
+    })
+}
+
 fn build(entries: &[(usize, &str, bool)]) -> HMENU {
     let m = unsafe { CreatePopupMenu() }.unwrap_or_default();
     build_into(m, entries)
