@@ -8,6 +8,20 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Widgets rebuilt around a two-column grid with pages. Each widget comes
+  in small, medium or large; edit mode drags them, removes them, changes
+  their size and adds more from a gallery. Widgets can be stacked (the
+  mouse wheel turns them), and right click opens each widget's own
+  settings. First use offers three ready-made sets.
+- New widgets: System (CPU, memory, GPU, disk, network, with a CPU
+  history; sampled only while on screen), Shortcuts (apps, folders and
+  sites), Reminders (typed in one line, such as "call Ana 15:30" or "trip
+  25/12" as a countdown, with a notice when due) and Clipboard (the newest
+  copied texts, one click copies again).
+- Tasks take a due day from their text ("amanhã", "25/12"), can be marked
+  important, and overdue ones are announced once a day. Notes are now
+  several, with bullets for lines starting with "- ".
+- Bluetooth device names drop Windows' suffixes such as "Hands-Free AG".
 - Lunar's own notification list: the bell lists the notifications waiting
   in Windows (app, title, first line, how long ago); a click opens the app
   and clears it, with "Clear all" and the notification settings below.

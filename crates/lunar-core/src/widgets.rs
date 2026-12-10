@@ -16,6 +16,69 @@ pub struct Task {
     pub id: u64,
     pub text: String,
     pub done: bool,
+    /// Marked important: listed first.
+    #[serde(default)]
+    pub starred: bool,
+    /// Due day (days since 1970-01-01), from "hoje", "amanhã" or a date
+    /// typed with the task.
+    #[serde(default)]
+    pub due: Option<i64>,
+}
+
+/// One of the notes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Note {
+    pub id: u64,
+    pub text: String,
+}
+
+/// Most notes kept.
+pub const MAX_NOTES: usize = 12;
+/// Most shortcuts kept.
+pub const MAX_SHORTCUTS: usize = 12;
+/// Most reminders kept.
+pub const MAX_REMINDERS: usize = 20;
+
+/// Splits a due day off a task's text: "hoje", "amanhã", "today",
+/// "tomorrow" or a date ("25/12").
+pub fn task_due(text: &str, today: (i32, u32, u32)) -> (String, Option<i64>) {
+    let day = crate::reminders::days_from_civil(today.0, today.1, today.2);
+    let mut due = None;
+    let mut kept = Vec::new();
+    for word in text.split_whitespace() {
+        let w = word.to_lowercase();
+        let found = match w.as_str() {
+            "hoje" | "today" => Some(day),
+            "amanhã" | "amanha" | "tomorrow" => Some(day + 1),
+            _ => {
+                let parts: Vec<&str> = w.split('/').collect();
+                match parts.as_slice() {
+                    [d, m] => match (d.parse::<u32>(), m.parse::<u32>()) {
+                        (Ok(d), Ok(m)) if (1..=31).contains(&d) && (1..=12).contains(&m) => {
+                            let mut at = crate::reminders::days_from_civil(today.0, m, d);
+                            if at < day {
+                                at = crate::reminders::days_from_civil(today.0 + 1, m, d);
+                            }
+                            Some(at)
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                }
+            }
+        };
+        match found {
+            Some(d) if due.is_none() => due = Some(d),
+            _ => kept.push(word),
+        }
+    }
+    let rest = kept.join(" ");
+    if rest.is_empty() {
+        // Only a date: it is the task itself.
+        (text.trim().to_string(), None)
+    } else {
+        (rest, due)
+    }
 }
 
 /// Kanban columns, left to right.
@@ -79,6 +142,20 @@ pub struct WidgetData {
     /// Folder the photo widget shows pictures from.
     #[serde(default)]
     pub photo_folder: String,
+    /// Notes; the first one was `note` before there could be several.
+    #[serde(default)]
+    pub notes: Vec<Note>,
+    /// The note shown.
+    #[serde(default)]
+    pub note_index: usize,
+    /// Apps, files, folders and sites of the Shortcuts widget.
+    #[serde(default)]
+    pub shortcuts: Vec<String>,
+    #[serde(default)]
+    pub reminders: Vec<crate::reminders::Reminder>,
+    /// Pages of widgets and how they are arranged.
+    #[serde(default)]
+    pub layout: crate::widget_layout::Layout,
     next_id: u64,
 }
 
@@ -118,6 +195,21 @@ impl WorldClock {
     }
 }
 
+/// A device's name without the Bluetooth profile Windows adds to it
+/// ("M10 Hands-Free AG" is "M10").
+pub fn device_name(raw: &str) -> String {
+    const SUFFIXES: [&str; 6] =
+        [" Hands-Free AG Audio", " Hands-Free AG", " Hands-Free", " Stereo", " Avrcp Transport", " Headset"];
+    let mut name = raw.trim();
+    for suffix in SUFFIXES {
+        if let Some(stripped) = name.strip_suffix(suffix) {
+            name = stripped.trim_end();
+            break;
+        }
+    }
+    if name.is_empty() { raw.trim() } else { name }.to_string()
+}
+
 /// Open-Meteo request whose answer carries the place's UTC offset.
 pub fn offset_url(place: &Place) -> String {
     format!(
@@ -142,13 +234,108 @@ impl WidgetData {
         self.next_id
     }
 
-    /// Adds a task at the end of the open ones; ignores blank text.
+    /// Adds a task at the end of the open ones; ignores blank text. A day
+    /// in the text ("amanhã", "25/12") becomes its due day.
     pub fn add_task(&mut self, text: &str) -> Option<u64> {
+        self.add_task_on(text, None)
+    }
+
+    /// [`WidgetData::add_task`] with today's date, to read due days.
+    pub fn add_task_on(&mut self, text: &str, today: Option<(i32, u32, u32)>) -> Option<u64> {
         let text = clean(text)?;
+        let (text, due) = match today {
+            Some(t) => task_due(&text, t),
+            None => (text, None),
+        };
         let id = self.new_id();
-        let at = self.tasks.iter().position(|t| t.done).unwrap_or(self.tasks.len());
-        self.tasks.insert(at, Task { id, text, done: false });
+        self.tasks.push(Task { id, text, done: false, starred: false, due });
+        self.sort_tasks();
         Some(id)
+    }
+
+    /// Open tasks first: starred, then by due day, then in the order added.
+    fn sort_tasks(&mut self) {
+        self.tasks.sort_by_key(|t| (t.done, !t.starred, t.due.unwrap_or(i64::MAX)));
+    }
+
+    pub fn star_task(&mut self, id: u64) {
+        if let Some(t) = self.tasks.iter_mut().find(|t| t.id == id) {
+            t.starred = !t.starred;
+        }
+        self.sort_tasks();
+    }
+
+    /// Open tasks whose due day has passed.
+    pub fn overdue(&self, today: i64) -> impl Iterator<Item = &Task> {
+        self.tasks.iter().filter(move |t| !t.done && t.due.is_some_and(|d| d < today))
+    }
+
+    // ---------------------------------------------------------------- notes
+
+    /// The note shown, created on first use.
+    pub fn current_note(&self) -> &str {
+        self.notes.get(self.note_index).map(|n| n.text.as_str()).unwrap_or("")
+    }
+
+    pub fn add_note(&mut self) {
+        if self.notes.len() < MAX_NOTES {
+            let id = self.new_id();
+            self.notes.push(Note { id, text: String::new() });
+            self.note_index = self.notes.len() - 1;
+        }
+    }
+
+    /// Removes the note shown (keeping at least an empty one).
+    pub fn remove_note(&mut self) {
+        if self.note_index < self.notes.len() {
+            self.notes.remove(self.note_index);
+        }
+        self.note_index = self.note_index.min(self.notes.len().saturating_sub(1));
+    }
+
+    /// Shows the next (`step` 1) or previous (-1) note.
+    pub fn turn_note(&mut self, step: i32) {
+        let n = self.notes.len().max(1) as i32;
+        self.note_index = (self.note_index as i32 + step).rem_euclid(n) as usize;
+    }
+
+    // ------------------------------------------------------------ shortcuts
+
+    pub fn add_shortcut(&mut self, target: &str) {
+        let target = target.trim();
+        if !target.is_empty() && self.shortcuts.len() < MAX_SHORTCUTS && !self.shortcuts.iter().any(|s| s == target) {
+            self.shortcuts.push(target.to_string());
+        }
+    }
+
+    // ------------------------------------------------------------ reminders
+
+    /// Adds a reminder typed in one line; `false` when it names no time.
+    pub fn add_reminder(&mut self, input: &str, now: crate::reminders::Now) -> bool {
+        let Some((text, at, all_day)) = crate::reminders::parse(input, now) else { return false };
+        if self.reminders.len() >= MAX_REMINDERS {
+            return false;
+        }
+        let id = self.new_id();
+        let text: String = text.chars().take(MAX_ITEM_CHARS).collect();
+        self.reminders.push(crate::reminders::Reminder { id, text, at, all_day, fired: false });
+        self.reminders.sort_by_key(|r| r.at);
+        true
+    }
+
+    /// Reminders due by `now_min` not announced yet; marks them announced.
+    /// Countdowns are announced on their day.
+    pub fn due_reminders(&mut self, now_min: i64) -> Vec<crate::reminders::Reminder> {
+        let mut out = Vec::new();
+        for r in &mut self.reminders {
+            if !r.fired && r.at <= now_min {
+                r.fired = true;
+                out.push(r.clone());
+            }
+        }
+        // Past reminders leave the list a day later.
+        self.reminders.retain(|r| !r.fired || r.at + 1440 > now_min);
+        out
     }
 
     /// Checks or unchecks a task; done tasks sink below the open ones.
@@ -162,6 +349,7 @@ impl WidgetData {
             self.tasks.iter().position(|t| t.done).unwrap_or(self.tasks.len())
         };
         self.tasks.insert(at, task);
+        self.sort_tasks();
     }
 
     pub fn remove_task(&mut self, id: u64) {
@@ -172,8 +360,16 @@ impl WidgetData {
         self.tasks.retain(|t| !t.done);
     }
 
+    /// Sets the text of the note shown.
     pub fn set_note(&mut self, text: &str) {
-        self.note = text.chars().take(MAX_NOTE_CHARS).collect();
+        let text: String = text.chars().take(MAX_NOTE_CHARS).collect();
+        if self.notes.is_empty() {
+            let id = self.new_id();
+            self.notes.push(Note { id, text: String::new() });
+            self.note_index = 0;
+        }
+        let i = self.note_index.min(self.notes.len() - 1);
+        self.notes[i].text = text;
     }
 
     pub fn add_card(&mut self, text: &str, column: Column) -> Option<u64> {
@@ -224,8 +420,22 @@ impl WidgetData {
     pub fn load(path: &Path) -> Self {
         let mut data: WidgetData =
             std::fs::read_to_string(path).ok().and_then(|t| toml::from_str(&t).ok()).unwrap_or_default();
-        let max = data.tasks.iter().map(|t| t.id).chain(data.cards.iter().map(|c| c.id)).max().unwrap_or(0);
+        let max = data
+            .tasks
+            .iter()
+            .map(|t| t.id)
+            .chain(data.cards.iter().map(|c| c.id))
+            .chain(data.notes.iter().map(|n| n.id))
+            .chain(data.reminders.iter().map(|r| r.id))
+            .max()
+            .unwrap_or(0);
         data.next_id = data.next_id.max(max);
+        // The single note of older versions becomes the first note.
+        if data.notes.is_empty() && !data.note.is_empty() {
+            let id = data.new_id();
+            data.notes.push(Note { id, text: std::mem::take(&mut data.note) });
+        }
+        data.note_index = data.note_index.min(data.notes.len().saturating_sub(1));
         data
     }
 
@@ -613,6 +823,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn device_names_lose_the_profile() {
+        assert_eq!(device_name("M10 Hands-Free AG"), "M10");
+        assert_eq!(device_name("Philips TAT1109 Hands-Free AG"), "Philips TAT1109");
+        assert_eq!(device_name("FN-BT3"), "FN-BT3");
+        assert_eq!(device_name(" Hands-Free AG"), "Hands-Free AG");
+    }
+
+    #[test]
     fn tasks_keep_open_ones_first() {
         let mut d = WidgetData::default();
         let a = d.add_task("  buy   milk ").unwrap();
@@ -647,6 +865,61 @@ mod tests {
     }
 
     #[test]
+    fn tasks_read_due_days_and_sort() {
+        let today = (2026, 12, 10);
+        assert_eq!(
+            task_due("relatório amanhã", today),
+            ("relatório".into(), Some(crate::reminders::days_from_civil(2026, 12, 11)))
+        );
+        assert_eq!(task_due("25/12", today), ("25/12".into(), None));
+        let mut d = WidgetData::default();
+        let a = d.add_task_on("a", Some(today)).unwrap();
+        let b = d.add_task_on("b amanhã", Some(today)).unwrap();
+        let c = d.add_task_on("c hoje", Some(today)).unwrap();
+        assert_eq!(d.tasks.iter().map(|t| t.id).collect::<Vec<_>>(), vec![c, b, a]);
+        d.star_task(a);
+        assert_eq!(d.tasks[0].id, a);
+        d.toggle_task(a);
+        assert_eq!(d.tasks.last().unwrap().id, a);
+        let today_n = crate::reminders::days_from_civil(2026, 12, 12);
+        assert_eq!(d.overdue(today_n).count(), 2);
+    }
+
+    #[test]
+    fn several_notes_and_old_single_note() {
+        let mut d = WidgetData::default();
+        d.set_note("first");
+        d.add_note();
+        d.set_note("second");
+        assert_eq!(d.notes.len(), 2);
+        d.turn_note(1);
+        assert_eq!(d.current_note(), "first");
+        d.remove_note();
+        assert_eq!(d.current_note(), "second");
+        let old: WidgetData = toml::from_str("note = \"kept\"").unwrap();
+        let dir = std::env::temp_dir().join(format!("lunar-notes-{}", std::process::id()));
+        let path = dir.join("widgets.toml");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&path, toml::to_string(&old).unwrap()).unwrap();
+        assert_eq!(WidgetData::load(&path).current_note(), "kept");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn reminders_fire_once() {
+        let mut d = WidgetData::default();
+        assert!(d.add_reminder("15:00 café", (2026, 12, 10, 14, 0)));
+        assert!(!d.add_reminder("café", (2026, 12, 10, 14, 0)));
+        let at = crate::reminders::minutes((2026, 12, 10, 15, 0));
+        assert!(d.due_reminders(at - 1).is_empty());
+        assert_eq!(d.due_reminders(at).len(), 1);
+        assert!(d.due_reminders(at + 5).is_empty());
+        assert_eq!(d.reminders.len(), 1);
+        d.due_reminders(at + 1441);
+        assert!(d.reminders.is_empty());
+    }
+
+    #[test]
     fn ids_survive_a_reload() {
         let dir = std::env::temp_dir().join(format!("lunar-widgets-{}", std::process::id()));
         let path = dir.join("widgets.toml");
@@ -656,7 +929,7 @@ mod tests {
         d.set_note("line 1\nline 2");
         d.save(&path);
         let mut back = WidgetData::load(&path);
-        assert_eq!(back.note, "line 1\nline 2");
+        assert_eq!(back.current_note(), "line 1\nline 2");
         assert_eq!(back.cards[0].column, Column::Doing);
         let id = back.add_task("three").unwrap();
         assert!(id > 2);

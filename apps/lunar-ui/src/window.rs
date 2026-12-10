@@ -245,6 +245,8 @@ struct App {
     background: bool,
     /// Do Not Disturb or presentation mode is on (the bell shows a moon).
     do_not_disturb: bool,
+    /// The launcher's clipboard count last handed to the widgets.
+    clips_seen: u64,
     /// Lunar's own Do Not Disturb, from the control center.
     lunar_quiet: bool,
     /// The bell asked for the notification list; it shows once it arrives.
@@ -487,6 +489,18 @@ impl App {
                 self.notifications_pending = false;
                 self.show_notifications(Some(list));
             }
+        }
+        if let Some(widgets) = self.widgets.take_config_change() {
+            // A widget's own settings (its right-click menu).
+            self.cfg.widgets = widgets;
+            if let Err(e) = self.cfg.save(&config::config_path()) {
+                log::error!("could not save settings: {e}");
+            }
+            self.reload();
+        }
+        if self.launcher.clip_changes() != self.clips_seen {
+            self.clips_seen = self.launcher.clip_changes();
+            self.widgets.set_clips(self.launcher.recent_clips(8));
         }
         for notice in self.widgets.take_notices() {
             match self.island.as_mut() {
@@ -1045,6 +1059,7 @@ pub fn run() -> Result<i32> {
         quiet: shell_win::focus::Quiet::default(),
         background: false,
         do_not_disturb: false,
+        clips_seen: u64::MAX,
         lunar_quiet: false,
         notifications_pending: false,
         smoke: crate::smoke::Smoke::from_args(),

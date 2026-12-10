@@ -190,6 +190,8 @@ pub struct Launcher {
     shown_at: Instant,
     had_focus: bool,
     clip: ClipHistory,
+    /// Counts captures, so the widgets know when to refresh their list.
+    clip_changes: u64,
     clip_cfg: ClipboardConfig,
     clip_thumbs: HashMap<u64, CompositionSurfaceBrush>,
     /// Window that had the focus before the launcher opened; pasting goes there.
@@ -246,6 +248,7 @@ impl Launcher {
             shown_at: Instant::now(),
             had_focus: false,
             clip: ClipHistory::load(&config::clipboard_path()),
+            clip_changes: 0,
             clip_cfg,
             clip_thumbs: HashMap::new(),
             previous: HWND::default(),
@@ -1152,6 +1155,7 @@ impl Launcher {
         if self.clip.push(content, unix_now(), self.clip_cfg.max_items).is_none() {
             return;
         }
+        self.clip_changes += 1;
         // Forget thumbnails of images that fell off the history.
         let alive: Vec<u64> = self.clip.items.iter().map(|i| i.id).collect();
         self.clip_thumbs.retain(|id, _| alive.contains(id));
@@ -1162,6 +1166,20 @@ impl Launcher {
             self.update_results();
             self.place_window();
             self.render();
+        }
+    }
+
+    /// How many times something was copied since start.
+    pub fn clip_changes(&self) -> u64 {
+        self.clip_changes
+    }
+
+    /// The newest copied texts, for the Clipboard widget.
+    pub fn recent_clips(&self, n: usize) -> Vec<String> {
+        if self.clip_cfg.enabled {
+            self.clip.recent_texts(n)
+        } else {
+            Vec::new()
         }
     }
 

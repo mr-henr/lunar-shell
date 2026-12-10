@@ -38,6 +38,7 @@ pub mod recycle;
 pub mod sound;
 pub mod startup;
 pub mod sysinfo;
+pub mod sysmon;
 pub mod taskbar;
 pub mod thumbnail;
 pub mod tray;

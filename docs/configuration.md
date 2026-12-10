@@ -320,23 +320,49 @@ mark as private is not recorded.
 
 ## `[widgets]`
 
-`Win + W` or the button at the left of the top bar opens the widgets panel:
+`Win + W` or the button at the left of the top bar opens the widgets panel.
+Widgets sit on a two-column grid in **pages** (tabs at the top; **+** adds a
+page, right click renames or deletes one). On first use a card offers three
+ready-made sets (Productivity, Minimal, Media) or keeps what was on before.
 
-- **Weather**: click the card and type a city, then Enter. Data comes from
-  [Open-Meteo](https://open-meteo.com) (no account needed) and refreshes on
-  its own.
-- **Pomodoro**: start or pause, reset and skip. A notice appears in the
-  dynamic island when a phase ends, and the countdown shows in the top bar
-  while a session is under way (click it to open the panel).
-- **Tasks**: type and press Enter to add; click to check, right click to
-  remove, **Clear done** removes the checked ones.
-- **Note**: click and type; Enter starts a new line, Ctrl + Enter or Esc
-  finishes.
+**Edit mode** (the pencil at the top right) lets you drag widgets to new
+places, remove them (−), change their size (S, M or L; small widgets pair up
+side by side, medium and large take the whole row) and add more from a
+gallery. Right click on a widget in edit mode stacks it with the next one:
+a **stack** shows one widget at a time, with dots below, and the mouse
+wheel turns them. Outside edit mode, right click on a widget opens its own
+settings (city and units for the weather, focus and break lengths, photo
+interval, size, remove).
+
+- **Weather**: city and the hours ahead (medium). Data comes from
+  [Open-Meteo](https://open-meteo.com) (no account needed).
+- **Focus** (pomodoro): start or pause, reset and skip. A notice appears in
+  the dynamic island when a phase ends, and the countdown shows in the top
+  bar while a session is under way.
+- **Tasks**: type and press Enter to add. A day typed with the task ("hoje",
+  "amanhã", "25/12") becomes its due day, shown as a label (red when
+  overdue). Right click marks a task as important (a star, listed first) or
+  deletes it. Overdue tasks are announced once a day, from 9:00.
+- **Note**: several notes, turned with the arrows at the top (**+** adds
+  one). Lines starting with "- " show as bullets. Enter starts a new line,
+  Ctrl + Enter or Esc finishes.
 - **Board**: Enter adds a card to *To do*; click moves a card right, right
   click moves it left, and clicking a card in *Done* removes it.
+- **Calendar**, **World clocks**, **Photos** (from a folder) and
+  **Devices** (battery of Bluetooth devices).
+- **System**: CPU, memory, GPU and disk use; medium adds the CPU history
+  and network speed. It reads the counters only while it is on screen.
+- **Shortcuts**: apps, files, folders and sites in a grid; **+** adds one,
+  right click removes it.
+- **Reminders**: one line such as "call Ana 15:30", "dentist amanhã 9h",
+  "em 20 min" or "trip 25/12" (a date alone is a countdown, "12 days
+  left"). A notice appears when one comes due; right click removes it.
+- **Clipboard**: the newest copied texts from the clipboard history; a
+  click copies one again.
 
 Typing with nothing selected adds a task; Tab moves between the fields and
-Esc closes the panel. Tasks, the note, the cards and the city are saved to
+Esc leaves the gallery, then edit mode, then closes the panel. The layout,
+tasks, notes, cards, shortcuts, reminders and city are saved to
 `%APPDATA%\Lunar\widgets.toml`.
 
 | Key | Type | Default | Range | Description |
@@ -351,12 +377,12 @@ Esc closes the panel. Tasks, the note, the cards and the city are saved to
 | `long_break_every` | integer | `4` | 1 to 12 | Focus sessions before a long break |
 | `auto_start` | bool | `false` | | Start the next phase on its own |
 | `pomodoro_in_topbar` | bool | `true` | | Show the running pomodoro in the top bar |
-| `calendar` | bool | `true` | | A month calendar in the widgets, with arrows to other months and today marked |
+| `calendar` | bool | `true` | Read once, to fill the first page before a set is chosen; widgets are now added and removed in edit mode |
 | `on_desktop` | bool | `false` | | Keep the widgets on the desktop, at the right and behind every window, instead of a panel; `Win + W` or a click brings them forward to type in |
-| `world_clocks` | bool | `true` | | Up to four other cities' clocks: **+** adds one by name (its time zone comes from Open-Meteo, checked once a day for summer time), right-click removes it |
-| `photos` | bool | `true` | | Pictures from a folder chosen with a click; a click shows the next, right-click picks another folder |
+| `world_clocks` | bool | `true` | Read once, to fill the first page before a set is chosen; widgets are now added and removed in edit mode |
+| `photos` | bool | `true` | Read once, to fill the first page before a set is chosen; widgets are now added and removed in edit mode |
 | `photo_minutes` | number | `10` | 1 to 1440 | Minutes between pictures |
-| `device_batteries` | bool | `true` | | Battery of Bluetooth headsets, mice and keyboards that report it to Windows; read when the widgets open and every 5 minutes while they show |
+| `device_batteries` | bool | `true` | Read once, to fill the first page before a set is chosen; widgets are now added and removed in edit mode |
 
 ## `[converter]`
 

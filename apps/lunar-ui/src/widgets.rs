@@ -8,6 +8,7 @@
 
 use lunar_core::config::{self, WidgetsConfig};
 use lunar_core::i18n::{tr, Lang, Text};
+use lunar_core::widget_layout::{rows, Layout, Profile, Row, WidgetKind, WidgetSize};
 use lunar_core::widgets::{
     calendar_names, clock, describe, month_grid, Column, Phase, Pomodoro, PomodoroTimes, Weather, WidgetData,
     MAX_CLOCKS,
@@ -31,7 +32,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, KillTimer, PostMessageW, SetTimer, SetWindowPos, ShowWindow, HWND_BOTTOM, HWND_NOTOPMOST,
     HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE,
-    WM_ACTIVATEAPP, WM_APP, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEWHEEL, WM_RBUTTONUP, WM_TIMER,
+    WM_ACTIVATEAPP, WM_APP, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_RBUTTONUP, WM_TIMER,
 };
 use windows::UI::Composition::{CompositionSurfaceBrush, ContainerVisual, SpriteVisual};
 
@@ -47,6 +49,13 @@ const TIMER_PHOTO: usize = 63;
 /// Minutes the clocks are redrawn on while the widgets show.
 const TIMER_MINUTE: usize = 64;
 const TIMER_DEVICES: usize = 65;
+/// Reminders and overdue tasks are checked this often, open or not.
+const TIMER_REMIND: usize = 66;
+const REMIND_MS: u32 = 30_000;
+/// The System widget reads the meters this often while it shows.
+const TIMER_SYSTEM: usize = 67;
+const SYSTEM_MS: u32 = 2_000;
+const SYSTEM_SAMPLES: usize = 40;
 /// Device batteries are read again this often while the widgets show.
 const DEVICES_MS: u32 = 5 * 60_000;
 const FOCUS_POLL_MS: u32 = 150;
@@ -90,10 +99,40 @@ enum Field {
     Card,
     City,
     Clock,
+    /// The name of a page, while renaming it.
+    PageName,
+    Reminder,
+    /// A site for the Shortcuts widget.
+    Site,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Hit {
+    /// Edit mode on or off.
+    Edit,
+    PageTab(usize),
+    AddPage,
+    /// Opens the gallery of widgets to add.
+    AddWidget,
+    CloseGallery,
+    Pick(WidgetKind),
+    /// Edit mode: removes the shown widget of a slot.
+    Remove(usize),
+    /// Edit mode: the next size of a slot.
+    Resize(usize),
+    /// Edit mode: a slot's body (drag to move, right click for stacks).
+    Slot(usize),
+    /// A ready-made profile on the first run.
+    Profile(usize),
+    KeepLayout,
+    NotePrev,
+    NoteNext,
+    NoteAdd,
+    ReminderField,
+    Reminder(u64),
+    Shortcut(usize),
+    AddShortcut,
+    Clip(usize),
     City,
     PomodoroToggle,
     PomodoroReset,
@@ -217,6 +256,28 @@ pub struct Widgets {
     had_focus: bool,
     notices: Vec<Toast>,
     next_notice: u32,
+    /// Edit mode: widgets can be moved, resized, stacked and removed.
+    editing: bool,
+    /// The gallery of widgets to add shows instead of the page.
+    gallery: bool,
+    /// Edit mode: the slot being dragged, and where it would drop.
+    drag: Option<usize>,
+    drop_at: Option<usize>,
+    /// Where each slot of the page was drawn, for drags and the wheel.
+    slot_rects: Vec<(f32, f32, f32, f32, usize)>,
+    config_change: Option<WidgetsConfig>,
+    /// System widget: the monitor, and the last readings (oldest first).
+    monitor: Option<shell_win::sysmon::Monitor>,
+    samples: std::collections::VecDeque<shell_win::sysmon::Sample>,
+    /// Shortcut icons, by target.
+    shortcut_icons: HashMap<String, Option<CompositionSurfaceBrush>>,
+    /// Recent copied texts, from the launcher's clipboard history.
+    clips: Vec<String>,
+    clip_copied: Option<usize>,
+    /// The day overdue tasks were last announced (days since 1970).
+    overdue_told: i64,
+    /// The reminder typed names no time: show how to write one.
+    reminder_hint: bool,
 }
 
 fn phase_text(phase: Phase) -> Text {
@@ -341,7 +402,29 @@ impl Widgets {
             had_focus: false,
             notices: Vec::new(),
             next_notice: u32::MAX - 0x1000,
+            editing: false,
+            gallery: false,
+            drag: None,
+            drop_at: None,
+            slot_rects: Vec::new(),
+            config_change: None,
+            monitor: None,
+            samples: std::collections::VecDeque::new(),
+            shortcut_icons: HashMap::new(),
+            clips: Vec::new(),
+            clip_copied: None,
+            overdue_told: 0,
+            reminder_hint: false,
         };
+        unsafe {
+            SetTimer(Some(widgets.hwnd), TIMER_REMIND, REMIND_MS, None);
+        }
+        if !widgets.data.layout.chosen {
+            // Until a profile is picked or the layout edited, it follows the
+            // widgets that were switched on before pages existed.
+            widgets.data.layout = layout_from(&widgets.cfg, widgets.lang);
+        }
+        widgets.data.layout.sanitize();
         widgets.refresh_weather();
         widgets.schedule_weather();
         widgets.check_clocks();
@@ -534,6 +617,7 @@ impl Widgets {
             let _ = KillTimer(Some(self.hwnd), TIMER_FOCUS);
             let _ = ShowWindow(self.hwnd, SW_HIDE);
         }
+        self.system_timer();
     }
 
     fn check_focus(&mut self) {
@@ -699,14 +783,19 @@ impl Widgets {
     }
 
     fn notice(&mut self, title: String, body: String) {
+        self.notice_from("Pomodoro", title, body, Some(tomato()));
+    }
+
+    /// A notice for the island, from one of the widgets.
+    fn notice_from(&mut self, app: &str, title: String, body: String, icon: Option<Artwork>) {
         self.next_notice = self.next_notice.wrapping_sub(1);
         self.notices.push(Toast {
             id: self.next_notice,
-            app_name: "Pomodoro".into(),
+            app_name: app.into(),
             app_id: String::new(),
             title,
             body,
-            icon: Some(tomato()),
+            icon,
             reveal: None,
             created: 0,
         });
@@ -720,6 +809,7 @@ impl Widgets {
         }
         if field != self.field {
             self.input.clear();
+            self.reminder_hint = false;
             if field != Field::City {
                 self.weather_error = self.weather_error.filter(|e| *e != Text::CityNotFound);
             }
@@ -730,7 +820,7 @@ impl Widgets {
     fn push_text(&mut self, text: &str) {
         match self.field {
             Field::Note => {
-                let mut note = self.data.note.clone();
+                let mut note = self.data.current_note().to_string();
                 note.push_str(text);
                 self.data.set_note(&note);
             }
@@ -751,7 +841,7 @@ impl Widgets {
         match unit {
             8 => match self.field {
                 Field::Note => {
-                    let mut note = self.data.note.clone();
+                    let mut note = self.data.current_note().to_string();
                     note.pop();
                     self.data.set_note(&note);
                 }
@@ -764,7 +854,9 @@ impl Widgets {
             10 if self.field == Field::Note => self.focus(Field::None),
             9 => {
                 let next = match self.field {
-                    Field::None | Field::City | Field::Clock => Field::Task,
+                    Field::None | Field::City | Field::Clock | Field::PageName | Field::Reminder | Field::Site => {
+                        Field::Task
+                    }
                     Field::Task => Field::Note,
                     Field::Note => Field::Card,
                     Field::Card => Field::Task,
@@ -784,6 +876,9 @@ impl Widgets {
             u if u < 32 || u == 127 => return,
             _ => {
                 if self.field == Field::None {
+                    if self.editing || !self.data.layout.page().contains(WidgetKind::Tasks) {
+                        return;
+                    }
                     // Typing with nothing selected adds a task.
                     self.focus(Field::Task);
                 }
@@ -798,7 +893,9 @@ impl Widgets {
     fn commit(&mut self) {
         match self.field {
             Field::Task => {
-                if self.data.add_task(&self.input).is_some() {
+                let (y, m, d, _, _) = sysinfo::local_now();
+                let today = (i32::from(y), u32::from(m), u32::from(d));
+                if self.data.add_task_on(&self.input, Some(today)).is_some() {
                     self.save();
                 }
                 self.input.clear();
@@ -822,13 +919,51 @@ impl Widgets {
                 }
             }
             Field::Note => self.push_text("\n"),
+            Field::Reminder => {
+                let (y, mo, d, h, mi) = sysinfo::local_now();
+                let now = (i32::from(y), u32::from(mo), u32::from(d), u32::from(h), u32::from(mi));
+                if self.data.add_reminder(&self.input, now) {
+                    self.save();
+                    self.input.clear();
+                    self.reminder_hint = false;
+                } else {
+                    self.reminder_hint = true;
+                }
+            }
+            Field::Site => {
+                let mut site = self.input.trim().to_string();
+                if !site.is_empty() {
+                    if !site.contains("://") {
+                        site = format!("https://{site}");
+                    }
+                    self.data.add_shortcut(&site);
+                    self.save();
+                }
+                self.focus(Field::None);
+            }
+            Field::PageName => {
+                let name: String = self.input.trim().chars().take(24).collect();
+                if !name.is_empty() {
+                    self.data.layout.page_mut().name = name;
+                    self.data.layout.chosen = true;
+                    self.save();
+                }
+                self.focus(Field::None);
+            }
             Field::None => {}
         }
     }
 
     fn on_key(&mut self, vk: u16) -> bool {
         if vk == VK_ESCAPE.0 {
-            if self.field == Field::None {
+            if self.field == Field::None && (self.gallery || self.editing) {
+                if self.gallery {
+                    self.gallery = false;
+                } else {
+                    self.editing = false;
+                }
+                self.render();
+            } else if self.field == Field::None {
                 self.hide();
             } else {
                 self.focus(Field::None);
@@ -840,6 +975,22 @@ impl Widgets {
         false
     }
 
+    /// A stacked slot under the mouse of a wheel message, if any.
+    fn stack_under(&self, lparam: LPARAM) -> Option<usize> {
+        if self.editing {
+            return None;
+        }
+        let mut pt = windows::Win32::Foundation::POINT {
+            x: (lparam.0 & 0xFFFF) as u16 as i16 as i32,
+            y: ((lparam.0 >> 16) & 0xFFFF) as u16 as i16 as i32,
+        };
+        unsafe {
+            let _ = windows::Win32::Graphics::Gdi::ScreenToClient(self.hwnd, &mut pt);
+        }
+        let i = self.slot_at(pt.x as f32, pt.y as f32)?;
+        (self.data.layout.page().slots.get(i)?.widgets.len() > 1).then_some(i)
+    }
+
     fn hit(&self, x: f32, y: f32) -> Option<Hit> {
         self.hits.iter().rev().find(|(x0, y0, x1, y1, _)| x >= *x0 && x <= *x1 && y >= *y0 && y <= *y1).map(|h| h.4)
     }
@@ -847,6 +998,22 @@ impl Widgets {
     fn on_click(&mut self, x: f32, y: f32, right: bool) {
         let now = self.now();
         let hit = self.hit(x, y);
+        if self.layout_click(hit, right) {
+            self.render();
+            return;
+        }
+        let own_right = matches!(
+            hit,
+            Some(Hit::Task(_) | Hit::Clock(_) | Hit::Reminder(_) | Hit::Shortcut(_) | Hit::Card(_) | Hit::Photo)
+        );
+        if right && !self.editing && !own_right {
+            // Right click on a widget: its own settings.
+            if let Some(i) = self.slot_at(x, y) {
+                self.widget_menu(i);
+                self.render();
+                return;
+            }
+        }
         match (hit, right) {
             (Some(Hit::City), false) => self.focus(Field::City),
             (Some(Hit::PomodoroToggle), false) => {
@@ -885,9 +1052,45 @@ impl Widgets {
                 self.data.toggle_task(id);
                 self.save();
             }
-            (Some(Hit::Task(id)), true) => {
-                self.data.remove_task(id);
+            (Some(Hit::Task(id)), true) => self.task_menu(id),
+            (Some(Hit::NotePrev), _) => {
+                self.data.turn_note(-1);
                 self.save();
+            }
+            (Some(Hit::NoteNext), _) => {
+                self.data.turn_note(1);
+                self.save();
+            }
+            (Some(Hit::NoteAdd), _) => {
+                self.data.add_note();
+                self.save();
+                self.focus(Field::Note);
+            }
+            (Some(Hit::ReminderField), _) => self.focus(Field::Reminder),
+            (Some(Hit::Reminder(id)), true) => {
+                self.data.reminders.retain(|r| r.id != id);
+                self.save();
+            }
+            (Some(Hit::Shortcut(i)), false) => {
+                if let Some(target) = self.data.shortcuts.get(i).cloned() {
+                    shell_win::launch::open(&target, None);
+                    if !self.on_desktop() {
+                        self.hide();
+                    }
+                }
+            }
+            (Some(Hit::Shortcut(i)), true) => {
+                if i < self.data.shortcuts.len() {
+                    self.data.shortcuts.remove(i);
+                    self.save();
+                }
+            }
+            (Some(Hit::AddShortcut), _) => self.shortcut_menu(),
+            (Some(Hit::Clip(i)), false) => {
+                if let Some(text) = self.clips.get(i).cloned() {
+                    clipboard::set_text(self.hwnd, &text);
+                    self.clip_copied = Some(i);
+                }
             }
             (Some(Hit::ClearDone), false) => {
                 self.data.clear_done();
@@ -912,9 +1115,322 @@ impl Widgets {
         self.render();
     }
 
+    /// Pages, edit mode, the gallery and profiles. True when `hit` was one.
+    fn layout_click(&mut self, hit: Option<Hit>, right: bool) -> bool {
+        let layout = &mut self.data.layout;
+        match (hit, right) {
+            (Some(Hit::Edit), _) => {
+                self.editing = !self.editing;
+                self.gallery = false;
+                self.focus(Field::None);
+            }
+            (Some(Hit::PageTab(i)), false) => {
+                if layout.current == i && self.editing {
+                    self.rename_page();
+                } else {
+                    layout.current = i;
+                    self.scroll = 0.0;
+                    self.focus(Field::None);
+                }
+            }
+            (Some(Hit::PageTab(i)), true) => {
+                layout.current = i;
+                self.page_menu();
+            }
+            (Some(Hit::AddPage), _) => {
+                let n = layout.pages.len() + 1;
+                layout.add_page(&format!("{} {n}", tr(self.lang, Text::NewPage)));
+                self.rename_page();
+            }
+            (Some(Hit::AddWidget), _) => {
+                self.gallery = true;
+                self.scroll = 0.0;
+            }
+            (Some(Hit::CloseGallery), _) => self.gallery = false,
+            (Some(Hit::Pick(kind)), _) => {
+                layout.add(kind);
+                self.gallery = false;
+                self.after_layout_change();
+            }
+            (Some(Hit::Remove(i)), _) => {
+                layout.remove(i);
+                self.after_layout_change();
+            }
+            (Some(Hit::Resize(i)), _) => {
+                layout.resize(i);
+                self.save();
+            }
+            (Some(Hit::Slot(i)), true) => self.stack_menu(i),
+            (Some(Hit::Slot(_)), false) => {}
+            (Some(Hit::Profile(k)), _) => {
+                let name = tr(self.lang, Text::PageToday);
+                *layout = Layout::profile(Profile::ALL[k.min(2)], name);
+                layout.chosen = true;
+                self.after_layout_change();
+            }
+            (Some(Hit::KeepLayout), _) => {
+                layout.chosen = true;
+                self.save();
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Photos, devices and timers follow the widgets on the pages.
+    fn after_layout_change(&mut self) {
+        self.save();
+        self.load_photo();
+        self.refresh_devices();
+    }
+
+    /// The slot drawn under (x, y).
+    fn slot_at(&self, x: f32, y: f32) -> Option<usize> {
+        self.slot_rects.iter().find(|r| x >= r.0 && x <= r.2 && y >= r.1 && y <= r.3).map(|r| r.4)
+    }
+
+    /// Starts typing a new name for the current page.
+    fn rename_page(&mut self) {
+        self.focus(Field::PageName);
+        self.input = self.data.layout.page().name.clone();
+    }
+
+    /// A menu at the mouse; returns the chosen id.
+    fn menu_at_cursor(&mut self, entries: Vec<crate::menu::Entry>) -> Option<usize> {
+        let mut pt = windows::Win32::Foundation::POINT::default();
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt);
+        }
+        let work = shell_win::monitors::chosen().work;
+        let had_focus = self.had_focus;
+        // The menu takes the focus for a moment: do not close for it.
+        self.shown_at = Instant::now();
+        let chosen = crate::menu::show(&self.comp, entries, pt, crate::menu::Side::Right, work);
+        self.shown_at = Instant::now();
+        self.had_focus = had_focus;
+        windows_list::force_foreground(self.hwnd);
+        chosen
+    }
+
+    fn page_menu(&mut self) {
+        use crate::menu::Entry;
+        let lang = self.lang;
+        let mut entries = vec![Entry::item(1, '\u{E8AC}', tr(lang, Text::RenamePage))];
+        if self.data.layout.pages.len() > 1 {
+            entries.push(Entry::danger(2, '\u{E74D}', tr(lang, Text::DeletePage)));
+        }
+        match self.menu_at_cursor(entries) {
+            Some(1) => self.rename_page(),
+            Some(2) => {
+                self.data.layout.remove_page();
+                self.after_layout_change();
+            }
+            _ => {}
+        }
+    }
+
+    /// Edit mode, right click on a slot: stacks.
+    fn stack_menu(&mut self, i: usize) {
+        use crate::menu::Entry;
+        let lang = self.lang;
+        let slots = self.data.layout.page().slots.len();
+        let stacked = self.data.layout.page().slots.get(i).is_some_and(|sl| sl.widgets.len() > 1);
+        let mut entries = Vec::new();
+        if i + 1 < slots {
+            entries.push(Entry::item(1, '\u{E8A9}', tr(lang, Text::StackWithNext)));
+        }
+        if stacked {
+            entries.push(Entry::item(2, '\u{E8A9}', tr(lang, Text::Unstack)));
+        }
+        entries.push(Entry::danger(3, '\u{E74D}', tr(lang, Text::RemoveWidget)));
+        match self.menu_at_cursor(entries) {
+            Some(1) => self.data.layout.stack_with_next(i),
+            Some(2) => self.data.layout.unstack(i),
+            Some(3) => self.data.layout.remove(i),
+            _ => return,
+        }
+        self.after_layout_change();
+    }
+
+    /// Right click on a widget: what it shows and how, plus size and edit.
+    fn widget_menu(&mut self, i: usize) {
+        use crate::menu::Entry;
+        const SIZE: usize = 900;
+        const REMOVE: usize = 910;
+        const EDIT: usize = 911;
+        let lang = self.lang;
+        let Some(slot) = self.data.layout.page().slots.get(i).cloned() else { return };
+        let kind = slot.current();
+        let mut entries = vec![Entry::Header { icon: None, title: tr(lang, kind_text(kind)).to_string(), note: None }];
+        entries.extend(self.widget_entries(kind));
+        if kind.sizes().len() > 1 {
+            entries.push(Entry::Line);
+            for (k, size) in kind.sizes().iter().enumerate() {
+                let glyph = if *size == slot.drawn_size() { '\u{E73E}' } else { '\u{E740}' };
+                let label = format!("{}: {}", tr(lang, Text::WidgetSize), tr(lang, size_text(*size)));
+                entries.push(Entry::item(SIZE + k, glyph, &label));
+            }
+        }
+        entries.push(Entry::Line);
+        entries.push(Entry::item(EDIT, '\u{E70F}', tr(lang, Text::EditWidgets)));
+        entries.push(Entry::danger(REMOVE, '\u{E74D}', tr(lang, Text::RemoveWidget)));
+        match self.menu_at_cursor(entries) {
+            Some(n) if (SIZE..SIZE + 3).contains(&n) => {
+                if let Some(sl) = self.data.layout.page_mut().slots.get_mut(i) {
+                    sl.size = kind.sizes()[n - SIZE];
+                    self.data.layout.chosen = true;
+                }
+                self.save();
+            }
+            Some(EDIT) => self.editing = true,
+            Some(REMOVE) => {
+                self.data.layout.remove(i);
+                self.after_layout_change();
+            }
+            Some(n) => self.widget_command(kind, n),
+            None => {}
+        }
+    }
+
+    /// Each widget's own settings, as menu rows (ids below 900).
+    fn widget_entries(&self, kind: WidgetKind) -> Vec<crate::menu::Entry> {
+        use crate::menu::Entry;
+        let lang = self.lang;
+        let check = |on: bool| if on { '\u{E73E}' } else { '\u{E740}' };
+        match kind {
+            WidgetKind::Weather => vec![
+                Entry::item(1, '\u{E707}', tr(lang, Text::ChangeCity)),
+                Entry::item(2, check(!self.cfg.fahrenheit), tr(lang, Text::UseCelsius)),
+                Entry::item(3, check(self.cfg.fahrenheit), tr(lang, Text::UseFahrenheit)),
+            ],
+            WidgetKind::Focus => {
+                let mut v = Vec::new();
+                for (k, m) in [25u32, 50].into_iter().enumerate() {
+                    let label = tr(lang, Text::FocusMinutes).replace("{}", &m.to_string());
+                    v.push(Entry::item(10 + k, check(self.cfg.focus_minutes == m), &label));
+                }
+                for (k, m) in [5u32, 10].into_iter().enumerate() {
+                    let label = tr(lang, Text::BreakMinutes).replace("{}", &m.to_string());
+                    v.push(Entry::item(12 + k, check(self.cfg.short_break_minutes == m), &label));
+                }
+                v.push(Entry::item(14, check(self.cfg.auto_start), tr(lang, Text::AutoStart)));
+                v
+            }
+            WidgetKind::Clocks => {
+                let mut v = Vec::new();
+                if self.data.clocks.len() < MAX_CLOCKS {
+                    v.push(Entry::item(20, '\u{E710}', tr(lang, Text::AddCity)));
+                }
+                for (k, c) in self.data.clocks.iter().enumerate() {
+                    let city = c.place.name.split(',').next().unwrap_or(&c.place.name).trim().to_string();
+                    let label = tr(lang, Text::RemoveCity).replace("{}", &city);
+                    v.push(Entry::item(21 + k, '\u{E711}', &label));
+                }
+                v
+            }
+            WidgetKind::Photos => {
+                let mut v = vec![
+                    Entry::item(30, '\u{E8B7}', tr(lang, Text::ChooseFolder)),
+                    Entry::item(31, '\u{E893}', tr(lang, Text::NextPhoto)),
+                ];
+                for (k, m) in [1u32, 5, 15, 60].into_iter().enumerate() {
+                    let label = tr(lang, Text::EveryMinutes).replace("{}", &m.to_string());
+                    v.push(Entry::item(32 + k, check(self.cfg.photo_minutes == m), &label));
+                }
+                v
+            }
+            WidgetKind::Tasks => vec![Entry::item(40, '\u{E74D}', tr(lang, Text::ClearDone))],
+            WidgetKind::Note => {
+                let mut v = Vec::new();
+                if self.data.notes.len() < lunar_core::widgets::MAX_NOTES {
+                    v.push(Entry::item(50, '\u{E710}', tr(lang, Text::NewNote)));
+                }
+                if !self.data.current_note().is_empty() || self.data.notes.len() > 1 {
+                    v.push(Entry::danger(51, '\u{E74D}', tr(lang, Text::DeleteNote)));
+                }
+                v
+            }
+            WidgetKind::Shortcuts if self.data.shortcuts.len() < lunar_core::widgets::MAX_SHORTCUTS => vec![
+                Entry::item(60, '\u{E7AC}', tr(lang, Text::AddAppOrFile)),
+                Entry::item(61, '\u{E8B7}', tr(lang, Text::AddFolder)),
+                Entry::item(62, '\u{E774}', tr(lang, Text::AddSite)),
+            ],
+            _ => Vec::new(),
+        }
+    }
+
+    /// Runs a row of [`Widgets::widget_entries`]. Settings kept in the
+    /// config are handed to the host to save.
+    fn widget_command(&mut self, kind: WidgetKind, id: usize) {
+        let mut cfg = self.cfg.clone();
+        match (kind, id) {
+            (WidgetKind::Weather, 1) => self.focus(Field::City),
+            (WidgetKind::Weather, 2) => cfg.fahrenheit = false,
+            (WidgetKind::Weather, 3) => cfg.fahrenheit = true,
+            (WidgetKind::Focus, 10) => cfg.focus_minutes = 25,
+            (WidgetKind::Focus, 11) => cfg.focus_minutes = 50,
+            (WidgetKind::Focus, 12) => cfg.short_break_minutes = 5,
+            (WidgetKind::Focus, 13) => cfg.short_break_minutes = 10,
+            (WidgetKind::Focus, 14) => cfg.auto_start = !cfg.auto_start,
+            (WidgetKind::Clocks, 20) => {
+                self.clock_error = None;
+                self.focus(Field::Clock);
+            }
+            (WidgetKind::Clocks, n) if n > 20 => {
+                if n - 21 < self.data.clocks.len() {
+                    self.data.clocks.remove(n - 21);
+                    self.save();
+                }
+            }
+            (WidgetKind::Photos, 30) => self.pick_photo_folder(),
+            (WidgetKind::Photos, 31) => {
+                self.photo_index += 1;
+                self.load_photo();
+            }
+            (WidgetKind::Photos, n) if (32..36).contains(&n) => cfg.photo_minutes = [1, 5, 15, 60][n - 32],
+            (WidgetKind::Tasks, 40) => {
+                self.data.clear_done();
+                self.save();
+            }
+            (WidgetKind::Note, 50) => {
+                self.data.add_note();
+                self.save();
+                self.focus(Field::Note);
+            }
+            (WidgetKind::Note, 51) => {
+                self.data.remove_note();
+                self.save();
+            }
+            (WidgetKind::Shortcuts, 60 | 61) => {
+                let picked = if id == 60 {
+                    shell_win::dialogs::pick_file(self.hwnd)
+                } else {
+                    shell_win::dialogs::pick_folder(self.hwnd)
+                };
+                if let Some(path) = picked {
+                    self.data.add_shortcut(&path);
+                    self.save();
+                }
+                windows_list::force_foreground(self.hwnd);
+            }
+            (WidgetKind::Shortcuts, 62) => self.focus(Field::Site),
+            _ => {}
+        }
+        if cfg != self.cfg {
+            self.config_change = Some(cfg);
+        }
+    }
+
+    /// Widget settings changed from a widget's menu, once: the host saves
+    /// them to the config, which comes back through `apply_config`.
+    pub fn take_config_change(&mut self) -> Option<WidgetsConfig> {
+        self.config_change.take()
+    }
+
     // -------------------------------------------------------------- render
 
     fn render(&mut self) {
+        self.system_timer();
         if let Err(e) = self.try_render() {
             log::warn!("widgets: {e}");
         }
@@ -974,31 +1490,23 @@ impl Widgets {
         let pad = PAD * s;
         let gap = GAP * s;
         self.hits.clear();
+        self.slot_rects.clear();
         self.pool.begin();
 
         let mut y = pad - self.scroll;
         let inner = w - 2.0 * pad;
-        let half = (inner - gap) / 2.0;
-        let top_h = TOP_H * s;
-        self.weather_card(pad, y, half, top_h)?;
-        self.pomodoro_card(pad + half + gap, y, half, top_h)?;
-        y += top_h + gap;
-        y += self.hours_card(pad, y, inner)?;
-        if self.cfg.calendar {
-            y += self.calendar_card(pad, y, inner)? + gap;
+        y += self.page_bar(pad, y, inner)? + gap;
+        if self.gallery {
+            y = self.render_gallery(pad, y, inner)?;
+        } else {
+            if !self.data.layout.chosen && !self.editing {
+                y += self.profile_card(pad, y, inner)? + gap;
+            }
+            y = self.render_page(pad, y, inner)?;
+            if self.editing {
+                y += self.add_card(pad, y, inner)? + gap;
+            }
         }
-        if self.cfg.world_clocks {
-            y += self.clocks_card(pad, y, inner)? + gap;
-        }
-        if self.cfg.device_batteries && !self.devices.is_empty() {
-            y += self.devices_card(pad, y, inner)? + gap;
-        }
-        if self.cfg.photos {
-            y += self.photo_card(pad, y, inner)? + gap;
-        }
-        y += self.tasks_card(pad, y, inner)? + gap;
-        y += self.note_card(pad, y, inner)? + gap;
-        y += self.board_card(pad, y, inner)? + gap;
 
         self.height = y + self.scroll - gap + pad;
         let window_h = if self.window_h > 0.0 { self.window_h.min(self.height) } else { self.height };
@@ -1006,6 +1514,260 @@ impl Widgets {
         // Glass and window shape share the radius at this display's scale.
         self.glass.set_corner_radius(18.0 * self.scale)?;
         self.pool.end()
+    }
+
+    /// The page's slots on the two-column grid; returns the y below them.
+    fn render_page(&mut self, x: f32, mut y: f32, inner: f32) -> Result<f32> {
+        let s = self.scale;
+        let gap = GAP * s;
+        let half = (inner - gap) / 2.0;
+        let slots = self.data.layout.page().slots.clone();
+        let sizes: Vec<WidgetSize> = slots.iter().map(|sl| sl.drawn_size()).collect();
+        for row in rows(&sizes) {
+            match row {
+                Row::Pair(a, b) => {
+                    let ha = self.slot(a, x, y, half)?;
+                    let hb = match b {
+                        Some(b) => self.slot(b, x + half + gap, y, half)?,
+                        None => 0.0,
+                    };
+                    y += ha.max(hb) + gap;
+                }
+                Row::Wide(i) => y += self.slot(i, x, y, inner)? + gap,
+            }
+        }
+        Ok(y)
+    }
+
+    /// One slot: its shown widget, the dots of a stack and, while editing,
+    /// the buttons to remove and resize it. Returns its height.
+    fn slot(&mut self, i: usize, x: f32, y: f32, w: f32) -> Result<f32> {
+        let s = self.scale;
+        let Some(slot) = self.data.layout.page().slots.get(i).cloned() else { return Ok(0.0) };
+        let size = slot.drawn_size();
+        let h = self.draw_widget(slot.current(), x, y, w, size)?;
+        self.slot_rects.push((x, y, x + w, y + h, i));
+        if slot.widgets.len() > 1 {
+            // Dots under a stack: which one shows, the wheel turns them.
+            let d = 5.0 * s;
+            let n = slot.widgets.len() as f32;
+            let dx = x + (w - n * d - (n - 1.0) * 4.0 * s) / 2.0;
+            for k in 0..slot.widgets.len() {
+                let alpha = if k == slot.shown.min(slot.widgets.len() - 1) { 230 } else { 70 };
+                self.rect(dx + k as f32 * (d + 4.0 * s), y + h - 9.0 * s, d, d, d / 2.0, crate::theme::ink(alpha))?;
+            }
+        }
+        if self.editing {
+            let target = self.drop_at == Some(i) && self.drag.is_some_and(|d| d != i);
+            let tint = if target { crate::theme::accent(90) } else { crate::theme::ink(18) };
+            self.rect(x, y, w, h, 14.0 * s, tint)?;
+            self.hits.push((x, y, x + w, y + h, Hit::Slot(i)));
+            let d = 24.0 * s;
+            // Remove, at the top left.
+            self.rect(x + 6.0 * s, y + 6.0 * s, d, d, d / 2.0, argb(235, 220, 60, 60))?;
+            let minus = Style(TEXT_FONT, 15.0, Weight::SemiBold, 255);
+            let (mw, mh) = self.measure("−", minus, d)?;
+            self.text("−", minus, d, x + 6.0 * s + (d - mw) / 2.0, y + 6.0 * s + (d - mh) / 2.0)?;
+            self.hits.push((x, y, x + d + 12.0 * s, y + d + 12.0 * s, Hit::Remove(i)));
+            // Size, at the top right, when the widget has more than one.
+            if slot.current().sizes().len() > 1 {
+                let label = tr(self.lang, size_text(size));
+                let style = Style(TEXT_FONT, 11.0, Weight::SemiBold, 240);
+                let (lw, lh) = self.measure(label, style, w)?;
+                let bw = lw + 16.0 * s;
+                let bx = x + w - bw - 6.0 * s;
+                self.rect(bx, y + 6.0 * s, bw, d, d / 2.0, crate::theme::ink(60))?;
+                self.text(label, style, bw, bx + 8.0 * s, y + 6.0 * s + (d - lh) / 2.0)?;
+                self.hits.push((bx - 6.0 * s, y, x + w, y + d + 12.0 * s, Hit::Resize(i)));
+            }
+        }
+        Ok(h)
+    }
+
+    /// Draws a widget at a size; returns its height.
+    fn draw_widget(&mut self, kind: WidgetKind, x: f32, y: f32, w: f32, size: WidgetSize) -> Result<f32> {
+        let s = self.scale;
+        let small_h = TOP_H * s;
+        match kind {
+            WidgetKind::Weather => {
+                self.weather_card(x, y, w, small_h)?;
+                let more = if size == WidgetSize::Small { 0.0 } else { self.hours_card(x, y + small_h + GAP * s, w)? };
+                Ok(small_h + more)
+            }
+            WidgetKind::Focus => {
+                self.pomodoro_card(x, y, w, small_h)?;
+                Ok(small_h)
+            }
+            WidgetKind::Calendar => self.calendar_card(x, y, w),
+            WidgetKind::Clocks => self.clocks_card(x, y, w),
+            WidgetKind::Devices => self.devices_card(x, y, w),
+            WidgetKind::Photos => self.photo_card(x, y, w, size),
+            WidgetKind::Tasks => self.tasks_card(x, y, w, size),
+            WidgetKind::Note => self.note_card(x, y, w, size),
+            WidgetKind::Board => self.board_card(x, y, w),
+            WidgetKind::System => self.system_card(x, y, w, size),
+            WidgetKind::Shortcuts => self.shortcuts_card(x, y, w),
+            WidgetKind::Reminders => self.reminders_card(x, y, w, size),
+            WidgetKind::Clipboard => self.clipboard_card(x, y, w, size),
+            other => self.coming_card(other, x, y, w),
+        }
+    }
+
+    /// A widget still on its way: its name and a short line.
+    fn coming_card(&mut self, kind: WidgetKind, x: f32, y: f32, w: f32) -> Result<f32> {
+        let s = self.scale;
+        let p = CARD_PAD * s;
+        let h = 64.0 * s;
+        self.rect(x, y, w, h, 14.0 * s, card_color())?;
+        self.header(tr(self.lang, kind_text(kind)), x + p, y + p - 2.0 * s, w - 2.0 * p)?;
+        let style = Style(TEXT_FONT, 12.0, Weight::Regular, 170);
+        self.text(tr(self.lang, Text::ComingSoon), style, w - 2.0 * p, x + p, y + p + 20.0 * s)?;
+        Ok(h)
+    }
+
+    /// Page tabs at the left, the edit button at the right; returns its height.
+    fn page_bar(&mut self, x: f32, y: f32, inner: f32) -> Result<f32> {
+        let s = self.scale;
+        let lang = self.lang;
+        let h = 28.0 * s;
+        // The edit button.
+        let label = tr(lang, if self.editing { Text::Done } else { Text::Edit });
+        let style = Style(TEXT_FONT, 12.0, Weight::SemiBold, 235);
+        let (lw, lh) = self.measure(label, style, inner)?;
+        let bw = lw + 22.0 * s;
+        let bx = x + inner - bw;
+        let color = if self.editing { accent() } else { crate::theme::ink(26) };
+        self.rect(bx, y, bw, h, h / 2.0, color)?;
+        self.text(label, style, bw, bx + 11.0 * s, y + (h - lh) / 2.0)?;
+        self.hits.push((bx, y, bx + bw, y + h, Hit::Edit));
+        // Tabs, when there is more than one page or while editing.
+        let pages: Vec<String> = self.data.layout.pages.iter().map(|p| p.name.clone()).collect();
+        if pages.len() < 2 && !self.editing {
+            return Ok(h);
+        }
+        let mut tx = x;
+        let room = bx - 8.0 * s;
+        for (i, name) in pages.iter().enumerate() {
+            let current = i == self.data.layout.current;
+            let renaming = current && self.field == Field::PageName;
+            let shown = if renaming { format!("{}{CARET}", self.input) } else { name.clone() };
+            let style = Style(TEXT_FONT, 12.0, if current { Weight::SemiBold } else { Weight::Regular }, 235);
+            let (tw, th) = self.measure(&shown, style, 140.0 * s)?;
+            let pw = tw + 20.0 * s;
+            if tx + pw > room {
+                break;
+            }
+            let color = if current { crate::theme::ink(46) } else { crate::theme::ink(16) };
+            self.rect(tx, y, pw, h, h / 2.0, color)?;
+            self.text(&shown, style, 140.0 * s, tx + 10.0 * s, y + (h - th) / 2.0)?;
+            self.hits.push((tx, y, tx + pw, y + h, Hit::PageTab(i)));
+            tx += pw + 6.0 * s;
+        }
+        if self.editing && tx + h <= room {
+            self.rect(tx, y, h, h, h / 2.0, crate::theme::ink(26))?;
+            let plus = Style(TEXT_FONT, 14.0, Weight::SemiBold, 230);
+            let (pw, ph) = self.measure("+", plus, h)?;
+            self.text("+", plus, h, tx + (h - pw) / 2.0, y + (h - ph) / 2.0)?;
+            self.hits.push((tx, y, tx + h, y + h, Hit::AddPage));
+        }
+        Ok(h)
+    }
+
+    /// First run: the ready-made profiles, or keeping the widgets as they are.
+    fn profile_card(&mut self, x: f32, y: f32, w: f32) -> Result<f32> {
+        let s = self.scale;
+        let p = CARD_PAD * s;
+        let lang = self.lang;
+        let h = p + 20.0 * s + 8.0 * s + 28.0 * s + p;
+        self.rect(x, y, w, h, 14.0 * s, crate::theme::accent(40))?;
+        self.header(tr(lang, Text::PickProfile), x + p, y + p, w - 2.0 * p)?;
+        let mut bx = x + p;
+        let by = y + p + 28.0 * s;
+        let bh = 26.0 * s;
+        let labels = [Text::ProfileProductivity, Text::ProfileMinimal, Text::ProfileMedia, Text::KeepLayout];
+        for (k, text) in labels.into_iter().enumerate() {
+            let label = tr(lang, text);
+            let style = Style(TEXT_FONT, 11.5, Weight::SemiBold, 235);
+            let (lw, lh) = self.measure(label, style, w)?;
+            let bw = lw + 18.0 * s;
+            if bx + bw > x + w - p {
+                break;
+            }
+            let color = if k < 3 { crate::theme::ink(40) } else { crate::theme::ink(16) };
+            self.rect(bx, by, bw, bh, bh / 2.0, color)?;
+            self.text(label, style, bw, bx + 9.0 * s, by + (bh - lh) / 2.0)?;
+            let hit = if k < 3 { Hit::Profile(k) } else { Hit::KeepLayout };
+            self.hits.push((bx, by, bx + bw, by + bh, hit));
+            bx += bw + 6.0 * s;
+        }
+        Ok(h)
+    }
+
+    /// Edit mode: the card that opens the gallery.
+    fn add_card(&mut self, x: f32, y: f32, w: f32) -> Result<f32> {
+        let s = self.scale;
+        let h = 44.0 * s;
+        self.rect(x, y, w, h, 14.0 * s, crate::theme::ink(22))?;
+        let label = format!("+  {}", tr(self.lang, Text::AddWidget));
+        let style = Style(TEXT_FONT, 12.5, Weight::SemiBold, 235);
+        let (lw, lh) = self.measure(&label, style, w)?;
+        self.text(&label, style, w, x + (w - lw) / 2.0, y + (h - lh) / 2.0)?;
+        self.hits.push((x, y, x + w, y + h, Hit::AddWidget));
+        Ok(h)
+    }
+
+    /// The gallery: every widget not on the page, drawn as it would look,
+    /// with a button to add it. Returns the y below it.
+    fn render_gallery(&mut self, x: f32, mut y: f32, inner: f32) -> Result<f32> {
+        let s = self.scale;
+        let gap = GAP * s;
+        let lang = self.lang;
+        let (_, hh) =
+            self.text(tr(lang, Text::AddWidget), Style(TEXT_FONT, 15.0, Weight::SemiBold, 240), inner, x, y)?;
+        let back = tr(lang, Text::Back);
+        let style = Style(TEXT_FONT, 12.0, Weight::SemiBold, 220);
+        let (bw, bh) = self.measure(back, style, inner)?;
+        self.text(back, style, inner, x + inner - bw, y + 2.0 * s)?;
+        self.hits.push((x + inner - bw - 8.0 * s, y - 4.0 * s, x + inner, y + bh + 6.0 * s, Hit::CloseGallery));
+        y += hh.max(bh) + gap;
+        let page = self.data.layout.page().clone();
+        let kinds: Vec<WidgetKind> =
+            WidgetKind::ALL.into_iter().filter(|k| *k != WidgetKind::Agenda && !page.contains(*k)).collect();
+        if kinds.is_empty() {
+            let style = Style(TEXT_FONT, 12.0, Weight::Regular, 170);
+            let (_, th) = self.text(tr(lang, Text::AllWidgetsAdded), style, inner, x, y)?;
+            return Ok(y + th + gap);
+        }
+        let half = (inner - gap) / 2.0;
+        let sizes: Vec<WidgetSize> = kinds.iter().map(|k| k.default_size()).collect();
+        for row in rows(&sizes) {
+            let cells: Vec<(usize, f32, f32)> = match row {
+                Row::Pair(a, b) => {
+                    let mut v = vec![(a, x, half)];
+                    if let Some(b) = b {
+                        v.push((b, x + half + gap, half));
+                    }
+                    v
+                }
+                Row::Wide(i) => vec![(i, x, inner)],
+            };
+            let mut row_h: f32 = 0.0;
+            for (k, cx, cw) in cells {
+                let kind = kinds[k];
+                let h = self.draw_widget(kind, cx, y, cw, sizes[k])?;
+                // The whole preview adds it; its own buttons do nothing here.
+                self.rect(cx, y, cw, h, 14.0 * s, crate::theme::ink(14))?;
+                let d = 26.0 * s;
+                self.rect(cx + cw - d - 8.0 * s, y + 8.0 * s, d, d, d / 2.0, accent())?;
+                let plus = Style(TEXT_FONT, 15.0, Weight::SemiBold, 255);
+                let (pw, ph) = self.measure("+", plus, d)?;
+                self.text("+", plus, d, cx + cw - d - 8.0 * s + (d - pw) / 2.0, y + 8.0 * s + (d - ph) / 2.0)?;
+                self.hits.push((cx, y, cx + cw, y + h, Hit::Pick(kind)));
+                row_h = row_h.max(h);
+            }
+            y += row_h + gap;
+        }
+        Ok(y)
     }
 
     fn header(&mut self, label: &str, x: f32, y: f32, max: f32) -> Result<f32> {
@@ -1253,12 +2015,19 @@ impl Widgets {
         let p = CARD_PAD * s;
         let devices = self.devices.clone();
         let row = 24.0 * s;
-        let h = p + 22.0 * s + devices.len() as f32 * row + p - 4.0 * s;
+        let rows = devices.len().max(1) as f32;
+        let h = p + 22.0 * s + rows * row + p - 4.0 * s;
         self.rect(x, y, w, h, 14.0 * s, card_color())?;
         let max = w - 2.0 * p;
         self.header(tr(self.lang, Text::Devices), x + p, y + p, max)?;
         let mut ty = y + p + 26.0 * s;
-        let bar_w = 70.0 * s;
+        if devices.is_empty() {
+            let style = Style(TEXT_FONT, 12.0, Weight::Regular, 170);
+            self.text(tr(self.lang, Text::NoDevices), style, max, x + p, ty)?;
+            return Ok(h);
+        }
+        // Narrow (small) cards keep the bar short so names still fit.
+        let bar_w = if w < 260.0 * s { 34.0 * s } else { 70.0 * s };
         for d in devices {
             let pct = format!("{}%", d.percent);
             let style = Style(TEXT_FONT, 12.0, Weight::SemiBold, 235);
@@ -1280,7 +2049,7 @@ impl Widgets {
 
     /// Reads the device batteries on a short-lived thread.
     fn refresh_devices(&self) {
-        if !self.cfg.device_batteries {
+        if !self.data.layout.pages.iter().any(|p| p.contains(WidgetKind::Devices)) {
             return;
         }
         let target = self.hwnd.0 as isize;
@@ -1300,7 +2069,7 @@ impl Widgets {
     }
 
     /// One picture from the chosen folder; returns the height.
-    fn photo_card(&mut self, x: f32, y: f32, w: f32) -> Result<f32> {
+    fn photo_card(&mut self, x: f32, y: f32, w: f32, size: WidgetSize) -> Result<f32> {
         let s = self.scale;
         let p = CARD_PAD * s;
         let lang = self.lang;
@@ -1317,8 +2086,13 @@ impl Widgets {
             return Ok(h);
         }
         let (_, brush, iw, ih) = self.photo.clone().expect("checked above");
-        // Fit the card's width, at most 3:4 tall, keeping the picture's shape.
-        let h = (w * ih / iw.max(1.0)).clamp(120.0 * s, w * 0.75);
+        // Small is square; otherwise the picture's shape, up to 3:4 tall
+        // (medium) or as tall as wide (large).
+        let h = match size {
+            WidgetSize::Small => w.min(TOP_H * s),
+            WidgetSize::Medium => (w * ih / iw.max(1.0)).clamp(120.0 * s, w * 0.75),
+            WidgetSize::Large => (w * ih / iw.max(1.0)).clamp(180.0 * s, w),
+        };
         self.rect(x, y, w, h, 14.0 * s, card_color())?;
         let inset = 4.0 * s;
         let sprite = self.pool.sprite(&self.comp)?;
@@ -1349,7 +2123,7 @@ impl Widgets {
 
     /// Loads the picture at `photo_index` (wrapping around).
     fn load_photo(&mut self) {
-        if !self.cfg.photos || self.data.photo_folder.is_empty() {
+        if !self.data.layout.pages.iter().any(|p| p.contains(WidgetKind::Photos)) || self.data.photo_folder.is_empty() {
             self.photo = None;
             return;
         }
@@ -1376,7 +2150,9 @@ impl Widgets {
 
     fn schedule_photo(&self) {
         unsafe {
-            if self.cfg.photos && !self.data.photo_folder.is_empty() {
+            if self.data.layout.pages.iter().any(|p| p.contains(WidgetKind::Photos))
+                && !self.data.photo_folder.is_empty()
+            {
                 SetTimer(Some(self.hwnd), TIMER_PHOTO, self.cfg.photo_minutes.max(1) * 60_000, None);
             } else {
                 let _ = KillTimer(Some(self.hwnd), TIMER_PHOTO);
@@ -1492,12 +2268,17 @@ impl Widgets {
         sprite.SetOffset(Vector3 { x: x.round(), y: y.round(), z: 0.0 })
     }
 
-    fn tasks_card(&mut self, x: f32, y: f32, w: f32) -> Result<f32> {
+    fn tasks_card(&mut self, x: f32, y: f32, w: f32, size: WidgetSize) -> Result<f32> {
         let s = self.scale;
         let p = CARD_PAD * s;
         let lang = self.lang;
-        let rows = self.data.tasks.len().min(MAX_TASKS);
-        let more = self.data.tasks.len().saturating_sub(MAX_TASKS);
+        let limit = if size == WidgetSize::Large { MAX_TASKS * 2 } else { MAX_TASKS };
+        let today = {
+            let now = Self::now_civil();
+            lunar_core::reminders::days_from_civil(now.0, now.1, now.2)
+        };
+        let rows = self.data.tasks.len().min(limit);
+        let more = self.data.tasks.len().saturating_sub(limit);
         let h =
             p + 20.0 * s + 8.0 * s + FIELD_H * s + rows as f32 * ROW_H * s + if more > 0 { 20.0 * s } else { 0.0 } + p;
         self.rect(x, y, w, h, 14.0 * s, card_color())?;
@@ -1513,7 +2294,7 @@ impl Widgets {
         }
         let mut ry = y + p + 28.0 * s;
         ry += self.field(Field::Task, tr(lang, Text::AddTask), x + p - 4.0 * s, ry, max + 8.0 * s, Hit::TaskField)?;
-        let tasks: Vec<_> = self.data.tasks.iter().take(MAX_TASKS).cloned().collect();
+        let tasks: Vec<_> = self.data.tasks.iter().take(limit).cloned().collect();
         for t in tasks {
             let row = ROW_H * s;
             let glyph = if t.done { GLYPH_CHECKED } else { GLYPH_BOX };
@@ -1522,8 +2303,37 @@ impl Widgets {
             let (_, gh) =
                 self.text(&glyph.to_string(), gs, 20.0 * s, x + p, ry + (row - 14.0 * s * 1.25) / 2.0 + 2.0 * s)?;
             let _ = gh;
+            let mut text_x = x + p + 26.0 * s;
+            let mut text_max = max - 28.0 * s;
+            if t.starred && !t.done {
+                let star = Style(ICON_FONT, 11.0, Weight::Regular, 255);
+                self.text("\u{E735}", star, 16.0 * s, text_x, ry + (row - 14.0 * s) / 2.0 + 1.0 * s)?;
+                text_x += 18.0 * s;
+                text_max -= 18.0 * s;
+            }
+            if let (Some(due), false) = (t.due, t.done) {
+                let late = due < today;
+                let label = if late {
+                    tr(lang, Text::Overdue).to_string()
+                } else if due == today {
+                    tr(lang, Text::Today).to_string()
+                } else if due == today + 1 {
+                    tr(lang, Text::Tomorrow).to_string()
+                } else {
+                    let (_, m, d) = lunar_core::reminders::civil_from_days(due);
+                    format!("{d:02}/{m:02}")
+                };
+                let ds = Style(TEXT_FONT, 10.5, Weight::SemiBold, 220);
+                let (dw, dh) = self.measure(&label, ds, max / 3.0)?;
+                let dx = x + w - p - dw - 12.0 * s;
+                let dy = ry + (row - dh - 4.0 * s) / 2.0;
+                let bg = if late { argb(200, 200, 50, 50) } else { crate::theme::ink(30) };
+                self.rect(dx, dy, dw + 12.0 * s, dh + 4.0 * s, (dh + 4.0 * s) / 2.0, bg)?;
+                self.text(&label, ds, max / 3.0, dx + 6.0 * s, dy + 2.0 * s)?;
+                text_max -= dw + 18.0 * s;
+            }
             let ts = Style(TEXT_FONT, 12.5, Weight::Regular, alpha);
-            self.text(&t.text, ts, max - 28.0 * s, x + p + 26.0 * s, ry + (row - 17.0 * s) / 2.0)?;
+            self.text(&t.text, ts, text_max, text_x, ry + (row - 17.0 * s) / 2.0)?;
             self.hits.push((x, ry, x + w, ry + row, Hit::Task(t.id)));
             ry += row;
         }
@@ -1539,24 +2349,30 @@ impl Widgets {
         Ok(h)
     }
 
-    fn note_card(&mut self, x: f32, y: f32, w: f32) -> Result<f32> {
+    fn note_card(&mut self, x: f32, y: f32, w: f32, size: WidgetSize) -> Result<f32> {
         let s = self.scale;
         let p = CARD_PAD * s;
         let max = w - 2.0 * p;
         let lang = self.lang;
         let focused = self.field == Field::Note;
-        let body_max = 150.0 * s;
-        let (text, alpha) = if self.data.note.is_empty() && !focused {
+        let body_max = match size {
+            WidgetSize::Small => TOP_H * s - (p + 28.0 * s + p),
+            WidgetSize::Medium => 150.0 * s,
+            WidgetSize::Large => 320.0 * s,
+        };
+        let body_min = if size == WidgetSize::Small { body_max } else { 36.0 * s };
+        let note = bullets(self.data.current_note());
+        let (text, alpha) = if note.is_empty() && !focused {
             (tr(lang, Text::NotePlaceholder).to_string(), 120)
         } else if focused {
-            (format!("{}{CARET}", self.data.note), 235)
+            (format!("{note}{CARET}"), 235)
         } else {
-            (self.data.note.clone(), 225)
+            (note, 225)
         };
         let style = Style(TEXT_FONT, 12.5, Weight::Regular, alpha);
         // Measure first (off-screen) to size the card.
         let (_, bh) = self.text_box(&text, style, max, Some(body_max), -10_000.0, -10_000.0)?;
-        let body_h = bh.max(36.0 * s);
+        let body_h = bh.max(body_min);
         let h = p + 20.0 * s + 8.0 * s + body_h + p;
         let color = if focused { crate::theme::ink(26) } else { card_color() };
         self.rect(x, y, w, h, 14.0 * s, color)?;
@@ -1567,6 +2383,29 @@ impl Widgets {
         let by = y + p + 28.0 * s;
         self.text_box(&text, style, max, Some(body_max), x + p, by)?;
         self.hits.push((x, y, x + w, y + h, Hit::Note));
+        // At the top right: "‹ 2/3 ›" between notes, and "+" for a new one.
+        let count = self.data.notes.len().max(1);
+        let gs = Style(ICON_FONT, 10.0, Weight::Regular, 200);
+        let bw = 22.0 * s;
+        let mut bx = x + w - p - bw;
+        let top = y + p - 3.0 * s;
+        if count < lunar_core::widgets::MAX_NOTES {
+            self.text("\u{E710}", gs, bw, bx + 6.0 * s, top + 5.0 * s)?;
+            self.hits.push((bx, top, bx + bw, top + bw, Hit::NoteAdd));
+            bx -= bw;
+        }
+        if count > 1 {
+            self.text("\u{E76C}", gs, bw, bx + 6.0 * s, top + 5.0 * s)?;
+            self.hits.push((bx, top, bx + bw, top + bw, Hit::NoteNext));
+            let label = format!("{}/{count}", self.data.note_index.min(count - 1) + 1);
+            let ls = Style(TEXT_FONT, 11.0, Weight::Regular, 170);
+            let (lw, _) = self.measure(&label, ls, 60.0 * s)?;
+            bx -= lw + 4.0 * s;
+            self.text(&label, ls, 60.0 * s, bx, top + 3.0 * s)?;
+            bx -= bw;
+            self.text("\u{E76B}", gs, bw, bx + 6.0 * s, top + 5.0 * s)?;
+            self.hits.push((bx, top, bx + bw, top + bw, Hit::NotePrev));
+        }
         Ok(h)
     }
 
@@ -1632,6 +2471,357 @@ impl Widgets {
         Ok(h)
     }
 
+    // ------------------------------------------------------- new widgets
+
+    /// Local date and time, as the reminders model reads it.
+    fn now_civil() -> lunar_core::reminders::Now {
+        let (y, mo, d, h, mi) = sysinfo::local_now();
+        (i32::from(y), u32::from(mo), u32::from(d), u32::from(h), u32::from(mi))
+    }
+
+    /// Samples the system only while the System widget is on screen; the
+    /// counters are released when it is not.
+    fn system_timer(&mut self) {
+        let want = self.visible && self.data.layout.page().contains(WidgetKind::System);
+        if want == self.monitor.is_some() {
+            return;
+        }
+        unsafe {
+            if want {
+                SetTimer(Some(self.hwnd), TIMER_SYSTEM, SYSTEM_MS, None);
+            } else {
+                let _ = KillTimer(Some(self.hwnd), TIMER_SYSTEM);
+            }
+        }
+        if want {
+            let mut monitor = shell_win::sysmon::Monitor::new();
+            // The first reading sets the baseline for rates.
+            let _ = monitor.sample();
+            self.monitor = Some(monitor);
+        } else {
+            self.monitor = None;
+        }
+    }
+
+    fn sample_system(&mut self) {
+        let Some(monitor) = self.monitor.as_mut() else { return };
+        let sample = monitor.sample();
+        if self.samples.len() >= SYSTEM_SAMPLES {
+            self.samples.pop_front();
+        }
+        self.samples.push_back(sample);
+        if self.visible {
+            self.render();
+        }
+    }
+
+    /// CPU, memory, GPU and disk with bars; the medium size adds the CPU
+    /// history and network speed.
+    fn system_card(&mut self, x: f32, y: f32, w: f32, size: WidgetSize) -> Result<f32> {
+        let s = self.scale;
+        let p = CARD_PAD * s;
+        let lang = self.lang;
+        let max = w - 2.0 * p;
+        let last = self.samples.back().copied().unwrap_or_default();
+        let row = 22.0 * s;
+        let medium = size != WidgetSize::Small;
+        let rows: Vec<(&str, Option<u32>)> = vec![
+            ("CPU", Some(last.cpu)),
+            ("RAM", Some(last.ram)),
+            ("GPU", last.gpu),
+            (tr(lang, Text::DiskLabel), Some(last.disk)),
+        ];
+        let spark_h = if medium { 40.0 * s + 8.0 * s } else { 0.0 };
+        let net_h = if medium { 20.0 * s } else { 0.0 };
+        let h = (p + 26.0 * s + rows.len() as f32 * row + spark_h + net_h + p - 4.0 * s).max(TOP_H * s);
+        self.rect(x, y, w, h, 14.0 * s, card_color())?;
+        self.header(tr(lang, Text::SystemWidget), x + p, y + p, max)?;
+        let mut ry = y + p + 26.0 * s;
+        let label_w = if w < 260.0 * s { 38.0 * s } else { 52.0 * s };
+        let label = Style(TEXT_FONT, 11.5, Weight::Regular, 190);
+        let value = Style(TEXT_FONT, 11.5, Weight::SemiBold, 235);
+        for (name, pct) in rows {
+            self.text(name, label, label_w, x + p, ry)?;
+            let text = pct.map_or("—".to_string(), |v| format!("{v}%"));
+            let (vw, _) = self.measure(&text, value, max)?;
+            let right = x + w - p;
+            self.text(&text, value, max, right - vw, ry)?;
+            let bx = x + p + label_w;
+            let bw = (right - 40.0 * s - bx).max(10.0 * s);
+            let by = ry + 6.0 * s;
+            self.rect(bx, by, bw, 5.0 * s, 2.5 * s, crate::theme::ink(40))?;
+            if let Some(v) = pct {
+                let fill = (bw * v.min(100) as f32 / 100.0).max(5.0 * s);
+                let color = if v >= 90 { argb(255, 232, 64, 64) } else { accent() };
+                self.rect(bx, by, fill, 5.0 * s, 2.5 * s, color)?;
+            }
+            ry += row;
+        }
+        if medium {
+            // CPU over the last samples, as thin bars, oldest at the left.
+            ry += 4.0 * s;
+            let sh = 40.0 * s;
+            self.rect(x + p, ry, max, sh, 6.0 * s, crate::theme::ink(14))?;
+            let n = SYSTEM_SAMPLES as f32;
+            let bar = max / n;
+            let start = SYSTEM_SAMPLES - self.samples.len();
+            let cpus: Vec<u32> = self.samples.iter().map(|m| m.cpu).collect();
+            for (k, cpu) in cpus.into_iter().enumerate() {
+                let bh = (sh - 4.0 * s) * cpu.min(100) as f32 / 100.0;
+                if bh >= 1.0 {
+                    let bx = x + p + (start + k) as f32 * bar;
+                    self.rect(bx + 0.5 * s, ry + sh - 2.0 * s - bh, (bar - 1.0 * s).max(1.0), bh, 0.0, accent())?;
+                }
+            }
+            ry += sh + 8.0 * s;
+            let net = format!("↓ {}   ↑ {}", rate(last.down), rate(last.up));
+            self.text(&net, Style(TEXT_FONT, 11.5, Weight::Regular, 200), max, x + p, ry)?;
+        }
+        Ok(h)
+    }
+
+    /// The icon of a shortcut, read once.
+    fn shortcut_icon(&mut self, target: &str, px: u32) -> Option<CompositionSurfaceBrush> {
+        if let Some(cached) = self.shortcut_icons.get(target) {
+            return cached.clone();
+        }
+        let brush = if is_site(target) {
+            None
+        } else {
+            shell_win::icons::for_path(target)
+                .and_then(|icon| self.comp.graphics.image_brush(icon.width, icon.height, &icon.bgra, px).ok())
+        };
+        self.shortcut_icons.insert(target.to_string(), brush.clone());
+        brush
+    }
+
+    /// Apps, folders and sites as a grid of icons.
+    fn shortcuts_card(&mut self, x: f32, y: f32, w: f32) -> Result<f32> {
+        let s = self.scale;
+        let p = CARD_PAD * s;
+        let lang = self.lang;
+        let max = w - 2.0 * p;
+        let cell_w = 64.0 * s;
+        let cell_h = 62.0 * s;
+        let cols = ((max / cell_w).floor() as usize).max(1);
+        let targets = self.data.shortcuts.clone();
+        let with_add = targets.len() < lunar_core::widgets::MAX_SHORTCUTS;
+        let cells = targets.len() + usize::from(with_add);
+        let lines = cells.div_ceil(cols).max(1);
+        let empty_h = if targets.is_empty() { 20.0 * s } else { 0.0 };
+        let typing = self.field == Field::Site;
+        let site_h = if typing { FIELD_H * s + 8.0 * s } else { 0.0 };
+        let h = (p + 26.0 * s + site_h + empty_h + lines as f32 * cell_h + p - 6.0 * s).max(TOP_H * s);
+        self.rect(x, y, w, h, 14.0 * s, card_color())?;
+        self.header(tr(lang, Text::ShortcutsWidget), x + p, y + p, max)?;
+        let mut top = y + p + 26.0 * s;
+        if typing {
+            let placeholder = tr(lang, Text::SitePlaceholder);
+            top += self.field(Field::Site, placeholder, x + p - 4.0 * s, top, max + 8.0 * s, Hit::AddShortcut)?;
+            top += 8.0 * s;
+        }
+        if targets.is_empty() {
+            let style = Style(TEXT_FONT, 12.0, Weight::Regular, 170);
+            self.text(tr(lang, Text::NoShortcuts), style, max, x + p, top)?;
+            top += empty_h;
+        }
+        let cell_x = |k: usize| x + p + (k % cols) as f32 * (max / cols as f32);
+        let cell_y = |k: usize| top + (k / cols) as f32 * cell_h;
+        let icon = (32.0 * s).round();
+        let slot_w = max / cols as f32;
+        for (k, target) in targets.iter().enumerate() {
+            let (cx, cy) = (cell_x(k), cell_y(k));
+            let ix = cx + (slot_w - icon) / 2.0;
+            match self.shortcut_icon(target, icon as u32) {
+                Some(brush) => {
+                    let sprite = self.pool.sprite(&self.comp)?;
+                    sprite.SetBrush(&brush)?;
+                    sprite.SetSize(Vector2 { x: icon, y: icon })?;
+                    sprite.SetOffset(Vector3 { x: ix.round(), y: cy.round(), z: 0.0 })?;
+                }
+                None => {
+                    self.rect(ix, cy, icon, icon, 8.0 * s, crate::theme::ink(30))?;
+                    let glyph = if is_site(target) { '\u{E774}' } else { '\u{E8B7}' };
+                    let gs = Style(ICON_FONT, 16.0, Weight::Regular, 230);
+                    let g = glyph.to_string();
+                    let (gw, gh) = self.measure(&g, gs, icon)?;
+                    self.text(&g, gs, icon, ix + (icon - gw) / 2.0, cy + (icon - gh) / 2.0)?;
+                }
+            }
+            let name = shortcut_name(target);
+            let ns = Style(TEXT_FONT, 10.5, Weight::Regular, 210);
+            let (nw, _) = self.measure(&name, ns, slot_w - 4.0 * s)?;
+            self.text(&name, ns, slot_w - 4.0 * s, cx + (slot_w - nw) / 2.0, cy + icon + 4.0 * s)?;
+            self.hits.push((cx, cy - 2.0 * s, cx + slot_w, cy + cell_h - 4.0 * s, Hit::Shortcut(k)));
+        }
+        if with_add {
+            let k = targets.len();
+            let (cx, cy) = (cell_x(k), cell_y(k));
+            let ix = cx + (slot_w - icon) / 2.0;
+            self.rect(ix, cy, icon, icon, icon / 2.0, crate::theme::ink(24))?;
+            let plus = Style(TEXT_FONT, 18.0, Weight::Regular, 220);
+            let (pw, ph) = self.measure("+", plus, icon)?;
+            self.text("+", plus, icon, ix + (icon - pw) / 2.0, cy + (icon - ph) / 2.0 - 1.0 * s)?;
+            self.hits.push((cx, cy - 2.0 * s, cx + slot_w, cy + cell_h - 4.0 * s, Hit::AddShortcut));
+        }
+        Ok(h)
+    }
+
+    fn shortcut_menu(&mut self) {
+        let entries = self.widget_entries(WidgetKind::Shortcuts);
+        if let Some(n) = self.menu_at_cursor(entries) {
+            self.widget_command(WidgetKind::Shortcuts, n);
+        }
+    }
+
+    /// Reminders typed in one line, and countdowns to a date.
+    fn reminders_card(&mut self, x: f32, y: f32, w: f32, size: WidgetSize) -> Result<f32> {
+        let s = self.scale;
+        let p = CARD_PAD * s;
+        let lang = self.lang;
+        let max = w - 2.0 * p;
+        let now = Self::now_civil();
+        let limit = if size == WidgetSize::Large { 10 } else { 4 };
+        let list: Vec<_> = self.data.reminders.iter().take(limit).cloned().collect();
+        let hint = self.reminder_hint && self.field == Field::Reminder;
+        let row = ROW_H * s;
+        let body = if list.is_empty() { 22.0 * s } else { list.len() as f32 * row };
+        let h = p + 28.0 * s + FIELD_H * s + if hint { 20.0 * s } else { 0.0 } + 6.0 * s + body + p - 4.0 * s;
+        self.rect(x, y, w, h, 14.0 * s, card_color())?;
+        self.header(tr(lang, Text::RemindersWidget), x + p, y + p, max)?;
+        let mut ry = y + p + 28.0 * s;
+        let placeholder = tr(lang, Text::ReminderPlaceholder);
+        ry += self.field(Field::Reminder, placeholder, x + p - 4.0 * s, ry, max + 8.0 * s, Hit::ReminderField)?;
+        if hint {
+            let style = Style(TEXT_FONT, 10.5, Weight::Regular, 190);
+            self.text(tr(lang, Text::ReminderHint), style, max, x + p, ry + 4.0 * s)?;
+            ry += 20.0 * s;
+        }
+        ry += 6.0 * s;
+        if list.is_empty() {
+            let style = Style(TEXT_FONT, 12.0, Weight::Regular, 150);
+            self.text(tr(lang, Text::NoReminders), style, max, x + p, ry)?;
+            return Ok(h);
+        }
+        for r in list {
+            let when = if r.all_day {
+                match lunar_core::reminders::days_left(r.at, now) {
+                    d if d <= 0 => tr(lang, Text::Today).to_string(),
+                    1 => tr(lang, Text::OneDayLeft).to_string(),
+                    d => tr(lang, Text::DaysLeft).replace("{}", &d.to_string()),
+                }
+            } else {
+                lunar_core::reminders::when_text(r.at, false, now, tr(lang, Text::Tomorrow))
+            };
+            let alpha = if r.fired { 120 } else { 235 };
+            let ws = Style(TEXT_FONT, 11.5, Weight::SemiBold, if r.fired { 120 } else { 200 });
+            let (ww, _) = self.measure(&when, ws, max / 2.0)?;
+            self.text(&when, ws, max / 2.0, x + w - p - ww, ry + (row - 16.0 * s) / 2.0)?;
+            let gs = Style(ICON_FONT, 12.0, Weight::Regular, alpha);
+            let glyph = if r.all_day { '\u{E787}' } else { '\u{EA8F}' };
+            self.text(&glyph.to_string(), gs, 18.0 * s, x + p, ry + (row - 15.0 * s) / 2.0 + 1.0 * s)?;
+            let ts = Style(TEXT_FONT, 12.5, Weight::Regular, alpha);
+            self.text(&r.text, ts, max - ww - 34.0 * s, x + p + 22.0 * s, ry + (row - 17.0 * s) / 2.0)?;
+            self.hits.push((x, ry, x + w, ry + row, Hit::Reminder(r.id)));
+            ry += row;
+        }
+        Ok(h)
+    }
+
+    /// The newest copied texts; a click copies one again.
+    fn clipboard_card(&mut self, x: f32, y: f32, w: f32, size: WidgetSize) -> Result<f32> {
+        let s = self.scale;
+        let p = CARD_PAD * s;
+        let lang = self.lang;
+        let max = w - 2.0 * p;
+        let limit = if size == WidgetSize::Small { 3 } else { 6 };
+        let clips: Vec<String> = self.clips.iter().take(limit).cloned().collect();
+        let row = 26.0 * s;
+        let body = if clips.is_empty() { 22.0 * s } else { clips.len() as f32 * row };
+        let h = (p + 26.0 * s + body + p - 4.0 * s).max(TOP_H * s);
+        self.rect(x, y, w, h, 14.0 * s, card_color())?;
+        self.header(tr(lang, Text::ClipboardWidget), x + p, y + p, max)?;
+        let mut ry = y + p + 26.0 * s;
+        if clips.is_empty() {
+            let style = Style(TEXT_FONT, 12.0, Weight::Regular, 150);
+            self.text(tr(lang, Text::NoClips), style, max, x + p, ry)?;
+            return Ok(h);
+        }
+        for (i, clip) in clips.iter().enumerate() {
+            let line: String =
+                clip.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").chars().take(120).collect();
+            self.rect(x + p - 4.0 * s, ry + 1.0 * s, max + 8.0 * s, row - 4.0 * s, 6.0 * s, crate::theme::ink(14))?;
+            let mut text_max = max - 8.0 * s;
+            if self.clip_copied == Some(i) {
+                let cs = Style(TEXT_FONT, 10.5, Weight::SemiBold, 220);
+                let label = tr(lang, Text::Copied);
+                let (cw, _) = self.measure(label, cs, max / 2.0)?;
+                self.text(label, cs, max / 2.0, x + w - p - cw, ry + (row - 18.0 * s) / 2.0 + 1.0 * s)?;
+                text_max -= cw + 8.0 * s;
+            }
+            let ts = Style(TEXT_FONT, 12.0, Weight::Regular, 225);
+            self.text(&line, ts, text_max, x + p + 2.0 * s, ry + (row - 18.0 * s) / 2.0)?;
+            self.hits.push((x, ry, x + w, ry + row, Hit::Clip(i)));
+            ry += row;
+        }
+        Ok(h)
+    }
+
+    /// The launcher's clipboard history changed.
+    pub fn set_clips(&mut self, clips: Vec<String>) {
+        if clips != self.clips {
+            self.clips = clips;
+            self.clip_copied = None;
+            if self.visible && self.data.layout.page().contains(WidgetKind::Clipboard) {
+                self.render();
+            }
+        }
+    }
+
+    /// Every 30 seconds: reminders that came due, and once a day the
+    /// tasks past their day.
+    fn check_reminders(&mut self) {
+        let now = Self::now_civil();
+        let due = self.data.due_reminders(lunar_core::reminders::minutes(now));
+        let lang = self.lang;
+        if !due.is_empty() {
+            self.save();
+        }
+        for r in &due {
+            let when = lunar_core::reminders::when_text(r.at, r.all_day, now, tr(lang, Text::Tomorrow));
+            let body = if r.all_day { tr(lang, Text::Today).to_string() } else { when };
+            self.notice_from(tr(lang, Text::RemindersWidget), r.text.clone(), body, None);
+        }
+        let today = lunar_core::reminders::days_from_civil(now.0, now.1, now.2);
+        if self.overdue_told != today && now.3 >= 9 {
+            self.overdue_told = today;
+            let n = self.data.overdue(today).count();
+            if n > 0 {
+                let body = tr(lang, Text::OverdueBody).replace("{}", &n.to_string());
+                self.notice_from(tr(lang, Text::Tasks), tr(lang, Text::OverdueTitle).to_string(), body, None);
+            }
+        }
+        if !due.is_empty() && self.visible {
+            self.render();
+        }
+    }
+
+    /// Right click on a task: importance and delete.
+    fn task_menu(&mut self, id: u64) {
+        use crate::menu::Entry;
+        let lang = self.lang;
+        let Some(task) = self.data.tasks.iter().find(|t| t.id == id).cloned() else { return };
+        let (glyph, label) = if task.starred { ('\u{E8D9}', Text::UnstarTask) } else { ('\u{E734}', Text::StarTask) };
+        let entries =
+            vec![Entry::item(1, glyph, tr(lang, label)), Entry::danger(2, '\u{E74D}', tr(lang, Text::DeleteTask))];
+        match self.menu_at_cursor(entries) {
+            Some(1) => self.data.star_task(id),
+            Some(2) => self.data.remove_task(id),
+            _ => return,
+        }
+        self.save();
+    }
+
     // ------------------------------------------------------------- plumbing
 
     pub fn on_display_change(&mut self) {
@@ -1669,6 +2859,42 @@ impl Widgets {
                 }
                 return None;
             }
+            WM_LBUTTONDOWN if self.editing => {
+                let (x, y) = point();
+                if let Some(Hit::Slot(i)) = self.hit(x, y) {
+                    self.drag = Some(i);
+                    self.drop_at = Some(i);
+                    unsafe {
+                        let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetCapture(self.hwnd);
+                    }
+                }
+            }
+            WM_MOUSEMOVE if self.drag.is_some() => {
+                let (x, y) = point();
+                let at = self.slot_at(x, y);
+                if at != self.drop_at {
+                    self.drop_at = at;
+                    self.render();
+                }
+            }
+            WM_LBUTTONUP if self.drag.is_some() => {
+                unsafe {
+                    let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
+                }
+                let (x, y) = point();
+                let from = self.drag.take().unwrap_or(0);
+                self.drop_at = None;
+                match self.slot_at(x, y) {
+                    // Dropped on another slot: it takes that place.
+                    Some(to) if to != from => {
+                        let to = if to > from { to + 1 } else { to };
+                        self.data.layout.move_slot(from, to);
+                        self.save();
+                        self.render();
+                    }
+                    _ => self.on_click(x, y, false),
+                }
+            }
             WM_LBUTTONUP => {
                 let (x, y) = point();
                 self.on_click(x, y, false);
@@ -1678,6 +2904,8 @@ impl Widgets {
                 self.on_click(x, y, true);
             }
             WM_TIMER if wparam.0 == TIMER_FOCUS => self.check_focus(),
+            WM_TIMER if wparam.0 == TIMER_REMIND => self.check_reminders(),
+            WM_TIMER if wparam.0 == TIMER_SYSTEM => self.sample_system(),
             WM_TIMER if wparam.0 == TIMER_POMODORO => self.on_pomodoro_tick(),
             WM_TIMER if wparam.0 == TIMER_WEATHER => {
                 self.refresh_weather();
@@ -1715,6 +2943,17 @@ impl Widgets {
                     self.render();
                 }
             }
+            WM_MOUSEWHEEL if self.stack_under(lparam).is_some() => {
+                // Over a stack, the wheel turns its widgets.
+                let delta = ((wparam.0 >> 16) & 0xFFFF) as u16 as i16;
+                if let Some(i) = self.stack_under(lparam) {
+                    if let Some(slot) = self.data.layout.page_mut().slots.get_mut(i) {
+                        slot.cycle(if delta < 0 { 1 } else { -1 });
+                    }
+                    self.save();
+                    self.render();
+                }
+            }
             WM_MOUSEWHEEL => {
                 let delta = ((wparam.0 >> 16) & 0xFFFF) as u16 as i16;
                 let room = (self.height - self.window_h).max(0.0);
@@ -1732,4 +2971,92 @@ impl Widgets {
         }
         Some(LRESULT(0))
     }
+}
+
+/// Before pages existed, switches in the settings chose the widgets: the
+/// first layout keeps the same ones, in the same order.
+fn layout_from(cfg: &WidgetsConfig, lang: Lang) -> Layout {
+    use lunar_core::widget_layout::{Page, Slot};
+    let mut slots = vec![Slot::new(WidgetKind::Weather), Slot::new(WidgetKind::Focus)];
+    let mut add = |on: bool, kind: WidgetKind| {
+        if on {
+            slots.push(Slot::new(kind));
+        }
+    };
+    add(cfg.calendar, WidgetKind::Calendar);
+    add(cfg.world_clocks, WidgetKind::Clocks);
+    add(cfg.device_batteries, WidgetKind::Devices);
+    add(cfg.photos, WidgetKind::Photos);
+    add(true, WidgetKind::Tasks);
+    add(true, WidgetKind::Note);
+    add(true, WidgetKind::Board);
+    Layout { pages: vec![Page { name: tr(lang, Text::PageToday).to_string(), slots }], current: 0, chosen: false }
+}
+
+fn size_text(size: WidgetSize) -> Text {
+    match size {
+        WidgetSize::Small => Text::SizeSmall,
+        WidgetSize::Medium => Text::SizeMedium,
+        WidgetSize::Large => Text::SizeLarge,
+    }
+}
+
+fn kind_text(kind: WidgetKind) -> Text {
+    match kind {
+        WidgetKind::Weather => Text::Weather,
+        WidgetKind::Focus => Text::FocusWidget,
+        WidgetKind::Calendar => Text::CalendarWidget,
+        WidgetKind::Clocks => Text::WorldClocks,
+        WidgetKind::Devices => Text::Devices,
+        WidgetKind::Photos => Text::Photos,
+        WidgetKind::Tasks => Text::Tasks,
+        WidgetKind::Note => Text::Note,
+        WidgetKind::Board => Text::Board,
+        WidgetKind::System => Text::SystemWidget,
+        WidgetKind::Shortcuts => Text::ShortcutsWidget,
+        WidgetKind::Reminders => Text::RemindersWidget,
+        WidgetKind::Clipboard => Text::ClipboardWidget,
+        WidgetKind::Agenda => Text::AgendaWidget,
+    }
+}
+
+/// A shortcut that opens a web address.
+fn is_site(target: &str) -> bool {
+    target.starts_with("http://") || target.starts_with("https://")
+}
+
+/// The label under a shortcut: a site's host, or a file's name without
+/// its extension.
+fn shortcut_name(target: &str) -> String {
+    if is_site(target) {
+        let host = target.split("://").nth(1).unwrap_or(target).split('/').next().unwrap_or(target);
+        return host.trim_start_matches("www.").to_string();
+    }
+    let name = target.trim_end_matches(['\\', '/']).rsplit(['\\', '/']).next().unwrap_or(target);
+    match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() && ext.len() <= 4 => stem.to_string(),
+        _ if name.is_empty() => target.to_string(),
+        _ => name.to_string(),
+    }
+}
+
+/// Bytes per second as "820 KB/s" or "1,2 MB/s".
+fn rate(bytes: u64) -> String {
+    let kb = bytes as f64 / 1024.0;
+    if kb < 1000.0 {
+        format!("{kb:.0} KB/s")
+    } else {
+        format!("{:.1} MB/s", kb / 1024.0)
+    }
+}
+
+/// A note as shown: lines starting with "- " or "* " become bullets.
+fn bullets(note: &str) -> String {
+    note.split('\n')
+        .map(|line| match line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")) {
+            Some(rest) => format!("• {rest}"),
+            None => line.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }

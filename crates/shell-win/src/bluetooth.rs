@@ -60,7 +60,7 @@ pub fn batteries() -> Vec<DeviceBattery> {
             .map(|c| u16::from_le_bytes([c[0], c[1]]))
             .take_while(|&u| u != 0)
             .collect();
-        let name = String::from_utf16_lossy(&units).trim().to_string();
+        let name = lunar_core::widgets::device_name(&String::from_utf16_lossy(&units));
         if !name.is_empty() && !out.iter().any(|d| d.name == name) {
             out.push(DeviceBattery { name, percent: level[0] });
         }

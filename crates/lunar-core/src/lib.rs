@@ -16,11 +16,13 @@ pub mod layout;
 pub mod logging;
 pub mod lyrics;
 pub mod plate;
+pub mod reminders;
 pub mod settings;
 pub mod start;
 pub mod theme;
 pub mod tray;
 pub mod wallpaper;
+pub mod widget_layout;
 pub mod widgets;
 pub mod winkey;
 

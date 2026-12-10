@@ -141,6 +141,20 @@ impl ClipHistory {
         });
     }
 
+    /// The newest copied texts, pinned ones included, for the widget.
+    pub fn recent_texts(&self, n: usize) -> Vec<String> {
+        let mut items: Vec<&ClipItem> = self.items.iter().collect();
+        items.sort_by_key(|i| std::cmp::Reverse(i.time));
+        items
+            .into_iter()
+            .filter_map(|i| match &i.content {
+                ClipContent::Text { text } if !text.trim().is_empty() => Some(text.chars().take(2000).collect()),
+                _ => None,
+            })
+            .take(n)
+            .collect()
+    }
+
     pub fn get(&self, id: u64) -> Option<&ClipItem> {
         self.items.iter().find(|i| i.id == id)
     }
@@ -319,5 +333,15 @@ mod tests {
         let kept = h.items.iter().filter(|i| matches!(i.content, ClipContent::Image { .. })).count();
         assert_eq!(kept, 3);
         assert!(matches!(&h.items[0].content, ClipContent::Image { hash: 4, .. }));
+    }
+
+    #[test]
+    fn recent_texts_skip_other_kinds() {
+        let mut h = ClipHistory::default();
+        h.push(ClipContent::Text { text: "one".into() }, 1, 50);
+        h.push(ClipContent::Files { paths: vec!["C:\\a".into()] }, 2, 50);
+        h.push(ClipContent::Text { text: "two".into() }, 3, 50);
+        assert_eq!(h.recent_texts(5), vec!["two".to_string(), "one".to_string()]);
+        assert_eq!(h.recent_texts(1), vec!["two".to_string()]);
     }
 }
