@@ -31,6 +31,7 @@ windows = { workspace = true, features = [
     "Networking",
     "Networking_Connectivity",
     "Networking_NetworkOperators",
+    "Security_Credentials",
     "Storage",
     "Storage_FileProperties",
     "Storage_Search",

@@ -27,16 +27,18 @@ pub struct ControlsState {
     pub hotspot_info: Option<networks::HotspotInfo>,
     /// Paired Bluetooth devices.
     pub devices: Vec<networks::Device>,
-    /// A Wi-Fi network that could not be joined from here (it needs a
-    /// password): the UI hands it to Windows' own network list.
+    /// A Wi-Fi network that could not be joined: the UI asks for its
+    /// password (or hands it to Windows' own list).
     pub failed: Option<String>,
+    /// That failure followed a typed password: it was likely wrong.
+    pub failed_password: bool,
     /// The connections: which one carries the internet, cable, VPN.
     pub link: radios::Link,
     /// Percent; `None` when no screen can be controlled.
     pub brightness: Option<u32>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Request {
     Refresh,
     /// A connection came, went or changed: read the network only.
@@ -44,6 +46,8 @@ pub enum Request {
     /// Look for Wi-Fi networks, the hotspot and Bluetooth devices.
     Scan,
     Connect(String),
+    /// Join a network with a password typed in Lunar (never logged).
+    ConnectWith(String, String),
     Disconnect,
     SetHotspot(bool),
     SetRadio(RadioKind, bool),
@@ -83,6 +87,25 @@ impl ControlsService {
     }
 }
 
+impl std::fmt::Debug for Request {
+    /// Leaves a typed password out of any log.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Request::ConnectWith(ssid, _) => write!(f, "ConnectWith({ssid:?}, <password>)"),
+            Request::Refresh => write!(f, "Refresh"),
+            Request::Network => write!(f, "Network"),
+            Request::Scan => write!(f, "Scan"),
+            Request::Connect(ssid) => write!(f, "Connect({ssid:?})"),
+            Request::Disconnect => write!(f, "Disconnect"),
+            Request::SetHotspot(on) => write!(f, "SetHotspot({on})"),
+            Request::SetRadio(kind, on) => write!(f, "SetRadio({kind:?}, {on})"),
+            Request::SetAirplane(on) => write!(f, "SetAirplane({on})"),
+            Request::SetBrightness(p) => write!(f, "SetBrightness({p})"),
+            Request::Quit => write!(f, "Quit"),
+        }
+    }
+}
+
 impl Drop for ControlsService {
     fn drop(&mut self) {
         if let Some(token) = self.watch.take() {
@@ -105,6 +128,7 @@ fn run(rx: Receiver<Request>, hwnd: isize, msg: u32) {
         let mut scan = false;
         let mut network = false;
         state.failed = None;
+        state.failed_password = false;
         for request in std::iter::once(first).chain(rx.try_iter()) {
             match request {
                 Request::Quit => return,
@@ -114,6 +138,19 @@ fn run(rx: Receiver<Request>, hwnd: isize, msg: u32) {
                 Request::Connect(ssid) => {
                     if !networks::connect(&ssid) {
                         state.failed = Some(ssid);
+                        state.failed_password = false;
+                    }
+                    refresh = true;
+                    scan = true;
+                }
+                Request::ConnectWith(ssid, mut password) => {
+                    let joined = networks::connect_with(&ssid, &password);
+                    // Overwrite the typed password before it is dropped.
+                    password.clear();
+                    password.shrink_to_fit();
+                    if !joined {
+                        state.failed = Some(ssid);
+                        state.failed_password = true;
                     }
                     refresh = true;
                     scan = true;

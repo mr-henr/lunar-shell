@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Joining a Wi-Fi network that needs a password asks for it right in the
+  control center (typed as dots, Enter joins, Esc cancels) and says when it
+  was wrong. The password goes straight to Windows; Lunar keeps and logs
+  nothing of it.
 - Paired Bluetooth headphones and speakers connect or disconnect from the
   Bluetooth list; other devices still open Windows' Bluetooth settings.
 - A second row of tiles in the control center: mobile hotspot (its arrow

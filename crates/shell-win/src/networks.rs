@@ -79,12 +79,29 @@ pub fn scan() -> Vec<Network> {
 /// Connects to `ssid` with the profile Windows has for it. False when
 /// that did not work (a new network that needs a password, for one).
 pub fn connect(ssid: &str) -> bool {
+    join(ssid, None)
+}
+
+/// Joins `ssid` with a password typed in Lunar. The password goes straight
+/// to Windows, which keeps it in the network's profile; Lunar stores nothing.
+pub fn connect_with(ssid: &str, password: &str) -> bool {
+    join(ssid, Some(password))
+}
+
+fn join(ssid: &str, password: Option<&str>) -> bool {
     let Some(adapter) = adapter() else { return false };
     let Ok(list) = adapter.NetworkReport().and_then(|r| r.AvailableNetworks()) else { return false };
     let Some(network) = list.into_iter().find(|n| n.Ssid().is_ok_and(|s| s.to_string_lossy() == ssid)) else {
         return false;
     };
-    match adapter.ConnectAsync(&network, WiFiReconnectionKind::Automatic).and_then(|op| op.join()) {
+    let op = match password {
+        None => adapter.ConnectAsync(&network, WiFiReconnectionKind::Automatic),
+        Some(p) => windows::Security::Credentials::PasswordCredential::new().and_then(|credential| {
+            credential.SetPassword(&windows::core::HSTRING::from(p))?;
+            adapter.ConnectWithPasswordCredentialAsync(&network, WiFiReconnectionKind::Automatic, &credential)
+        }),
+    };
+    match op.and_then(|op| op.join()) {
         Ok(result) => {
             let status = result.ConnectionStatus();
             log::info!("Wi-Fi connect: {status:?}");

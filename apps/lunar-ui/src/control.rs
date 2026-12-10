@@ -21,7 +21,7 @@ use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, KillTimer, SetTimer, SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SW_HIDE, SW_SHOW,
-    WM_ACTIVATEAPP, WM_APP, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_TIMER,
+    WM_ACTIVATEAPP, WM_APP, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_TIMER,
 };
 use windows::UI::Composition::{ContainerVisual, SpriteVisual};
 
@@ -132,6 +132,14 @@ struct Slider {
     value: SpriteVisual,
 }
 
+/// A Wi-Fi password being typed in the panel.
+struct PasswordPrompt {
+    ssid: String,
+    typed: String,
+    /// The last password for this network did not work.
+    wrong: bool,
+}
+
 /// Font, size in logical pixels, weight and alpha of a text run.
 #[derive(Clone, Copy)]
 struct Style(&'static str, f32, Weight, u8);
@@ -151,6 +159,11 @@ pub struct ControlCenter {
     /// Lunar's own Do Not Disturb, as last set; a click asks the host.
     quiet: bool,
     quiet_request: Option<bool>,
+    /// The password field, in place of the second row while it is open.
+    password: Option<PasswordPrompt>,
+    prompt_label: SpriteVisual,
+    prompt_text: SpriteVisual,
+    prompt_box: Rounded,
     volume_row: Slider,
     brightness_row: Slider,
     more: SpriteVisual,
@@ -205,6 +218,8 @@ impl ControlCenter {
         };
         let (wifi, bluetooth) = (tile()?, tile()?);
         let (hotspot_tile, airplane_tile, quiet_tile) = (tile()?, tile()?, tile()?);
+        let prompt_box = Rounded::filled_ink(c, &layer, 30)?;
+        let (prompt_label, prompt_text) = (sprite()?, sprite()?);
         let (volume_row, brightness_row) = (slider()?, slider()?);
         let (more, settings, sound_more) = (sprite()?, sprite()?, sprite()?);
 
@@ -226,6 +241,10 @@ impl ControlCenter {
             quiet_tile,
             quiet: false,
             quiet_request: None,
+            password: None,
+            prompt_label,
+            prompt_text,
+            prompt_box,
             volume_row,
             brightness_row,
             more,
@@ -324,6 +343,7 @@ impl ControlCenter {
             return;
         }
         self.visible = false;
+        self.password = None;
         self.end_drag();
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_FOCUS);
@@ -747,6 +767,18 @@ impl ControlCenter {
     /// Hotspot, airplane mode and Do Not Disturb, as smaller tiles.
     fn render_small_row(&mut self, y: f32) -> Result<()> {
         let s = self.scale;
+        let zero = Vector2 { x: 0.0, y: 0.0 };
+        if self.password.is_some() {
+            for tile in [&self.hotspot_tile, &self.airplane_tile, &self.quiet_tile] {
+                for v in [&tile.bg.visual, &tile.icon, &tile.label, &tile.sub, &tile.more] {
+                    v.SetSize(zero)?;
+                }
+            }
+            return self.render_prompt(y);
+        }
+        for v in [&self.prompt_box.visual, &self.prompt_label, &self.prompt_text] {
+            v.SetSize(zero)?;
+        }
         let lang = self.lang;
         let (pad, gap) = (PAD * s, 8.0 * s);
         let tw = (self.width - 2.0 * pad - 2.0 * gap) / 3.0;
@@ -794,6 +826,64 @@ impl ControlCenter {
         }
         self.hits.extend(hits);
         Ok(())
+    }
+
+    /// The password field for a Wi-Fi network: typed dots, Enter joins.
+    fn render_prompt(&mut self, y: f32) -> Result<()> {
+        let s = self.scale;
+        let lang = self.lang;
+        let Some(p) = &self.password else { return Ok(()) };
+        let pad = PAD * s;
+        let w = self.width - 2.0 * pad;
+        let title = if p.wrong { Text::WrongPassword } else { Text::PasswordFor };
+        let label = format!("{} {}", tr(lang, title), p.ssid);
+        let (_, lh) = self.text(&self.prompt_label, &label, Style(TEXT_FONT, 11.5, Weight::SemiBold, 230), w)?;
+        Self::at(&self.prompt_label, pad + 2.0 * s, y + 2.0 * s)?;
+        let bh = 32.0 * s;
+        let by = y + lh + 8.0 * s;
+        self.prompt_box.set_rect(pad, by, w, bh, 9.0 * s)?;
+        let (shown, alpha) = if p.typed.is_empty() {
+            (tr(lang, Text::PasswordHint).to_string(), 120)
+        } else {
+            ("•".repeat(p.typed.chars().count()), 235)
+        };
+        let (_, th) =
+            self.text(&self.prompt_text, &shown, Style(TEXT_FONT, 12.5, Weight::Regular, alpha), w - 20.0 * s)?;
+        Self::at(&self.prompt_text, pad + 10.0 * s, by + (bh - th) / 2.0)?;
+        Ok(())
+    }
+
+    /// Opens the password field for `ssid`.
+    fn ask_password(&mut self, ssid: String, wrong: bool) {
+        self.password = Some(PasswordPrompt { ssid, typed: String::new(), wrong });
+        windows_list::force_foreground(self.hwnd);
+        self.render();
+    }
+
+    /// Typing in the password field. Returns false when it is closed.
+    fn on_char(&mut self, ch: u16) -> bool {
+        let Some(p) = self.password.as_mut() else { return false };
+        match ch {
+            0x08 => {
+                p.typed.pop();
+            }
+            0x0D => {
+                if let Some(mut p) = self.password.take() {
+                    if !p.typed.is_empty() {
+                        self.service.send(Request::ConnectWith(p.ssid.clone(), std::mem::take(&mut p.typed)));
+                    }
+                }
+            }
+            0x1B => self.password = None,
+            c if c >= 0x20 => {
+                if let Some(c) = char::from_u32(u32::from(c)) {
+                    p.typed.push(c);
+                }
+            }
+            _ => {}
+        }
+        self.render();
+        true
     }
 
     /// The hotspot's network name and password (to copy), and devices on it.
@@ -1109,8 +1199,16 @@ impl ControlCenter {
                 if self.drag != Some(Drag::Brightness) {
                     self.brightness = None;
                 }
-                if state.failed.is_some() && self.visible {
-                    // A network that needs a password: Windows' own list asks for it.
+                if let Some(ssid) = state.failed.clone().filter(|_| self.visible) {
+                    // A secured network asks for its password here; anything
+                    // else goes to Windows' own list.
+                    let secured =
+                        state.networks.iter().chain(&self.state.networks).any(|n| n.ssid == ssid && n.secured);
+                    if secured {
+                        self.state = state;
+                        self.ask_password(ssid, self.state.failed_password);
+                        return Some(LRESULT(0));
+                    }
                     self.hide();
                     launch::open("ms-availablenetworks:", None);
                 }
@@ -1155,7 +1253,16 @@ impl ControlCenter {
                 pt.y -= rc.top;
                 self.on_wheel(pt.x as f32, pt.y as f32, ((wparam.0 >> 16) & 0xFFFF) as u16 as i16);
             }
-            WM_KEYDOWN if wparam.0 as u16 == VK_ESCAPE.0 => self.hide(),
+            WM_CHAR if self.password.is_some() => {
+                self.on_char(wparam.0 as u16);
+            }
+            WM_KEYDOWN if wparam.0 as u16 == VK_ESCAPE.0 => {
+                if self.password.take().is_some() {
+                    self.render();
+                } else {
+                    self.hide();
+                }
+            }
             WM_ACTIVATEAPP if wparam.0 == 0 => {
                 if self.drag.is_none() {
                     self.hide();
