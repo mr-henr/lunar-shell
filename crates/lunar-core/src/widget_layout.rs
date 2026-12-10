@@ -110,15 +110,18 @@ pub struct Slot {
     pub shown: usize,
     #[serde(default)]
     pub size: WidgetSize,
+    /// Drawn without its title, for a cleaner look.
+    #[serde(default)]
+    pub compact: bool,
 }
 
 impl Slot {
     pub fn new(kind: WidgetKind) -> Self {
-        Slot { widgets: vec![kind], shown: 0, size: kind.default_size() }
+        Slot { widgets: vec![kind], shown: 0, size: kind.default_size(), compact: false }
     }
 
     fn sized(kind: WidgetKind, size: WidgetSize) -> Self {
-        Slot { widgets: vec![kind], shown: 0, size: kind.fit(size) }
+        Slot { widgets: vec![kind], shown: 0, size: kind.fit(size), compact: false }
     }
 
     /// The widget that shows.
@@ -411,7 +414,7 @@ mod tests {
         l.sanitize();
         assert_eq!(l.pages.len(), 1);
         let mut l = Layout::default();
-        l.page_mut().slots.push(Slot { widgets: vec![], shown: 0, size: Small });
+        l.page_mut().slots.push(Slot { widgets: vec![], shown: 0, size: Small, compact: false });
         l.page_mut().slots[0].shown = 9;
         l.current = 3;
         l.sanitize();

@@ -498,6 +498,10 @@ impl App {
             }
             self.reload();
         }
+        self.dock.set_live(self.widgets.dock_live());
+        if self.dock.take_widgets_request() {
+            self.toggle_widgets();
+        }
         if self.launcher.clip_changes() != self.clips_seen {
             self.clips_seen = self.launcher.clip_changes();
             self.widgets.set_clips(self.launcher.recent_clips(8));

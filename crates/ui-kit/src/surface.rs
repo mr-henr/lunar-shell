@@ -207,6 +207,77 @@ impl Graphics {
         Ok(TextImage { brush, width, height })
     }
 
+    /// A square `size` tile: a rounded plate of `plate` color with `top`
+    /// (an emoji or a word) over `bottom` (a value such as "24°"), both
+    /// centered. Used for the dock's small widgets.
+    pub fn live_tile(
+        &self,
+        size: u32,
+        plate: Color,
+        top: (&str, &TextStyle),
+        bottom: (&str, &TextStyle),
+    ) -> Result<CompositionSurfaceBrush> {
+        let n = size.max(8) as f32;
+        let centered = |text: &str,
+                        style: &TextStyle|
+         -> Result<(windows::Win32::Graphics::DirectWrite::IDWriteTextLayout, f32)> {
+            let utf16: Vec<u16> = text.encode_utf16().collect();
+            let family = self.family(style.font);
+            let weight = match style.weight {
+                Weight::Regular => DWRITE_FONT_WEIGHT_NORMAL,
+                Weight::SemiBold => DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            };
+            unsafe {
+                let format = self.dwrite.CreateTextFormat(
+                    PCWSTR(family.as_ptr()),
+                    None,
+                    weight,
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    style.size,
+                    w!(""),
+                )?;
+                format.SetTextAlignment(windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_ALIGNMENT_CENTER)?;
+                format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+                let layout = self.dwrite.CreateTextLayout(&utf16, &format, n, style.size * 2.0)?;
+                let mut m = DWRITE_TEXT_METRICS::default();
+                layout.GetMetrics(&mut m)?;
+                Ok((layout, m.height))
+            }
+        };
+        let (top_layout, top_h) = centered(top.0, top.1)?;
+        let (bottom_layout, bottom_h) = centered(bottom.0, bottom.1)?;
+        let color = |c: Color| D2D1_COLOR_F {
+            r: c.R as f32 / 255.0,
+            g: c.G as f32 / 255.0,
+            b: c.B as f32 / 255.0,
+            a: c.A as f32 / 255.0,
+        };
+        let brush = self.draw(size, size, |dc, x, y| unsafe {
+            let fill = dc.CreateSolidColorBrush(&color(plate), None)?;
+            let r = n * 0.22;
+            let rect = windows::Win32::Graphics::Direct2D::D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F { left: x, top: y, right: x + n, bottom: y + n },
+                radiusX: r,
+                radiusY: r,
+            };
+            dc.FillRoundedRectangle(&rect, &fill);
+            let total = top_h + bottom_h;
+            let start = y + (n - total) / 2.0;
+            let ink = dc.CreateSolidColorBrush(&color(top.1.color), None)?;
+            dc.DrawTextLayout(Vector2 { x, y: start }, &top_layout, &ink, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+            let ink = dc.CreateSolidColorBrush(&color(bottom.1.color), None)?;
+            dc.DrawTextLayout(
+                Vector2 { x, y: start + top_h },
+                &bottom_layout,
+                &ink,
+                D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+            );
+            Ok(())
+        })?;
+        Ok(brush)
+    }
+
     /// Creates a `width` x `height` surface, lets `paint` draw on it with
     /// Direct2D (origin passed as x, y) and returns a brush showing it.
     pub fn draw(

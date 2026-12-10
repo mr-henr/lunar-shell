@@ -360,6 +360,19 @@ interval, size, remove).
 - **Clipboard**: the newest copied texts from the clipboard history; a
   click copies one again.
 
+In edit mode the palette button next to **Done** picks the panel's color
+(the theme's, or graphite, midnight, plum, forest, espresso), whether the
+panel opens on the left or the right, and whether the widgets stay on the
+desktop. On the desktop, drag any empty part of the widgets (between cards
+or beside the tabs) to place them anywhere; **Back to the default place**
+returns them to the right. Each widget's right-click menu has **Compact**,
+which drops its title.
+
+Keys while the panel is open: **Ctrl + 1** to **9** open a page,
+**Ctrl + T** goes to the tasks field (switching to the page that has it),
+**Ctrl + F** starts or pauses the focus timer and **Ctrl + E** turns edit
+mode on or off.
+
 Typing with nothing selected adds a task; Tab moves between the fields and
 Esc leaves the gallery, then edit mode, then closes the panel. The layout,
 tasks, notes, cards, shortcuts, reminders and city are saved to
@@ -377,12 +390,15 @@ tasks, notes, cards, shortcuts, reminders and city are saved to
 | `long_break_every` | integer | `4` | 1 to 12 | Focus sessions before a long break |
 | `auto_start` | bool | `false` | | Start the next phase on its own |
 | `pomodoro_in_topbar` | bool | `true` | | Show the running pomodoro in the top bar |
-| `calendar` | bool | `true` | Read once, to fill the first page before a set is chosen; widgets are now added and removed in edit mode |
+| `calendar` | bool | `true` | | Read once, to fill the first page before a set is chosen; widgets are now added and removed in edit mode |
 | `on_desktop` | bool | `false` | | Keep the widgets on the desktop, at the right and behind every window, instead of a panel; `Win + W` or a click brings them forward to type in |
-| `world_clocks` | bool | `true` | Read once, to fill the first page before a set is chosen; widgets are now added and removed in edit mode |
-| `photos` | bool | `true` | Read once, to fill the first page before a set is chosen; widgets are now added and removed in edit mode |
+| `world_clocks` | bool | `true` | | Read once, to fill the first page before a set is chosen; widgets are now added and removed in edit mode |
+| `photos` | bool | `true` | | Read once, to fill the first page before a set is chosen; widgets are now added and removed in edit mode |
 | `photo_minutes` | number | `10` | 1 to 1440 | Minutes between pictures |
-| `device_batteries` | bool | `true` | Read once, to fill the first page before a set is chosen; widgets are now added and removed in edit mode |
+| `device_batteries` | bool | `true` | | Read once, to fill the first page before a set is chosen; widgets are now added and removed in edit mode |
+| `tint` | string | `"default"` | `default`, `graphite`, `midnight`, `plum`, `forest`, `espresso` or `#RRGGBB` | Glass color of the panel; `default` follows the theme |
+| `side` | string | `"left"` | `left`, `right` | The edge the panel opens from |
+| `desktop_x`, `desktop_y` | integer | none | | On the desktop: where the widgets were dragged to, in pixels from the top left of the work area; leave out to keep them at the right |
 
 ## `[converter]`
 
@@ -445,3 +461,8 @@ path = "lunar:separator:1"   # a thin line
 [[pinned]]
 path = "lunar:spacer:2"      # an empty slot
 ```
+
+Two small widgets can sit on the dock the same way: **Add the weather
+widget** (the weather emoji and temperature now, `lunar:weather:N`) and
+**Add the focus widget** (a tomato, and the focus countdown while a session
+is under way, `lunar:focus:N`). A click on either opens the widgets panel.

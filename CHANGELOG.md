@@ -22,6 +22,13 @@ All notable changes to this project are documented here. The format follows
   important, and overdue ones are announced once a day. Notes are now
   several, with bullets for lines starting with "- ".
 - Bluetooth device names drop Windows' suffixes such as "Hands-Free AG".
+- Widgets appearance and place: a panel color (theme, graphite, midnight,
+  plum, forest, espresso), the panel on the left or the right, widgets on
+  the desktop dragged anywhere, and a compact look per widget (no title).
+- Weather and focus as small widgets on the dock (right-click the dock to
+  add them); a click opens the widgets panel.
+- Widget keys: Ctrl + 1 to 9 open a page, Ctrl + T adds a task, Ctrl + F
+  starts or pauses the focus timer, Ctrl + E edits.
 - Lunar's own notification list: the bell lists the notifications waiting
   in Windows (app, title, first line, how long ago); a click opens the app
   and clears it, with "Clear all" and the notification settings below.

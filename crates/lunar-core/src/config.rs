@@ -20,6 +20,15 @@ impl DockPosition {
     }
 }
 
+/// Which edge of the screen the widgets panel opens from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum PanelSide {
+    #[default]
+    Left,
+    Right,
+}
+
 /// What tapping the Windows key alone does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -516,6 +525,16 @@ pub struct WidgetsConfig {
     pub photo_minutes: u32,
     /// Battery of Bluetooth headsets, mice and keyboards that report it.
     pub device_batteries: bool,
+    /// Glass color of the panel: `"default"` follows the theme, or a preset
+    /// name (`graphite`, `midnight`, `plum`, `forest`, `espresso`) or
+    /// `#RRGGBB`.
+    pub tint: String,
+    /// The edge the panel opens from.
+    pub side: PanelSide,
+    /// On the desktop: where the widgets were dragged to, in pixels from
+    /// the top left of the work area. `None` keeps them at the right.
+    pub desktop_x: Option<i32>,
+    pub desktop_y: Option<i32>,
 }
 
 /// The first Start menu collection, "Favorites". Apps this PC does not have
@@ -688,6 +707,10 @@ impl Default for WidgetsConfig {
             photos: true,
             photo_minutes: 10,
             device_batteries: true,
+            tint: "default".into(),
+            side: PanelSide::Left,
+            desktop_x: None,
+            desktop_y: None,
         }
     }
 }
@@ -940,6 +963,10 @@ pub enum DockTile {
     Spacer,
     /// A slot with a thin line, to split apps into groups.
     Separator,
+    /// The weather now, from the widgets.
+    Weather,
+    /// The focus timer: its countdown while it runs.
+    Focus,
 }
 
 impl DockTile {
@@ -947,7 +974,14 @@ impl DockTile {
         match self {
             DockTile::Spacer => "lunar:spacer:",
             DockTile::Separator => "lunar:separator:",
+            DockTile::Weather => "lunar:weather:",
+            DockTile::Focus => "lunar:focus:",
         }
+    }
+
+    /// A small widget (weather, focus) rather than a spacer or separator.
+    pub fn is_widget(self) -> bool {
+        matches!(self, DockTile::Weather | DockTile::Focus)
     }
 }
 
@@ -988,7 +1022,9 @@ impl PinnedApp {
 /// The tile a pinned path (any case) stands for, if it is one.
 pub fn tile_of(path: &str) -> Option<DockTile> {
     let path = path.to_ascii_lowercase();
-    [DockTile::Spacer, DockTile::Separator].into_iter().find(|t| path.starts_with(t.prefix()))
+    [DockTile::Spacer, DockTile::Separator, DockTile::Weather, DockTile::Focus]
+        .into_iter()
+        .find(|t| path.starts_with(t.prefix()))
 }
 
 /// Lowercase Windows folder with a trailing backslash.
@@ -1271,6 +1307,24 @@ mod tests {
         assert_eq!(b.tile(), Some(DockTile::Separator));
         assert_eq!(tile_of("LUNAR:Spacer:7"), Some(DockTile::Spacer));
         assert!(!b.matches("lunar:separator:2x"));
+        pinned.push(b);
+        let w = PinnedApp::new_tile(DockTile::Weather, &pinned);
+        assert_eq!(w.path, "lunar:weather:3");
+        assert!(w.tile().is_some_and(DockTile::is_widget));
+        assert_eq!(tile_of("lunar:focus:4"), Some(DockTile::Focus));
+        assert!(!DockTile::Spacer.is_widget());
+    }
+
+    #[test]
+    fn widgets_place_round_trips() {
+        let mut cfg =
+            WidgetsConfig { side: PanelSide::Right, desktop_x: Some(40), desktop_y: Some(-2), ..Default::default() };
+        cfg.tint = "plum".into();
+        let text = toml::to_string(&cfg).unwrap();
+        let back: WidgetsConfig = toml::from_str(&text).unwrap();
+        assert_eq!(back, cfg);
+        let old: WidgetsConfig = toml::from_str("enabled = true").unwrap();
+        assert_eq!((old.side, old.desktop_x, old.tint.as_str()), (PanelSide::Left, None, "default"));
     }
 
     #[test]

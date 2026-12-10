@@ -83,6 +83,14 @@ const ROW_H: f32 = 28.0;
 const MAX_TASKS: usize = 8;
 const MAX_CARDS: usize = 5;
 
+/// The panel's glass as designed, when `[widgets] tint` leaves it to the theme.
+const DESIGNED_TINT: Color = Color { A: 170, R: 20, G: 22, B: 27 };
+
+/// Widgets that can be drawn compact (without their title).
+fn compactable(kind: WidgetKind) -> bool {
+    !matches!(kind, WidgetKind::Weather | WidgetKind::Focus | WidgetKind::Photos | WidgetKind::Calendar)
+}
+
 fn accent() -> Color {
     crate::theme::accent(235)
 }
@@ -110,6 +118,8 @@ enum Field {
 enum Hit {
     /// Edit mode on or off.
     Edit,
+    /// Edit mode: panel color and position.
+    Appearance,
     PageTab(usize),
     AddPage,
     /// Opens the gallery of widgets to add.
@@ -278,6 +288,8 @@ pub struct Widgets {
     overdue_told: i64,
     /// The reminder typed names no time: show how to write one.
     reminder_hint: bool,
+    /// The widget being drawn is compact: no title.
+    compact: bool,
 }
 
 fn phase_text(phase: Phase) -> Text {
@@ -347,7 +359,7 @@ impl Widgets {
         ui_kit::backdrop::enable(hwnd);
         let win = comp.attach(hwnd)?;
         let c = &comp.compositor;
-        let style = GlassStyle { corner_radius: 18.0, tint: argb(170, 20, 22, 27), edge_light: 0.3 };
+        let style = GlassStyle { corner_radius: 18.0, tint: DESIGNED_TINT, edge_light: 0.3 };
         let glass = Glass::new(c, &style, &c.CreateImplicitAnimationCollection()?)?;
         win.root.Children()?.InsertAtTop(&glass.visual)?;
         let layer = || -> Result<ContainerVisual> {
@@ -415,7 +427,9 @@ impl Widgets {
             clip_copied: None,
             overdue_told: 0,
             reminder_hint: false,
+            compact: false,
         };
+        widgets.apply_tint();
         unsafe {
             SetTimer(Some(widgets.hwnd), TIMER_REMIND, REMIND_MS, None);
         }
@@ -465,6 +479,12 @@ impl Widgets {
         self.hwnd
     }
 
+    /// The panel's own glass color, if `[widgets] tint` sets one.
+    fn apply_tint(&self) {
+        let own = lunar_core::theme::resolve_tint(&self.cfg.tint).map(|(r, g, b)| argb(200, r, g, b));
+        self.glass.set_tint(own, DESIGNED_TINT);
+    }
+
     pub fn apply_config(&mut self, cfg: WidgetsConfig, lang: Lang) {
         let units = cfg.fahrenheit != self.cfg.fahrenheit;
         if times(&cfg) != self.pomodoro.times && !self.pomodoro.running() {
@@ -473,6 +493,7 @@ impl Widgets {
         self.cfg = cfg;
         self.lang = lang;
         self.texts.clear();
+        self.apply_tint();
         if units {
             self.weather = None;
             self.refresh_weather();
@@ -653,7 +674,21 @@ impl Widgets {
         // On the desktop: at the right, behind every window unless brought
         // forward to type in. As a panel: at the left, above everything.
         let desktop = self.on_desktop();
-        let x = if desktop { work.right - margin - w } else { work.left + margin };
+        let mut top = work.top + (8.0 * s) as i32;
+        let x = if desktop {
+            match (self.cfg.desktop_x, self.cfg.desktop_y) {
+                (Some(dx), Some(dy)) => {
+                    // Where they were dragged to, kept on the screen.
+                    top = (work.top + dy).clamp(work.top, (work.bottom - 80).max(work.top));
+                    (work.left + dx).clamp(work.left, (work.right - w).max(work.left))
+                }
+                _ => work.right - margin - w,
+            }
+        } else if self.cfg.side == lunar_core::config::PanelSide::Right {
+            work.right - margin - w
+        } else {
+            work.left + margin
+        };
         let (after, flags) = match (desktop, self.desktop_front) {
             (false, _) => (Some(HWND_TOPMOST), SWP_NOACTIVATE),
             (true, false) => (Some(HWND_BOTTOM), SWP_NOACTIVATE),
@@ -668,7 +703,7 @@ impl Widgets {
                 let _ =
                     SetWindowPos(self.hwnd, Some(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
             }
-            let _ = SetWindowPos(self.hwnd, after, x, work.top + (8.0 * s) as i32, w, h, flags);
+            let _ = SetWindowPos(self.hwnd, after, x, top, w, h, flags);
         }
     }
 
@@ -683,7 +718,7 @@ impl Widgets {
     /// Redraws at the next minute while world clocks are shown.
     fn minute_timer(&self) {
         unsafe {
-            if self.cfg.world_clocks && !self.data.clocks.is_empty() && self.visible {
+            if self.data.layout.page().contains(WidgetKind::Clocks) && !self.data.clocks.is_empty() && self.visible {
                 SetTimer(Some(self.hwnd), TIMER_MINUTE, sysinfo::ms_until_next(false) + 20, None);
             } else {
                 let _ = KillTimer(Some(self.hwnd), TIMER_MINUTE);
@@ -971,8 +1006,50 @@ impl Widgets {
             }
             return true;
         }
+        let ctrl = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x11) } < 0;
+        if ctrl && self.shortcut_key(vk) {
+            self.render();
+            return true;
+        }
         // Everything else arrives as WM_CHAR.
         false
+    }
+
+    /// Ctrl + 1 to 9 opens a page; Ctrl + T adds a task, Ctrl + F starts
+    /// or pauses the focus timer, Ctrl + E turns edit mode on or off.
+    fn shortcut_key(&mut self, vk: u16) -> bool {
+        match vk {
+            0x31..=0x39 => {
+                let i = usize::from(vk - 0x31);
+                if i < self.data.layout.pages.len() {
+                    self.focus(Field::None);
+                    self.data.layout.current = i;
+                    self.save();
+                }
+            }
+            0x54 => {
+                // The page with the tasks, then their field.
+                if let Some(i) = self.data.layout.pages.iter().position(|p| p.contains(WidgetKind::Tasks)) {
+                    if !self.data.layout.page().contains(WidgetKind::Tasks) {
+                        self.data.layout.current = i;
+                    }
+                    self.editing = false;
+                    self.gallery = false;
+                    self.focus(Field::Task);
+                }
+            }
+            0x46 => {
+                self.pomodoro.toggle(self.now());
+                self.pomodoro_timer();
+            }
+            0x45 => {
+                self.focus(Field::None);
+                self.editing = !self.editing;
+                self.gallery = false;
+            }
+            _ => return false,
+        }
+        true
     }
 
     /// A stacked slot under the mouse of a wheel message, if any.
@@ -1119,6 +1196,10 @@ impl Widgets {
     fn layout_click(&mut self, hit: Option<Hit>, right: bool) -> bool {
         let layout = &mut self.data.layout;
         match (hit, right) {
+            (Some(Hit::Appearance), _) => {
+                self.appearance_menu();
+                return true;
+            }
             (Some(Hit::Edit), _) => {
                 self.editing = !self.editing;
                 self.gallery = false;
@@ -1212,6 +1293,72 @@ impl Widgets {
         chosen
     }
 
+    /// Edit mode: the panel's color, its side and the desktop.
+    fn appearance_menu(&mut self) {
+        use crate::menu::Entry;
+        const TINTS: [(&str, Text); 6] = [
+            ("default", Text::TintDefault),
+            ("graphite", Text::TintGraphite),
+            ("midnight", Text::TintMidnight),
+            ("plum", Text::TintPlum),
+            ("forest", Text::TintForest),
+            ("espresso", Text::TintEspresso),
+        ];
+        let lang = self.lang;
+        let check = |on: bool| if on { '\u{E73E}' } else { '\u{E740}' };
+        let mut entries = vec![Entry::Header { icon: None, title: tr(lang, Text::PanelColor).to_string(), note: None }];
+        for (k, (value, label)) in TINTS.iter().enumerate() {
+            entries.push(Entry::item(1 + k, check(self.cfg.tint.eq_ignore_ascii_case(value)), tr(lang, *label)));
+        }
+        entries.push(Entry::Line);
+        let desktop = self.cfg.on_desktop;
+        if !desktop {
+            let right = self.cfg.side == lunar_core::config::PanelSide::Right;
+            entries.push(Entry::item(10, check(!right), tr(lang, Text::PanelLeft)));
+            entries.push(Entry::item(11, check(right), tr(lang, Text::PanelRight)));
+        }
+        entries.push(Entry::item(12, check(desktop), tr(lang, Text::KeepOnDesktop)));
+        if desktop && self.cfg.desktop_x.is_some() {
+            entries.push(Entry::item(13, '\u{E72C}', tr(lang, Text::ResetPosition)));
+        }
+        let mut cfg = self.cfg.clone();
+        match self.menu_at_cursor(entries) {
+            Some(n) if (1..=TINTS.len()).contains(&n) => cfg.tint = TINTS[n - 1].0.to_string(),
+            Some(10) => cfg.side = lunar_core::config::PanelSide::Left,
+            Some(11) => cfg.side = lunar_core::config::PanelSide::Right,
+            Some(12) => cfg.on_desktop = !cfg.on_desktop,
+            Some(13) => {
+                cfg.desktop_x = None;
+                cfg.desktop_y = None;
+            }
+            _ => {}
+        }
+        if cfg != self.cfg {
+            self.config_change = Some(cfg);
+        }
+    }
+
+    /// On the desktop: drags the widgets to a new place, which is kept.
+    fn move_window(&mut self) {
+        use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, SendMessageW, HTCAPTION, WM_NCLBUTTONDOWN};
+        let mut r = windows::Win32::Foundation::RECT::default();
+        unsafe {
+            let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
+            // Windows runs the move itself and returns when it ends.
+            SendMessageW(self.hwnd, WM_NCLBUTTONDOWN, Some(WPARAM(HTCAPTION as usize)), Some(LPARAM(0)));
+            if GetWindowRect(self.hwnd, &mut r).is_err() {
+                return;
+            }
+        }
+        let work = Self::work_area();
+        let mut cfg = self.cfg.clone();
+        cfg.desktop_x = Some(r.left - work.left);
+        cfg.desktop_y = Some(r.top - work.top);
+        if cfg != self.cfg {
+            self.config_change = Some(cfg);
+        }
+    }
+
     fn page_menu(&mut self) {
         use crate::menu::Entry;
         let lang = self.lang;
@@ -1258,6 +1405,7 @@ impl Widgets {
         const SIZE: usize = 900;
         const REMOVE: usize = 910;
         const EDIT: usize = 911;
+        const COMPACT: usize = 912;
         let lang = self.lang;
         let Some(slot) = self.data.layout.page().slots.get(i).cloned() else { return };
         let kind = slot.current();
@@ -1272,6 +1420,10 @@ impl Widgets {
             }
         }
         entries.push(Entry::Line);
+        if compactable(kind) {
+            let glyph = if slot.compact { '\u{E73E}' } else { '\u{E740}' };
+            entries.push(Entry::item(COMPACT, glyph, tr(lang, Text::CompactWidget)));
+        }
         entries.push(Entry::item(EDIT, '\u{E70F}', tr(lang, Text::EditWidgets)));
         entries.push(Entry::danger(REMOVE, '\u{E74D}', tr(lang, Text::RemoveWidget)));
         match self.menu_at_cursor(entries) {
@@ -1283,6 +1435,13 @@ impl Widgets {
                 self.save();
             }
             Some(EDIT) => self.editing = true,
+            Some(COMPACT) => {
+                if let Some(sl) = self.data.layout.page_mut().slots.get_mut(i) {
+                    sl.compact = !sl.compact;
+                    self.data.layout.chosen = true;
+                }
+                self.save();
+            }
             Some(REMOVE) => {
                 self.data.layout.remove(i);
                 self.after_layout_change();
@@ -1505,6 +1664,9 @@ impl Widgets {
             y = self.render_page(pad, y, inner)?;
             if self.editing {
                 y += self.add_card(pad, y, inner)? + gap;
+                let style = Style(TEXT_FONT, 10.5, Weight::Regular, 140);
+                let (_, kh) = self.text_box(tr(self.lang, Text::WidgetKeys), style, inner, Some(60.0 * s), pad, y)?;
+                y += kh + gap;
             }
         }
 
@@ -1545,7 +1707,10 @@ impl Widgets {
         let s = self.scale;
         let Some(slot) = self.data.layout.page().slots.get(i).cloned() else { return Ok(0.0) };
         let size = slot.drawn_size();
-        let h = self.draw_widget(slot.current(), x, y, w, size)?;
+        self.compact = slot.compact && compactable(slot.current());
+        let drawn = self.draw_widget(slot.current(), x, y, w, size);
+        self.compact = false;
+        let h = drawn?;
         self.slot_rects.push((x, y, x + w, y + h, i));
         if slot.widgets.len() > 1 {
             // Dots under a stack: which one shows, the wheel turns them.
@@ -1640,6 +1805,16 @@ impl Widgets {
         self.rect(bx, y, bw, h, h / 2.0, color)?;
         self.text(label, style, bw, bx + 11.0 * s, y + (h - lh) / 2.0)?;
         self.hits.push((bx, y, bx + bw, y + h, Hit::Edit));
+        let mut bx = bx;
+        if self.editing {
+            // Color and position, left of "Done".
+            bx -= h + 6.0 * s;
+            self.rect(bx, y, h, h, h / 2.0, crate::theme::ink(26))?;
+            let gs = Style(ICON_FONT, 13.0, Weight::Regular, 235);
+            let (gw, gh) = self.measure("\u{E790}", gs, h)?;
+            self.text("\u{E790}", gs, h, bx + (h - gw) / 2.0, y + (h - gh) / 2.0)?;
+            self.hits.push((bx, y, bx + h, y + h, Hit::Appearance));
+        }
         // Tabs, when there is more than one page or while editing.
         let pages: Vec<String> = self.data.layout.pages.iter().map(|p| p.name.clone()).collect();
         if pages.len() < 2 && !self.editing {
@@ -1771,8 +1946,20 @@ impl Widgets {
     }
 
     fn header(&mut self, label: &str, x: f32, y: f32, max: f32) -> Result<f32> {
+        if self.compact {
+            return Ok(0.0);
+        }
         let (_, h) = self.text(label, Style(TEXT_FONT, 13.0, Weight::SemiBold, 235), max, x, y)?;
         Ok(h)
+    }
+
+    /// Space for a card's title: `full` logical pixels, or none when compact.
+    fn head(&self, full: f32) -> f32 {
+        if self.compact {
+            0.0
+        } else {
+            full * self.scale
+        }
     }
 
     /// A one-line input box; returns its height.
@@ -1958,7 +2145,7 @@ impl Widgets {
         let error = if typing && self.clock_error.is_some() { 16.0 * s } else { 0.0 };
         let extra = if typing { FIELD_H * s + 8.0 * s + error } else { 0.0 };
         let rows = clocks.len().max(usize::from(!typing)) as f32;
-        let h = p + 22.0 * s + rows * row + extra + p - 4.0 * s;
+        let h = p + self.head(22.0) + rows * row + extra + p - 4.0 * s;
         self.rect(x, y, w, h, 14.0 * s, card_color())?;
         let max = w - 2.0 * p;
         self.header(tr(lang, Text::WorldClocks), x + p, y + p, max - 30.0 * s)?;
@@ -1971,7 +2158,7 @@ impl Widgets {
             self.text("+", style, d, bx + (d - gw) / 2.0, y + p - 2.0 * s + (d - gh) / 2.0)?;
             self.hits.push((bx, y + p - 2.0 * s, bx + d, y + p - 2.0 * s + d, Hit::AddClock));
         }
-        let mut ty = y + p + 26.0 * s;
+        let mut ty = y + p + self.head(26.0);
         if typing {
             let placeholder = tr(lang, Text::AddClock);
             self.field(Field::Clock, placeholder, x + p - 4.0 * s, ty, max + 8.0 * s, Hit::AddClock)?;
@@ -2016,11 +2203,11 @@ impl Widgets {
         let devices = self.devices.clone();
         let row = 24.0 * s;
         let rows = devices.len().max(1) as f32;
-        let h = p + 22.0 * s + rows * row + p - 4.0 * s;
+        let h = p + self.head(22.0) + rows * row + p - 4.0 * s;
         self.rect(x, y, w, h, 14.0 * s, card_color())?;
         let max = w - 2.0 * p;
         self.header(tr(self.lang, Text::Devices), x + p, y + p, max)?;
-        let mut ty = y + p + 26.0 * s;
+        let mut ty = y + p + self.head(26.0);
         if devices.is_empty() {
             let style = Style(TEXT_FONT, 12.0, Weight::Regular, 170);
             self.text(tr(self.lang, Text::NoDevices), style, max, x + p, ty)?;
@@ -2279,12 +2466,11 @@ impl Widgets {
         };
         let rows = self.data.tasks.len().min(limit);
         let more = self.data.tasks.len().saturating_sub(limit);
-        let h =
-            p + 20.0 * s + 8.0 * s + FIELD_H * s + rows as f32 * ROW_H * s + if more > 0 { 20.0 * s } else { 0.0 } + p;
+        let h = p + self.head(28.0) + FIELD_H * s + rows as f32 * ROW_H * s + if more > 0 { 20.0 * s } else { 0.0 } + p;
         self.rect(x, y, w, h, 14.0 * s, card_color())?;
         let max = w - 2.0 * p;
         self.header(tr(lang, Text::Tasks), x + p, y + p, max / 2.0)?;
-        if self.data.tasks.iter().any(|t| t.done) {
+        if self.data.tasks.iter().any(|t| t.done) && !self.compact {
             let style = Style(TEXT_FONT, 11.0, Weight::Regular, 160);
             let label = tr(lang, Text::ClearDone);
             let (lw, lh) = self.measure(label, style, max / 2.0)?;
@@ -2292,7 +2478,7 @@ impl Widgets {
             self.text(label, style, max / 2.0, lx, y + p + 2.0 * s)?;
             self.hits.push((lx - 4.0 * s, y + p, lx + lw + 4.0 * s, y + p + lh + 4.0 * s, Hit::ClearDone));
         }
-        let mut ry = y + p + 28.0 * s;
+        let mut ry = y + p + self.head(28.0);
         ry += self.field(Field::Task, tr(lang, Text::AddTask), x + p - 4.0 * s, ry, max + 8.0 * s, Hit::TaskField)?;
         let tasks: Vec<_> = self.data.tasks.iter().take(limit).cloned().collect();
         for t in tasks {
@@ -2356,7 +2542,7 @@ impl Widgets {
         let lang = self.lang;
         let focused = self.field == Field::Note;
         let body_max = match size {
-            WidgetSize::Small => TOP_H * s - (p + 28.0 * s + p),
+            WidgetSize::Small => TOP_H * s - (p + self.head(28.0) + p),
             WidgetSize::Medium => 150.0 * s,
             WidgetSize::Large => 320.0 * s,
         };
@@ -2373,23 +2559,23 @@ impl Widgets {
         // Measure first (off-screen) to size the card.
         let (_, bh) = self.text_box(&text, style, max, Some(body_max), -10_000.0, -10_000.0)?;
         let body_h = bh.max(body_min);
-        let h = p + 20.0 * s + 8.0 * s + body_h + p;
+        let h = p + self.head(28.0) + body_h + p;
         let color = if focused { crate::theme::ink(26) } else { card_color() };
         self.rect(x, y, w, h, 14.0 * s, color)?;
         if focused {
             self.rect(x + p, y + h - 3.0 * s, w - 2.0 * p, 2.0 * s, 1.0 * s, accent())?;
         }
         self.header(tr(lang, Text::Note), x + p, y + p, max)?;
-        let by = y + p + 28.0 * s;
+        let by = y + p + self.head(28.0);
         self.text_box(&text, style, max, Some(body_max), x + p, by)?;
         self.hits.push((x, y, x + w, y + h, Hit::Note));
         // At the top right: "‹ 2/3 ›" between notes, and "+" for a new one.
-        let count = self.data.notes.len().max(1);
+        let count = if self.compact { 0 } else { self.data.notes.len().max(1) };
         let gs = Style(ICON_FONT, 10.0, Weight::Regular, 200);
         let bw = 22.0 * s;
         let mut bx = x + w - p - bw;
         let top = y + p - 3.0 * s;
-        if count < lunar_core::widgets::MAX_NOTES {
+        if count > 0 && count < lunar_core::widgets::MAX_NOTES {
             self.text("\u{E710}", gs, bw, bx + 6.0 * s, top + 5.0 * s)?;
             self.hits.push((bx, top, bx + bw, top + bw, Hit::NoteAdd));
             bx -= bw;
@@ -2420,10 +2606,10 @@ impl Widgets {
         let rows = Column::ALL.iter().map(|c| self.data.cards_in(*c).count().min(MAX_CARDS)).max().unwrap_or(0);
         let overflow = Column::ALL.iter().any(|c| self.data.cards_in(*c).count() > MAX_CARDS);
         let cols_h = 20.0 * s + rows as f32 * (card_h + 4.0 * s) + if overflow { 18.0 * s } else { 0.0 };
-        let h = p + 20.0 * s + 8.0 * s + FIELD_H * s + 10.0 * s + cols_h + 18.0 * s + p;
+        let h = p + self.head(28.0) + FIELD_H * s + 10.0 * s + cols_h + 18.0 * s + p;
         self.rect(x, y, w, h, 14.0 * s, card_color())?;
         self.header(tr(lang, Text::Board), x + p, y + p, max)?;
-        let mut cy = y + p + 28.0 * s;
+        let mut cy = y + p + self.head(28.0);
         cy += self.field(Field::Card, tr(lang, Text::AddCard), x + p - 4.0 * s, cy, max + 8.0 * s, Hit::CardField)?;
         cy += 10.0 * s;
         for (i, col) in Column::ALL.into_iter().enumerate() {
@@ -2533,10 +2719,10 @@ impl Widgets {
         ];
         let spark_h = if medium { 40.0 * s + 8.0 * s } else { 0.0 };
         let net_h = if medium { 20.0 * s } else { 0.0 };
-        let h = (p + 26.0 * s + rows.len() as f32 * row + spark_h + net_h + p - 4.0 * s).max(TOP_H * s);
+        let h = (p + self.head(26.0) + rows.len() as f32 * row + spark_h + net_h + p - 4.0 * s).max(TOP_H * s);
         self.rect(x, y, w, h, 14.0 * s, card_color())?;
         self.header(tr(lang, Text::SystemWidget), x + p, y + p, max)?;
-        let mut ry = y + p + 26.0 * s;
+        let mut ry = y + p + self.head(26.0);
         let label_w = if w < 260.0 * s { 38.0 * s } else { 52.0 * s };
         let label = Style(TEXT_FONT, 11.5, Weight::Regular, 190);
         let value = Style(TEXT_FONT, 11.5, Weight::SemiBold, 235);
@@ -2611,10 +2797,10 @@ impl Widgets {
         let empty_h = if targets.is_empty() { 20.0 * s } else { 0.0 };
         let typing = self.field == Field::Site;
         let site_h = if typing { FIELD_H * s + 8.0 * s } else { 0.0 };
-        let h = (p + 26.0 * s + site_h + empty_h + lines as f32 * cell_h + p - 6.0 * s).max(TOP_H * s);
+        let h = (p + self.head(26.0) + site_h + empty_h + lines as f32 * cell_h + p - 6.0 * s).max(TOP_H * s);
         self.rect(x, y, w, h, 14.0 * s, card_color())?;
         self.header(tr(lang, Text::ShortcutsWidget), x + p, y + p, max)?;
-        let mut top = y + p + 26.0 * s;
+        let mut top = y + p + self.head(26.0);
         if typing {
             let placeholder = tr(lang, Text::SitePlaceholder);
             top += self.field(Field::Site, placeholder, x + p - 4.0 * s, top, max + 8.0 * s, Hit::AddShortcut)?;
@@ -2686,10 +2872,10 @@ impl Widgets {
         let hint = self.reminder_hint && self.field == Field::Reminder;
         let row = ROW_H * s;
         let body = if list.is_empty() { 22.0 * s } else { list.len() as f32 * row };
-        let h = p + 28.0 * s + FIELD_H * s + if hint { 20.0 * s } else { 0.0 } + 6.0 * s + body + p - 4.0 * s;
+        let h = p + self.head(28.0) + FIELD_H * s + if hint { 20.0 * s } else { 0.0 } + 6.0 * s + body + p - 4.0 * s;
         self.rect(x, y, w, h, 14.0 * s, card_color())?;
         self.header(tr(lang, Text::RemindersWidget), x + p, y + p, max)?;
-        let mut ry = y + p + 28.0 * s;
+        let mut ry = y + p + self.head(28.0);
         let placeholder = tr(lang, Text::ReminderPlaceholder);
         ry += self.field(Field::Reminder, placeholder, x + p - 4.0 * s, ry, max + 8.0 * s, Hit::ReminderField)?;
         if hint {
@@ -2738,10 +2924,10 @@ impl Widgets {
         let clips: Vec<String> = self.clips.iter().take(limit).cloned().collect();
         let row = 26.0 * s;
         let body = if clips.is_empty() { 22.0 * s } else { clips.len() as f32 * row };
-        let h = (p + 26.0 * s + body + p - 4.0 * s).max(TOP_H * s);
+        let h = (p + self.head(26.0) + body + p - 4.0 * s).max(TOP_H * s);
         self.rect(x, y, w, h, 14.0 * s, card_color())?;
         self.header(tr(lang, Text::ClipboardWidget), x + p, y + p, max)?;
-        let mut ry = y + p + 26.0 * s;
+        let mut ry = y + p + self.head(26.0);
         if clips.is_empty() {
             let style = Style(TEXT_FONT, 12.0, Weight::Regular, 150);
             self.text(tr(lang, Text::NoClips), style, max, x + p, ry)?;
@@ -2765,6 +2951,17 @@ impl Widgets {
             ry += row;
         }
         Ok(h)
+    }
+
+    /// What the dock's small widgets show: the weather now and the focus
+    /// countdown while a session is under way.
+    pub fn dock_live(&self) -> crate::dock::LiveTiles {
+        let weather = self.weather.as_ref().map(|wx| {
+            let (emoji, _) = lunar_core::widgets::describe(wx.code, wx.is_day, self.lang);
+            (emoji.to_string(), format!("{:.0}°", wx.temperature))
+        });
+        let focus = (!self.pomodoro.untouched()).then(|| clock(self.pomodoro.remaining(self.now())));
+        crate::dock::LiveTiles { weather, focus }
     }
 
     /// The launcher's clipboard history changed.
@@ -2858,6 +3055,15 @@ impl Widgets {
                     SetTimer(Some(self.hwnd), TIMER_FOCUS, FOCUS_POLL_MS, None);
                 }
                 return None;
+            }
+            WM_LBUTTONDOWN
+                if self.on_desktop() && !self.editing && {
+                    let (x, y) = point();
+                    self.hit(x, y).is_none() && self.slot_at(x, y).is_none()
+                } =>
+            {
+                self.move_window();
+                return Some(LRESULT(0));
             }
             WM_LBUTTONDOWN if self.editing => {
                 let (x, y) = point();

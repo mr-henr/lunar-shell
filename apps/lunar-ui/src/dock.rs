@@ -92,6 +92,8 @@ const CMD_ADD_SEPARATOR: usize = 15;
 const CMD_OPEN_TRASH: usize = 16;
 const CMD_EMPTY_TRASH: usize = 17;
 const CMD_FOLDER_OPEN: usize = 18;
+const CMD_ADD_WEATHER: usize = 19;
+const CMD_ADD_FOCUS: usize = 20;
 /// Folder menu entries: this plus their index.
 const CMD_FOLDER: usize = 200;
 /// Shows window n of the item (n up to [`CMD_WINDOW_MAX`]).
@@ -330,6 +332,15 @@ struct Badge {
     size: (f32, f32),
 }
 
+/// What the dock's small widgets show, from the widgets panel.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LiveTiles {
+    /// The weather emoji and temperature ("24°"), once known.
+    pub weather: Option<(String, String)>,
+    /// The focus countdown ("24:58") while a session is under way.
+    pub focus: Option<String>,
+}
+
 /// Everything needed to create the visuals of a dock item.
 struct ItemSpec {
     key: String,
@@ -418,6 +429,10 @@ pub struct Dock {
     item_anim: ImplicitAnimationCollection,
     items: Vec<Item>,
     icon_cache: HashMap<String, CompositionBrush>,
+    /// What the small widgets show.
+    live: LiveTiles,
+    /// A small widget was clicked: the host opens the widgets panel.
+    widgets_requested: bool,
     metrics: DockMetrics,
     /// Window size in pixels: (length along the dock axis, thickness).
     axis_len: f32,
@@ -506,6 +521,8 @@ impl Dock {
             item_anim,
             items: Vec::new(),
             icon_cache: HashMap::new(),
+            live: LiveTiles::default(),
+            widgets_requested: false,
             metrics: DockMetrics { icon: 48.0, spacing: 6.0, padding: 8.0, max_scale: 1.6, range: 2.5 },
             axis_len: 0.0,
             thickness: 0.0,
@@ -783,6 +800,13 @@ impl Dock {
         }
         match config::tile_of(path) {
             Some(DockTile::Spacer) => return None,
+            Some(t @ (DockTile::Weather | DockTile::Focus)) => {
+                let brush = self.live_brush(t);
+                if let Some(b) = &brush {
+                    self.icon_cache.insert(key.to_string(), b.clone());
+                }
+                return brush;
+            }
             Some(DockTile::Separator) => {
                 let size = (self.metrics.icon * self.metrics.max_scale).ceil() as u32;
                 let ink = crate::theme::ink(110);
@@ -817,6 +841,65 @@ impl Dock {
             self.icon_cache.insert(key.to_string(), b.clone());
         }
         brush
+    }
+
+    /// The picture of a small widget: an emoji over its value.
+    fn live_brush(&self, tile: DockTile) -> Option<CompositionBrush> {
+        let size = (self.metrics.icon * self.metrics.max_scale).ceil() as u32;
+        let n = size as f32;
+        let (plate, top, bottom) = match tile {
+            DockTile::Weather => {
+                let (emoji, temp) = self.live.weather.clone().unwrap_or(("🌤️".into(), "—".into()));
+                (argb(255, 52, 118, 210), emoji, temp)
+            }
+            _ => {
+                let label = self.live.focus.clone().unwrap_or_else(|| tr(self.lang, Text::Focus).to_string());
+                (argb(255, 214, 72, 60), "🍅".to_string(), label)
+            }
+        };
+        let emoji = TextStyle {
+            font: "Segoe UI Emoji",
+            size: n * 0.34,
+            weight: Weight::Regular,
+            color: argb(255, 255, 255, 255),
+            max_width: n,
+        };
+        let value = TextStyle {
+            font: LABEL_FONT,
+            size: if bottom.chars().count() > 4 { n * 0.22 } else { n * 0.28 },
+            weight: Weight::SemiBold,
+            color: argb(255, 255, 255, 255),
+            max_width: n,
+        };
+        self.comp
+            .graphics
+            .live_tile(size, plate, (&top, &emoji), (&bottom, &value))
+            .and_then(|b| b.cast())
+            .map_err(|e| log::warn!("dock widget: {e}"))
+            .ok()
+    }
+
+    /// New values for the small widgets; redraws the ones on the dock.
+    pub fn set_live(&mut self, live: LiveTiles) {
+        if live == self.live {
+            return;
+        }
+        self.live = live;
+        self.icon_cache.retain(|k, _| !config::tile_of(k).is_some_and(DockTile::is_widget));
+        for i in 0..self.items.len() {
+            let key = self.items[i].key.clone();
+            if let Some(tile) = config::tile_of(&key).filter(|t| t.is_widget()) {
+                if let Some(brush) = self.live_brush(tile) {
+                    self.icon_cache.insert(key, brush.clone());
+                    let _ = self.items[i].visual.SetBrush(&brush);
+                }
+            }
+        }
+    }
+
+    /// A small widget on the dock was clicked, once.
+    pub fn take_widgets_request(&mut self) -> bool {
+        std::mem::take(&mut self.widgets_requested)
     }
 
     fn new_item(&mut self, spec: ItemSpec) -> Result<Item> {
@@ -879,6 +962,7 @@ impl Dock {
     /// Rebuilds the item list: pinned apps first (in config order), then
     /// running apps that are not pinned (in order of appearance).
     fn sync_items(&mut self) {
+        let lang = self.lang;
         let windows = windows_list::enumerate();
         let mut groups: Vec<(String, Vec<AppWindow>)> = Vec::new();
         // Each pin with what it really starts: a shortcut's target, resolved
@@ -930,8 +1014,8 @@ impl Dock {
                 Some(mut it) => {
                     // A running app that was just pinned keeps its name
                     // unless the settings give one.
-                    if p.tile().is_some() {
-                        it.name = String::new();
+                    if let Some(t) = p.tile() {
+                        it.name = tile_name(t, lang);
                     } else if let Some(name) = &p.name {
                         it.name = name.clone();
                     } else if !it.pinned {
@@ -946,8 +1030,8 @@ impl Dock {
                     path: p.path.clone(),
                     args: p.args.clone(),
                     // Tiles have no name, so no label shows over them.
-                    name: if p.tile().is_some() {
-                        String::new()
+                    name: if let Some(t) = p.tile() {
+                        tile_name(t, lang)
                     } else {
                         p.name.clone().unwrap_or_else(|| app_name(&p.path))
                     },
@@ -2077,7 +2161,8 @@ impl Dock {
             self.power_menu();
             return;
         }
-        if config::tile_of(&it.key).is_some() {
+        if let Some(tile) = config::tile_of(&it.key) {
+            self.widgets_requested = tile.is_widget();
             return;
         }
         if it.key == TRASH_KEY {
@@ -2117,6 +2202,8 @@ impl Dock {
             entries: vec![
                 Entry::item(CMD_ADD_SPACER, glyph::ADD, t(Text::AddSpacer)),
                 Entry::item(CMD_ADD_SEPARATOR, glyph::ADD, t(Text::AddSeparator)),
+                Entry::item(CMD_ADD_WEATHER, glyph::ADD, t(Text::AddWeatherTile)),
+                Entry::item(CMD_ADD_FOCUS, glyph::ADD, t(Text::AddFocusTile)),
                 Entry::Line,
                 Entry::item(CMD_SETTINGS, glyph::SETTINGS, t(Text::LunarSettings)),
                 Entry::item(CMD_EDIT_CONFIG, glyph::EDIT, t(Text::EditSettings)),
@@ -2196,6 +2283,8 @@ impl Dock {
                 entries.push(Entry::Line);
                 entries.push(Entry::item(CMD_ADD_SPACER, glyph::ADD, t(Text::AddSpacer)));
                 entries.push(Entry::item(CMD_ADD_SEPARATOR, glyph::ADD, t(Text::AddSeparator)));
+                entries.push(Entry::item(CMD_ADD_WEATHER, glyph::ADD, t(Text::AddWeatherTile)));
+                entries.push(Entry::item(CMD_ADD_FOCUS, glyph::ADD, t(Text::AddFocusTile)));
                 entries.push(Entry::Line);
                 entries.push(Entry::item(CMD_SETTINGS, glyph::SETTINGS, t(Text::LunarSettings)));
                 entries.push(Entry::item(CMD_EDIT_CONFIG, glyph::EDIT, t(Text::EditSettings)));
@@ -2320,6 +2409,8 @@ impl Dock {
             }
             (CMD_ADD_SPACER, _) => self.add_tile(DockTile::Spacer, target),
             (CMD_ADD_SEPARATOR, _) => self.add_tile(DockTile::Separator, target),
+            (CMD_ADD_WEATHER, _) => self.add_tile(DockTile::Weather, target),
+            (CMD_ADD_FOCUS, _) => self.add_tile(DockTile::Focus, target),
             (CMD_EDIT_CONFIG, _) => {
                 launch::open(&config::config_path().to_string_lossy(), None);
             }
@@ -2804,6 +2895,15 @@ fn file_stem(path: &str) -> String {
 
 fn intersects(a: RECT, b: RECT) -> bool {
     a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+}
+
+/// The label over a tile: spacers and separators have none.
+fn tile_name(tile: DockTile, lang: Lang) -> String {
+    match tile {
+        DockTile::Weather => tr(lang, Text::Weather).to_string(),
+        DockTile::Focus => tr(lang, Text::Focus).to_string(),
+        _ => String::new(),
+    }
 }
 
 #[cfg(test)]
