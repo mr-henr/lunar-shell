@@ -95,7 +95,8 @@ function Invoke-Scenario([string]$name) {
         Start-Sleep -Seconds 2
         Start-Process explorer.exe
         Set-ItemProperty -Path $winlogon -Name AutoRestartShell -Value 1 -Type DWord
-        Start-Sleep -Seconds 8
+        # Lunar leaves the taskbar alone for 10 s while Explorer sets up.
+        Start-Sleep -Seconds 15
         $top = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea.Top
         $tray = [Native.User32]::FindWindow('Shell_TrayWnd', $null)
         $trayVisible = $tray -ne [IntPtr]::Zero -and [Native.User32]::IsWindowVisible($tray)
