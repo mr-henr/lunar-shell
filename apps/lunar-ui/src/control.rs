@@ -412,9 +412,11 @@ impl ControlCenter {
             Self::at(&tile.icon, x + 14.0 * s, pad + (tile_h - ih) / 2.0)?;
             let tx = x + 42.0 * s;
             let arrow = 26.0 * s;
-            let max = tile_w - 42.0 * s - 10.0 * s - if on == Some(true) { arrow } else { 0.0 };
-            // The arrow opens the list (networks, devices) while the radio is on.
-            if on == Some(true) {
+            // The arrow opens the list: networks while Wi-Fi is on; the
+            // Bluetooth list also offers "add a device" while it is off.
+            let listed = on == Some(true) || (i == 1 && on.is_some());
+            let max = tile_w - 42.0 * s - 10.0 * s - if listed { arrow } else { 0.0 };
+            if listed {
                 let (aw, ah) = self.text(
                     &tile.more,
                     &GLYPH_CHEVRON.to_string(),

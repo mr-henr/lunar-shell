@@ -315,7 +315,7 @@ pub fn tr(lang: Lang, text: Text) -> &'static str {
         (Lang::En, RadiosDenied) => "Allow in Settings",
         (Lang::PtBr, RadiosDenied) => "Permitir nas Configurações",
         (Lang::En, Wired) => "Ethernet",
-        (Lang::PtBr, Wired) => "Conectado por cabo",
+        (Lang::PtBr, Wired) => "Via cabo",
         (Lang::En, Searching) => "Looking for networks…",
         (Lang::PtBr, Searching) => "Procurando redes…",
         (Lang::En, Connected) => "Connected",

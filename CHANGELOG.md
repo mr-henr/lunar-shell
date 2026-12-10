@@ -279,6 +279,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The Windows taskbar stayed visible when the PC clock moved back after
+  Explorer started (time sync at boot): Explorer looked newer than "now",
+  so Lunar waited forever. The wait now also uses a clock that never jumps.
+- The bell and the clock open the notification center through
+  `ms-actioncenter:`, with the key chord only as a fallback.
+- The Bluetooth tile keeps its arrow while Bluetooth is off, so paired
+  devices and "Add a device" are still reachable; the wired subtitle is
+  short enough to fit ("Via cabo").
 - The top bar's bell and clock open the Action Center on Windows 10 (Win+A);
   Win+N, used before, only exists on Windows 11. The Wi-Fi tile says when
   the PC is online through a cable.

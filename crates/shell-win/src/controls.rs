@@ -140,7 +140,7 @@ fn run(rx: Receiver<Request>, hwnd: isize, msg: u32) {
             state.failed = failed;
             state.networks = if state.wifi == Some(true) { networks::scan() } else { Vec::new() };
             state.hotspot = networks::hotspot();
-            state.devices = if state.bluetooth == Some(true) { networks::devices() } else { Vec::new() };
+            state.devices = if state.bluetooth.is_some() { networks::devices() } else { Vec::new() };
         }
         post(hwnd, msg, state.clone());
     }

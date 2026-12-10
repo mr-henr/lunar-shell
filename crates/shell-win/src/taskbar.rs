@@ -101,12 +101,33 @@ fn owner_age(hwnd: HWND) -> Option<std::time::Duration> {
     }
     let now = unsafe { GetSystemTimeAsFileTime() };
     let ticks = |f: FILETIME| (u64::from(f.dwHighDateTime) << 32) | u64::from(f.dwLowDateTime);
-    Some(std::time::Duration::from_nanos(ticks(now).saturating_sub(ticks(created)) * 100))
+    // A clock moved back after Explorer started (time sync at boot) makes
+    // the start lie in the future: its age is unknown then.
+    let age = ticks(now).checked_sub(ticks(created))?;
+    Some(std::time::Duration::from_nanos(age.saturating_mul(100)))
+}
+
+/// When this taskbar window was first seen, on a clock that never jumps.
+static FIRST_SEEN: std::sync::Mutex<Option<(isize, std::time::Instant)>> = std::sync::Mutex::new(None);
+
+/// How long ago `tray` was first seen by Lunar.
+fn seen_for(tray: HWND) -> std::time::Duration {
+    let mut seen = FIRST_SEEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let key = tray.0 as isize;
+    match *seen {
+        Some((h, at)) if h == key => at.elapsed(),
+        _ => {
+            *seen = Some((key, std::time::Instant::now()));
+            std::time::Duration::ZERO
+        }
+    }
 }
 
 /// Explorer has had time to set its taskbar up.
 fn settled(tray: HWND) -> bool {
-    owner_age(tray).is_none_or(|age| age >= EXPLORER_SETTLE)
+    // Either Explorer is old enough, or Lunar has waited the full settle
+    // time itself (which holds even when the wall clock jumps).
+    owner_age(tray).is_none_or(|age| age >= EXPLORER_SETTLE) || seen_for(tray) >= EXPLORER_SETTLE
 }
 
 /// Hides the native taskbar on every monitor. While Explorer has just
