@@ -215,7 +215,11 @@ fn run(rx: Receiver<Request>, hwnd: isize, msg: u32) {
             if !state.devices.is_empty() {
                 let batteries = crate::bluetooth::batteries();
                 for d in &mut state.devices {
-                    d.battery = batteries.iter().find(|b| b.name == d.name).map(|b| b.percent);
+                    // Windows names the battery after the profile ("M10 Hands-Free AG").
+                    d.battery = batteries
+                        .iter()
+                        .find(|b| b.name == d.name || b.name.starts_with(&format!("{} ", d.name)))
+                        .map(|b| b.percent);
                 }
             }
         }
