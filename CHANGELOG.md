@@ -275,6 +275,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Sign-in: Lunar waits until Explorer has finished setting up its taskbar
+  (10 s after Explorer starts) before hiding it. Hiding it earlier could
+  make Explorer crash, leaving a black desktop. The supervisor now starts
+  Explorer again if it ends and Windows does not bring it back (not while
+  signing out).
 - When Lunar starts before Explorer (at sign-in), the top bar reserves its
   space once Explorer is up, so maximized windows no longer slide under it
   and hide their title bar buttons. The smoke test covers this start order.

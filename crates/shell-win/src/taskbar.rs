@@ -77,12 +77,49 @@ fn set_appbar_state(tray: HWND, state: u32) {
     }
 }
 
-/// Hides the native taskbar on every monitor.
+/// Explorer must have run this long before Lunar touches its taskbar:
+/// changing the taskbar while Explorer is still setting it up at sign-in
+/// made Explorer crash.
+const EXPLORER_SETTLE: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// How long the process that owns `hwnd` has been running.
+fn owner_age(hwnd: HWND) -> Option<std::time::Duration> {
+    use windows::Win32::Foundation::{CloseHandle, FILETIME};
+    use windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
+    use windows::Win32::System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+    let (mut created, mut exited, mut kernel, mut user) =
+        (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+    let ok = unsafe { GetProcessTimes(process, &mut created, &mut exited, &mut kernel, &mut user) }.is_ok();
+    unsafe {
+        let _ = CloseHandle(process);
+    }
+    if !ok {
+        return None;
+    }
+    let now = unsafe { GetSystemTimeAsFileTime() };
+    let ticks = |f: FILETIME| (u64::from(f.dwHighDateTime) << 32) | u64::from(f.dwLowDateTime);
+    Some(std::time::Duration::from_nanos(ticks(now).saturating_sub(ticks(created)) * 100))
+}
+
+/// Explorer has had time to set its taskbar up.
+fn settled(tray: HWND) -> bool {
+    owner_age(tray).is_none_or(|age| age >= EXPLORER_SETTLE)
+}
+
+/// Hides the native taskbar on every monitor. While Explorer has just
+/// started (sign-in) it waits: the dock's watch timer calls this again.
 pub fn hide() {
     let Some(tray) = primary() else {
         log::warn!("Shell_TrayWnd not found; is Explorer running?");
         return;
     };
+    if !settled(tray) {
+        log::info!("Explorer started moments ago; hiding its taskbar once it is set up");
+        return;
+    }
     let file = state_file();
     if !file.exists() {
         let state = appbar_state(tray);
@@ -144,16 +181,17 @@ unsafe extern "system" fn on_show(
     _time: u32,
 ) {
     if id_object == OBJID_WINDOW.0 && !hwnd.is_invalid() && is_tray_class(hwnd) {
-        unsafe {
-            let _ = ShowWindow(hwnd, SW_HIDE);
-        }
-        if WAITING.swap(false, Ordering::Relaxed) && primary().is_some() {
-            // Explorer's taskbar just appeared: hide it for good and watch
-            // only Explorer from now on.
-            log::info!("Explorer's taskbar appeared; hiding it");
-            hide();
+        if WAITING.swap(false, Ordering::Relaxed) {
+            // Explorer's taskbar just appeared. Explorer is still setting
+            // it up: leave it alone (the dock hides it once it settles)
+            // and watch only Explorer from now on.
+            log::info!("Explorer's taskbar appeared; hiding it once Explorer is set up");
             stop_guard();
             start_guard();
+        } else if settled(hwnd) {
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
         }
     }
 }

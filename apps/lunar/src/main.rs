@@ -78,17 +78,27 @@ mod run {
     use super::{after_exit, sibling, CrashTracker, Next};
     use std::os::windows::io::AsRawHandle;
     use std::process::{Child, Command};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
     use std::time::Instant;
     use windows::core::w;
     use windows::Win32::Foundation::{HANDLE, LPARAM, WPARAM};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows::Win32::System::Threading::INFINITE;
     use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, MOD_NOREPEAT, MOD_WIN, VK_ESCAPE};
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, FindWindowExW, FindWindowW, MsgWaitForMultipleObjects, PeekMessageW,
-        PostMessageW, RegisterClassW, HWND_MESSAGE, MSG, PM_REMOVE, QS_ALLINPUT, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP,
-        WM_CLOSE, WM_HOTKEY, WNDCLASSW,
+        CreateWindowExW, DefWindowProcW, FindWindowW, MsgWaitForMultipleObjects, PeekMessageW, PostMessageW,
+        RegisterClassW, MSG, PM_REMOVE, QS_ALLINPUT, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CLOSE, WM_ENDSESSION,
+        WM_HOTKEY, WM_QUERYENDSESSION, WNDCLASSW,
     };
+
+    /// Windows is signing out or shutting down: Explorer is meant to end.
+    static ENDING: AtomicBool = AtomicBool::new(false);
+    /// How often the supervisor looks for Explorer.
+    const EXPLORER_CHECK: Duration = Duration::from_secs(5);
+    /// Explorer gone this long (after it was up) is started again.
+    const EXPLORER_GONE: Duration = Duration::from_secs(8);
+    /// Explorer never seen this long after the supervisor started.
+    const EXPLORER_NEVER: Duration = Duration::from_secs(60);
 
     const CLASS: windows::core::PCWSTR = w!("LunarShell.Supervisor");
     /// Posted by a second `lunar` to the first one: start the UI if it is off.
@@ -101,12 +111,68 @@ mod run {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> windows::Win32::Foundation::LRESULT {
-        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        match msg {
+            WM_QUERYENDSESSION => {
+                ENDING.store(true, Ordering::Relaxed);
+                windows::Win32::Foundation::LRESULT(1)
+            }
+            // A sign-out that was cancelled.
+            WM_ENDSESSION if wparam.0 == 0 => {
+                ENDING.store(false, Ordering::Relaxed);
+                windows::Win32::Foundation::LRESULT(0)
+            }
+            _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+        }
+    }
+
+    /// Explorer's desktop window exists: Explorer runs as the shell.
+    fn explorer_running() -> bool {
+        unsafe { FindWindowW(w!("Progman"), None) }.is_ok_and(|h| !h.is_invalid())
+    }
+
+    /// Starts Explorer again when it ended (it can crash at sign-in) and
+    /// Windows did not bring it back, so the desktop never stays black.
+    struct ExplorerWatch {
+        started: Instant,
+        seen: bool,
+        gone_since: Option<Instant>,
+        last_start: Option<Instant>,
+    }
+
+    impl ExplorerWatch {
+        fn new() -> Self {
+            Self { started: Instant::now(), seen: false, gone_since: None, last_start: None }
+        }
+
+        fn check(&mut self) {
+            let now = Instant::now();
+            if explorer_running() {
+                self.seen = true;
+                self.gone_since = None;
+                return;
+            }
+            let since = *self.gone_since.get_or_insert(now);
+            let late = if self.seen {
+                now.duration_since(since) >= EXPLORER_GONE
+            } else {
+                now.duration_since(self.started) >= EXPLORER_NEVER
+            };
+            let recently = self.last_start.is_some_and(|t| now.duration_since(t) < EXPLORER_NEVER);
+            if late && !recently && !ENDING.load(Ordering::Relaxed) {
+                log::warn!("Explorer is not running; starting it again");
+                let windir = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());
+                let exe = std::path::Path::new(&windir).join("explorer.exe");
+                if let Err(e) = Command::new(exe).spawn() {
+                    log::error!("cannot start Explorer: {e}");
+                }
+                self.last_start = Some(now);
+            }
+        }
     }
 
     /// Hands over to a supervisor that is already running, if any.
     pub fn hand_over() -> bool {
-        let Ok(other) = (unsafe { FindWindowExW(Some(HWND_MESSAGE), None, CLASS, None) }) else { return false };
+        let Ok(other) = (unsafe { FindWindowW(CLASS, None) }) else { return false };
         log::info!("a supervisor is already running: asking it to start Lunar");
         unsafe { PostMessageW(Some(other), WM_START, WPARAM(0), LPARAM(0)) }.is_ok()
     }
@@ -149,7 +215,9 @@ mod run {
                 0,
                 0,
                 0,
-                Some(HWND_MESSAGE),
+                // A hidden top-level window: it hears sign-out, which a
+                // message-only one does not.
+                None,
                 None,
                 Some(instance.into()),
                 None,
@@ -164,9 +232,12 @@ mod run {
         let mut tracker = CrashTracker::default();
         let mut child = spawn(name);
         let mut restart_at: Option<Instant> = None;
+        let mut explorer = ExplorerWatch::new();
+        let mut next_check = Instant::now();
         loop {
             let handles: Vec<HANDLE> = child.iter().map(|c| HANDLE(c.as_raw_handle())).collect();
-            let wait = restart_at.map_or(INFINITE, |t| t.saturating_duration_since(Instant::now()).as_millis() as u32);
+            let until = restart_at.map_or(next_check, |t| t.min(next_check));
+            let wait = until.saturating_duration_since(Instant::now()).as_millis() as u32;
             unsafe {
                 MsgWaitForMultipleObjects(Some(&handles), false, wait, QS_ALLINPUT);
             }
@@ -183,6 +254,10 @@ mod run {
                         let _ = Command::new(sibling(name)).arg("--restore-taskbar").status();
                     }
                 }
+            }
+            if Instant::now() >= next_check {
+                explorer.check();
+                next_check = Instant::now() + EXPLORER_CHECK;
             }
             if restart_at.is_some_and(|t| Instant::now() >= t) {
                 restart_at = None;
