@@ -1,6 +1,8 @@
 //! Control center: drops down from the top bar's Wi-Fi and volume icons with
 //! Wi-Fi and Bluetooth toggles, volume and brightness sliders, and a link to
-//! the native Quick Settings for everything else (network list, cast, ...).
+//! the native Quick Settings for everything else (cast, ...). The arrow of
+//! each radio tile opens a list beside the panel: the Wi-Fi networks in
+//! range (join, disconnect, mobile hotspot) or the paired Bluetooth devices.
 
 use lunar_core::i18n::{tr, Lang, Text};
 use shell_win::audio::Volume;
@@ -40,6 +42,18 @@ const GLYPH_BRIGHTNESS: char = '\u{E706}';
 const GLYPH_MUTE: char = '\u{E74F}';
 const GLYPH_VOLUME: [char; 4] = ['\u{E992}', '\u{E993}', '\u{E994}', '\u{E995}'];
 const GLYPH_SETTINGS: char = '\u{E713}';
+const GLYPH_CHEVRON: char = '\u{E76C}';
+/// Wi-Fi signal, by bars (none and one bar share the faintest glyph).
+const GLYPH_SIGNAL: [char; 5] = ['\u{E872}', '\u{E872}', '\u{E873}', '\u{E874}', '\u{E701}'];
+const GLYPH_HOTSPOT: char = '\u{E88A}';
+const GLYPH_DISCONNECT: char = '\u{E8CD}';
+const GLYPH_ADD: char = '\u{E710}';
+const CMD_NETWORK: usize = 100;
+const CMD_DEVICE: usize = 200;
+const CMD_DISCONNECT: usize = 1;
+const CMD_HOTSPOT: usize = 2;
+const CMD_MORE_NETWORKS: usize = 3;
+const CMD_BT_SETTINGS: usize = 4;
 
 // Layout in logical pixels.
 const WIDTH: f32 = 340.0;
@@ -56,6 +70,9 @@ fn accent() -> Color {
 enum Hit {
     WiFi,
     Bluetooth,
+    /// The arrow of a tile: its list (networks, devices).
+    WiFiList,
+    BluetoothList,
     Mute,
     VolumeBar,
     BrightnessBar,
@@ -74,6 +91,8 @@ struct Tile {
     icon: SpriteVisual,
     label: SpriteVisual,
     sub: SpriteVisual,
+    /// The arrow that opens the tile's list.
+    more: SpriteVisual,
 }
 
 struct Slider {
@@ -114,6 +133,8 @@ pub struct ControlCenter {
     hits: Vec<(f32, f32, f32, f32, Hit)>,
     bars: [(f32, f32); 2],
     drag: Option<Drag>,
+    /// A list (networks, devices) is open beside the panel.
+    in_menu: bool,
 }
 
 impl ControlCenter {
@@ -135,7 +156,7 @@ impl ControlCenter {
         let tile = || -> Result<Tile> {
             let bg = Rounded::filled_ink(c, &layer, 22)?;
             bg.visual.SetImplicitAnimations(&anim::implicit_scalar(c, 150, &["Opacity"])?)?;
-            Ok(Tile { bg, icon: sprite()?, label: sprite()?, sub: sprite()? })
+            Ok(Tile { bg, icon: sprite()?, label: sprite()?, sub: sprite()?, more: sprite()? })
         };
         let slider = || -> Result<Slider> {
             let icon = sprite()?;
@@ -178,6 +199,7 @@ impl ControlCenter {
             hits: Vec::new(),
             bars: [(0.0, 0.0); 2],
             drag: None,
+            in_menu: false,
         })
     }
 
@@ -227,6 +249,7 @@ impl ControlCenter {
 
     pub fn show(&mut self) {
         self.service.send(Request::Refresh);
+        self.service.send(Request::Scan);
         if let Some(v) = &self.volume {
             self.level = v.level();
             self.muted = v.muted();
@@ -258,7 +281,7 @@ impl ControlCenter {
     }
 
     fn check_focus(&mut self) {
-        if self.drag.is_some() {
+        if self.drag.is_some() || self.in_menu {
             return;
         }
         let fg = unsafe { GetForegroundWindow() };
@@ -388,13 +411,28 @@ impl ControlCenter {
                 self.text(&tile.icon, &glyph.to_string(), Style(ICON_FONT, 16.0, Weight::Regular, alpha), 30.0 * s)?;
             Self::at(&tile.icon, x + 14.0 * s, pad + (tile_h - ih) / 2.0)?;
             let tx = x + 42.0 * s;
-            let max = tile_w - 42.0 * s - 10.0 * s;
+            let arrow = 26.0 * s;
+            let max = tile_w - 42.0 * s - 10.0 * s - if on == Some(true) { arrow } else { 0.0 };
+            // The arrow opens the list (networks, devices) while the radio is on.
+            if on == Some(true) {
+                let (aw, ah) = self.text(
+                    &tile.more,
+                    &GLYPH_CHEVRON.to_string(),
+                    Style(ICON_FONT, 11.0, Weight::Regular, 220),
+                    arrow,
+                )?;
+                Self::at(&tile.more, x + tile_w - arrow + (arrow - aw) / 2.0 - 6.0 * s, pad + (tile_h - ah) / 2.0)?;
+                let list = if i == 0 { Hit::WiFiList } else { Hit::BluetoothList };
+                self.hits.push((x + tile_w - arrow - 12.0 * s, pad, x + tile_w, pad + tile_h, list));
+            } else {
+                tile.more.SetSize(Vector2 { x: 0.0, y: 0.0 })?;
+            }
             let (_, lh) = self.text(&tile.label, label, Style(TEXT_FONT, 13.0, Weight::SemiBold, alpha), max)?;
             let (_, sh) = self.text(&tile.sub, &sub, Style(TEXT_FONT, 11.5, Weight::Regular, alpha.min(190)), max)?;
             let top = pad + (tile_h - lh - sh) / 2.0;
             Self::at(&tile.label, tx, top)?;
             Self::at(&tile.sub, tx, top + lh)?;
-            if on.is_some() {
+            if on.is_some() || self.state.radios_denied {
                 self.hits.push((x, pad, x + tile_w, pad + tile_h, hit));
             }
         }
@@ -470,6 +508,92 @@ impl ControlCenter {
 
     // --------------------------------------------------------------- input
 
+    /// Opens one of the lists beside the panel and returns the choice.
+    fn list(&mut self, entries: Vec<crate::menu::Entry>, tile_y: f32) -> Option<usize> {
+        let mut rc = windows::Win32::Foundation::RECT::default();
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(self.hwnd, &mut rc);
+        }
+        let at = POINT { x: rc.left, y: rc.top + tile_y as i32 };
+        let work = shell_win::monitors::chosen().work;
+        self.in_menu = true;
+        let chosen = crate::menu::show(&self.comp, entries, at, crate::menu::Side::Left, work);
+        self.in_menu = false;
+        chosen
+    }
+
+    fn wifi_menu(&mut self) {
+        use crate::menu::Entry;
+        let lang = self.lang;
+        let note = match self.state.networks.iter().find(|n| n.connected) {
+            Some(n) => n.ssid.clone(),
+            None => tr(lang, Text::NotConnected).to_string(),
+        };
+        let mut entries = vec![Entry::Header { icon: None, title: "Wi-Fi".into(), note: Some(note) }];
+        if self.state.networks.is_empty() {
+            entries.push(Entry::item(0, GLYPH_WIFI, tr(lang, Text::Searching)).disabled(true));
+        }
+        for (i, n) in self.state.networks.iter().take(12).enumerate() {
+            let mut label = n.ssid.clone();
+            if n.connected {
+                label = format!("{label} · {}", tr(lang, Text::Connected));
+            } else if !n.secured {
+                label = format!("{label} · {}", tr(lang, Text::OpenNetwork));
+            }
+            entries.push(Entry::item(CMD_NETWORK + i, GLYPH_SIGNAL[usize::from(n.bars.min(4))], &label));
+        }
+        entries.push(Entry::Line);
+        if self.state.networks.iter().any(|n| n.connected) {
+            entries.push(Entry::item(CMD_DISCONNECT, GLYPH_DISCONNECT, tr(lang, Text::Disconnect)));
+        }
+        if let Some(on) = self.state.hotspot {
+            let state = tr(lang, if on { Text::On } else { Text::Off });
+            entries.push(Entry::item(CMD_HOTSPOT, GLYPH_HOTSPOT, &format!("{}: {state}", tr(lang, Text::Hotspot))));
+        }
+        entries.push(Entry::item(CMD_MORE_NETWORKS, GLYPH_SETTINGS, tr(lang, Text::MoreNetworks)));
+        let networks = self.state.networks.clone();
+        match self.list(entries, PAD * self.scale + TILE_H * self.scale / 2.0) {
+            Some(CMD_DISCONNECT) => self.service.send(Request::Disconnect),
+            Some(CMD_HOTSPOT) => {
+                let on = self.state.hotspot == Some(true);
+                self.service.send(Request::SetHotspot(!on));
+            }
+            Some(CMD_MORE_NETWORKS) => {
+                self.hide();
+                launch::open("ms-availablenetworks:", None);
+            }
+            Some(n) if n >= CMD_NETWORK => {
+                if let Some(net) = networks.get(n - CMD_NETWORK).filter(|net| !net.connected) {
+                    self.service.send(Request::Connect(net.ssid.clone()));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn bluetooth_menu(&mut self) {
+        use crate::menu::Entry;
+        let lang = self.lang;
+        let connected = self.state.devices.iter().filter(|d| d.connected).count();
+        let note = format!("{connected} {}", tr(lang, Text::ConnectedCount));
+        let mut entries =
+            vec![Entry::Header { icon: None, title: tr(lang, Text::Bluetooth).to_string(), note: Some(note) }];
+        for (i, d) in self.state.devices.iter().take(12).enumerate() {
+            let label =
+                if d.connected { format!("{} · {}", d.name, tr(lang, Text::Connected)) } else { d.name.clone() };
+            entries.push(Entry::item(CMD_DEVICE + i, GLYPH_BLUETOOTH, &label));
+        }
+        if !self.state.devices.is_empty() {
+            entries.push(Entry::Line);
+        }
+        entries.push(Entry::item(CMD_BT_SETTINGS, GLYPH_ADD, tr(lang, Text::AddDevice)));
+        // Windows has no call to connect a paired device: its settings do it.
+        if self.list(entries, PAD * self.scale + TILE_H * self.scale / 2.0).is_some() {
+            self.hide();
+            launch::open("ms-settings:bluetooth", None);
+        }
+    }
+
     fn hit(&self, x: f32, y: f32) -> Option<Hit> {
         self.hits.iter().find(|(x0, y0, x1, y1, _)| x >= *x0 && x <= *x1 && y >= *y0 && y <= *y1).map(|h| h.4)
     }
@@ -531,6 +655,8 @@ impl ControlCenter {
                 self.hide();
                 shell_win::launch::open("ms-settings:privacy-radios", None);
             }
+            Some(Hit::WiFiList) => self.wifi_menu(),
+            Some(Hit::BluetoothList) => self.bluetooth_menu(),
             Some(Hit::WiFi) => {
                 if let Some(on) = self.state.wifi {
                     self.state.wifi = Some(!on);
@@ -595,6 +721,11 @@ impl ControlCenter {
                 let state = *unsafe { Box::from_raw(lparam.0 as *mut ControlsState) };
                 if self.drag != Some(Drag::Brightness) {
                     self.brightness = None;
+                }
+                if state.failed.is_some() && self.visible {
+                    // A network that needs a password: Windows' own list asks for it.
+                    self.hide();
+                    launch::open("ms-availablenetworks:", None);
                 }
                 let resize = state.brightness.is_some() != self.state.brightness.is_some();
                 self.state = state;

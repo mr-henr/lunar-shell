@@ -17,7 +17,10 @@ windows-core.workspace = true
 windows = { workspace = true, features = [
     "ApplicationModel",
     "Devices",
+    "Devices_Bluetooth",
+    "Devices_Enumeration",
     "Devices_Radios",
+    "Devices_WiFi",
     "Foundation",
     "Foundation_Collections",
     "Graphics_Imaging",
@@ -27,6 +30,7 @@ windows = { workspace = true, features = [
     "Media_Transcoding",
     "Networking",
     "Networking_Connectivity",
+    "Networking_NetworkOperators",
     "Storage",
     "Storage_FileProperties",
     "Storage_Search",

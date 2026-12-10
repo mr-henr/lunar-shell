@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Control center lists: the arrow of the Wi-Fi tile lists the networks in
+  range (join one, disconnect, turn the mobile hotspot on or off, Windows'
+  own list for networks that need a password); the Bluetooth tile's lists
+  the paired devices and which are connected.
 - **Bismuth**, a third Start menu look (`[start] style = "bismuth"`): search
   and the user on top, the chosen collection as a grid of apps with the
   collections listed beside it, "Applications" or "Places" and the power

@@ -3,7 +3,7 @@
 //! worker thread; the UI sends [`Request`]s and receives a
 //! `Box<ControlsState>` in the `lparam` of a posted message.
 
-use crate::{brightness, radios};
+use crate::{brightness, networks, radios};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
@@ -18,6 +18,15 @@ pub struct ControlsState {
     pub bluetooth: Option<bool>,
     /// Windows' privacy settings keep Lunar from the radios.
     pub radios_denied: bool,
+    /// Wi-Fi networks in range, from the last scan.
+    pub networks: Vec<networks::Network>,
+    /// Mobile hotspot on or off; `None` when the PC cannot share now.
+    pub hotspot: Option<bool>,
+    /// Paired Bluetooth devices.
+    pub devices: Vec<networks::Device>,
+    /// A Wi-Fi network that could not be joined from here (it needs a
+    /// password): the UI hands it to Windows' own network list.
+    pub failed: Option<String>,
     /// Name of the network used for the internet, if connected.
     pub network: Option<String>,
     /// True when that network is Wi-Fi.
@@ -26,9 +35,14 @@ pub struct ControlsState {
     pub brightness: Option<u32>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
     Refresh,
+    /// Look for Wi-Fi networks, the hotspot and Bluetooth devices.
+    Scan,
+    Connect(String),
+    Disconnect,
+    SetHotspot(bool),
     SetRadio(RadioKind, bool),
     SetBrightness(u32),
     Quit,
@@ -70,10 +84,29 @@ fn run(rx: Receiver<Request>, hwnd: isize, msg: u32) {
         let mut refresh = false;
         let mut set_brightness = None;
         let mut set_radio: Vec<(RadioKind, bool)> = Vec::new();
+        let mut scan = false;
+        state.failed = None;
         for request in std::iter::once(first).chain(rx.try_iter()) {
             match request {
                 Request::Quit => return,
                 Request::Refresh => refresh = true,
+                Request::Scan => scan = true,
+                Request::Connect(ssid) => {
+                    if !networks::connect(&ssid) {
+                        state.failed = Some(ssid);
+                    }
+                    refresh = true;
+                    scan = true;
+                }
+                Request::Disconnect => {
+                    networks::disconnect();
+                    refresh = true;
+                    scan = true;
+                }
+                Request::SetHotspot(on) => {
+                    networks::set_hotspot(on);
+                    scan = true;
+                }
                 Request::SetBrightness(p) => set_brightness = Some(p),
                 Request::SetRadio(kind, on) => {
                     set_radio.retain(|(k, _)| *k != kind);
@@ -99,6 +132,15 @@ fn run(rx: Receiver<Request>, hwnd: isize, msg: u32) {
         }
         if refresh {
             state.brightness = brightness::get();
+        }
+        if scan {
+            // The quick state first, so the panel does not wait for the scan.
+            let failed = state.failed.take();
+            post(hwnd, msg, state.clone());
+            state.failed = failed;
+            state.networks = if state.wifi == Some(true) { networks::scan() } else { Vec::new() };
+            state.hotspot = networks::hotspot();
+            state.devices = if state.bluetooth == Some(true) { networks::devices() } else { Vec::new() };
         }
         post(hwnd, msg, state.clone());
     }

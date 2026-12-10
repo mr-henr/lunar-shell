@@ -28,6 +28,7 @@ pub mod lyrics;
 pub mod media;
 pub mod menus;
 pub mod monitors;
+pub mod networks;
 pub mod notifications;
 pub mod power;
 pub mod prefs;
