@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Lunar's own notification list: the bell lists the notifications waiting
+  in Windows (app, title, first line, how long ago); a click opens the app
+  and clears it, with "Clear all" and the notification settings below.
+  Windows 10 does not open its Action Center while its taskbar is hidden,
+  so the bell no longer relies on it. The clock opens the widgets and their
+  calendar (or the list, when widgets are off).
 - Joining a Wi-Fi network that needs a password asks for it right in the
   control center (typed as dots, Enter joins, Esc cancels) and says when it
   was wrong. The password goes straight to Windows; Lunar keeps and logs
@@ -302,6 +308,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Lunar's settings window is an ordinary window again: Show desktop
+  (`Win + D`) minimizes it, and on small screens it no longer stays above
+  the dock.
 - The Windows taskbar stayed visible when the PC clock moved back after
   Explorer started (time sync at boot): Explorer looked newer than "now",
   so Lunar waited forever. The wait now also uses a clock that never jumps.

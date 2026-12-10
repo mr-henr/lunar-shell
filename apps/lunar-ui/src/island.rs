@@ -194,6 +194,8 @@ pub struct Island {
     quiet: bool,
     /// Notifications in the action center per app, for the dock's badges.
     counts: Vec<lunar_core::badges::AppCount>,
+    /// The answer to [`Island::request_list`], until the host takes it.
+    listing: Option<Vec<Toast>>,
     /// Double-clicked open: stays open when the pointer leaves.
     pinned: bool,
     last_click: Option<(Instant, f32, f32)>,
@@ -342,6 +344,7 @@ impl Island {
             lang: Lang::En,
             quiet: false,
             counts: Vec::new(),
+            listing: None,
             pinned: false,
             last_click: None,
             show_lyrics: true,
@@ -1245,6 +1248,7 @@ impl Island {
                 }
             }
             Event::Counts(counts) => self.counts = counts,
+            Event::All(list) => self.listing = Some(list),
             Event::Removed(ids) => {
                 let showing = self.toasts.front().map(|t| t.id);
                 self.toasts.retain(|t| !ids.contains(&t.id));
@@ -1252,6 +1256,31 @@ impl Island {
                     self.next_toast();
                 }
             }
+        }
+    }
+
+    /// Asks for every notification in the action center; the answer comes
+    /// back through [`Island::take_listing`]. False without access.
+    pub fn request_list(&self) -> bool {
+        self.notifications.as_ref().map(|n| n.list()).is_some()
+    }
+
+    /// The notifications asked for, once they have arrived.
+    pub fn take_listing(&mut self) -> Option<Vec<Toast>> {
+        self.listing.take()
+    }
+
+    /// Removes one notification from the action center.
+    pub fn dismiss_notification(&self, id: u32) {
+        if let Some(n) = &self.notifications {
+            n.dismiss(id);
+        }
+    }
+
+    /// Removes every notification from the action center.
+    pub fn clear_notifications(&self) {
+        if let Some(n) = &self.notifications {
+            n.clear_all();
         }
     }
 

@@ -46,6 +46,8 @@ pub struct Toast {
     pub icon: Option<Artwork>,
     /// Lunar's own notices only: a file to show in Explorer when clicked.
     pub reveal: Option<String>,
+    /// When it arrived (Windows `DateTime` ticks; 0 when unknown).
+    pub created: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,11 +58,16 @@ pub enum Event {
     Removed(Vec<u32>),
     /// Notifications in the action center per app, sent when they change.
     Counts(Vec<AppCount>),
+    /// Every notification in the action center, newest first, after a
+    /// [`Command::List`] (no icons, to answer at once).
+    All(Vec<Toast>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
     Dismiss(u32),
+    List,
+    ClearAll,
     Quit,
 }
 
@@ -86,6 +93,16 @@ impl NotificationService {
     /// Removes a notification from the action center.
     pub fn dismiss(&self, id: u32) {
         let _ = self.tx.send(Command::Dismiss(id));
+    }
+
+    /// Asks for every notification in the action center ([`Event::All`]).
+    pub fn list(&self) {
+        let _ = self.tx.send(Command::List);
+    }
+
+    /// Removes every notification from the action center.
+    pub fn clear_all(&self) {
+        let _ = self.tx.send(Command::ClearAll);
     }
 }
 
@@ -142,6 +159,15 @@ fn run(rx: Receiver<Command>, hwnd: isize, msg: u32, started: i64) {
             Ok(Command::Dismiss(id)) => {
                 let _ = listener.RemoveNotification(id);
             }
+            Ok(Command::List) => {
+                let mut all: Vec<Toast> =
+                    list(&listener).iter().filter_map(|n| n.Id().ok().and_then(|id| read(n, id, false))).collect();
+                all.sort_by_key(|t| std::cmp::Reverse(t.created));
+                post(hwnd, msg, Event::All(all));
+            }
+            Ok(Command::ClearAll) => {
+                let _ = listener.ClearNotifications();
+            }
             Err(RecvTimeoutError::Timeout) => {}
         }
         let current = list(&listener);
@@ -149,7 +175,7 @@ fn run(rx: Receiver<Command>, hwnd: isize, msg: u32, started: i64) {
         for n in &current {
             let Ok(id) = n.Id() else { continue };
             if !known.contains(&id) {
-                if let Some(toast) = read(n, id) {
+                if let Some(toast) = read(n, id, true) {
                     post(hwnd, msg, Event::Arrived(toast));
                 }
             }
@@ -182,7 +208,7 @@ fn count(list: &[UserNotification]) -> Vec<AppCount> {
 }
 
 /// Current time as a Windows `DateTime` (100 ns ticks since 1601).
-fn now_ticks() -> i64 {
+pub fn now_ticks() -> i64 {
     const UNIX_TO_1601: i64 = 116_444_736_000_000_000;
     let since_unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
     UNIX_TO_1601 + (since_unix.as_nanos() / 100) as i64
@@ -196,7 +222,7 @@ fn list(listener: &UserNotificationListener) -> Vec<UserNotification> {
         .unwrap_or_default()
 }
 
-fn read(n: &UserNotification, id: u32) -> Option<Toast> {
+fn read(n: &UserNotification, id: u32, icons: bool) -> Option<Toast> {
     let info = n.AppInfo().ok()?;
     let display = info.DisplayInfo().ok();
     let app_name = display.as_ref().and_then(|d| d.DisplayName().ok()).map(|s| s.to_string_lossy()).unwrap_or_default();
@@ -211,11 +237,13 @@ fn read(n: &UserNotification, id: u32) -> Option<Toast> {
         .collect();
     let title = texts.first().cloned().unwrap_or_else(|| app_name.clone());
     let body = texts.iter().skip(1).cloned().collect::<Vec<_>>().join("\n");
+    let created = n.CreationTime().map(|t| t.universal_time).unwrap_or(0);
     let icon = display
+        .filter(|_| icons)
         .and_then(|d| d.GetLogo(Size { Width: 64.0, Height: 64.0 }).ok())
         .and_then(|r| r.cast::<IRandomAccessStreamReference>().ok())
         .and_then(|r| decode(&r, ICON_PX, u64::from(id)));
-    Some(Toast { id, app_name, app_id, title, body, icon, reveal: None })
+    Some(Toast { id, app_name, app_id, title, body, icon, reveal: None, created })
 }
 
 fn post(hwnd: isize, msg: u32, event: Event) {

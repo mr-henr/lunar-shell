@@ -708,6 +708,7 @@ impl Widgets {
             body,
             icon: Some(tomato()),
             reveal: None,
+            created: 0,
         });
     }
 

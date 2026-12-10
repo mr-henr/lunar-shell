@@ -142,9 +142,9 @@ dropped, the left part wins); an item left out of both lists is hidden:
 | `stats` | CPU and memory use (`show_cpu`, `show_ram`) | Opens Task Manager |
 | `disk` | Use of the system drive, such as `C: 83%` | Opens This PC |
 | `tray` | Other apps' tray icons (`tray_icons`) | Reaches the app |
-| `clock` | Date and time | Notification center |
+| `clock` | Date and time | Widgets with the calendar (the notification list when widgets are off) |
 | `quick` | The connection in use (cable, Wi-Fi with its signal, a warning without internet) and volume | Lunar control center |
-| `notifications` | Bell | Notification center |
+| `notifications` | Bell, with the number of waiting notifications (a moon during Do Not Disturb) | Lunar's notification list |
 | `brightness` | Screen brightness, on laptops and DDC/CI monitors (read every 30 s) | Lunar control center; scroll to change by 5% |
 
 Settings > Top bar and island arranges both lists: click an item to move it
@@ -153,8 +153,9 @@ the other side or remove it; **+** adds the items not on the bar.
 
 By default the date and time sit on the right, next to the network and volume
 icons; the center always stays free for the dynamic island. Clicking the stats opens Task
-Manager. Clicking the clock or the bell opens the
-notification center (`ms-actioncenter:`). The network icon shows the
+Manager. Clicking the bell opens Lunar's notification list (the notifications waiting
+in Windows; a click opens the app and clears it). Clicking the clock opens the
+widgets with the calendar. The network icon shows the
 connection in use: a cable for Ethernet, Wi-Fi with its real signal, and a
 warning sign when the internet does not answer. Clicking it or the volume icon
 opens the Lunar control center. Its network tile names the connection

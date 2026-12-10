@@ -247,6 +247,8 @@ struct App {
     do_not_disturb: bool,
     /// Lunar's own Do Not Disturb, from the control center.
     lunar_quiet: bool,
+    /// The bell asked for the notification list; it shows once it arrives.
+    notifications_pending: bool,
     /// `--smoke` self-test in progress.
     smoke: Option<crate::smoke::Smoke>,
 }
@@ -455,7 +457,12 @@ impl App {
                 self.widgets.hide();
                 self.controls.toggle();
             }
-            let open_widgets = bar.take_widgets_request();
+            let mut open_widgets = bar.take_widgets_request();
+            let mut ask_notifications = bar.take_notifications_request();
+            // Without widgets the clock shows the notifications instead.
+            if open_widgets && !self.cfg.widgets.enabled {
+                (open_widgets, ask_notifications) = (false, true);
+            }
             bar.set_widgets_button(self.cfg.widgets.enabled);
             bar.set_pomodoro(self.widgets.topbar_label());
             if bar.take_brightness_refresh() {
@@ -470,6 +477,15 @@ impl App {
             bar.set_notifications(unread, self.do_not_disturb);
             if open_widgets {
                 self.toggle_widgets();
+            }
+            if ask_notifications {
+                self.request_notifications();
+            }
+        }
+        if self.notifications_pending {
+            if let Some(list) = self.island.as_mut().and_then(|i| i.take_listing()) {
+                self.notifications_pending = false;
+                self.show_notifications(Some(list));
             }
         }
         for notice in self.widgets.take_notices() {
@@ -545,6 +561,87 @@ impl App {
         }
     }
 
+    /// The bell: asks the island's listener for every notification.
+    fn request_notifications(&mut self) {
+        self.launcher.hide();
+        self.widgets.hide();
+        self.controls.hide();
+        if self.island.as_ref().is_some_and(|i| i.request_list()) {
+            self.notifications_pending = true;
+        } else {
+            self.show_notifications(None);
+        }
+    }
+
+    /// Lunar's own notification list, under the bell: Windows 10 does not
+    /// open its Action Center while its taskbar is hidden. `None` when
+    /// Lunar cannot read notifications.
+    fn show_notifications(&mut self, list: Option<Vec<shell_win::notifications::Toast>>) {
+        use crate::menu::Entry;
+        const CMD_TOAST: usize = 100;
+        const CMD_CLEAR: usize = 1;
+        const CMD_SETTINGS: usize = 2;
+        let lang = resolve_lang(&self.cfg);
+        let tr = lunar_core::i18n::tr;
+        use lunar_core::i18n::Text;
+        const BELL: char = '\u{EA8F}';
+        const CLEAR: char = '\u{E894}';
+        const SETTINGS: char = '\u{E713}';
+        let now = shell_win::notifications::now_ticks();
+        let toasts = list.clone().unwrap_or_default();
+        let note = list.as_ref().map(|l| l.len().to_string());
+        let mut entries = vec![Entry::Header { icon: None, title: tr(lang, Text::Notifications).to_string(), note }];
+        match &list {
+            None => entries.push(Entry::item(0, BELL, tr(lang, Text::NotificationsOff)).disabled(true)),
+            Some(l) if l.is_empty() => {
+                entries.push(Entry::item(0, BELL, tr(lang, Text::NoNotifications)).disabled(true))
+            }
+            Some(_) => {}
+        }
+        for (i, t) in toasts.iter().take(15).enumerate() {
+            let mut label = if t.app_name.is_empty() || t.app_name == t.title {
+                t.title.clone()
+            } else {
+                format!("{}: {}", t.app_name, t.title)
+            };
+            if let Some(line) = t.body.lines().next().filter(|l| !l.is_empty()) {
+                label = format!("{label} · {line}");
+            }
+            if t.created > 0 {
+                label = format!("{label} · {}", ago(lang, ((now - t.created).max(0) / 600_000_000) as u64));
+            }
+            entries.push(Entry::item(CMD_TOAST + i, BELL, &label));
+        }
+        entries.push(Entry::Line);
+        if !toasts.is_empty() {
+            entries.push(Entry::item(CMD_CLEAR, CLEAR, tr(lang, Text::ClearAll)));
+        }
+        entries.push(Entry::item(CMD_SETTINGS, SETTINGS, tr(lang, Text::NotificationSettings)));
+        let work = shell_win::monitors::chosen().work;
+        let at = windows::Win32::Foundation::POINT { x: work.right, y: work.top };
+        match crate::menu::show(&self.comp, entries, at, crate::menu::Side::Left, work) {
+            Some(CMD_CLEAR) => {
+                if let Some(island) = &self.island {
+                    island.clear_notifications();
+                }
+            }
+            Some(CMD_SETTINGS) => {
+                shell_win::launch::open("ms-settings:notifications", None);
+            }
+            Some(n) if n >= CMD_TOAST => {
+                if let Some(t) = toasts.get(n - CMD_TOAST) {
+                    if !t.app_id.is_empty() {
+                        shell_win::launch::open(&format!("shell:AppsFolder\\{}", t.app_id), None);
+                    }
+                    if let Some(island) = &self.island {
+                        island.dismiss_notification(t.id);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn toggle_widgets(&mut self) {
         if !self.cfg.widgets.enabled {
             return;
@@ -589,6 +686,7 @@ impl App {
                         body: "Smoke test notice".into(),
                         icon: None,
                         reveal: None,
+                        created: 0,
                     });
                 }
             }
@@ -914,6 +1012,15 @@ pub fn run() -> Result<i32> {
 
     let settings_ex = WINDOW_EX_STYLE(WS_EX_NOREDIRECTIONBITMAP.0 | WS_EX_APPWINDOW.0);
     let settings_hwnd = create_window(CLASS_SETTINGS, w!("Lunar Settings"), settings_ex)?;
+    // A minimize box (never drawn: the window has no caption) lets Show
+    // desktop (Win + D) minimize the settings like any other window.
+    unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetWindowLongPtrW, SetWindowLongPtrW, GWL_STYLE, WS_MINIMIZEBOX, WS_SYSMENU,
+        };
+        let style = GetWindowLongPtrW(settings_hwnd, GWL_STYLE);
+        SetWindowLongPtrW(settings_hwnd, GWL_STYLE, style | (WS_MINIMIZEBOX.0 | WS_SYSMENU.0) as isize);
+    }
     SETTINGS_HWND.with(|h| h.set(settings_hwnd.0 as isize));
     let settings = SettingsWindow::new(settings_hwnd, comp.clone(), cfg.clone(), lang)?;
 
@@ -939,6 +1046,7 @@ pub fn run() -> Result<i32> {
         background: false,
         do_not_disturb: false,
         lunar_quiet: false,
+        notifications_pending: false,
         smoke: crate::smoke::Smoke::from_args(),
     };
     APP.with(|a| *a.borrow_mut() = Some(app));
@@ -960,4 +1068,17 @@ pub fn run() -> Result<i32> {
         }
     }
     Ok(EXIT_CODE.with(|c| c.get()))
+}
+
+/// "now", "5 min", "2 h", "3 d": how long ago, from minutes.
+fn ago(lang: Lang, minutes: u64) -> String {
+    match minutes {
+        0 => match lang {
+            Lang::PtBr => "agora".to_string(),
+            _ => "now".to_string(),
+        },
+        m if m < 60 => format!("{m} min"),
+        m if m < 60 * 24 => format!("{} h", m / 60),
+        m => format!("{} d", m / (60 * 24)),
+    }
 }

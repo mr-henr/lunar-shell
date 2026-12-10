@@ -9,7 +9,7 @@ use lunar_core::tray::{self, Tray};
 use shell_win::appbar::{AppBar, Edge};
 use shell_win::sysinfo::{self, CpuMeter};
 use shell_win::tray as tray_host;
-use shell_win::{icons, keyboard, launch};
+use shell_win::{icons, launch};
 use std::collections::HashMap;
 use std::rc::Rc;
 use ui_kit::glass::{Glass, GlassStyle};
@@ -110,6 +110,7 @@ pub struct TopBar {
     zones: Vec<(f32, f32, Zone)>,
     hidden: bool,
     controls_requested: bool,
+    notifications_requested: bool,
     widgets_requested: bool,
     tray: Tray,
     tray_sprites: Vec<SpriteVisual>,
@@ -168,6 +169,7 @@ impl TopBar {
             zones: Vec::new(),
             hidden: false,
             controls_requested: false,
+            notifications_requested: false,
             widgets_requested: false,
             tray: Tray::default(),
             tray_sprites: Vec::new(),
@@ -568,18 +570,11 @@ impl TopBar {
             Zone::Disk => {
                 launch::open("explorer.exe", Some("shell:MyComputerFolder"));
             }
-            // The notification center (Windows 10 calls it the Action
-            // Center): Win+N on Windows 11, Win+A on Windows 10.
-            // The URI opens it without a key chord, which some setups
-            // swallow; the chord stays as the fallback.
-            Zone::Clock | Zone::Notifications => {
-                let opened = launch::open("ms-actioncenter:", None);
-                log::info!("notifications: opening the notification center (uri {opened})");
-                if !opened {
-                    let key = if shell_win::sysinfo::is_windows11() { b'N' } else { b'A' };
-                    keyboard::send_win_combo(u16::from(key));
-                }
-            }
+            // Lunar's own notification list: Windows 10 does not open its
+            // Action Center while its taskbar is hidden. The clock opens the
+            // widgets, which hold the calendar.
+            Zone::Notifications => self.notifications_requested = true,
+            Zone::Clock => self.widgets_requested = true,
             Zone::QuickSettings | Zone::Brightness => self.controls_requested = true,
             Zone::Widgets | Zone::Pomodoro => self.widgets_requested = true,
         }
@@ -589,6 +584,11 @@ impl TopBar {
     /// then opens or closes the control center.
     pub fn take_controls_request(&mut self) -> bool {
         std::mem::take(&mut self.controls_requested)
+    }
+
+    /// True once after the bell was clicked: the host shows the list.
+    pub fn take_notifications_request(&mut self) -> bool {
+        std::mem::take(&mut self.notifications_requested)
     }
 
     /// True once after the widgets button (or the pomodoro) was clicked.

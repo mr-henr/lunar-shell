@@ -20,9 +20,9 @@ use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_ESCAPE, VK_UP};
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, GetWindowRect, KillTimer, SetTimer, SetWindowPos,
-    ShowWindow, TrackPopupMenu, HTCAPTION, HWND_NOTOPMOST, HWND_TOPMOST, MF_GRAYED, MF_STRING, SWP_NOACTIVATE, SW_HIDE,
-    SW_SHOW, TPM_LEFTALIGN, TPM_RETURNCMD, WM_KEYDOWN, WM_LBUTTONUP, WM_NCHITTEST, WM_TIMER,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, GetWindowRect, IsIconic, KillTimer, SetTimer,
+    SetWindowPos, ShowWindow, TrackPopupMenu, HTCAPTION, HWND_NOTOPMOST, MF_GRAYED, MF_STRING, SWP_NOACTIVATE, SW_HIDE,
+    SW_RESTORE, SW_SHOW, TPM_LEFTALIGN, TPM_RETURNCMD, WM_KEYDOWN, WM_LBUTTONUP, WM_NCHITTEST, WM_TIMER,
 };
 use windows::UI::Composition::{CompositionSurfaceBrush, ContainerVisual, SpriteVisual};
 
@@ -150,7 +150,9 @@ impl SettingsWindow {
         let area = if fits { free } else { work };
         let x = area.left + ((area.right - area.left) - w) / 2;
         let y = area.top + ((area.bottom - area.top) - h).max(0) / 2;
-        let z = if fits { HWND_NOTOPMOST } else { HWND_TOPMOST };
+        // An ordinary window, under the dock when the screen is small, so
+        // Show desktop (Win + D) minimizes it like any other.
+        let z = HWND_NOTOPMOST;
         unsafe {
             let r = (32.0 * self.scale) as i32;
             SetWindowRgn(self.hwnd, Some(CreateRoundRectRgn(0, 0, w + 1, h + 1, r, r)), true);
@@ -169,7 +171,8 @@ impl SettingsWindow {
             windows_list::set_cloaked(self.hwnd, true);
         }
         unsafe {
-            let _ = ShowWindow(self.hwnd, SW_SHOW);
+            let shown = if IsIconic(self.hwnd).as_bool() { SW_RESTORE } else { SW_SHOW };
+            let _ = ShowWindow(self.hwnd, shown);
         }
         windows_list::force_foreground(self.hwnd);
         if opening {

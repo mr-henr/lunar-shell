@@ -942,7 +942,8 @@ impl ControlCenter {
         let mut entries = vec![Entry::Header { icon: None, title: tr(lang, Text::SoundOutput).into(), note }];
         for (i, o) in outputs.iter().take(10).enumerate() {
             let label = if o.default { format!("{} · {}", o.name, tr(lang, Text::InUse)) } else { o.name.clone() };
-            entries.push(Entry::item(CMD_OUTPUT + i, GLYPH_SPEAKER, &label));
+            // The output in use carries a check mark, the others a speaker.
+            entries.push(Entry::item(CMD_OUTPUT + i, if o.default { GLYPH_CHECK } else { GLYPH_SPEAKER }, &label));
         }
         if !apps.is_empty() {
             entries.push(Entry::Line);
