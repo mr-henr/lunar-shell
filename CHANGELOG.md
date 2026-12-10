@@ -275,6 +275,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Control center: when Windows' privacy settings keep apps from the radios,
+  the Wi-Fi and Bluetooth tiles say so ("Allow in Settings") and open that
+  settings page, instead of "Unavailable".
 - Sign-in: Lunar waits until Explorer has finished setting up its taskbar
   (10 s after Explorer starts) before hiding it. Hiding it earlier could
   make Explorer crash, leaving a black desktop. The supervisor now starts

@@ -16,6 +16,8 @@ pub struct ControlsState {
     /// `None` when the device has no such radio.
     pub wifi: Option<bool>,
     pub bluetooth: Option<bool>,
+    /// Windows' privacy settings keep Lunar from the radios.
+    pub radios_denied: bool,
     /// Name of the network used for the internet, if connected.
     pub network: Option<String>,
     /// True when that network is Wi-Fi.
@@ -90,6 +92,7 @@ fn run(rx: Receiver<Request>, hwnd: isize, msg: u32) {
         if refresh || !set_radio.is_empty() {
             state.wifi = radios::state(RadioKind::WiFi);
             state.bluetooth = radios::state(RadioKind::Bluetooth);
+            state.radios_denied = radios::denied();
             let connection = radios::connection();
             state.wlan = connection.as_ref().is_some_and(|c| c.1);
             state.network = connection.map(|c| c.0);

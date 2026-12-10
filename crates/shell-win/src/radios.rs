@@ -16,8 +16,18 @@ impl Kind {
     }
 }
 
+static DENIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The last look at the radios was refused by Windows' privacy settings
+/// (Settings > Privacy > Radios).
+pub fn denied() -> bool {
+    DENIED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 fn radios() -> Option<Vec<Radio>> {
-    if Radio::RequestAccessAsync().ok()?.join().ok()? != RadioAccessStatus::Allowed {
+    let allowed = Radio::RequestAccessAsync().ok()?.join().ok()? == RadioAccessStatus::Allowed;
+    DENIED.store(!allowed, std::sync::atomic::Ordering::Relaxed);
+    if !allowed {
         log::warn!("radio access denied");
         return None;
     }

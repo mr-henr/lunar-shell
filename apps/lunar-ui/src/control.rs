@@ -348,14 +348,15 @@ impl ControlCenter {
         // Toggle tiles.
         let tile_w = (w - 2.0 * pad - 10.0 * s) / 2.0;
         let tile_h = TILE_H * s;
+        let no_radio = if self.state.radios_denied { Text::RadiosDenied } else { Text::NoRadio };
         let wifi_sub = match (self.state.wifi, &self.state.network) {
-            (None, _) => tr(self.lang, Text::NoRadio).to_string(),
+            (None, _) => tr(self.lang, no_radio).to_string(),
             (Some(false), _) => tr(self.lang, Text::Off).to_string(),
             (Some(true), Some(name)) if self.state.wlan => name.clone(),
             (Some(true), _) => tr(self.lang, Text::NotConnected).to_string(),
         };
         let bt_sub = match self.state.bluetooth {
-            None => tr(self.lang, Text::NoRadio),
+            None => tr(self.lang, no_radio),
             Some(true) => tr(self.lang, Text::On),
             Some(false) => tr(self.lang, Text::Off),
         };
@@ -522,6 +523,12 @@ impl ControlCenter {
             return;
         }
         match self.hit(x, y) {
+            // Windows' privacy settings keep Lunar from the radios: a
+            // click opens the page that allows it.
+            Some(Hit::WiFi | Hit::Bluetooth) if self.state.radios_denied => {
+                self.hide();
+                shell_win::launch::open("ms-settings:privacy-radios", None);
+            }
             Some(Hit::WiFi) => {
                 if let Some(on) = self.state.wifi {
                     self.state.wifi = Some(!on);
