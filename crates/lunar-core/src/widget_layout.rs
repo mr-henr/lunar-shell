@@ -22,10 +22,12 @@ pub enum WidgetKind {
     Reminders,
     Clipboard,
     Agenda,
+    /// What is playing: artwork, timeline and controls.
+    Media,
 }
 
 impl WidgetKind {
-    pub const ALL: [WidgetKind; 14] = [
+    pub const ALL: [WidgetKind; 15] = [
         WidgetKind::Weather,
         WidgetKind::Focus,
         WidgetKind::Calendar,
@@ -40,6 +42,7 @@ impl WidgetKind {
         WidgetKind::Reminders,
         WidgetKind::Clipboard,
         WidgetKind::Agenda,
+        WidgetKind::Media,
     ];
 
     /// The sizes it can be drawn at, smallest first.
@@ -47,7 +50,7 @@ impl WidgetKind {
         use WidgetSize::*;
         match self {
             WidgetKind::Weather | WidgetKind::Focus | WidgetKind::Clocks | WidgetKind::System => &[Small, Medium],
-            WidgetKind::Devices | WidgetKind::Shortcuts | WidgetKind::Clipboard => &[Small, Medium],
+            WidgetKind::Devices | WidgetKind::Shortcuts | WidgetKind::Clipboard | WidgetKind::Media => &[Small, Medium],
             WidgetKind::Photos | WidgetKind::Note => &[Small, Medium, Large],
             WidgetKind::Calendar | WidgetKind::Tasks | WidgetKind::Board => &[Medium, Large],
             WidgetKind::Reminders | WidgetKind::Agenda => &[Medium, Large],
@@ -205,6 +208,7 @@ impl Layout {
                 vec![Slot::sized(Weather, Small), Slot::sized(Focus, Small), Slot::sized(Calendar, Medium)]
             }
             Profile::Media => vec![
+                Slot::sized(Media, Medium),
                 Slot::sized(Weather, Small),
                 Slot::sized(Devices, Small),
                 Slot::sized(Photos, Large),

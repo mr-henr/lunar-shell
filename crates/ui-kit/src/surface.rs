@@ -278,6 +278,95 @@ impl Graphics {
         Ok(brush)
     }
 
+    /// A ring of `fills.len()` slices around the center of a `side` square,
+    /// between radii `inner` and `outer` (pixels), the first centered at the
+    /// top and going clockwise. Slices keep `gap` pixels between them and
+    /// have corners rounded by `corner`.
+    pub fn ring(
+        &self,
+        side: u32,
+        (inner, outer): (f32, f32),
+        gap: f32,
+        corner: f32,
+        fills: &[Color],
+    ) -> Result<CompositionSurfaceBrush> {
+        use std::f32::consts::{PI, TAU};
+        use windows::Win32::Graphics::Direct2D::Common::{
+            D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED, D2D_SIZE_F,
+        };
+        use windows::Win32::Graphics::Direct2D::{
+            D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL, D2D1_SWEEP_DIRECTION_CLOCKWISE,
+            D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
+        };
+        let n = fills.len().max(1);
+        let step = TAU / n as f32;
+        // Corner centers sit `corner` inside the slice; the outline runs
+        // `corner` around them.
+        let (r_in, r_out) = (inner + corner, (outer - corner).max(inner + corner + 1.0));
+        let inset = gap / 2.0 + corner;
+        let brush = self.draw(side, side, |dc, x, y| unsafe {
+            let factory = dc.GetFactory()?;
+            let (cx, cy) = (x + side as f32 / 2.0, y + side as f32 / 2.0);
+            // Outward along angle `a` (clockwise from the top).
+            let radial = |a: f32| (a.sin(), -a.cos());
+            let at = |r: f32, a: f32| Vector2 { x: cx + r * a.sin(), y: cy - r * a.cos() };
+            let plus = |p: Vector2, (dx, dy): (f32, f32), k: f32| Vector2 { x: p.x + dx * k, y: p.y + dy * k };
+            let arc = |point: Vector2, r: f32, clockwise: bool, large: bool| D2D1_ARC_SEGMENT {
+                point,
+                size: D2D_SIZE_F { width: r, height: r },
+                rotationAngle: 0.0,
+                sweepDirection: if clockwise {
+                    D2D1_SWEEP_DIRECTION_CLOCKWISE
+                } else {
+                    D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE
+                },
+                arcSize: if large { D2D1_ARC_SIZE_LARGE } else { D2D1_ARC_SIZE_SMALL },
+            };
+            for (i, fill) in fills.iter().enumerate() {
+                let mid = step * i as f32;
+                let (b0, b1) = (mid - step / 2.0, mid + step / 2.0);
+                let off = |r: f32| (inset / r).clamp(-1.0, 1.0).asin();
+                let (o0, o1) = (b0 + off(r_out), b1 - off(r_out));
+                let (i0, i1) = (b0 + off(r_in), b1 - off(r_in));
+                if i1 <= i0 || o1 <= o0 {
+                    continue;
+                }
+                // Side normals: past the end (clockwise) and before the start.
+                let n_end = (b1.cos(), b1.sin());
+                let n_start = (-b0.cos(), -b0.sin());
+                let (po0, po1, pi0, pi1) = (at(r_out, o0), at(r_out, o1), at(r_in, i0), at(r_in, i1));
+                let inward = |a: f32| {
+                    let (dx, dy) = radial(a);
+                    (-dx, -dy)
+                };
+                let path = factory.CreatePathGeometry()?;
+                let sink = path.Open()?;
+                sink.BeginFigure(plus(po0, radial(o0), corner), D2D1_FIGURE_BEGIN_FILLED);
+                sink.AddArc(&arc(plus(po1, radial(o1), corner), r_out + corner, true, o1 - o0 > PI));
+                sink.AddArc(&arc(plus(po1, n_end, corner), corner, true, false));
+                sink.AddLine(plus(pi1, n_end, corner));
+                sink.AddArc(&arc(plus(pi1, inward(i1), corner), corner, true, false));
+                sink.AddArc(&arc(plus(pi0, inward(i0), corner), (r_in - corner).max(0.5), false, i1 - i0 > PI));
+                sink.AddArc(&arc(plus(pi0, n_start, corner), corner, true, false));
+                sink.AddLine(plus(po0, n_start, corner));
+                sink.AddArc(&arc(plus(po0, radial(o0), corner), corner, true, false));
+                sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                sink.Close()?;
+                let color = D2D1_COLOR_F {
+                    r: fill.R as f32 / 255.0,
+                    g: fill.G as f32 / 255.0,
+                    b: fill.B as f32 / 255.0,
+                    a: fill.A as f32 / 255.0,
+                };
+                let paint = dc.CreateSolidColorBrush(&color, None)?;
+                dc.FillGeometry(&path, &paint, None);
+            }
+            Ok(())
+        })?;
+        brush.SetStretch(CompositionStretch::None)?;
+        Ok(brush)
+    }
+
     /// Creates a `width` x `height` surface, lets `paint` draw on it with
     /// Direct2D (origin passed as x, y) and returns a brush showing it.
     pub fn draw(

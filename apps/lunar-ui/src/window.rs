@@ -247,6 +247,8 @@ struct App {
     do_not_disturb: bool,
     /// The launcher's clipboard count last handed to the widgets.
     clips_seen: u64,
+    /// The island's media update last handed to the widgets.
+    media_seen: u64,
     /// Lunar's own Do Not Disturb, from the control center.
     lunar_quiet: bool,
     /// The bell asked for the notification list; it shows once it arrives.
@@ -387,6 +389,11 @@ impl App {
                 }
             }
             WM_APPBAR => d.on_appbar_notify(wparam.0 as u32, lparam),
+            // Battery saver on or off changes whether Windows blurs behind
+            // the glass (see `prefs::blur_available`).
+            windows::Win32::UI::WindowsAndMessaging::WM_POWERBROADCAST => {
+                crate::theme::refresh();
+            }
             WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SETTINGCHANGE => {
                 if msg == WM_SETTINGCHANGE {
                     // Light or dark mode, the accent, transparency or
@@ -501,6 +508,18 @@ impl App {
         self.dock.set_live(self.widgets.dock_live());
         if self.dock.take_widgets_request() {
             self.toggle_widgets();
+        }
+        if let Some(island) = self.island.as_mut() {
+            if island.media_revision() != self.media_seen {
+                self.media_seen = island.media_revision();
+                self.widgets.set_media(island.media().cloned());
+            }
+            for action in self.widgets.take_media_actions() {
+                match action {
+                    crate::widgets::MediaAction::Command(c) => island.media_command(c),
+                    crate::widgets::MediaAction::Source => island.show_media_source(),
+                }
+            }
         }
         if self.launcher.clip_changes() != self.clips_seen {
             self.clips_seen = self.launcher.clip_changes();
@@ -1064,6 +1083,7 @@ pub fn run() -> Result<i32> {
         background: false,
         do_not_disturb: false,
         clips_seen: u64::MAX,
+        media_seen: u64::MAX,
         lunar_quiet: false,
         notifications_pending: false,
         smoke: crate::smoke::Smoke::from_args(),

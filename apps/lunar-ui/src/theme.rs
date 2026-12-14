@@ -37,6 +37,7 @@ fn recompute(prefs: shell_win::prefs::Prefs) {
         animations: prefs.animations,
         high_contrast: prefs.high_contrast,
         accent: system,
+        blur: prefs.blur,
     };
     let look = resolve(&cfg, &sys);
     LOOK.with(|l| l.set(look));

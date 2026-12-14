@@ -104,6 +104,9 @@ pub struct System {
     pub animations: bool,
     pub high_contrast: bool,
     pub accent: Option<(u8, u8, u8)>,
+    /// Windows blurs behind windows now (not in battery saver or a remote
+    /// session).
+    pub blur: bool,
 }
 
 /// The look every surface uses, resolved from `[theme]` and the system.
@@ -148,8 +151,9 @@ pub fn resolve(cfg: &crate::config::ThemeConfig, sys: &System) -> Look {
         }
     };
     // Transparency effects off is an accessibility choice: solid glass
-    // with any theme.
-    if !sys.transparency {
+    // with any theme. Without the blur behind (battery saver, remote
+    // desktop) glass would show black, and `solid` asks for it always.
+    if !sys.transparency || !sys.blur || cfg.solid {
         look.glass = OPAQUE;
     }
     if sys.high_contrast {
@@ -202,7 +206,18 @@ mod tests {
     }
 
     fn sys(light: bool, transparency: bool) -> System {
-        System { light, transparency, animations: true, high_contrast: false, accent: Some((0, 120, 215)) }
+        System { light, transparency, animations: true, high_contrast: false, accent: Some((0, 120, 215)), blur: true }
+    }
+
+    #[test]
+    fn no_blur_or_solid_setting_makes_glass_opaque() {
+        let cfg = crate::config::ThemeConfig::default();
+        let mut s = sys(false, true);
+        assert!(scale_alpha(170, resolve(&cfg, &s).glass) < 255);
+        s.blur = false;
+        assert_eq!(scale_alpha(90, resolve(&cfg, &s).glass), 255, "battery saver: solid");
+        let solid = crate::config::ThemeConfig { solid: true, ..Default::default() };
+        assert_eq!(scale_alpha(90, resolve(&solid, &sys(false, true)).glass), 255);
     }
 
     #[test]

@@ -32,7 +32,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, KillTimer, PostMessageW, SetTimer, SetWindowPos, ShowWindow, HWND_BOTTOM, HWND_NOTOPMOST,
     HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE,
-    WM_ACTIVATEAPP, WM_APP, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_ACTIVATEAPP, WM_APP, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVING,
     WM_RBUTTONUP, WM_TIMER,
 };
 use windows::UI::Composition::{CompositionSurfaceBrush, ContainerVisual, SpriteVisual};
@@ -56,6 +56,10 @@ const REMIND_MS: u32 = 30_000;
 const TIMER_SYSTEM: usize = 67;
 const SYSTEM_MS: u32 = 2_000;
 const SYSTEM_SAMPLES: usize = 40;
+/// Moves the Music widget's timeline while something plays.
+const TIMER_MEDIA: usize = 68;
+/// How near an edge (logical pixels) the widgets snap to it.
+const SNAP: f32 = 18.0;
 /// Device batteries are read again this often while the widgets show.
 const DEVICES_MS: u32 = 5 * 60_000;
 const FOCUS_POLL_MS: u32 = 150;
@@ -146,6 +150,11 @@ enum Hit {
     AddShortcut,
     Clip(usize),
     AgendaField,
+    MediaPrevious,
+    MediaPlay,
+    MediaNext,
+    MediaSeek,
+    MediaSource,
     City,
     PomodoroToggle,
     PomodoroReset,
@@ -298,6 +307,22 @@ pub struct Widgets {
     agenda_at: Option<Instant>,
     agenda_busy: bool,
     agenda_error: Option<Text>,
+    /// Music widget: what plays (from the island's media reader), its
+    /// artwork and app icon, the timeline drawn last, and clicks for the
+    /// host to pass on.
+    media: Option<shell_win::media::MediaInfo>,
+    media_art: Option<(u64, CompositionSurfaceBrush)>,
+    media_icon: Option<(String, Option<CompositionSurfaceBrush>, String)>,
+    media_bar: (f32, f32),
+    media_actions: Vec<MediaAction>,
+    media_ticking: bool,
+}
+
+/// A press in the Music widget, carried out by the island's media reader.
+pub enum MediaAction {
+    Command(shell_win::media::Command),
+    /// Bring the playing app to the front.
+    Source,
 }
 
 fn phase_text(phase: Phase) -> Text {
@@ -440,6 +465,12 @@ impl Widgets {
             agenda_at: None,
             agenda_busy: false,
             agenda_error: None,
+            media: None,
+            media_art: None,
+            media_icon: None,
+            media_bar: (0.0, 0.0),
+            media_actions: Vec::new(),
+            media_ticking: false,
         };
         widgets.apply_tint();
         unsafe {
@@ -655,6 +686,7 @@ impl Widgets {
             let _ = ShowWindow(self.hwnd, SW_HIDE);
         }
         self.system_timer();
+        self.media_timer();
     }
 
     fn check_focus(&mut self) {
@@ -1193,6 +1225,37 @@ impl Widgets {
             }
             (Some(Hit::ReminderField), _) => self.focus(Field::Reminder),
             (Some(Hit::AgendaField), _) => self.focus(Field::CalendarUrl),
+            (Some(Hit::MediaPrevious), false) => {
+                self.media_actions.push(MediaAction::Command(shell_win::media::Command::Previous));
+            }
+            (Some(Hit::MediaPlay), false) => {
+                if let Some(m) = self.media.as_mut() {
+                    // Show the change at once; the player confirms it.
+                    m.position_ms = m.position_now();
+                    m.read_at = Some(Instant::now());
+                    m.playing = !m.playing;
+                }
+                self.media_actions.push(MediaAction::Command(shell_win::media::Command::PlayPause));
+            }
+            (Some(Hit::MediaNext), false) => {
+                self.media_actions.push(MediaAction::Command(shell_win::media::Command::Next));
+            }
+            (Some(Hit::MediaSeek), false) => {
+                let (bx, bw) = self.media_bar;
+                if let Some(m) = self.media.as_mut().filter(|m| m.duration_ms > 0) {
+                    let at = ((x - bx) / bw.max(1.0)).clamp(0.0, 1.0);
+                    let ms = (f64::from(at) * m.duration_ms as f64) as u64;
+                    m.position_ms = ms;
+                    m.read_at = Some(Instant::now());
+                    self.media_actions.push(MediaAction::Command(shell_win::media::Command::Seek(ms)));
+                }
+            }
+            (Some(Hit::MediaSource), false) => {
+                self.media_actions.push(MediaAction::Source);
+                if !self.on_desktop() {
+                    self.hide();
+                }
+            }
             (Some(Hit::Reminder(id)), true) => {
                 self.data.reminders.retain(|r| r.id != id);
                 self.save();
@@ -1655,6 +1718,7 @@ impl Widgets {
 
     fn render(&mut self) {
         self.system_timer();
+        self.media_timer();
         if let Err(e) = self.try_render() {
             log::warn!("widgets: {e}");
         }
@@ -1840,6 +1904,7 @@ impl Widgets {
             WidgetKind::Reminders => self.reminders_card(x, y, w, size),
             WidgetKind::Clipboard => self.clipboard_card(x, y, w, size),
             WidgetKind::Agenda => self.agenda_card(x, y, w, size),
+            WidgetKind::Media => self.media_card(x, y, w, size),
         }
     }
 
@@ -3016,6 +3081,193 @@ impl Widgets {
         crate::dock::LiveTiles { weather, focus }
     }
 
+    /// New media state from the island's reader.
+    pub fn set_media(&mut self, media: Option<shell_win::media::MediaInfo>) {
+        self.media = media;
+        if self.visible && self.data.layout.page().contains(WidgetKind::Media) {
+            self.render();
+        }
+    }
+
+    /// Presses in the Music widget, once.
+    pub fn take_media_actions(&mut self) -> Vec<MediaAction> {
+        std::mem::take(&mut self.media_actions)
+    }
+
+    /// Ticks the timeline once a second while it shows and plays.
+    fn media_timer(&mut self) {
+        let want = self.visible
+            && self.media.as_ref().is_some_and(|m| m.playing && m.duration_ms > 0)
+            && self.data.layout.page().contains(WidgetKind::Media);
+        if want == self.media_ticking {
+            return;
+        }
+        self.media_ticking = want;
+        unsafe {
+            if want {
+                SetTimer(Some(self.hwnd), TIMER_MEDIA, 1000, None);
+            } else {
+                let _ = KillTimer(Some(self.hwnd), TIMER_MEDIA);
+            }
+        }
+    }
+
+    /// The icon of the playing app and its name. For a browser, the site
+    /// in its window title (YouTube, YouTube Music) names the source.
+    fn media_source(
+        &mut self,
+        media: &shell_win::media::MediaInfo,
+        px: u32,
+    ) -> (Option<CompositionSurfaceBrush>, String) {
+        if let Some((id, brush, name)) = &self.media_icon {
+            if *id == media.app_id {
+                return (brush.clone(), name.clone());
+            }
+        }
+        let id = media.app_id.to_lowercase();
+        let stem = id.strip_suffix(".exe").unwrap_or(&id).to_string();
+        let window = windows_list::enumerate().into_iter().find(|w| {
+            let exe = std::path::Path::new(&w.exe_path)
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_lowercase())
+                .unwrap_or_default();
+            !exe.is_empty() && exe != "applicationframehost" && (exe == stem || id.contains(&exe))
+        });
+        let pixels = window
+            .as_ref()
+            .and_then(|w| shell_win::icons::for_path(&w.exe_path))
+            .or_else(|| shell_win::icons::for_shell_item(&format!("shell:AppsFolder\\{}", media.app_id), 64));
+        let brush = pixels.and_then(|i| self.comp.graphics.image_brush(i.width, i.height, &i.bgra, px).ok());
+        let mut name = media.app_name();
+        if let Some(w) = &window {
+            let title = w.title.to_lowercase();
+            if title.contains("youtube music") {
+                name = "YouTube Music".into();
+            } else if title.contains("youtube") {
+                name = "YouTube".into();
+            }
+        }
+        self.media_icon = Some((media.app_id.clone(), brush.clone(), name.clone()));
+        (brush, name)
+    }
+
+    /// What is playing: artwork, title, the app it comes from, a timeline
+    /// to click and the controls.
+    fn media_card(&mut self, x: f32, y: f32, w: f32, size: WidgetSize) -> Result<f32> {
+        let s = self.scale;
+        let p = CARD_PAD * s;
+        let lang = self.lang;
+        let max = w - 2.0 * p;
+        let wide = size == WidgetSize::Medium;
+        let h = if wide { 132.0 * s } else { TOP_H * s };
+        self.rect(x, y, w, h, 14.0 * s, card_color())?;
+        let Some(media) = self.media.clone() else {
+            self.header(tr(lang, Text::MediaWidget), x + p, y + p, max)?;
+            let top = y + p + self.head(26.0);
+            self.text(tr(lang, Text::NothingPlaying), Style(TEXT_FONT, 12.5, Weight::SemiBold, 200), max, x + p, top)?;
+            let hint = Style(TEXT_FONT, 11.0, Weight::Regular, 150);
+            self.text_box(tr(lang, Text::NothingPlayingHint), hint, max, Some(40.0 * s), x + p, top + 20.0 * s)?;
+            return Ok(h);
+        };
+        // Artwork, square, cropped from wide video thumbnails.
+        let art = if wide { h - 2.0 * p } else { 52.0 * s };
+        let key = media.artwork.as_ref().map_or(0, |a| a.key);
+        if self.media_art.as_ref().is_none_or(|(k, _)| *k != key) {
+            self.media_art = media.artwork.as_ref().and_then(|a| {
+                let out_h = (96.0 * s) as u32;
+                let out_w = out_h * a.size / a.height.max(1);
+                let brush = self.comp.graphics.image_brush_sized(a.size, a.height, &a.bgra, out_w, out_h).ok()?;
+                let _ = brush.SetStretch(windows::UI::Composition::CompositionStretch::UniformToFill);
+                Some((key, brush))
+            });
+        }
+        let (ax, ay) = (x + p, y + p);
+        self.rect(ax, ay, art, art, 10.0 * s, crate::theme::ink(30))?;
+        match self.media_art.clone() {
+            Some((_, brush)) => {
+                let sprite = self.pool.sprite(&self.comp)?;
+                sprite.SetBrush(&brush)?;
+                sprite.SetSize(Vector2 { x: art, y: art })?;
+                sprite.SetOffset(Vector3 { x: ax.round(), y: ay.round(), z: 0.0 })?;
+            }
+            None => {
+                let gs = Style(ICON_FONT, 20.0, Weight::Regular, 200);
+                let (gw, gh) = self.measure("\u{E8D6}", gs, art)?;
+                self.text("\u{E8D6}", gs, art, ax + (art - gw) / 2.0, ay + (art - gh) / 2.0)?;
+            }
+        }
+        // Title, artist and the source app beside the artwork.
+        let tx = ax + art + 12.0 * s;
+        let text_w = x + w - p - tx;
+        let mut ty = ay;
+        let (_, th) = self.text(&media.title, Style(TEXT_FONT, 13.0, Weight::SemiBold, 240), text_w, tx, ty)?;
+        ty += th;
+        if !media.artist.is_empty() {
+            let (_, ah) = self.text(&media.artist, Style(TEXT_FONT, 11.5, Weight::Regular, 180), text_w, tx, ty)?;
+            ty += ah;
+        }
+        let icon = (16.0 * s).round();
+        let (brush, name) = self.media_source(&media, icon as u32);
+        ty += 4.0 * s;
+        let mut nx = tx;
+        if let Some(b) = brush {
+            let sprite = self.pool.sprite(&self.comp)?;
+            sprite.SetBrush(&b)?;
+            sprite.SetSize(Vector2 { x: icon, y: icon })?;
+            sprite.SetOffset(Vector3 { x: tx.round(), y: ty.round(), z: 0.0 })?;
+            nx += icon + 6.0 * s;
+        }
+        let ns = Style(TEXT_FONT, 10.5, Weight::Regular, 160);
+        let (nw, nh) = self.text(&name, ns, (x + w - p - nx).max(1.0), nx, ty + 1.0 * s)?;
+        self.hits.push((tx, ty - 2.0 * s, nx + nw + 4.0 * s, ty + icon.max(nh) + 2.0 * s, Hit::MediaSource));
+
+        // Timeline and controls: under the text (medium) or across the card
+        // under the artwork (small).
+        let (lx, lw) = if wide { (tx, text_w) } else { (x + p, max) };
+        let btn = 28.0 * s;
+        let controls_y = y + h - p - btn;
+        let bar_y = controls_y - 12.0 * s;
+        if media.duration_ms > 0 {
+            let at = media.position_now() as f32 / media.duration_ms as f32;
+            self.rect(lx, bar_y, lw, 4.0 * s, 2.0 * s, crate::theme::ink(40))?;
+            self.rect(lx, bar_y, (lw * at).max(4.0 * s), 4.0 * s, 2.0 * s, crate::theme::ink(230))?;
+            self.media_bar = (lx, lw);
+            self.hits.push((lx, bar_y - 8.0 * s, lx + lw, bar_y + 12.0 * s, Hit::MediaSeek));
+            if wide {
+                let ts = Style(TEXT_FONT, 10.0, Weight::Regular, 150);
+                let left = clock(media.position_now());
+                let right = clock(media.duration_ms);
+                let (rw, _) = self.measure(&right, ts, lw)?;
+                self.text(&left, ts, lw, lx, controls_y + 8.0 * s)?;
+                self.text(&right, ts, lw, lx + lw - rw, controls_y + 8.0 * s)?;
+            }
+        }
+        let play = if media.playing { GLYPH_PAUSE } else { GLYPH_PLAY };
+        let buttons = [
+            ('\u{E892}', Hit::MediaPrevious, media.can_previous),
+            (play, Hit::MediaPlay, media.can_play_pause),
+            ('\u{E893}', Hit::MediaNext, media.can_next),
+        ];
+        let total = 3.0 * btn + 16.0 * s;
+        let mut bx = lx + (lw - total) / 2.0;
+        for (glyph, hit, enabled) in buttons {
+            let g = glyph.to_string();
+            if hit == Hit::MediaPlay {
+                self.rect(bx, controls_y, btn, btn, btn / 2.0, crate::theme::ink(230))?;
+                self.text_dark(&g, 12.0, bx + 8.0 * s, controls_y + 7.0 * s)?;
+            } else {
+                let gs = Style(ICON_FONT, 12.0, Weight::Regular, if enabled { 230 } else { 90 });
+                let (gw, gh) = self.measure(&g, gs, btn)?;
+                self.text(&g, gs, btn, bx + (btn - gw) / 2.0, controls_y + (btn - gh) / 2.0)?;
+            }
+            if enabled {
+                self.hits.push((bx, controls_y, bx + btn, controls_y + btn, hit));
+            }
+            bx += btn + 8.0 * s;
+        }
+        Ok(h)
+    }
+
     /// The launcher's clipboard history changed.
     pub fn set_clips(&mut self, clips: Vec<String>) {
         if clips != self.clips {
@@ -3256,6 +3508,22 @@ impl Widgets {
             WM_TIMER if wparam.0 == TIMER_FOCUS => self.check_focus(),
             WM_TIMER if wparam.0 == TIMER_REMIND => self.check_reminders(),
             WM_TIMER if wparam.0 == TIMER_SYSTEM => self.sample_system(),
+            WM_TIMER if wparam.0 == TIMER_MEDIA => self.render(),
+            // Dragged on the desktop: the edges of the work area (the screen
+            // less the top bar and the dock) pull the widgets in.
+            WM_MOVING if self.on_desktop() => {
+                // SAFETY: WM_MOVING carries the proposed window RECT.
+                let r = unsafe { &mut *(lparam.0 as *mut windows::Win32::Foundation::RECT) };
+                let (x, y) = snap(
+                    (r.left, r.top, r.right - r.left, r.bottom - r.top),
+                    Self::work_area(),
+                    (SNAP * self.scale) as i32,
+                    (8.0 * self.scale) as i32,
+                );
+                let (w, h) = (r.right - r.left, r.bottom - r.top);
+                *r = windows::Win32::Foundation::RECT { left: x, top: y, right: x + w, bottom: y + h };
+                return Some(LRESULT(1));
+            }
             WM_TIMER if wparam.0 == TIMER_POMODORO => self.on_pomodoro_tick(),
             WM_TIMER if wparam.0 == TIMER_WEATHER => {
                 self.refresh_weather();
@@ -3368,6 +3636,7 @@ fn kind_text(kind: WidgetKind) -> Text {
         WidgetKind::Reminders => Text::RemindersWidget,
         WidgetKind::Clipboard => Text::ClipboardWidget,
         WidgetKind::Agenda => Text::AgendaWidget,
+        WidgetKind::Media => Text::MediaWidget,
     }
 }
 
@@ -3410,4 +3679,41 @@ fn bullets(note: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Where a window at `(x, y, w, h)` lands when an edge of `work` is within
+/// `reach` pixels: it keeps `gap` pixels from that edge.
+fn snap(
+    (x, y, w, h): (i32, i32, i32, i32),
+    work: windows::Win32::Foundation::RECT,
+    reach: i32,
+    gap: i32,
+) -> (i32, i32) {
+    let pull = |pos: i32, size: i32, low: i32, high: i32| {
+        if (pos - (low + gap)).abs() <= reach {
+            low + gap
+        } else if (pos + size - (high - gap)).abs() <= reach {
+            high - gap - size
+        } else {
+            pos
+        }
+    };
+    (pull(x, w, work.left, work.right), pull(y, h, work.top, work.bottom))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::Foundation::RECT;
+
+    #[test]
+    fn widgets_snap_to_near_edges_only() {
+        let work = RECT { left: 0, top: 38, right: 1366, bottom: 700 };
+        // Near the right and top edges: pulled in, 8 px from each.
+        assert_eq!(snap((950, 50, 400, 300), work, 18, 8), (958, 46));
+        // Near the left and bottom edges.
+        assert_eq!(snap((-5, 390, 400, 300), work, 18, 8), (8, 392));
+        // In the middle: left where it is.
+        assert_eq!(snap((500, 200, 400, 300), work, 18, 8), (500, 200));
+    }
 }

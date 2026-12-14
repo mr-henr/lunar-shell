@@ -114,6 +114,7 @@ pub const SECTIONS: &[Section] = &[
         title: w("Appearance", "Aparência"),
         rows: &[
             toggle("theme.follow_windows", w("Integrated with Windows", "Integrado ao Windows")),
+            toggle("theme.solid", w("Solid surfaces (no glass)", "Superfícies sólidas (sem vidro)")),
             number("theme.glass", w("Glass strength", "Intensidade do vidro"), 0.2, 2.0, 0.1),
             choice(
                 "theme.tint",

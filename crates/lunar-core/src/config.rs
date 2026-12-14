@@ -461,11 +461,15 @@ pub struct ThemeConfig {
     /// accent color and transparency effects, ignoring `accent`, `tint` and
     /// `glass`.
     pub follow_windows: bool,
+    /// Solid surfaces instead of glass, for PCs where the blur behind shows
+    /// black. Lunar already does this on its own with transparency effects
+    /// off, battery saver on and in remote desktop sessions.
+    pub solid: bool,
 }
 
 impl Default for ThemeConfig {
     fn default() -> Self {
-        Self { accent: "auto".into(), glass: 1.0, tint: "default".into(), follow_windows: false }
+        Self { accent: "auto".into(), glass: 1.0, tint: "default".into(), follow_windows: false, solid: false }
     }
 }
 

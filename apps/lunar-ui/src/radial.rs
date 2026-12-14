@@ -64,7 +64,6 @@ enum State {
 }
 
 struct Slot {
-    bg: Rounded,
     label: SpriteVisual,
 }
 
@@ -78,6 +77,10 @@ pub struct Radial {
     content: ContainerVisual,
     glass: Glass,
     hub: Rounded,
+    /// The slices, drawn as one picture; redrawn when the targets, the
+    /// hovered slice or the size change.
+    ring_sprite: SpriteVisual,
+    ring_key: (usize, Option<usize>, u32),
     hub_icon: SpriteVisual,
     hub_text: SpriteVisual,
     slots: Vec<Slot>,
@@ -125,10 +128,11 @@ impl Radial {
             layer.Children()?.InsertAtTop(&v)?;
             Ok(v)
         };
+        // Below the labels and the hub.
+        let ring_sprite = sprite()?;
         let mut slots = Vec::new();
         for _ in 0..MAX_SLOTS {
-            let bg = Rounded::filled_ink(c, &layer, 20)?;
-            slots.push(Slot { bg, label: sprite()? });
+            slots.push(Slot { label: sprite()? });
         }
         let hub = Rounded::filled_ink(c, &layer, 26)?;
         let (hub_icon, hub_text) = (sprite()?, sprite()?);
@@ -147,6 +151,8 @@ impl Radial {
             content,
             glass,
             hub,
+            ring_sprite,
+            ring_key: (0, None, 0),
             hub_icon,
             hub_text,
             slots,
@@ -238,6 +244,8 @@ impl Radial {
     }
 
     fn open(&mut self) {
+        // Drawn again each time, so a new accent color shows.
+        self.ring_key = (0, None, 0);
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_ARM);
         }
@@ -421,23 +429,30 @@ impl Radial {
 
         let ring = self.ring();
         let n = self.targets.len();
-        // Slot circles fit between the hub and the rim and never touch.
         let band = ring.outer - ring.inner;
-        let chord =
-            if n > 1 { 2.0 * (ring.inner + band / 2.0) * (std::f32::consts::PI / n as f32).sin() } else { band };
-        let d = (band - 10.0 * s).min(chord - 8.0 * s).max(24.0 * s);
+        // The slices: rounded arcs with a gap between them; the hovered one
+        // lights up whole.
+        let key = (n, self.hover, self.side as u32);
+        if key != self.ring_key {
+            self.ring_key = key;
+            let fills: Vec<_> = (0..n)
+                .map(|i| if self.hover == Some(i) { crate::theme::accent(235) } else { crate::theme::ink(24) })
+                .collect();
+            let side = self.side.ceil() as u32;
+            let radii = (ring.inner + 2.0 * s, ring.outer - 5.0 * s);
+            let brush = self.comp.graphics.ring(side, radii, 5.0 * s, (band / 6.0).min(10.0 * s), &fills)?;
+            self.ring_sprite.SetBrush(&brush)?;
+            self.ring_sprite.SetSize(Vector2 { x: side as f32, y: side as f32 })?;
+            self.ring_sprite.SetOffset(Vector3 { x: 0.0, y: 0.0, z: 0.0 })?;
+        }
         for (i, slot) in self.slots.iter().enumerate() {
             let visible = i < n;
-            slot.bg.visual.SetIsVisible(visible)?;
             slot.label.SetIsVisible(visible)?;
             if !visible {
                 continue;
             }
             let (cx, cy) = ring.center_of(i);
             let (x, y) = (half + cx, half + cy);
-            let color = if self.hover == Some(i) { crate::theme::accent(235) } else { crate::theme::ink(22) };
-            slot.bg.set_color(&self.comp.compositor, color)?;
-            slot.bg.set_rect(x - d / 2.0, y - d / 2.0, d, d, d / 2.0)?;
             let (lw, lh) = self.text(&slot.label, self.targets[i].label(), TEXT_FONT, 13.0, 245)?;
             slot.label.SetOffset(Vector3 { x: (x - lw / 2.0).round(), y: (y - lh / 2.0).round(), z: 0.0 })?;
         }

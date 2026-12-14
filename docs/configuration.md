@@ -37,13 +37,17 @@ Look shared by every surface. Changes apply live.
 | `accent` | `"auto"` \| `"#RRGGBB"` | `"auto"` | | Accent for toggles, sliders, the converter's hover and the kanban "doing" column. `auto` follows the Windows accent color (very dark accents are lifted for contrast); an invalid value falls back to blue `#4C8DFF` |
 | `tint` | `"default"` \| preset \| `"#RRGGBB"` | `"default"` | | Glass color for every surface. `default` keeps each surface's own `tint`; presets are `graphite`, `midnight`, `plum`, `forest` and `espresso` |
 | `glass` | number | `1.0` | 0.2 to 2.0 | Glass tint strength for every surface: lower is clearer, higher is more solid. Multiplies each surface's own `tint_opacity`. The blur itself comes from Windows and does not change |
+| `solid` | bool | `false` | | Solid surfaces instead of glass, for PCs where the blur behind the panels shows black |
 | `follow_windows` | bool | `false` | | *Integrated with Windows*: light or dark glass and text follow the Windows app mode, the accent follows the system accent and turning transparency effects off makes the glass solid. Overrides `accent`, `tint` and `glass` while on; follows changes live |
 
 Whatever `follow_windows` says, Lunar always respects two Windows settings:
 when **animation effects** are off (Settings > Accessibility > Visual
 effects, or *Animate controls and elements inside windows* in Performance
 Options) nothing in Lunar animates and the live wallpaper holds a still
-frame; a **high contrast** theme makes every glass surface opaque.
+frame; a **high contrast** theme makes every glass surface opaque. Glass
+also turns solid on its own while **battery saver** is on and in a
+**remote desktop** session, where Windows stops blurring behind windows
+and the glass would show black.
 
 ## `[wallpaper]`
 
@@ -359,6 +363,12 @@ interval, size, remove).
   left"). A notice appears when one comes due; right click removes it.
 - **Clipboard**: the newest copied texts from the clipboard history; a
   click copies one again.
+- **Music**: what plays in any app that shows in Windows' media controls
+  (Spotify, browsers, players): artwork, title, artist, the app it comes
+  from (YouTube or YouTube Music when the browser's window says so), a
+  timeline to click and the controls. A click on the app name brings it
+  forward. It uses the dynamic island's media reader, so the island's
+  media must be on (`[island] show_media`).
 - **Agenda**: the next 14 days of a calendar, read from its secret iCal
   address, with no sign-in: in Google Calendar, *Settings › (your
   calendar) › Secret address in iCal format*; in Outlook, *Settings ›
@@ -373,7 +383,8 @@ In edit mode the palette button next to **Done** picks the panel's color
 (the theme's, or graphite, midnight, plum, forest, espresso), whether the
 panel opens on the left or the right, and whether the widgets stay on the
 desktop. On the desktop, drag any empty part of the widgets (between cards
-or beside the tabs) to place them anywhere; **Back to the default place**
+or beside the tabs) to place them anywhere; near an edge of the screen,
+the top bar or the dock they snap to it. **Back to the default place**
 returns them to the right. Each widget's right-click menu has **Compact**,
 which drops its title.
 
@@ -412,7 +423,8 @@ tasks, notes, cards, shortcuts, reminders and city are saved to
 ## `[converter]`
 
 Drag one or more files with **Ctrl** held (before or during the drag) and a
-ring opens under the pointer with the formats they can become. Drop on a
+ring of glass slices opens under the pointer with the formats they can
+become; the slice under the pointer lights up. Drop on a
 format to convert; drop in the middle, or move out of the ring, to carry on
 with a normal drag. Converted files are written next to the originals with
 the new extension, adding " (2)", " (3)"... instead of overwriting.

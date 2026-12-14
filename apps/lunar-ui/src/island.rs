@@ -171,6 +171,7 @@ pub struct Island {
     /// Notifications waiting to be shown; the first one is on screen.
     toasts: std::collections::VecDeque<Toast>,
     media_service: Option<MediaService>,
+    media_revision: u64,
     volume: Option<Volume>,
     media: Option<MediaInfo>,
     art_key: u64,
@@ -324,6 +325,7 @@ impl Island {
             notifications: None,
             toasts: std::collections::VecDeque::new(),
             media_service: None,
+            media_revision: 0,
             volume: None,
             media: None,
             art_key: 0,
@@ -1373,7 +1375,30 @@ impl Island {
         Ok(())
     }
 
+    /// What is playing, for the Music widget.
+    pub fn media(&self) -> Option<&MediaInfo> {
+        self.media.as_ref()
+    }
+
+    /// Counts media updates, so the widgets know when to read again.
+    pub fn media_revision(&self) -> u64 {
+        self.media_revision
+    }
+
+    /// A control pressed in the Music widget.
+    pub fn media_command(&mut self, command: Command) {
+        if let Some(service) = &self.media_service {
+            service.send(command);
+        }
+    }
+
+    /// Brings the playing app to the front (the Music widget's source).
+    pub fn show_media_source(&self) {
+        self.activate_source();
+    }
+
     fn on_media(&mut self, media: Option<MediaInfo>) {
+        self.media_revision += 1;
         let had = self.media.is_some();
         // Only the timeline moved: no need to redraw the whole card.
         let strip = |m: &MediaInfo| MediaInfo { position_ms: 0, read_at: None, ..m.clone() };

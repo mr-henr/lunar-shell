@@ -27,6 +27,16 @@ All notable changes to this project are documented here. The format follows
   the desktop dragged anywhere, and a compact look per widget (no title).
 - Weather and focus as small widgets on the dock (right-click the dock to
   add them); a click opens the widgets panel.
+- Music widget, on the panel or the desktop: artwork, title and artist,
+  the app it plays in (YouTube and YouTube Music named from the browser's
+  window), a timeline to click and the controls.
+- The file converter's ring is made of rounded glass slices with gaps;
+  the slice under the pointer lights up whole.
+- Widgets dragged on the desktop snap to the screen edges, the top bar
+  and the dock.
+- Panels turn solid instead of showing black where Windows stops blurring
+  behind them (battery saver, remote desktop), and `[theme] solid` asks
+  for solid surfaces always.
 - Agenda widget: the next 14 days of a Google or Outlook calendar, from
   its secret iCal address (no sign-in, read-only), with repeating events,
   changed and cancelled occurrences, and the event under way marked.

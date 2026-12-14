@@ -21,11 +21,14 @@ pub struct Prefs {
     /// A high contrast theme is active.
     pub high_contrast: bool,
     pub accent: Option<(u8, u8, u8)>,
+    /// Windows can blur behind Lunar's glass: off with battery saver on
+    /// and in remote desktop sessions, where the backdrop shows black.
+    pub blur: bool,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { light: false, transparency: true, animations: true, high_contrast: false, accent: None }
+        Self { light: false, transparency: true, animations: true, high_contrast: false, accent: None, blur: true }
     }
 }
 
@@ -65,5 +68,24 @@ pub fn read() -> Prefs {
     let settings_anim = ui.as_ref().and_then(|u| u.AnimationsEnabled().ok()).unwrap_or(true);
     let client_anim = spi_bool(SPI_GETCLIENTAREAANIMATION).unwrap_or(true);
     let accent = ui.as_ref().and_then(|u| u.GetColorValue(UIColorType::Accent).ok()).map(|c| (c.R, c.G, c.B));
-    Prefs { light, transparency, animations: settings_anim && client_anim, high_contrast: high_contrast(), accent }
+    Prefs {
+        light,
+        transparency,
+        animations: settings_anim && client_anim,
+        high_contrast: high_contrast(),
+        accent,
+        blur: blur_available(),
+    }
+}
+
+/// False while battery saver is on or in a remote desktop session: Windows
+/// stops blurring behind windows then, and glass over the missing backdrop
+/// looks black.
+fn blur_available() -> bool {
+    use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_REMOTESESSION};
+    let mut st = SYSTEM_POWER_STATUS::default();
+    let saver = unsafe { GetSystemPowerStatus(&mut st) }.is_ok() && st.SystemStatusFlag & 1 != 0;
+    let remote = unsafe { GetSystemMetrics(SM_REMOTESESSION) } != 0;
+    !saver && !remote
 }
