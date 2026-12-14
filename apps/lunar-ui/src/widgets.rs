@@ -316,6 +316,9 @@ pub struct Widgets {
     media_bar: (f32, f32),
     media_actions: Vec<MediaAction>,
     media_ticking: bool,
+    /// The dock's place on screen, so the panel opens beside a side dock
+    /// instead of over it.
+    dock: Option<windows::Win32::Foundation::RECT>,
 }
 
 /// A press in the Music widget, carried out by the island's media reader.
@@ -471,6 +474,7 @@ impl Widgets {
             media_bar: (0.0, 0.0),
             media_actions: Vec::new(),
             media_ticking: false,
+            dock: None,
         };
         widgets.apply_tint();
         unsafe {
@@ -736,6 +740,10 @@ impl Widgets {
             work.right - margin - w
         } else {
             work.left + margin
+        };
+        let x = match (self.dock, desktop && self.cfg.desktop_x.is_some()) {
+            (Some(dock), false) => beside_dock(x, w, dock, margin),
+            _ => x,
         };
         let (after, flags) = match (desktop, self.desktop_front) {
             (false, _) => (Some(HWND_TOPMOST), SWP_NOACTIVATE),
@@ -3081,6 +3089,11 @@ impl Widgets {
         crate::dock::LiveTiles { weather, focus }
     }
 
+    /// Where the dock is now (screen coordinates).
+    pub fn set_dock(&mut self, dock: windows::Win32::Foundation::RECT) {
+        self.dock = (dock.right > dock.left && dock.bottom > dock.top).then_some(dock);
+    }
+
     /// New media state from the island's reader.
     pub fn set_media(&mut self, media: Option<shell_win::media::MediaInfo>) {
         self.media = media;
@@ -3681,6 +3694,22 @@ fn bullets(note: &str) -> String {
         .join("\n")
 }
 
+/// `x` moved so a `w` wide panel does not cover a dock standing on a side
+/// of the screen (taller than wide): it opens just past the dock.
+fn beside_dock(x: i32, w: i32, dock: windows::Win32::Foundation::RECT, margin: i32) -> i32 {
+    let side_dock = dock.bottom - dock.top > dock.right - dock.left;
+    let overlaps = x < dock.right && x + w > dock.left;
+    if !side_dock || !overlaps {
+        return x;
+    }
+    // Left half of the panel over the dock: to its right; else to its left.
+    if dock.left + (dock.right - dock.left) / 2 <= x + w / 2 {
+        dock.right + margin
+    } else {
+        dock.left - margin - w
+    }
+}
+
 /// Where a window at `(x, y, w, h)` lands when an edge of `work` is within
 /// `reach` pixels: it keeps `gap` pixels from that edge.
 fn snap(
@@ -3705,6 +3734,17 @@ fn snap(
 mod tests {
     use super::*;
     use windows::Win32::Foundation::RECT;
+
+    #[test]
+    fn panel_opens_beside_a_side_dock() {
+        let left_dock = RECT { left: 8, top: 240, right: 72, bottom: 520 };
+        assert_eq!(beside_dock(10, 400, left_dock, 10), 82);
+        let right_dock = RECT { left: 1294, top: 240, right: 1358, bottom: 520 };
+        assert_eq!(beside_dock(956, 400, right_dock, 10), 884);
+        // A bottom dock is wide: the panel stays.
+        let bottom = RECT { left: 380, top: 700, right: 980, bottom: 760 };
+        assert_eq!(beside_dock(10, 400, bottom, 10), 10);
+    }
 
     #[test]
     fn widgets_snap_to_near_edges_only() {

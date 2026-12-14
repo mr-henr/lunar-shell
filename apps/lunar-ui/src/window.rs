@@ -509,6 +509,7 @@ impl App {
         if self.dock.take_widgets_request() {
             self.toggle_widgets();
         }
+        self.widgets.set_dock(self.dock.footprint());
         if let Some(island) = self.island.as_mut() {
             if island.media_revision() != self.media_seen {
                 self.media_seen = island.media_revision();

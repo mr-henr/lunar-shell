@@ -342,6 +342,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- With the dock on a side of the screen, the widgets panel opens beside
+  it instead of over it.
 - Lunar's settings window is an ordinary window again: Show desktop
   (`Win + D`) minimizes it, and on small screens it no longer stays above
   the dock.
