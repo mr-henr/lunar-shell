@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Tray drawer on the top bar: tray icons wait in a drawer that an arrow slides open, and it closes by itself after a few seconds. Right-click the arrow to put each icon in the bar, in the drawer or always hidden (`[topbar] tray_drawer`, `tray_bar`, `tray_hidden`). A drawer icon that changes shows in the bar for a moment (`tray_reveal`).
 - A new notification center under the bell: notifications grouped by app with the app's icon, title, text and time, a close button on each, "Clear all", folding of long groups and Do Not Disturb in the header.
 - Only the island shows notifications, if you want (`[island] replace_banners`, Settings > Island): Windows' banner in the corner is turned off for every app, so a notification no longer shows twice. Lunar records what it changed and puts it back when the option is turned off or Lunar exits.
 - Top bar, more to choose: a `center` part (items in the middle, or right beside the island while music plays, as one group), the clock's date parts (weekday, day, month, year, spelled out or short), 12- or 24-hour time, and a date format of your own. Everything is in Settings > Top bar and island, and each item's menu now has "Move to the center".

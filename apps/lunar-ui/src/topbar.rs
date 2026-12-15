@@ -5,13 +5,16 @@
 
 use crate::dock::Dock;
 use lunar_core::config::{self, BarItem, TopBarConfig};
+use lunar_core::i18n::{tr, Lang, Text};
 use lunar_core::tray::{self, Tray};
+use lunar_core::tray_drawer::{self, Place, Slide};
 use shell_win::appbar::{AppBar, Edge};
 use shell_win::sysinfo::{self, CpuMeter};
 use shell_win::tray as tray_host;
 use shell_win::{icons, launch};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 use ui_kit::glass::{Glass, GlassStyle};
 use ui_kit::surface::{TextStyle, Weight};
 use ui_kit::{argb, Composition, Vector2, Vector3, WindowRoot};
@@ -36,6 +39,23 @@ const TIMER_TRAY: usize = 12;
 /// Checks that maximized windows still start below the bar.
 const TIMER_RESERVE: usize = 13;
 const RESERVE_CHECK_MS: u32 = 3000;
+/// Moves the tray drawer while it opens or closes.
+const TIMER_SLIDE: usize = 14;
+const SLIDE_MS: u32 = 15;
+/// Closes the drawer after a while without use.
+const TIMER_DRAWER_IDLE: usize = 15;
+const DRAWER_IDLE_MS: u32 = 8000;
+/// Puts back revealed drawer icons.
+const TIMER_REVEAL: usize = 16;
+/// How long a changed drawer icon shows in the bar.
+const REVEAL_FOR: Duration = Duration::from_secs(6);
+const GLYPH_DRAWER_CLOSED: char = '\u{E76B}';
+const GLYPH_DRAWER_OPEN: char = '\u{E76C}';
+const GLYPH_PIN: char = '\u{E718}';
+const GLYPH_HIDE: char = '\u{ED1A}';
+const GLYPH_CHECK: char = '\u{E73E}';
+/// Menu ids for moving tray icons: base + icon * 3 + place.
+const CMD_PLACE: usize = 1000;
 const TRAY_SETTLE_MS: u32 = 250;
 const STATS_INTERVAL_MS: u32 = 2000;
 
@@ -69,6 +89,8 @@ const TRAY_GAP: f32 = 10.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Zone {
     Tray(usize),
+    /// The arrow that opens the tray drawer.
+    TrayArrow,
     Widgets,
     Pomodoro,
     Stats,
@@ -134,6 +156,19 @@ pub struct TopBar {
     tray_copies: HashMap<u32, u32>,
     /// `NOTIFYICON_VERSION` each icon asked for, by window and id.
     tray_versions: HashMap<(u32, u32), u32>,
+    lang: Lang,
+    /// The arrow of the tray drawer.
+    tray_arrow: SpriteVisual,
+    drawer: Slide,
+    slide_at: Instant,
+    /// Program path of each tray icon's window, by window.
+    tray_exes: HashMap<u32, String>,
+    /// Each tray icon's key and picture signature, to notice changes.
+    tray_sigs: Vec<(String, u64)>,
+    /// Drawer icons shown in the bar until the given time.
+    revealed: HashMap<String, Instant>,
+    /// Settings changed from the bar (a tray icon moved), for the host.
+    config_change: Option<TopBarConfig>,
 }
 
 impl TopBar {
@@ -153,6 +188,7 @@ impl TopBar {
         let bell_count = sprite()?;
         let (widgets, pomodoro, pomodoro_icon, disk) = (sprite()?, sprite()?, sprite()?, sprite()?);
         let (brightness_icon, brightness_text) = (sprite()?, sprite()?);
+        let tray_arrow = sprite()?;
         let mut bar = Self {
             hwnd,
             comp: comp.clone(),
@@ -197,6 +233,14 @@ impl TopBar {
             tray_images: HashMap::new(),
             tray_copies: HashMap::new(),
             tray_versions: HashMap::new(),
+            lang: Lang::En,
+            tray_arrow,
+            drawer: Slide::new(180),
+            slide_at: Instant::now(),
+            tray_exes: HashMap::new(),
+            tray_sigs: Vec::new(),
+            revealed: HashMap::new(),
+            config_change: None,
         };
         bar.sync_tray_host();
         bar.cpu.sample();
@@ -290,6 +334,7 @@ impl TopBar {
             &self.quick,
             &self.bell,
             &self.bell_count,
+            &self.tray_arrow,
         ]) {
             sprite.SetOpacity(0.0)?;
         }
@@ -384,9 +429,13 @@ impl TopBar {
                 None => None,
             },
             BarItem::Tray => {
-                let count = self.tray_icons().len();
+                let (bar, drawer) = self.tray_sets();
                 let (size, gap) = ((TRAY_ICON * s).round(), TRAY_GAP * s);
-                (count > 0).then_some(count as f32 * (size + gap) - gap)
+                let mut w = bar.len() as f32 * (size + gap);
+                if !drawer.is_empty() {
+                    w += self.arrow_width()? + gap + drawer.len() as f32 * (size + gap) * self.drawer.amount();
+                }
+                (w > 0.0).then_some(w - gap)
             }
             BarItem::Clock => {
                 let time = sysinfo::time_picture(self.cfg.time_picture());
@@ -472,43 +521,249 @@ impl TopBar {
         Ok(())
     }
 
-    /// Tray icons to show, with their images: `(index, image)`.
-    fn tray_icons(&mut self) -> Vec<(usize, CompositionSurfaceBrush)> {
+    /// The key that places a tray icon (see [`tray_drawer::icon_key`]).
+    fn tray_key(&mut self, icon: &tray::Icon) -> String {
+        let exe = self
+            .tray_exes
+            .entry(icon.hwnd)
+            .or_insert_with(|| {
+                shell_win::windows_list::exe_path_of(HWND(icon.hwnd as usize as *mut _)).unwrap_or_default()
+            })
+            .clone();
+        tray_drawer::icon_key(&exe, icon.uid, icon.guid)
+    }
+
+    fn place_of(&self, key: &str) -> Place {
+        let c = &self.cfg;
+        match tray_drawer::place_of(key, &c.tray_bar, &c.tray_hidden, c.tray_drawer) {
+            Place::Drawer if self.revealed.contains_key(key) => Place::Bar,
+            place => place,
+        }
+    }
+
+    /// Tray icons with their images, `(index, image)`: those in the bar,
+    /// then those in the drawer.
+    #[allow(clippy::type_complexity)]
+    fn tray_sets(&mut self) -> (Vec<(usize, CompositionSurfaceBrush)>, Vec<(usize, CompositionSurfaceBrush)>) {
         if !self.cfg.tray_icons {
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         }
         // Explorer's own icons (volume, network) repeat Lunar's controls.
-        let visible: Vec<(usize, u32)> = self
+        let visible: Vec<(usize, tray::Icon)> = self
             .tray
             .visible()
             .filter(|(_, icon)| !tray_host::owned_by_explorer(icon.hwnd))
-            .map(|(i, icon)| (i, icon.icon))
+            .map(|(i, icon)| (i, icon.clone()))
             .collect();
-        visible.into_iter().filter_map(|(i, handle)| self.tray_image(handle).map(|b| (i, b))).collect()
+        let (mut bar, mut drawer) = (Vec::new(), Vec::new());
+        for (i, icon) in visible {
+            let key = self.tray_key(&icon);
+            let place = self.place_of(&key);
+            if place == Place::Hidden {
+                continue;
+            }
+            if let Some(b) = self.tray_image(icon.icon) {
+                if place == Place::Bar {
+                    bar.push((i, b));
+                } else {
+                    drawer.push((i, b));
+                }
+            }
+        }
+        (bar, drawer)
     }
 
-    /// Draws the tray icons from `left` to the right.
+    fn arrow_width(&self) -> Result<f32> {
+        let glyph = if self.drawer.is_open() { GLYPH_DRAWER_OPEN } else { GLYPH_DRAWER_CLOSED };
+        Ok(self.put_text(&self.tray_arrow, &glyph.to_string(), ICON_FONT, 10.0, Weight::Regular, 200)?.0)
+    }
+
+    /// Draws the tray from `left` to the right: the drawer (as far as it is
+    /// open), its arrow, then the icons always in the bar.
     fn render_tray(&mut self, left: f32) -> Result<()> {
         let s = self.scale;
         let size = (TRAY_ICON * s).round();
         let gap = TRAY_GAP * s;
+        let (bar, drawer) = self.tray_sets();
+        let amount = self.drawer.amount();
         let mut x = left;
-        let icons = self.tray_icons();
-        for (used, (index, brush)) in icons.into_iter().enumerate() {
-            if used == self.tray_sprites.len() {
-                let v = self.comp.compositor.CreateSpriteVisual()?;
-                self._win.root.Children()?.InsertAtTop(&v)?;
-                self.tray_sprites.push(v);
+        let mut used = 0;
+        let mut put = |bar: &mut Self, brush: &CompositionSurfaceBrush, x: f32, opacity: f32| -> Result<()> {
+            if used == bar.tray_sprites.len() {
+                let v = bar.comp.compositor.CreateSpriteVisual()?;
+                bar._win.root.Children()?.InsertAtTop(&v)?;
+                bar.tray_sprites.push(v);
             }
-            let sprite = &self.tray_sprites[used];
-            sprite.SetBrush(&brush)?;
+            let sprite = &bar.tray_sprites[used];
+            used += 1;
+            sprite.SetBrush(brush)?;
             sprite.SetSize(Vector2 { x: size, y: size })?;
-            sprite.SetOffset(Vector3 { x: x.round(), y: ((self.height - size) / 2.0).round(), z: 0.0 })?;
-            sprite.SetIsVisible(true)?;
-            self.zones.push((x - gap / 2.0, x + size + gap / 2.0, Zone::Tray(index)));
+            sprite.SetOffset(Vector3 { x: x.round(), y: ((bar.height - size) / 2.0).round(), z: 0.0 })?;
+            sprite.SetOpacity(opacity)?;
+            sprite.SetIsVisible(opacity > 0.0)
+        };
+        if !drawer.is_empty() {
+            // The drawer slides out from under the arrow: icons whose place
+            // is still left of the opened part fade in as they come.
+            let full = drawer.len() as f32 * (size + gap);
+            let shown = full * amount;
+            let start = x + shown - full;
+            for (n, (index, brush)) in drawer.iter().enumerate() {
+                let ix = start + n as f32 * (size + gap);
+                let opacity = ((ix + size - x) / size).clamp(0.0, 1.0) * amount;
+                if opacity > 0.0 {
+                    put(self, brush, ix, opacity)?;
+                    if self.drawer.is_open() {
+                        self.zones.push((ix - gap / 2.0, ix + size + gap / 2.0, Zone::Tray(*index)));
+                    }
+                }
+            }
+            x += shown;
+            let aw = self.arrow_width()?;
+            self.place(&self.tray_arrow, x, self.tray_arrow.Size()?.y)?;
+            self.tray_arrow.SetOpacity(1.0)?;
+            self.zones.push((x - gap / 2.0, x + aw + gap / 2.0, Zone::TrayArrow));
+            x += aw + gap;
+        }
+        for (index, brush) in &bar {
+            put(self, brush, x, 1.0)?;
+            self.zones.push((x - gap / 2.0, x + size + gap / 2.0, Zone::Tray(*index)));
             x += size + gap;
         }
         Ok(())
+    }
+
+    /// Opens or closes the tray drawer, animated when animations are on.
+    fn toggle_drawer(&mut self) {
+        self.drawer.toggle(crate::theme::animations());
+        self.slide_at = Instant::now();
+        unsafe {
+            if self.drawer.moving() {
+                SetTimer(Some(self.hwnd), TIMER_SLIDE, SLIDE_MS, None);
+            }
+            if self.drawer.is_open() {
+                SetTimer(Some(self.hwnd), TIMER_DRAWER_IDLE, DRAWER_IDLE_MS, None);
+            } else {
+                let _ = KillTimer(Some(self.hwnd), TIMER_DRAWER_IDLE);
+            }
+        }
+        self.render();
+    }
+
+    fn on_slide_tick(&mut self) {
+        let now = Instant::now();
+        let elapsed = now.duration_since(self.slide_at).as_secs_f32() * 1000.0;
+        self.slide_at = now;
+        if !self.drawer.step(elapsed) {
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), TIMER_SLIDE);
+            }
+        }
+        self.render();
+    }
+
+    /// The arrow's right-click menu: where each tray icon goes.
+    fn tray_menu(&mut self) {
+        use crate::menu::Entry;
+        let lang = self.lang;
+        let icons: Vec<(usize, tray::Icon)> = self
+            .tray
+            .visible()
+            .filter(|(_, icon)| !tray_host::owned_by_explorer(icon.hwnd))
+            .map(|(i, icon)| (i, icon.clone()))
+            .collect();
+        let mut entries = vec![Entry::Header { icon: None, title: tr(lang, Text::TrayIcons).to_string(), note: None }];
+        let mut keys = Vec::new();
+        for (n, (_, icon)) in icons.iter().enumerate() {
+            let key = self.tray_key(icon);
+            let place = tray_drawer::place_of(&key, &self.cfg.tray_bar, &self.cfg.tray_hidden, self.cfg.tray_drawer);
+            let exe = self.tray_exes.get(&icon.hwnd).cloned().unwrap_or_default();
+            let name =
+                icon.tip.lines().next().map(str::trim).filter(|t| !t.is_empty()).map(String::from).unwrap_or_else(
+                    || exe.rsplit(['\\', '/']).next().unwrap_or("?").trim_end_matches(".exe").to_string(),
+                );
+            let label: String = name.chars().take(40).collect();
+            let choice = |id: usize, text: Text, this: Place| {
+                Entry::item(CMD_PLACE + n * 3 + id, if place == this { GLYPH_CHECK } else { ' ' }, tr(lang, text))
+            };
+            let mut options = vec![choice(0, Text::InTheBar, Place::Bar)];
+            if self.cfg.tray_drawer {
+                options.push(choice(1, Text::InTheDrawer, Place::Drawer));
+            }
+            options.push(choice(2, Text::AlwaysHidden, Place::Hidden));
+            let glyph = match place {
+                Place::Bar => GLYPH_PIN,
+                Place::Drawer => GLYPH_DRAWER_CLOSED,
+                Place::Hidden => GLYPH_HIDE,
+            };
+            entries.push(Entry::Page { glyph: Some(glyph), label, entries: options });
+            keys.push(key);
+        }
+        let mut pt = POINT::default();
+        unsafe {
+            let _ = GetCursorPos(&mut pt);
+        }
+        let work = shell_win::monitors::chosen().work;
+        let at = POINT { x: pt.x + 120, y: work.top };
+        let Some(id) = crate::menu::show(&self.comp, entries, at, crate::menu::Side::Left, work) else { return };
+        let Some(n) = id.checked_sub(CMD_PLACE) else { return };
+        let Some(key) = keys.get(n / 3) else { return };
+        let place = [Place::Bar, Place::Drawer, Place::Hidden][n % 3];
+        tray_drawer::set_place(&mut self.cfg.tray_bar, &mut self.cfg.tray_hidden, key, place);
+        self.revealed.remove(key);
+        log::info!("tray: {key} moved to {place:?}");
+        self.config_change = Some(self.cfg.clone());
+        self.render();
+    }
+
+    /// Settings changed from the bar, once, for the host to save.
+    pub fn take_config_change(&mut self) -> Option<TopBarConfig> {
+        self.config_change.take()
+    }
+
+    pub fn set_lang(&mut self, lang: Lang) {
+        self.lang = lang;
+    }
+
+    /// Shows drawer icons that changed in the bar for a moment.
+    fn reveal_changes(&mut self) {
+        let icons: Vec<tray::Icon> = self.tray.icons.clone();
+        let mut sigs = Vec::new();
+        for icon in &icons {
+            let key = self.tray_key(icon);
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            std::hash::Hash::hash(&(icon.icon, &icon.tip), &mut h);
+            sigs.push((key, std::hash::Hasher::finish(&h)));
+        }
+        if self.cfg.tray_drawer && self.cfg.tray_reveal && !self.drawer.is_open() {
+            let until = Instant::now() + REVEAL_FOR;
+            for key in tray_drawer::changed(&self.tray_sigs, &sigs) {
+                let c = &self.cfg;
+                if tray_drawer::place_of(key, &c.tray_bar, &c.tray_hidden, true) == Place::Drawer {
+                    self.revealed.insert(key.to_string(), until);
+                }
+            }
+            if !self.revealed.is_empty() {
+                unsafe {
+                    SetTimer(Some(self.hwnd), TIMER_REVEAL, 1000, None);
+                }
+            }
+        }
+        self.tray_sigs = sigs;
+    }
+
+    fn on_reveal_tick(&mut self) {
+        let now = Instant::now();
+        let before = self.revealed.len();
+        self.revealed.retain(|_, until| *until > now);
+        if self.revealed.is_empty() {
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), TIMER_REVEAL);
+            }
+        }
+        if self.revealed.len() != before && !self.hidden {
+            self.render();
+        }
     }
 
     /// The image of an icon handle, read once and cached.
@@ -588,6 +843,8 @@ impl TopBar {
                 icons.iter().map(|i| format!("{:#x}/{}", i.hwnd, i.uid)).collect::<Vec<_>>().join(", ")
             );
             self.tray.icons = icons;
+            self.tray_exes.retain(|h, _| self.tray.icons.iter().any(|i| i.hwnd == *h));
+            self.reveal_changes();
             if !self.hidden {
                 self.render();
             }
@@ -655,13 +912,27 @@ impl TopBar {
         let Some(&(_, _, zone)) = self.zones.iter().find(|(a, b, _)| x >= *a && x <= *b) else { return };
         if let Zone::Tray(i) = zone {
             self.click_tray(i, right);
+            if self.drawer.is_open() {
+                // Still in use: the drawer stays a while longer.
+                unsafe {
+                    SetTimer(Some(self.hwnd), TIMER_DRAWER_IDLE, DRAWER_IDLE_MS, None);
+                }
+            }
+            return;
+        }
+        if zone == Zone::TrayArrow {
+            if right {
+                self.tray_menu();
+            } else {
+                self.toggle_drawer();
+            }
             return;
         }
         if right {
             return;
         }
         match zone {
-            Zone::Tray(_) => {}
+            Zone::Tray(_) | Zone::TrayArrow => {}
             Zone::Stats => {
                 launch::open("taskmgr.exe", None);
             }
@@ -899,6 +1170,16 @@ impl TopBar {
     pub fn handle(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
         match msg {
             WM_TIMER if wparam.0 == TIMER_RESERVE => self.check_reserved(),
+            WM_TIMER if wparam.0 == TIMER_SLIDE => self.on_slide_tick(),
+            WM_TIMER if wparam.0 == TIMER_REVEAL => self.on_reveal_tick(),
+            WM_TIMER if wparam.0 == TIMER_DRAWER_IDLE => {
+                if self.drawer.is_open() {
+                    self.toggle_drawer();
+                }
+                unsafe {
+                    let _ = KillTimer(Some(self.hwnd), TIMER_DRAWER_IDLE);
+                }
+            }
             WM_TIMER if wparam.0 == TIMER_CLOCK => {
                 self.schedule_clock();
                 if !self.hidden {

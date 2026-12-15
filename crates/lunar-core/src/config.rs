@@ -802,6 +802,17 @@ pub struct TopBarConfig {
     pub reserve_space: bool,
     /// Show the apps' notification-area (tray) icons in the bar.
     pub tray_icons: bool,
+    /// Tray icons not placed in the bar wait in a drawer that an arrow
+    /// opens. Off: every icon not hidden sits in the bar.
+    pub tray_drawer: bool,
+    /// Tray icons always in the bar (`program.exe:id` or a GUID, as the
+    /// arrow's right-click menu writes them).
+    pub tray_bar: Vec<String>,
+    /// Tray icons never shown.
+    pub tray_hidden: Vec<String>,
+    /// A drawer icon that changes (a new message, a finished download)
+    /// shows in the bar for a few seconds.
+    pub tray_reveal: bool,
     /// Items on the left part of the bar, from the left edge inwards.
     pub left: Vec<BarItem>,
     /// Items in the center of the bar, left to right. While the island
@@ -837,6 +848,10 @@ impl Default for TopBarConfig {
             show_seconds: false,
             reserve_space: true,
             tray_icons: true,
+            tray_drawer: true,
+            tray_bar: Vec::new(),
+            tray_hidden: Vec::new(),
+            tray_reveal: true,
             left: vec![BarItem::Widgets, BarItem::Pomodoro, BarItem::Stats],
             center: Vec::new(),
             right: vec![BarItem::Tray, BarItem::Clock, BarItem::Quick, BarItem::Notifications],

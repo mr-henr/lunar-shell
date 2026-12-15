@@ -138,7 +138,10 @@ fn create_topbar(comp: &Rc<Composition>, cfg: &Config) -> Option<TopBar> {
         }
     };
     match TopBar::new(hwnd, comp.clone(), cfg.topbar.clone()) {
-        Ok(bar) => Some(bar),
+        Ok(mut bar) => {
+            bar.set_lang(resolve_lang(cfg));
+            Some(bar)
+        }
         Err(e) => {
             log::error!("top bar: {e}");
             unsafe {
@@ -517,6 +520,14 @@ impl App {
                 }
             }
         }
+        if let Some(topbar) = self.topbar.as_mut().and_then(|b| b.take_config_change()) {
+            // A tray icon moved with the drawer arrow's menu.
+            self.cfg.topbar = topbar;
+            if let Err(e) = self.cfg.save(&config::config_path()) {
+                log::error!("could not save settings: {e}");
+            }
+            self.reload();
+        }
         if let Some(widgets) = self.widgets.take_config_change() {
             // A widget's own settings (its right-click menu).
             self.cfg.widgets = widgets;
@@ -807,6 +818,9 @@ impl App {
             (true, None) => self.topbar = create_topbar(&self.comp, &cfg),
             (false, Some(_)) => self.close_topbar(),
             (false, None) => {}
+        }
+        if let Some(bar) = self.topbar.as_mut() {
+            bar.set_lang(lang);
         }
         match (cfg.island.enabled, self.island.as_mut()) {
             (true, Some(island)) => {

@@ -23,6 +23,7 @@ pub mod settings;
 pub mod start;
 pub mod theme;
 pub mod tray;
+pub mod tray_drawer;
 pub mod wallpaper;
 pub mod widget_layout;
 pub mod widgets;

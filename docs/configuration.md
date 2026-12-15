@@ -140,6 +140,10 @@ turned off or Lunar quits, the normal Windows wallpaper is repainted.
 | `clock_format` | string | `""` | Windows date picture | A date of your own, such as `"dddd, d 'de' MMMM"` (`d`/`dd` day, `ddd`/`dddd` weekday, `M`/`MM`/`MMM`/`MMMM` month, `yy`/`yyyy` year, text in single quotes). Replaces the four date options; with all four off and this empty, the clock shows only the time |
 | `reserve_space` | bool | `true` | | Keep maximized windows below the bar |
 | `tray_icons` | bool | `true` | | Show the apps' notification-area (tray) icons in the bar (item `tray`), read from Explorer's tray. Left and right clicks reach the app as in the native tray. Windows' own battery, network, volume and Bluetooth icons are left out (Lunar has its own) |
+| `tray_drawer` | bool | `true` | | Tray icons not placed in the bar wait in a drawer: an arrow beside the tray slides it open and it closes by itself after 8 seconds without use. Right-click the arrow to put each icon in the bar, in the drawer or always hidden. Off: every icon not hidden sits in the bar |
+| `tray_bar` | list | `[]` | icon keys | Tray icons always in the bar. Keys are `program.exe:id` or the icon's GUID; the arrow's menu writes them |
+| `tray_hidden` | list | `[]` | icon keys | Tray icons never shown |
+| `tray_reveal` | bool | `true` | | A drawer icon that changes (a new message, a finished download) shows in the bar for 6 seconds |
 | `left` | list | `["widgets", "pomodoro", "stats"]` | items below | Items on the left part, from the left edge inwards |
 | `center` | list | `[]` | items below | Items in the middle of the bar, left to right. While the island shows what is playing they sit right beside it, so a centered clock and the music read as one group |
 | `right` | list | `["tray", "clock", "quick", "notifications"]` | items below | Items on the right part, left to right (the last one sits at the right edge) |

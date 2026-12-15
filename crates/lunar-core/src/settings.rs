@@ -231,6 +231,11 @@ pub const SECTIONS: &[Section] = &[
             toggle("topbar.show_cpu", w("CPU usage", "Uso de CPU")),
             toggle("topbar.show_ram", w("Memory usage", "Uso de memória")),
             toggle("topbar.tray_icons", w("App icons (tray)", "Ícones dos apps (bandeja)")),
+            toggle("topbar.tray_drawer", w("Tray drawer (arrow)", "Gaveta da bandeja (seta)")),
+            toggle(
+                "topbar.tray_reveal",
+                w("Show changed drawer icons for a moment", "Mostrar por instantes ícones da gaveta que mudam"),
+            ),
             toggle("island.enabled", w("Dynamic island", "Ilha dinâmica")),
             toggle("island.show_media", w("Now playing", "Tocando agora")),
             choice(
