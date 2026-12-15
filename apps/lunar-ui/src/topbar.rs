@@ -477,19 +477,23 @@ impl TopBar {
             tray_host::start(self.hwnd, WM_TOPBAR_TRAY);
         } else if tray_host::is_running() {
             tray_host::stop();
-            self.tray = Tray::default();
+            for icon in std::mem::take(&mut self.tray).icons {
+                tray_host::release_icon(icon.icon);
+            }
             self.tray_images.clear();
         }
     }
 
     fn on_tray_commands(&mut self) {
         let mut changed = false;
+        let mut handles: Vec<u32> = self.tray.icons.iter().map(|i| i.icon).collect();
         for cmd in tray_host::take_commands() {
+            if cmd.flags & tray::NIF_ICON != 0 {
+                handles.push(cmd.icon);
+            }
             changed |= self.tray.apply(&cmd);
         }
-        // Forget images of handles no icon uses any more.
-        let used: Vec<u32> = self.tray.icons.iter().map(|i| i.icon).collect();
-        self.tray_images.retain(|h, _| used.contains(h));
+        self.release_tray_icons(handles);
         if changed {
             log::debug!("tray: {} icons, {} visible", self.tray.icons.len(), self.tray.visible().count());
             if !self.hidden {
@@ -500,9 +504,24 @@ impl TopBar {
 
     /// Drops icons of apps that closed without removing them.
     fn prune_tray(&mut self) {
-        if self.tray.retain_alive(|h| unsafe { IsWindow(Some(HWND(h as usize as *mut _))) }.as_bool()) && !self.hidden {
+        let handles: Vec<u32> = self.tray.icons.iter().map(|i| i.icon).collect();
+        let pruned = self.tray.retain_alive(|h| unsafe { IsWindow(Some(HWND(h as usize as *mut _))) }.as_bool());
+        self.release_tray_icons(handles);
+        if pruned && !self.hidden {
             self.render();
         }
+    }
+
+    /// Frees the icon copies among `handles` that no icon uses any more,
+    /// with their cached images.
+    fn release_tray_icons(&mut self, mut handles: Vec<u32>) {
+        let used: Vec<u32> = self.tray.icons.iter().map(|i| i.icon).collect();
+        handles.sort_unstable();
+        handles.dedup();
+        for h in handles.into_iter().filter(|h| !used.contains(h)) {
+            tray_host::release_icon(h);
+        }
+        self.tray_images.retain(|h, _| used.contains(h));
     }
 
     /// Sends a click on tray icon `index` to its app, the way the native
