@@ -311,6 +311,9 @@ pub struct Widgets {
     /// artwork and app icon, the timeline drawn last, and clicks for the
     /// host to pass on.
     media: Option<shell_win::media::MediaInfo>,
+    /// Whether the Music widget shows here (the settings can keep what is
+    /// playing on the top bar only).
+    media_here: bool,
     media_art: Option<(u64, CompositionSurfaceBrush)>,
     media_icon: Option<(String, Option<CompositionSurfaceBrush>, String)>,
     media_bar: (f32, f32),
@@ -469,6 +472,7 @@ impl Widgets {
             agenda_busy: false,
             agenda_error: None,
             media: None,
+            media_here: true,
             media_art: None,
             media_icon: None,
             media_bar: (0.0, 0.0),
@@ -1827,18 +1831,22 @@ impl Widgets {
         let gap = GAP * s;
         let half = (inner - gap) / 2.0;
         let slots = self.data.layout.page().slots.clone();
-        let sizes: Vec<WidgetSize> = slots.iter().map(|sl| sl.drawn_size()).collect();
+        // Slots drawn, by their index in the page.
+        let shown: Vec<usize> = (0..slots.len())
+            .filter(|&i| self.editing || self.media_here || slots[i].current() != WidgetKind::Media)
+            .collect();
+        let sizes: Vec<WidgetSize> = shown.iter().map(|&i| slots[i].drawn_size()).collect();
         for row in rows(&sizes) {
             match row {
                 Row::Pair(a, b) => {
-                    let ha = self.slot(a, x, y, half)?;
+                    let ha = self.slot(shown[a], x, y, half)?;
                     let hb = match b {
-                        Some(b) => self.slot(b, x + half + gap, y, half)?,
+                        Some(b) => self.slot(shown[b], x + half + gap, y, half)?,
                         None => 0.0,
                     };
                     y += ha.max(hb) + gap;
                 }
-                Row::Wide(i) => y += self.slot(i, x, y, inner)? + gap,
+                Row::Wide(i) => y += self.slot(shown[i], x, y, inner)? + gap,
             }
         }
         Ok(y)
@@ -3101,6 +3109,17 @@ impl Widgets {
     }
 
     /// New media state from the island's reader.
+    /// Whether Music widgets show in the panel; while editing they always
+    /// do, so they can be moved or removed.
+    pub fn set_media_here(&mut self, here: bool) {
+        if here != self.media_here {
+            self.media_here = here;
+            if self.visible || self.on_desktop() {
+                self.render();
+            }
+        }
+    }
+
     pub fn set_media(&mut self, media: Option<shell_win::media::MediaInfo>) {
         self.media = media;
         if self.visible && self.data.layout.page().contains(WidgetKind::Media) {

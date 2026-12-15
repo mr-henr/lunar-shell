@@ -131,13 +131,22 @@ turned off or Lunar quits, the normal Windows wallpaper is repainted.
 | `show_cpu` | bool | `true` | | CPU usage in the `stats` item |
 | `show_ram` | bool | `true` | | Memory usage in the `stats` item |
 | `show_seconds` | bool | `false` | | Seconds in the clock |
+| `clock_hours` | string | `"24"` | `24`, `12` | 24-hour time, or 12-hour time with AM/PM |
+| `clock_weekday` | bool | `true` | | Weekday in the clock's date |
+| `clock_day` | bool | `true` | | Day of the month in the clock's date |
+| `clock_month` | bool | `true` | | Month in the clock's date |
+| `clock_year` | bool | `false` | | Year in the clock's date |
+| `clock_long_names` | bool | `false` | | Weekday and month spelled out ("segunda-feira", "dezembro") |
+| `clock_format` | string | `""` | Windows date picture | A date of your own, such as `"dddd, d 'de' MMMM"` (`d`/`dd` day, `ddd`/`dddd` weekday, `M`/`MM`/`MMM`/`MMMM` month, `yy`/`yyyy` year, text in single quotes). Replaces the four date options; with all four off and this empty, the clock shows only the time |
 | `reserve_space` | bool | `true` | | Keep maximized windows below the bar |
 | `tray_icons` | bool | `false` | | Show the apps' notification-area (tray) icons in the bar (item `tray`). Left and right clicks reach the app as in the native tray. Experimental, see the architecture notes |
 | `left` | list | `["widgets", "pomodoro", "stats"]` | items below | Items on the left part, from the left edge inwards |
+| `center` | list | `[]` | items below | Items in the middle of the bar, left to right. While the island shows what is playing they sit right beside it, so a centered clock and the music read as one group |
 | `right` | list | `["tray", "clock", "quick", "notifications"]` | items below | Items on the right part, left to right (the last one sits at the right edge) |
 
-Top bar items, each usable once across `left` and `right` (a repeat is
-dropped, the left part wins); an item left out of both lists is hidden:
+Top bar items, each usable once across `left`, `center` and `right` (a
+repeat is dropped: the left part wins, then the center); an item left out
+of every list is hidden:
 
 | Item | Shows | Click |
 | --- | --- | --- |
@@ -204,6 +213,7 @@ card opens, once per song, and kept in `%LOCALAPPDATA%\Lunar\lyrics`
 | --- | --- | --- | --- | --- |
 | `enabled` | bool | `true` | | Show the island |
 | `show_media` | bool | `true` | | Follow the current media session |
+| `media_place` | string | `"both"` | `bar`, `widgets`, `both` | Where what is playing shows: the island on the top bar, the widgets panel's Music widget, or both. While editing the panel, Music widgets always show so they can be moved or removed |
 | `show_volume` | bool | `true` | | Show the volume level when it changes |
 | `tint` | string | `"#000000"` | `#RRGGBB` | Plate color |
 | `tint_opacity` | number | `0.86` | 0 to 1 | Plate opacity over the blur |

@@ -742,6 +742,9 @@ pub struct IslandConfig {
     pub enabled: bool,
     /// Show what is playing (any app that reports to Windows media controls).
     pub show_media: bool,
+    /// Where it shows: the island ("bar"), the Music widget ("widgets") or
+    /// both.
+    pub media_place: MediaPlace,
     /// Show the volume level when it changes.
     pub show_volume: bool,
     /// Show new notifications from other apps. Older Windows builds need
@@ -765,6 +768,7 @@ impl Default for IslandConfig {
         Self {
             enabled: true,
             show_media: true,
+            media_place: MediaPlace::Both,
             show_volume: true,
             show_notifications: true,
             notification_seconds: 5.0,
@@ -795,10 +799,24 @@ pub struct TopBarConfig {
     pub tray_icons: bool,
     /// Items on the left part of the bar, from the left edge inwards.
     pub left: Vec<BarItem>,
+    /// Items in the center of the bar, left to right. While the island
+    /// shows what is playing, they sit right beside it, as one group.
+    pub center: Vec<BarItem>,
     /// Items on the right part of the bar, in order from left to right
-    /// (the last one sits at the right edge). The center belongs to the
-    /// island.
+    /// (the last one sits at the right edge).
     pub right: Vec<BarItem>,
+    /// What the clock's date shows: weekday, day, month and year.
+    pub clock_weekday: bool,
+    pub clock_day: bool,
+    pub clock_month: bool,
+    pub clock_year: bool,
+    /// Weekday and month spelled out ("segunda-feira", "dezembro").
+    pub clock_long_names: bool,
+    /// 24-hour ("24") or 12-hour ("12") time.
+    pub clock_hours: ClockHours,
+    /// A date picture of your own, in Windows' tokens (`dddd`, `d`, `MMM`,
+    /// `yyyy`, text in single quotes). Replaces the four options above.
+    pub clock_format: String,
 }
 
 impl Default for TopBarConfig {
@@ -815,7 +833,15 @@ impl Default for TopBarConfig {
             reserve_space: true,
             tray_icons: false,
             left: vec![BarItem::Widgets, BarItem::Pomodoro, BarItem::Stats],
+            center: Vec::new(),
             right: vec![BarItem::Tray, BarItem::Clock, BarItem::Quick, BarItem::Notifications],
+            clock_weekday: true,
+            clock_day: true,
+            clock_month: true,
+            clock_year: false,
+            clock_long_names: false,
+            clock_hours: ClockHours::H24,
+            clock_format: String::new(),
         }
     }
 }
@@ -827,58 +853,168 @@ pub enum BarEdit {
     Left,
     /// One place towards the right of the screen.
     Right,
-    /// To the other part of the bar, at its inner end (next to the center).
+    /// To the other side of the bar, at its inner end (next to the center).
     OtherSide,
+    /// To the center of the bar, beside the island.
+    Center,
     Remove,
 }
 
+/// One of the three parts of the top bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BarPart {
+    Left,
+    Center,
+    Right,
+}
+
+/// Whether the clock writes hours from 0 to 23 or from 1 to 12.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ClockHours {
+    #[default]
+    #[serde(rename = "24")]
+    H24,
+    #[serde(rename = "12")]
+    H12,
+}
+
+/// Where what is playing shows: in the island on the top bar, in the
+/// widgets panel's Music widget, or in both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaPlace {
+    Bar,
+    Widgets,
+    #[default]
+    Both,
+}
+
+impl MediaPlace {
+    pub fn in_bar(self) -> bool {
+        self != MediaPlace::Widgets
+    }
+
+    pub fn in_widgets(self) -> bool {
+        self != MediaPlace::Bar
+    }
+}
+
 impl TopBarConfig {
-    /// Applies `edit` to `item`, wherever it is. Moving past the inner end
-    /// of a part carries the item over to the other part, so it can reach
-    /// any place with the arrows alone.
+    fn part(&mut self, part: BarPart) -> &mut Vec<BarItem> {
+        match part {
+            BarPart::Left => &mut self.left,
+            BarPart::Center => &mut self.center,
+            BarPart::Right => &mut self.right,
+        }
+    }
+
+    /// The part `item` is in and its place there.
+    fn find(&self, item: BarItem) -> Option<(BarPart, usize)> {
+        [(BarPart::Left, &self.left), (BarPart::Center, &self.center), (BarPart::Right, &self.right)]
+            .into_iter()
+            .find_map(|(part, list)| list.iter().position(|x| *x == item).map(|i| (part, i)))
+    }
+
+    /// Applies `edit` to `item`, wherever it is. The three parts read as
+    /// one row, left to right: moving past the end of a part carries the
+    /// item into the next one, so it can reach any place with the arrows.
     pub fn edit(&mut self, item: BarItem, edit: BarEdit) {
-        let on_left = self.left.contains(&item);
-        let (list, other) = if on_left { (&mut self.left, &mut self.right) } else { (&mut self.right, &mut self.left) };
-        let Some(i) = list.iter().position(|x| *x == item) else { return };
-        // The left part's inner end is its last item; the right part's is its first.
-        let inward = if on_left { BarEdit::Right } else { BarEdit::Left };
+        let Some((part, i)) = self.find(item) else { return };
+        let len = self.part(part).len();
+        let take = |t: &mut Self| {
+            t.part(part).remove(i);
+        };
         match edit {
-            BarEdit::Remove => {
-                list.remove(i);
-            }
+            BarEdit::Remove => take(self),
             BarEdit::OtherSide => {
-                list.remove(i);
-                if on_left {
-                    other.insert(0, item);
-                } else {
-                    other.push(item);
+                take(self);
+                match part {
+                    BarPart::Left => self.right.insert(0, item),
+                    _ => self.left.push(item),
                 }
             }
-            e if e == inward && (if on_left { i + 1 == list.len() } else { i == 0 }) => {
-                self.edit(item, BarEdit::OtherSide);
+            BarEdit::Center if part != BarPart::Center => {
+                take(self);
+                match part {
+                    BarPart::Left => self.center.insert(0, item),
+                    _ => self.center.push(item),
+                }
             }
-            BarEdit::Left if i > 0 => list.swap(i, i - 1),
-            BarEdit::Right if i + 1 < list.len() => list.swap(i, i + 1),
-            _ => {}
+            BarEdit::Left if i > 0 => self.part(part).swap(i, i - 1),
+            BarEdit::Left => match part {
+                BarPart::Center => {
+                    take(self);
+                    self.left.push(item);
+                }
+                BarPart::Right => {
+                    take(self);
+                    self.center.push(item);
+                }
+                BarPart::Left => {}
+            },
+            BarEdit::Right if i + 1 < len => self.part(part).swap(i, i + 1),
+            BarEdit::Right => match part {
+                BarPart::Left => {
+                    take(self);
+                    self.center.insert(0, item);
+                }
+                BarPart::Center => {
+                    take(self);
+                    self.right.insert(0, item);
+                }
+                BarPart::Right => {}
+            },
+            BarEdit::Center => {}
         }
     }
 
-    /// Adds `item` (if missing) at the inner end of the right part when
-    /// `right`, else of the left part.
-    pub fn add(&mut self, item: BarItem, right: bool) {
-        if self.left.contains(&item) || self.right.contains(&item) {
+    /// Adds `item` (if missing) to `part`: at the inner end of a side, at
+    /// the end of the center.
+    pub fn add(&mut self, item: BarItem, part: BarPart) {
+        if self.find(item).is_some() {
             return;
         }
-        if right {
-            self.right.insert(0, item);
-        } else {
-            self.left.push(item);
+        match part {
+            BarPart::Left => self.left.push(item),
+            BarPart::Center => self.center.push(item),
+            BarPart::Right => self.right.insert(0, item),
         }
     }
 
-    /// Items in neither part.
+    /// Items in no part.
     pub fn unused(&self) -> Vec<BarItem> {
-        BarItem::ALL.into_iter().filter(|i| !self.left.contains(i) && !self.right.contains(i)).collect()
+        BarItem::ALL.into_iter().filter(|i| self.find(*i).is_none()).collect()
+    }
+
+    /// The `GetDateFormat` picture of the clock's date, or `None` when the
+    /// clock shows no date. `clock_format`, when set, is used as it is.
+    pub fn date_picture(&self) -> Option<String> {
+        let custom = self.clock_format.trim();
+        if !custom.is_empty() {
+            return Some(custom.to_string());
+        }
+        let long = self.clock_long_names;
+        let parts: Vec<&str> = [
+            (self.clock_weekday, if long { "dddd" } else { "ddd" }),
+            (self.clock_day, "d"),
+            (self.clock_month, if long { "MMMM" } else { "MMM" }),
+            (self.clock_year, "yyyy"),
+        ]
+        .into_iter()
+        .filter_map(|(on, pic)| on.then_some(pic))
+        .collect();
+        (!parts.is_empty()).then(|| parts.join(" "))
+    }
+
+    /// The `GetTimeFormat` picture of the clock's time.
+    pub fn time_picture(&self) -> &'static str {
+        match (self.clock_hours, self.show_seconds) {
+            (ClockHours::H24, false) => "HH:mm",
+            (ClockHours::H24, true) => "HH:mm:ss",
+            (ClockHours::H12, false) => "h:mm tt",
+            (ClockHours::H12, true) => "h:mm:ss tt",
+        }
     }
 }
 
@@ -1219,10 +1355,10 @@ impl Config {
         d.animation_ms = d.animation_ms.clamp(0, 1000);
         d.scale = if d.scale.is_finite() { d.scale.clamp(0.5, 2.0) } else { 1.0 };
         d.autohide_delay_ms = d.autohide_delay_ms.clamp(0, 5000);
-        // Each bar item at most once: the left part wins.
+        // Each bar item at most once: the left part wins, then the center.
         let t = &mut self.topbar;
         let mut seen = Vec::new();
-        for list in [&mut t.left, &mut t.right] {
+        for list in [&mut t.left, &mut t.center, &mut t.right] {
             list.retain(|item| {
                 let fresh = !seen.contains(item);
                 seen.push(*item);
@@ -1372,27 +1508,55 @@ mod tests {
     }
 
     #[test]
-    fn top_bar_items_move_across_both_parts() {
+    fn top_bar_items_move_across_the_three_parts() {
         use BarItem::*;
         let mut t =
             TopBarConfig { left: vec![Widgets, Stats], right: vec![Clock, Notifications], ..Default::default() };
         t.edit(Widgets, BarEdit::Right);
         assert_eq!(t.left, vec![Stats, Widgets]);
-        // Past the inner end of the left part: over to the right part.
+        // Past the inner end of the left part: into the center, then right.
         t.edit(Widgets, BarEdit::Right);
-        assert_eq!((t.left.clone(), t.right.clone()), (vec![Stats], vec![Widgets, Clock, Notifications]));
+        assert_eq!((t.left.clone(), t.center.clone()), (vec![Stats], vec![Widgets]));
+        t.edit(Widgets, BarEdit::Right);
+        assert_eq!((t.center.clone(), t.right.clone()), (vec![], vec![Widgets, Clock, Notifications]));
+        t.edit(Widgets, BarEdit::Left);
         t.edit(Widgets, BarEdit::Left);
         assert_eq!((t.left.clone(), t.right.clone()), (vec![Stats, Widgets], vec![Clock, Notifications]));
         t.edit(Notifications, BarEdit::Right);
         assert_eq!(t.right, vec![Clock, Notifications]);
         t.edit(Notifications, BarEdit::OtherSide);
         assert_eq!(t.left, vec![Stats, Widgets, Notifications]);
+        t.edit(Clock, BarEdit::Center);
+        assert_eq!((t.center.clone(), t.right.clone()), (vec![Clock], vec![]));
         t.edit(Stats, BarEdit::Remove);
         assert!(t.unused().contains(&Stats));
-        t.add(Stats, true);
-        assert_eq!(t.right, vec![Stats, Clock]);
-        t.add(Stats, false);
+        t.add(Stats, BarPart::Right);
+        assert_eq!(t.right, vec![Stats]);
+        t.add(Stats, BarPart::Left);
         assert_eq!(t.left, vec![Widgets, Notifications]);
+        t.add(Disk, BarPart::Center);
+        assert_eq!(t.center, vec![Clock, Disk]);
+    }
+
+    #[test]
+    fn clock_pictures_follow_the_options() {
+        let mut t = TopBarConfig::default();
+        assert_eq!(t.date_picture().as_deref(), Some("ddd d MMM"));
+        assert_eq!(t.time_picture(), "HH:mm");
+        t.clock_long_names = true;
+        t.clock_year = true;
+        t.clock_hours = ClockHours::H12;
+        t.show_seconds = true;
+        assert_eq!(t.date_picture().as_deref(), Some("dddd d MMMM yyyy"));
+        assert_eq!(t.time_picture(), "h:mm:ss tt");
+        (t.clock_weekday, t.clock_day, t.clock_month, t.clock_year) = (false, false, false, false);
+        assert_eq!(t.date_picture(), None);
+        t.clock_format = "dd/MM".into();
+        assert_eq!(t.date_picture().as_deref(), Some("dd/MM"));
+        let read: TopBarConfig = toml::from_str("clock_hours = \"12\"\ncenter = [\"clock\"]").unwrap();
+        assert_eq!((read.clock_hours, read.center), (ClockHours::H12, vec![BarItem::Clock]));
+        let island: IslandConfig = toml::from_str("media_place = \"widgets\"").unwrap();
+        assert!(!island.media_place.in_bar() && island.media_place.in_widgets());
     }
 
     #[test]

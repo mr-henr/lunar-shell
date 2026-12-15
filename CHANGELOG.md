@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Top bar, more to choose: a `center` part (items in the middle, or right beside the island while music plays, as one group), the clock's date parts (weekday, day, month, year, spelled out or short), 12- or 24-hour time, and a date format of your own. Everything is in Settings > Top bar and island, and each item's menu now has "Move to the center".
+- Choose where what is playing shows: the island on the top bar, the widgets panel's Music widget, or both (`[island] media_place`).
 - Widgets rebuilt around a two-column grid with pages. Each widget comes
   in small, medium or large; edit mode drags them, removes them, changes
   their size and adds more from a gallery. Widgets can be stacked (the

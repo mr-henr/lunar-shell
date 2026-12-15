@@ -51,7 +51,8 @@ implementadas; veja o [roadmap](docs/roadmap.md).
 | Supervisor com recuperação de falhas e início automático | Pronto |
 | `config.toml` com recarga ao vivo, interface em inglês e português (Brasil) | Pronto |
 | Barra superior: relógio, data, CPU e RAM, Configurações rápidas e notificações | Pronto |
-| Layout da barra superior no estilo do KDE: escolher, ordenar e remover itens de cada lado, e item de uso do disco; espaços e separadores na dock | Implementado |
+| Layout da barra superior no estilo do KDE: escolher, ordenar e remover itens à esquerda, no centro (junto da ilha) e à direita, e item de uso do disco; espaços e separadores na dock | Implementado |
+| Relógio do seu jeito: dia da semana, dia, mês, ano, por extenso ou abreviado, 12 ou 24 horas, segundos ou um formato próprio; o que está tocando na barra superior, nos widgets ou nos dois | Implementado |
 | Menu Iniciar do Lunar (opcional, na tecla Windows e no botão da dock), visual Órbita, Fases ou Bismuth, com cor de vidro própria: coleções que você cria, nomeia, colore, organiza arrastando e compacta, foto de perfil, todos os apps por letra, arquivos recentes, a lua do dia, bloquear e energia | Implementado |
 | Launcher na tecla Windows: apps, configurações, pastas, arquivos, arquivos recentes, calculadora, pesquisa na web, filtros por tipo e exclusões; atalho extra opcional | Pronto |
 | Ilha dinâmica: o que está tocando em qualquer app, controles de mídia, volume | Pronto |

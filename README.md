@@ -51,7 +51,8 @@ see the [roadmap](docs/roadmap.md).
 | Supervisor with crash recovery and autostart | Implemented |
 | Live-reloaded `config.toml`, English and Portuguese (Brazil) interface | Implemented |
 | Top bar: clock, date, CPU and RAM, Quick Settings and notifications | Implemented |
-| Top bar layout like a KDE panel: pick, order and remove items on each side, plus a disk usage item; spaces and separators in the dock | Implemented |
+| Top bar layout like a KDE panel: pick, order and remove items on the left, center (beside the island) and right, plus a disk usage item; spaces and separators in the dock | Implemented |
+| Clock of your own: weekday, day, month, year, spelled out or short, 12 or 24 hours, seconds, or a date format of your own; now playing in the top bar, the widgets or both | Implemented |
 | Lunar Start menu (optional, on the Windows key and the dock button), Orbit, Phases or Bismuth look, with its own glass color: collections you create, name, color, arrange by dragging and compact, a profile picture, all apps by letter, recent files, the moon of the day, lock and power | Implemented |
 | Launcher on the Windows key: apps, settings, folders, files, recent files, calculator, web search, type filters and exclusions; optional extra hotkey | Implemented |
 | Dynamic island: now playing from any app, media controls, volume | Implemented |

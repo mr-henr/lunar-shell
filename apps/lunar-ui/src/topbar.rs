@@ -55,6 +55,8 @@ const BRIGHTNESS_EVERY: u32 = 15;
 pub const WM_TOPBAR_TRAY: u32 = WM_APP + 13;
 /// Tray icons are drawn at this size (logical pixels).
 const TRAY_ICON: f32 = 16.0;
+/// Space between the center items and the island beside them (logical pixels).
+const ISLAND_GAP: f32 = 12.0;
 /// Space between tray icons (logical pixels).
 const TRAY_GAP: f32 = 10.0;
 
@@ -113,6 +115,8 @@ pub struct TopBar {
     notifications_requested: bool,
     widgets_requested: bool,
     tray: Tray,
+    /// Width in pixels of the island while it shows what is playing.
+    island_width: Option<f32>,
     tray_sprites: Vec<SpriteVisual>,
     /// Icon images by 32-bit icon handle; `None` when it could not be read.
     tray_images: HashMap<u32, Option<CompositionSurfaceBrush>>,
@@ -172,6 +176,7 @@ impl TopBar {
             notifications_requested: false,
             widgets_requested: false,
             tray: Tray::default(),
+            island_width: None,
             tray_sprites: Vec::new(),
             tray_images: HashMap::new(),
         };
@@ -276,6 +281,25 @@ impl TopBar {
                 x += w + gap;
             }
         }
+        // The center group sits in the middle, or right beside the island
+        // while it shows what is playing, so the two read as one.
+        let mut sizes = Vec::new();
+        for item in self.cfg.center.clone() {
+            if let Some(w) = self.prepare(item)? {
+                sizes.push((item, w));
+            }
+        }
+        if !sizes.is_empty() {
+            let total = sizes.iter().map(|(_, w)| w).sum::<f32>() + gap * (sizes.len() - 1) as f32;
+            let mut cx = match self.island_width {
+                Some(iw) => (self.width - iw) / 2.0 - ISLAND_GAP * s - total,
+                None => (self.width - total) / 2.0,
+            };
+            for (item, w) in sizes {
+                self.put_item(item, cx, w, None, None)?;
+                cx += w + gap;
+            }
+        }
         let mut right = self.width - pad;
         for item in self.cfg.right.clone().into_iter().rev() {
             if let Some(w) = self.prepare(item)? {
@@ -339,7 +363,11 @@ impl TopBar {
                 (count > 0).then_some(count as f32 * (size + gap) - gap)
             }
             BarItem::Clock => {
-                let clock = format!("{}   {}", sysinfo::date_text(), sysinfo::time_text(self.cfg.show_seconds));
+                let time = sysinfo::time_picture(self.cfg.time_picture());
+                let clock = match self.cfg.date_picture() {
+                    Some(date) => format!("{}   {time}", sysinfo::date_picture(&date)),
+                    None => time,
+                };
                 Some(self.put_text(&self.clock, &clock, TEXT_FONT, 12.5, Weight::SemiBold, 240)?.0)
             }
             BarItem::Quick => {
@@ -611,6 +639,18 @@ impl TopBar {
     }
 
     /// True once after the widgets button (or the pomodoro) was clicked.
+    /// The island's width while it shows what is playing (`None` when it
+    /// is hidden), so the center items can sit beside it.
+    pub fn set_island_width(&mut self, width: Option<f32>) {
+        let width = width.map(f32::round);
+        if width != self.island_width {
+            self.island_width = width;
+            if !self.cfg.center.is_empty() && !self.hidden {
+                self.render();
+            }
+        }
+    }
+
     pub fn take_widgets_request(&mut self) -> bool {
         std::mem::take(&mut self.widgets_requested)
     }

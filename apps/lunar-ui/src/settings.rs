@@ -3,7 +3,7 @@
 //! shell applies it live; options that take free text stay in the file,
 //! which the window opens.
 
-use lunar_core::config::{self, BarItem, Config};
+use lunar_core::config::{self, BarItem, BarPart, Config};
 use lunar_core::i18n::Lang;
 use lunar_core::settings::Value;
 use lunar_core::settings::{self, Control, Words, SECTIONS};
@@ -481,12 +481,23 @@ impl SettingsWindow {
         self.changed = true;
     }
 
-    /// The items of the top bar part `key` (`topbar.left` or `topbar.right`).
-    fn bar_part(&self, key: &str) -> Vec<BarItem> {
+    /// The top bar part a row's `key` names (`topbar.left`, `.center`, `.right`).
+    fn part_of_key(key: &str) -> BarPart {
         if key.ends_with("right") {
-            self.cfg.topbar.right.clone()
+            BarPart::Right
+        } else if key.ends_with("center") {
+            BarPart::Center
         } else {
-            self.cfg.topbar.left.clone()
+            BarPart::Left
+        }
+    }
+
+    /// The items of the top bar part `key`.
+    fn bar_part(&self, key: &str) -> Vec<BarItem> {
+        match Self::part_of_key(key) {
+            BarPart::Left => self.cfg.topbar.left.clone(),
+            BarPart::Center => self.cfg.topbar.center.clone(),
+            BarPart::Right => self.cfg.topbar.right.clone(),
         }
     }
 
@@ -538,7 +549,7 @@ impl SettingsWindow {
         let picked = self.popup(&entries);
         if let Some(item) = picked.checked_sub(1).and_then(|n| unused.get(n)) {
             let mut cfg = self.cfg.clone();
-            cfg.topbar.add(*item, key.ends_with("right"));
+            cfg.topbar.add(*item, Self::part_of_key(key));
             self.save(key, cfg);
         }
     }

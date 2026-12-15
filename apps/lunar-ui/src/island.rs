@@ -443,7 +443,7 @@ impl Island {
         if self.hidden_for_fullscreen || !self.cfg.enabled {
             return Mode::Hidden;
         }
-        let has_media = self.media.is_some();
+        let has_media = self.media.is_some() && self.cfg.media_place.in_bar();
         if self.want_expanded && has_media {
             Mode::Expanded
         } else if !self.toasts.is_empty() {
@@ -1376,6 +1376,12 @@ impl Island {
     }
 
     /// What is playing, for the Music widget.
+    /// Width in pixels of the pill while it shows what is playing (also
+    /// while its card is open, so the bar does not move with it).
+    pub fn media_width(&self) -> Option<f32> {
+        matches!(self.mode, Mode::Compact | Mode::Expanded).then_some(self.compact_w)
+    }
+
     pub fn media(&self) -> Option<&MediaInfo> {
         self.media.as_ref()
     }

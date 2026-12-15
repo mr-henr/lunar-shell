@@ -215,13 +215,33 @@ pub const SECTIONS: &[Section] = &[
         rows: &[
             toggle("topbar.enabled", w("Top bar", "Barra superior")),
             order("topbar.left", w("Left side", "Lado esquerdo")),
+            order("topbar.center", w("Center (beside the island)", "Centro (junto da ilha)")),
             order("topbar.right", w("Right side", "Lado direito")),
+            choice(
+                "topbar.clock_hours",
+                w("Clock hours", "Horas do relógio"),
+                &[("24", w("24 hours", "24 horas")), ("12", w("12 hours (AM/PM)", "12 horas (AM/PM)"))],
+            ),
             toggle("topbar.show_seconds", w("Seconds on the clock", "Segundos no relógio")),
+            toggle("topbar.clock_weekday", w("Weekday on the clock", "Dia da semana no relógio")),
+            toggle("topbar.clock_day", w("Day on the clock", "Dia no relógio")),
+            toggle("topbar.clock_month", w("Month on the clock", "Mês no relógio")),
+            toggle("topbar.clock_year", w("Year on the clock", "Ano no relógio")),
+            toggle("topbar.clock_long_names", w("Weekday and month in full", "Dia da semana e mês por extenso")),
             toggle("topbar.show_cpu", w("CPU usage", "Uso de CPU")),
             toggle("topbar.show_ram", w("Memory usage", "Uso de memória")),
             toggle("topbar.tray_icons", w("App icons (tray)", "Ícones dos apps (bandeja)")),
             toggle("island.enabled", w("Dynamic island", "Ilha dinâmica")),
             toggle("island.show_media", w("Now playing", "Tocando agora")),
+            choice(
+                "island.media_place",
+                w("Now playing shows in", "Tocando agora aparece em"),
+                &[
+                    ("bar", w("Top bar", "Barra superior")),
+                    ("widgets", w("Widgets", "Widgets")),
+                    ("both", w("Both", "Os dois")),
+                ],
+            ),
             toggle("island.lyrics", w("Synced lyrics (LRCLIB)", "Letras sincronizadas (LRCLIB)")),
             toggle("island.show_notifications", w("Notifications", "Notificações")),
         ],
@@ -332,9 +352,10 @@ pub fn bar_item_label(item: BarItem) -> Words {
 }
 
 /// The menu of a top bar item, in order.
-pub const BAR_EDITS: [(BarEdit, Words); 4] = [
+pub const BAR_EDITS: [(BarEdit, Words); 5] = [
     (BarEdit::Left, w("Move left", "Mover para a esquerda")),
     (BarEdit::Right, w("Move right", "Mover para a direita")),
+    (BarEdit::Center, w("Move to the center", "Mover para o centro")),
     (BarEdit::OtherSide, w("Move to the other side", "Mover para o outro lado")),
     (BarEdit::Remove, w("Remove from the bar", "Remover da barra")),
 ];

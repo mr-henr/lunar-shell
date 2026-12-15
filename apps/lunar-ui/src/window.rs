@@ -510,6 +510,11 @@ impl App {
             self.toggle_widgets();
         }
         self.widgets.set_dock(self.dock.footprint());
+        self.widgets.set_media_here(self.cfg.island.media_place.in_widgets());
+        let island_width = self.island.as_ref().and_then(|i| i.media_width());
+        if let Some(bar) = self.topbar.as_mut() {
+            bar.set_island_width(island_width);
+        }
         if let Some(island) = self.island.as_mut() {
             if island.media_revision() != self.media_seen {
                 self.media_seen = island.media_revision();
