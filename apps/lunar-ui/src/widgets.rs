@@ -248,6 +248,8 @@ pub struct Widgets {
     pomodoro: Pomodoro,
     epoch: Instant,
     weather: Option<Weather>,
+    /// Windows' location was asked for this run (no city typed).
+    located: bool,
     weather_error: Option<Text>,
     weather_at: Option<Instant>,
     weather_busy: bool,
@@ -429,6 +431,7 @@ impl Widgets {
             data,
             epoch: Instant::now(),
             weather: None,
+            located: false,
             weather_error: None,
             weather_at: None,
             weather_busy: false,
@@ -812,6 +815,15 @@ impl Widgets {
                 self.weather_busy = true;
                 weather::fetch(self.hwnd, WM_WIDGETS_WEATHER, place, self.cfg.fahrenheit);
             }
+        } else if !self.located && !self.weather_busy {
+            // No city typed yet: ask Windows where the PC is, once a run.
+            self.located = true;
+            self.weather_busy = true;
+            let name = match self.lang {
+                Lang::PtBr => "Local atual",
+                _ => "Current location",
+            };
+            weather::locate(self.hwnd, WM_WIDGETS_WEATHER, name.to_string());
         }
     }
 
@@ -829,6 +841,7 @@ impl Widgets {
                 }
             }
             Reply::Place(Ok(place)) => {
+                self.weather_busy = false;
                 log::info!("weather place: {}", place.name);
                 self.data.place = Some(place);
                 self.save();
@@ -840,6 +853,8 @@ impl Widgets {
                 }
                 self.refresh_weather();
             }
+            // Windows' location gave nothing: the widget simply asks for a city.
+            Reply::Place(Err(Failure::NotFound)) if self.field != Field::City => self.weather_busy = false,
             Reply::Place(Err(Failure::NotFound)) => self.weather_error = Some(Text::CityNotFound),
             Reply::Place(Err(Failure::Network(_))) => self.weather_error = Some(Text::Offline),
             Reply::Clock(Ok(clock)) => {

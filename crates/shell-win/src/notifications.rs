@@ -166,7 +166,22 @@ fn run(rx: Receiver<Command>, hwnd: isize, msg: u32, started: i64) {
                 post(hwnd, msg, Event::All(all));
             }
             Ok(Command::ClearAll) => {
-                let _ = listener.ClearNotifications();
+                // ClearNotifications can succeed and leave everything in
+                // place, so "Clear all" came back with every notification:
+                // each one is removed on its own, as the × does.
+                if let Err(e) = listener.ClearNotifications() {
+                    log::info!("notifications: clear all refused ({:#010x}); removing one by one", e.code().0);
+                }
+                let left = list(&listener);
+                let mut failed = 0;
+                for n in &left {
+                    if let Ok(id) = n.Id() {
+                        if listener.RemoveNotification(id).is_err() {
+                            failed += 1;
+                        }
+                    }
+                }
+                log::info!("notifications: cleared ({} left after clear all, {failed} could not be removed)", left.len());
             }
             Err(RecvTimeoutError::Timeout) => {}
         }

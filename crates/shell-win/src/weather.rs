@@ -185,6 +185,37 @@ pub fn fetch(hwnd: HWND, message: u32, place: Place, fahrenheit: bool) {
     });
 }
 
+/// Finds where the PC is through Windows' location service, for the
+/// weather when no city was typed. Windows asks once for permission; when
+/// location is off or refused, nothing is sent and the widget keeps asking
+/// for a city. `name` labels the place found ("Local atual").
+pub fn locate(hwnd: HWND, message: u32, name: String) {
+    use windows::Devices::Geolocation::{GeolocationAccessStatus, Geolocator};
+    run(hwnd, message, move || {
+        let found = (|| -> windows::core::Result<Option<Place>> {
+            if Geolocator::RequestAccessAsync()?.join()? != GeolocationAccessStatus::Allowed {
+                return Ok(None);
+            }
+            let pos = Geolocator::new()?.GetGeopositionAsync()?.join()?.Coordinate()?.Point()?.Position()?;
+            Ok(Some(Place { name, latitude: pos.Latitude, longitude: pos.Longitude }))
+        })();
+        match found {
+            Ok(Some(place)) => {
+                log::info!("weather: place found through Windows location");
+                Reply::Place(Ok(place))
+            }
+            Ok(None) => {
+                log::info!("weather: Windows location is off or not allowed; type a city in the Weather widget");
+                Reply::Place(Err(Failure::NotFound))
+            }
+            Err(e) => {
+                log::info!("weather: Windows location failed ({:#010x})", e.code().0);
+                Reply::Place(Err(Failure::NotFound))
+            }
+        }
+    });
+}
+
 /// Looks up a city by name.
 pub fn find_place(hwnd: HWND, message: u32, name: String, lang: Lang) {
     run(hwnd, message, move || {

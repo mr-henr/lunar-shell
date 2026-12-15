@@ -8,7 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
-- Top bar modules: `weather` (emoji and temperature), `agenda` (the event under way or the next one), `clipboard` (the newest copied texts in a click) and `focused` (the app in front, with minimize and close). CPU and memory get small graphs of the last 24 seconds (`stats_graph`), and the bar can drop its glass (`background = false`).
+- Top bar modules: `weather` (emoji and temperature; with no city typed, the place comes from Windows' location service when it is on and allowed), `agenda` (the event under way or the next one), `clipboard` (the newest copied texts in a click) and `focused` (the app in front, with minimize and close). CPU and memory get small graphs of the last 24 seconds (`stats_graph`), and the bar can drop its glass (`background = false`).
 - Tray drawer on the top bar: tray icons wait in a drawer that an arrow slides open, and it closes by itself after a few seconds. Right-click the arrow for the "Tray icons" panel: each app with its icon and a switch for Bar, Drawer or Hidden, plus a line explaining the drawer (`[topbar] tray_drawer`, `tray_bar`, `tray_hidden`). A drawer icon that changes shows in the bar for a moment (`tray_reveal`).
 - A new notification center under the bell: notifications grouped by app with the app's icon, title, text and time, a close button on each, "Clear all", folding of long groups and Do Not Disturb in the header.
 - Only the island shows notifications, if you want (`[island] replace_banners`, Settings > Island): Windows' banner in the corner is turned off for every app, so a notification no longer shows twice. Lunar records what it changed and puts it back when the option is turned off or Lunar exits.
@@ -352,6 +352,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- "Clear all" in the notification center removes every notification for good; before, they came back as soon as the panel closed.
 - Clicking an administrator confirmation (UAC) or a program run as administrator on the dock now brings it to the front: when Windows refuses the plain switch, Lunar tries the Alt + Tab switch and then an Alt tap.
 - The top bar and the dock come back by themselves when "minimize all" (Win + M) or another app minimizes them; before, they stayed parked in a corner while their space stayed reserved. Both are also put back where they belong if something moves them.
 - The settings window no longer runs past the bottom of the screen: it fits the free area and its rows scroll with the mouse wheel, with a thin scrollbar.
