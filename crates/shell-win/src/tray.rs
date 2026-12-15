@@ -19,8 +19,8 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, EnumWindows, FindWindowW, GetClassNameW, GetWindowThreadProcessId,
     KillTimer, PostMessageW, RegisterClassW, RegisterWindowMessageW, SendMessageTimeoutW, SetTimer, SetWindowPos,
-    HWND_BROADCAST, HWND_TOPMOST, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WM_COPYDATA, WM_TIMER,
-    WM_USER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    HWND_BOTTOM, HWND_BROADCAST, HWND_TOPMOST, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WM_COPYDATA,
+    WM_TIMER, WM_USER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 const CLASS: PCWSTR = w!("Shell_TrayWnd");
@@ -305,6 +305,25 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         m if m >= WM_USER => forward(msg, wparam, lparam).unwrap_or_default(),
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }
+}
+
+/// Runs `f` with the host moved below Explorer's tray window, so a shell
+/// call made in it (`SHAppBarMessage` finds the tray with
+/// `FindWindow("Shell_TrayWnd")`) reaches Explorer itself. Lunar's own
+/// AppBars go through this: passed on by the host, Explorer did not reserve
+/// their space, and maximized windows covered the top bar.
+pub fn aside<R>(f: impl FnOnce() -> R) -> R {
+    let h = HOST.load(Ordering::Relaxed);
+    if h == 0 {
+        return f();
+    }
+    let hwnd = HWND(h as *mut _);
+    unsafe {
+        let _ = SetWindowPos(hwnd, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+    let result = f();
+    keep_on_top(hwnd);
+    result
 }
 
 fn keep_on_top(hwnd: HWND) {

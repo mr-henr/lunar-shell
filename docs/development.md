@@ -44,6 +44,13 @@ are still built with MSVC.
 
 ## Smoke test on Windows
 
+After installing a build on a real desktop, run
+[`scripts/check-install.ps1`](../scripts/check-install.ps1) about 30 seconds
+after Lunar starts. It fails when maximized windows would cover the top bar
+(the working area does not start below it), when the log lacks "top bar:
+space reserved", on an ERROR or panic in `ui.log`, or on a crash event. Every
+test build goes through it before it is handed over.
+
 `lunar-ui --smoke <seconds>` starts Lunar as usual, then on a schedule
 opens and closes the launcher, the settings window, the control center and
 the widgets, writes a diagnostics report into the log folder, stays idle

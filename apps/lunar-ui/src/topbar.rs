@@ -16,7 +16,7 @@ use ui_kit::glass::{Glass, GlassStyle};
 use ui_kit::surface::{TextStyle, Weight};
 use ui_kit::{argb, Composition, Vector2, Vector3, WindowRoot};
 use windows::core::Result;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -33,6 +33,9 @@ const TIMER_CLOCK: usize = 10;
 const TIMER_STATS: usize = 11;
 /// Reads the tray again shortly after apps changed it.
 const TIMER_TRAY: usize = 12;
+/// Checks that maximized windows still start below the bar.
+const TIMER_RESERVE: usize = 13;
+const RESERVE_CHECK_MS: u32 = 3000;
 const TRAY_SETTLE_MS: u32 = 250;
 const STATS_INTERVAL_MS: u32 = 2000;
 
@@ -107,6 +110,10 @@ pub struct TopBar {
     pomodoro_label: Option<String>,
     show_widgets: bool,
     appbar: Option<AppBar>,
+    /// Checks in a row that found the bar's space lost.
+    reserve_lost: u32,
+    /// The first check that found the space reserved was logged.
+    reserve_told: bool,
     width: f32,
     height: f32,
     scale: f32,
@@ -172,6 +179,8 @@ impl TopBar {
             pomodoro_label: None,
             show_widgets: false,
             appbar: None,
+            reserve_lost: 0,
+            reserve_told: false,
             width: 0.0,
             height: 0.0,
             scale: 1.0,
@@ -223,8 +232,16 @@ impl TopBar {
         if self.cfg.reserve_space {
             let bar = self.appbar.get_or_insert_with(|| AppBar::register(self.hwnd, WM_TOPBAR_APPBAR));
             bar.reserve(Edge::Top, mon, h);
-        } else if let Some(mut bar) = self.appbar.take() {
-            bar.remove();
+            unsafe {
+                SetTimer(Some(self.hwnd), TIMER_RESERVE, RESERVE_CHECK_MS, None);
+            }
+        } else {
+            if let Some(mut bar) = self.appbar.take() {
+                bar.remove();
+            }
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), TIMER_RESERVE);
+            }
         }
         self.width = w as f32;
         self.height = h as f32;
@@ -830,8 +847,58 @@ impl TopBar {
         self.render();
     }
 
+    /// Whether maximized windows start below the bar now.
+    fn space_reserved(&self) -> bool {
+        let m = shell_win::monitors::chosen();
+        let b = |r: RECT| lunar_core::display::Bounds { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+        lunar_core::display::top_reserved(b(m.rect), b(m.work), self.height as i32)
+    }
+
+    /// The space for the bar can be lost without any notice: Explorer
+    /// restarting, another shell tool, or Lunar replaced while running.
+    /// Then maximized windows go under the bar, so it is checked every few
+    /// seconds (one monitor query) and reserved again when lost.
+    fn check_reserved(&mut self) {
+        if !self.cfg.reserve_space || self.hidden {
+            return;
+        }
+        if self.space_reserved() {
+            if !self.reserve_told {
+                self.reserve_told = true;
+                log::info!(
+                    "top bar: space reserved (work area top {}, bar {} px)",
+                    shell_win::monitors::chosen().work.top,
+                    self.height
+                );
+            }
+            if self.reserve_lost > 0 {
+                log::info!("top bar: space reserved again after {} checks", self.reserve_lost);
+                self.reserve_lost = 0;
+            }
+            return;
+        }
+        self.reserve_lost += 1;
+        let m = shell_win::monitors::chosen();
+        // Every check at first, then every fifth, so a refusal does not
+        // make Explorer lay everything out every 3 s.
+        if self.reserve_lost <= 3 || self.reserve_lost % 5 == 0 {
+            log::warn!(
+                "top bar: maximized windows would cover the bar (work area top {}, monitor top {}, bar {} px): reserving again (try {})",
+                m.work.top,
+                m.rect.top,
+                self.height,
+                self.reserve_lost
+            );
+            if let Some(mut bar) = self.appbar.take() {
+                bar.remove();
+            }
+            self.layout_window();
+        }
+    }
+
     pub fn handle(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
         match msg {
+            WM_TIMER if wparam.0 == TIMER_RESERVE => self.check_reserved(),
             WM_TIMER if wparam.0 == TIMER_CLOCK => {
                 self.schedule_clock();
                 if !self.hidden {
@@ -870,6 +937,7 @@ impl TopBar {
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_CLOCK);
             let _ = KillTimer(Some(self.hwnd), TIMER_STATS);
+            let _ = KillTimer(Some(self.hwnd), TIMER_RESERVE);
         }
         if let Some(mut bar) = self.appbar.take() {
             bar.remove();

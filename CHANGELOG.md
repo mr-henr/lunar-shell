@@ -350,6 +350,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Maximized windows covered the top bar (and could cover the dock) while the tray icons were on: the space Lunar reserves went to its own tray host instead of Explorer. Lunar's AppBar calls now always reach Explorer, and the top bar checks every 3 seconds that the space is still reserved and reserves it again if not.
 - Dock: the name pill of an icon at either end (such as "Energia" over the Windows button) is no longer cut off at the dock's edge; the hovered dock leaves room for it and keeps it inside.
 - Dock previews and window lists leave out see-through overlays (click-through or never focused windows, such as an app's screen-sharing frame), so Claude no longer shows a second, blank window while its screen control is on.
 - A see-through overlay that covers the screen (an app's screen-sharing or recording frame: click-through, never focused, or a tool window) no longer counts as a full-screen app, which hid the dock, top bar and island and flipped game mode on and off. The top bar also shows itself again if anything else hid it.

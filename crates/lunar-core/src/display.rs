@@ -30,6 +30,13 @@ pub fn pick(monitors: &[Bounds], primary: usize, display: u32) -> usize {
     user_order(monitors).get(display as usize - 1).copied().unwrap_or(primary)
 }
 
+/// Whether the work area keeps a top bar `thickness` pixels tall free:
+/// maximized windows then start below it. One pixel of rounding is allowed.
+/// Another AppBar above the bar only moves the work area further down.
+pub fn top_reserved(monitor: Bounds, work: Bounds, thickness: i32) -> bool {
+    thickness <= 0 || work.top >= monitor.top + thickness - 1
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -60,5 +67,24 @@ mod tests {
     fn stacked_monitors_order_top_to_bottom() {
         let mons = [b(0, 1080, 1920, 1080), b(0, 0, 1920, 1080)];
         assert_eq!(user_order(&mons), vec![1, 0]);
+    }
+
+    #[test]
+    fn top_bar_space_is_checked_against_the_work_area() {
+        let mon = Bounds { left: 0, top: 0, right: 1920, bottom: 1080 };
+        let work = |top| Bounds { left: 0, top, right: 1920, bottom: 1080 };
+        // Reserved: windows start below the 32 px bar.
+        assert!(top_reserved(mon, work(32), 32));
+        assert!(top_reserved(mon, work(31), 32));
+        // Lost: maximized windows go under the bar.
+        assert!(!top_reserved(mon, work(0), 32));
+        // Another AppBar above ours: still free.
+        assert!(top_reserved(mon, work(64), 32));
+        // No bar height: nothing to keep.
+        assert!(top_reserved(mon, work(0), 0));
+        // A second monitor above the first.
+        let upper = Bounds { left: 0, top: -1080, right: 1920, bottom: 0 };
+        assert!(top_reserved(upper, Bounds { top: -1048, ..upper }, 32));
+        assert!(!top_reserved(upper, upper, 32));
     }
 }

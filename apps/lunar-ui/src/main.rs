@@ -63,6 +63,7 @@ fn main() {
         shell_win::taskbar::restore();
         return;
     }
+    log::info!("Lunar UI {} starting", env!("CARGO_PKG_VERSION"));
     std::panic::set_hook(Box::new(|info| {
         log::error!("panic: {info}");
         shell_win::taskbar::restore();

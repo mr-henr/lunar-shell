@@ -62,7 +62,7 @@ fn all() -> Vec<HWND> {
 
 fn appbar_state(tray: HWND) -> u32 {
     let mut abd = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: tray, ..Default::default() };
-    unsafe { SHAppBarMessage(ABM_GETSTATE, &mut abd) as u32 }
+    unsafe { crate::tray::aside(|| SHAppBarMessage(ABM_GETSTATE, &mut abd)) as u32 }
 }
 
 fn set_appbar_state(tray: HWND, state: u32) {
@@ -73,7 +73,7 @@ fn set_appbar_state(tray: HWND, state: u32) {
         ..Default::default()
     };
     unsafe {
-        SHAppBarMessage(ABM_SETSTATE, &mut abd);
+        crate::tray::aside(|| SHAppBarMessage(ABM_SETSTATE, &mut abd));
     }
 }
 

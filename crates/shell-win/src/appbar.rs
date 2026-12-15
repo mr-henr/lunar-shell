@@ -1,5 +1,7 @@
 //! AppBar registration: reserves a strip of the screen for the dock, the way
-//! the Windows taskbar does, so maximized windows do not cover it.
+//! the Windows taskbar does, so maximized windows do not cover it. Every
+//! call goes to Explorer itself, past Lunar's tray host (see
+//! [`crate::tray::aside`]).
 
 use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::UI::Shell::{
@@ -41,7 +43,7 @@ impl AppBar {
             uCallbackMessage: callback_msg,
             ..Default::default()
         };
-        let ok = unsafe { SHAppBarMessage(ABM_NEW, &mut abd) } != 0;
+        let ok = unsafe { crate::tray::aside(|| SHAppBarMessage(ABM_NEW, &mut abd)) } != 0;
         if !ok {
             log::warn!("could not register an AppBar (is Explorer running yet?)");
         }
@@ -74,7 +76,7 @@ impl AppBar {
             ..Default::default()
         };
         unsafe {
-            SHAppBarMessage(ABM_QUERYPOS, &mut abd);
+            crate::tray::aside(|| SHAppBarMessage(ABM_QUERYPOS, &mut abd));
         }
         // The system may have moved the edge because of other AppBars.
         match edge {
@@ -84,7 +86,7 @@ impl AppBar {
             Edge::Right => abd.rc.left = abd.rc.right - thickness,
         }
         unsafe {
-            SHAppBarMessage(ABM_SETPOS, &mut abd);
+            crate::tray::aside(|| SHAppBarMessage(ABM_SETPOS, &mut abd));
         }
         abd.rc
     }
@@ -93,7 +95,7 @@ impl AppBar {
         if self.registered {
             let mut abd = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: self.hwnd, ..Default::default() };
             unsafe {
-                SHAppBarMessage(ABM_REMOVE, &mut abd);
+                crate::tray::aside(|| SHAppBarMessage(ABM_REMOVE, &mut abd));
             }
             self.registered = false;
         }
