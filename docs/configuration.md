@@ -149,10 +149,12 @@ turned off or Lunar quits, the normal Windows wallpaper is repainted.
 | `left` | list | `["widgets", "pomodoro", "stats"]` | items below | Items on the left part, from the left edge inwards |
 | `center` | list | `[]` | items below | Items in the middle of the bar, left to right. While the island shows what is playing they sit right beside it, so a centered clock and the music read as one group |
 | `right` | list | `["tray", "clock", "quick", "notifications"]` | items below | Items on the right part, left to right (the last one sits at the right edge) |
+| `clock_with` | list | `[]` | items below except `clock` and `tray` | Items joined to the clock: they show right after the time, as one group with it, wherever the clock is. Each keeps its own click |
+| `clock_with_hover` | bool | `false` | | Show the items joined to the clock only while the mouse is over it; the rest of the time only the time shows |
 
-Top bar items, each usable once across `left`, `center` and `right` (a
-repeat is dropped: the left part wins, then the center); an item left out
-of every list is hidden:
+Top bar items, each usable once across `left`, `center`, `right` and
+`clock_with` (a repeat is dropped: the left part wins, then the center);
+an item left out of every list is hidden:
 
 | Item | Shows | Click |
 | --- | --- | --- |
@@ -169,10 +171,13 @@ of every list is hidden:
 | `agenda` | The calendar event under way ("Agora: Almoço") or the next one within 12 hours ("15:30 Reunião"), from the Agenda widget's calendar | Opens the widgets panel |
 | `clipboard` | Clipboard icon | The newest copied texts; a pick copies it again |
 | `focused` | The name of the app in front | Minimize or close its window |
+| `clocks` | The World clocks widget's cities with their time ("Lisboa 20:54") | Opens the widgets panel |
 
 Settings > Top bar and island arranges both lists: click an item to move it
 left or right (past the inner end it crosses to the other part), send it to
-the other side or remove it; **+** adds the items not on the bar.
+the other side, join it to the clock or remove it; **+** adds the items not
+on the bar. A preview above the lists draws the bar as they place it, and
+each change is saved and applied at once.
 
 By default the date and time sit on the right, next to the network and volume
 icons; the center always stays free for the dynamic island. Clicking the stats opens Task

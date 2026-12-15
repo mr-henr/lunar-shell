@@ -43,6 +43,17 @@ pub enum Control {
     /// A part of the top bar: its items in order, each opening a menu to
     /// move or remove it, and a button to add the unused ones.
     Order,
+    /// A title over the rows that follow (no setting).
+    Heading,
+    /// A drawing of the top bar as the parts place its items (no setting).
+    BarPreview,
+}
+
+impl Control {
+    /// Whether the row reads and writes a setting.
+    pub fn has_value(&self) -> bool {
+        !matches!(self, Control::Heading | Control::BarPreview)
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -50,32 +61,51 @@ pub struct Row {
     pub key: &'static str,
     pub label: Words,
     pub control: Control,
+    /// One line under the label saying what the option does.
+    pub hint: Option<Words>,
+}
+
+impl Row {
+    /// The row with a line explaining it.
+    const fn about(self, hint: Words) -> Row {
+        Row { hint: Some(hint), ..self }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
 pub struct Section {
     pub title: Words,
+    /// A sentence under the title saying what the section is about.
+    pub intro: Words,
     pub rows: &'static [Row],
 }
 
 const fn toggle(key: &'static str, label: Words) -> Row {
-    Row { key, label, control: Control::Toggle }
+    Row { key, label, control: Control::Toggle, hint: None }
 }
 
 const fn number(key: &'static str, label: Words, min: f64, max: f64, step: f64) -> Row {
-    Row { key, label, control: Control::Number { min, max, step, integer: false } }
+    Row { key, label, control: Control::Number { min, max, step, integer: false }, hint: None }
 }
 
 const fn integer(key: &'static str, label: Words, min: f64, max: f64, step: f64) -> Row {
-    Row { key, label, control: Control::Number { min, max, step, integer: true } }
+    Row { key, label, control: Control::Number { min, max, step, integer: true }, hint: None }
 }
 
 const fn order(key: &'static str, label: Words) -> Row {
-    Row { key, label, control: Control::Order }
+    Row { key, label, control: Control::Order, hint: None }
+}
+
+const fn heading(label: Words) -> Row {
+    Row { key: "", label, control: Control::Heading, hint: None }
+}
+
+const fn preview(label: Words) -> Row {
+    Row { key: "", label, control: Control::BarPreview, hint: None }
 }
 
 const fn choice(key: &'static str, label: Words, options: &'static [(&'static str, Words)]) -> Row {
-    Row { key, label, control: Control::Choice(options) }
+    Row { key, label, control: Control::Choice(options), hint: None }
 }
 
 /// Every section of the settings app, in order. Options that take free
@@ -83,6 +113,7 @@ const fn choice(key: &'static str, label: Words, options: &'static [(&'static st
 pub const SECTIONS: &[Section] = &[
     Section {
         title: w("General", "Geral"),
+        intro: w("How Lunar starts and works with Windows.", "Como o Lunar inicia e convive com o Windows."),
         rows: &[
             choice(
                 "shell.language",
@@ -94,9 +125,19 @@ pub const SECTIONS: &[Section] = &[
                 ],
             ),
             toggle("shell.start_with_windows", w("Start with Windows", "Iniciar com o Windows")),
-            toggle("shell.hide_taskbar", w("Hide the Windows taskbar", "Esconder a barra do Windows")),
-            toggle("shell.respect_do_not_disturb", w("Respect Do Not Disturb", "Respeitar o Não incomodar")),
-            toggle("shell.game_mode", w("Game mode: yield the PC to games", "Modo jogo: liberar o PC para jogos")),
+            toggle("shell.hide_taskbar", w("Hide the Windows taskbar", "Esconder a barra do Windows")).about(w(
+                "The Windows taskbar hides while Lunar runs and returns on exit.",
+                "A barra do Windows some enquanto o Lunar roda e volta ao fechar.",
+            )),
+            toggle("shell.respect_do_not_disturb", w("Respect Do Not Disturb", "Respeitar o Não incomodar")).about(w(
+                "Notifications stay quiet during Windows' Do Not Disturb.",
+                "Notificações ficam quietas com o Não incomodar do Windows.",
+            )),
+            toggle("shell.game_mode", w("Game mode: yield the PC to games", "Modo jogo: liberar o PC para jogos"))
+                .about(w(
+                    "While a full-screen game runs, Lunar uses less CPU.",
+                    "Com um jogo em tela cheia, o Lunar usa menos CPU.",
+                )),
             choice(
                 "shell.win_key",
                 w("Windows key opens", "A tecla Windows abre"),
@@ -107,15 +148,25 @@ pub const SECTIONS: &[Section] = &[
                     ("none", w("Nothing", "Nada")),
                 ],
             ),
-            integer("shell.display", w("Monitor (0 = main)", "Monitor (0 = principal)"), 0.0, 6.0, 1.0),
+            integer("shell.display", w("Monitor (0 = main)", "Monitor (0 = principal)"), 0.0, 6.0, 1.0).about(w(
+                "Which monitor shows the dock and the top bar.",
+                "Em qual monitor ficam a dock e a barra superior.",
+            )),
         ],
     },
     Section {
         title: w("Appearance", "Aparência"),
+        intro: w("Colors and glass of every Lunar surface.", "Cores e vidro de todas as partes do Lunar."),
         rows: &[
-            toggle("theme.follow_windows", w("Integrated with Windows", "Integrado ao Windows")),
+            toggle("theme.follow_windows", w("Integrated with Windows", "Integrado ao Windows")).about(w(
+                "Follows Windows' light or dark mode and accent color.",
+                "Segue o modo claro/escuro e a cor de destaque do Windows.",
+            )),
             toggle("theme.solid", w("Solid surfaces (no glass)", "Superfícies sólidas (sem vidro)")),
-            number("theme.glass", w("Glass strength", "Intensidade do vidro"), 0.2, 2.0, 0.1),
+            number("theme.glass", w("Glass strength", "Intensidade do vidro"), 0.2, 2.0, 0.1).about(w(
+                "How much the glass blurs and tints what is behind it.",
+                "Quanto o vidro desfoca e tinge o que está atrás dele.",
+            )),
             choice(
                 "theme.tint",
                 w("Glass color", "Cor do vidro"),
@@ -144,7 +195,9 @@ pub const SECTIONS: &[Section] = &[
     },
     Section {
         title: w("Dock", "Dock"),
+        intro: w("The bar of apps at the edge of the screen.", "A barra de apps na borda da tela."),
         rows: &[
+            heading(w("Look", "Aparência")),
             choice(
                 "dock.position",
                 w("Position", "Posição"),
@@ -186,7 +239,11 @@ pub const SECTIONS: &[Section] = &[
                     ("none", w("None", "Nenhum")),
                 ],
             ),
-            number("dock.magnification", w("Magnification", "Ampliação"), 1.0, 3.0, 0.1),
+            number("dock.magnification", w("Magnification", "Ampliação"), 1.0, 3.0, 0.1).about(w(
+                "How much icons grow under the mouse with the Magnify effect.",
+                "Quanto os ícones crescem sob o mouse com o efeito Ampliar.",
+            )),
+            heading(w("Behavior", "Comportamento")),
             toggle("dock.labels", w("App names on hover", "Nome do app ao passar o mouse")),
             toggle("dock.previews", w("Window previews", "Miniaturas das janelas")),
             toggle("dock.divider", w("Divider", "Separador")),
@@ -201,10 +258,20 @@ pub const SECTIONS: &[Section] = &[
                 ],
             ),
             toggle("dock.stretch", w("Full-width bar", "Barra na largura toda")),
-            toggle("dock.hide_when_covered", w("Hide when a window covers it", "Esconder quando uma janela cobrir")),
+            toggle("dock.hide_when_covered", w("Hide when a window covers it", "Esconder quando uma janela cobrir"))
+                .about(w(
+                    "Hides under windows; point at the edge to bring it back.",
+                    "Some sob janelas; volta ao levar o mouse à borda.",
+                )),
             toggle("dock.autohide", w("Always hide automatically", "Sempre esconder automaticamente")),
-            toggle("dock.reserve_space", w("Reserve screen space", "Reservar espaço na tela")),
-            toggle("dock.this_display_only", w("Only windows on this monitor", "Só janelas deste monitor")),
+            toggle("dock.reserve_space", w("Reserve screen space", "Reservar espaço na tela")).about(w(
+                "Maximized windows stop above the dock instead of under it.",
+                "Janelas maximizadas param acima da dock, sem ficar por baixo.",
+            )),
+            toggle("dock.this_display_only", w("Only windows on this monitor", "Só janelas deste monitor")).about(w(
+                "Each monitor's dock shows only the windows open on it.",
+                "A dock de cada monitor mostra só as janelas abertas nele.",
+            )),
             toggle("dock.power_button", w("Windows button with power options", "Botão Windows com opções de energia")),
             toggle("dock.trash", w("Recycle Bin at the end", "Lixeira no fim")),
             toggle("dock.badges", w("Notification counts on icons", "Contador de notificações nos ícones")),
@@ -212,11 +279,34 @@ pub const SECTIONS: &[Section] = &[
     },
     Section {
         title: w("Top bar and island", "Barra e ilha"),
+        intro: w(
+            "The bar at the top of the screen and the island in its middle. Click an item to move it.",
+            "A barra no topo da tela e a ilha no meio dela. Clique num item para movê-lo.",
+        ),
         rows: &[
             toggle("topbar.enabled", w("Top bar", "Barra superior")),
+            toggle("topbar.background", w("Bar background (glass)", "Fundo da barra (vidro)")).about(w(
+                "Off: the bar is see-through and only its items show.",
+                "Desligado: a barra fica transparente e só os itens aparecem.",
+            )),
+            heading(w("Items on the bar", "Itens da barra")),
+            preview(w("Preview", "Prévia")),
             order("topbar.left", w("Left side", "Lado esquerdo")),
             order("topbar.center", w("Center (beside the island)", "Centro (junto da ilha)")),
             order("topbar.right", w("Right side", "Lado direito")),
+            order("topbar.clock_with", w("Joined to the clock", "Junto ao relógio")).about(w(
+                "These items show right after the time, as one group with the clock.",
+                "Aparecem logo depois da hora, num grupo só com o relógio.",
+            )),
+            toggle(
+                "topbar.clock_with_hover",
+                w("Show them only with the mouse over the clock", "Mostrar só com o mouse sobre o relógio"),
+            )
+            .about(w(
+                "Just the time shows; the rest appears when you point at it.",
+                "Só a hora fica na barra; o resto aparece ao apontar o mouse.",
+            )),
+            heading(w("Clock", "Relógio")),
             choice(
                 "topbar.clock_hours",
                 w("Clock hours", "Horas do relógio"),
@@ -228,17 +318,30 @@ pub const SECTIONS: &[Section] = &[
             toggle("topbar.clock_month", w("Month on the clock", "Mês no relógio")),
             toggle("topbar.clock_year", w("Year on the clock", "Ano no relógio")),
             toggle("topbar.clock_long_names", w("Weekday and month in full", "Dia da semana e mês por extenso")),
+            heading(w("CPU and memory", "CPU e memória")),
             toggle("topbar.show_cpu", w("CPU usage", "Uso de CPU")),
             toggle("topbar.show_ram", w("Memory usage", "Uso de memória")),
-            toggle("topbar.stats_graph", w("Graphs beside CPU and memory", "Gráficos ao lado de CPU e memória")),
-            toggle("topbar.background", w("Bar background (glass)", "Fundo da barra (vidro)")),
-            toggle("topbar.tray_icons", w("App icons (tray)", "Ícones dos apps (bandeja)")),
-            toggle("topbar.tray_drawer", w("Tray drawer (arrow)", "Gaveta da bandeja (seta)")),
+            toggle("topbar.stats_graph", w("Graphs beside CPU and memory", "Gráficos ao lado de CPU e memória")).about(
+                w("Small bars with the last 24 seconds of use.", "Barrinhas com o uso dos últimos 24 segundos."),
+            ),
+            heading(w("Tray", "Bandeja")),
+            toggle("topbar.tray_icons", w("App icons (tray)", "Ícones dos apps (bandeja)")).about(w(
+                "Apps running in the background, like the Windows tray.",
+                "Apps em segundo plano, como na bandeja do Windows.",
+            )),
+            toggle("topbar.tray_drawer", w("Tray drawer (arrow)", "Gaveta da bandeja (seta)")).about(w(
+                "Icons wait behind an arrow. Right-click it to arrange.",
+                "Ícones atrás de uma seta. Botão direito nela organiza.",
+            )),
             toggle(
                 "topbar.tray_reveal",
                 w("Show changed drawer icons for a moment", "Mostrar por instantes ícones da gaveta que mudam"),
             ),
-            toggle("island.enabled", w("Dynamic island", "Ilha dinâmica")),
+            heading(w("Island", "Ilha")),
+            toggle("island.enabled", w("Dynamic island", "Ilha dinâmica")).about(w(
+                "A pill mid-bar for music, timers and notifications.",
+                "Pílula no meio da barra: música, timers e notificações.",
+            )),
             toggle("island.show_media", w("Now playing", "Tocando agora")),
             choice(
                 "island.media_place",
@@ -249,16 +352,24 @@ pub const SECTIONS: &[Section] = &[
                     ("both", w("Both", "Os dois")),
                 ],
             ),
-            toggle("island.lyrics", w("Synced lyrics (LRCLIB)", "Letras sincronizadas (LRCLIB)")),
+            toggle("island.lyrics", w("Synced lyrics (LRCLIB)", "Letras sincronizadas (LRCLIB)")).about(w(
+                "Shows the lyrics of the song playing, when LRCLIB has them.",
+                "Mostra a letra da música tocando, quando o LRCLIB tem.",
+            )),
             toggle("island.show_notifications", w("Notifications", "Notificações")),
             toggle(
                 "island.replace_banners",
                 w("Only the island shows notifications", "Só a ilha mostra as notificações"),
-            ),
+            )
+            .about(w(
+                "Turns off Windows' corner banner: no double notifications.",
+                "Desliga o aviso do Windows no canto, sem notificação dupla.",
+            )),
         ],
     },
     Section {
         title: w("Start menu", "Menu Iniciar"),
+        intro: w("The menu the Windows button opens.", "O menu que o botão Windows abre."),
         rows: &[
             choice(
                 "start.style",
@@ -289,24 +400,40 @@ pub const SECTIONS: &[Section] = &[
                 1.0,
                 0.05,
             ),
-            toggle("start.recommended", w("Recent files (Continue)", "Arquivos recentes (Continuar)")),
+            toggle("start.recommended", w("Recent files (Continue)", "Arquivos recentes (Continuar)")).about(w(
+                "Files you opened recently, under the apps.",
+                "Arquivos que você abriu recentemente, abaixo dos apps.",
+            )),
             toggle("start.show_dock", w("Show the dock with the menu", "Mostrar a dock junto com o menu")),
         ],
     },
     Section {
         title: w("Launcher and clipboard", "Launcher e área de transferência"),
+        intro: w(
+            "Quick search for apps and files, and the history of what you copy.",
+            "A busca rápida de apps e arquivos, e o histórico do que você copia.",
+        ),
         rows: &[
+            heading(w("Launcher", "Launcher")),
             toggle("launcher.web_search", w("Web search row", "Linha de busca na web")),
             toggle("launcher.recent_files", w("Recent files", "Arquivos recentes")),
             integer("launcher.max_results", w("Results shown", "Resultados exibidos"), 4.0, 12.0, 1.0),
+            heading(w("Clipboard", "Área de transferência")),
             toggle("clipboard.enabled", w("Clipboard history", "Histórico da área de transferência")),
-            toggle("clipboard.win_v", w("Open with Win + V", "Abrir com Win + V")),
+            toggle("clipboard.win_v", w("Open with Win + V", "Abrir com Win + V")).about(w(
+                "Opens Lunar's history instead of Windows' one.",
+                "Abre o histórico do Lunar no lugar do Windows.",
+            )),
             toggle("clipboard.images", w("Keep images", "Guardar imagens")),
-            toggle("clipboard.persist", w("Keep after restart", "Manter após reiniciar")),
+            toggle("clipboard.persist", w("Keep after restart", "Manter após reiniciar")).about(w(
+                "Keeps the history when you restart the PC.",
+                "Mantém o histórico quando você reinicia o PC.",
+            )),
         ],
     },
     Section {
         title: w("Wallpaper", "Papel de parede"),
+        intro: w("An animated background behind your windows.", "Um fundo animado atrás das janelas."),
         rows: &[
             toggle("wallpaper.enabled", w("Live wallpaper", "Papel de parede animado")),
             choice(
@@ -329,20 +456,34 @@ pub const SECTIONS: &[Section] = &[
                     ("center", w("Center", "Centralizar")),
                 ],
             ),
-            toggle("wallpaper.pause_when_covered", w("Pause when covered", "Pausar quando coberto")),
+            toggle("wallpaper.pause_when_covered", w("Pause when covered", "Pausar quando coberto")).about(w(
+                "Saves CPU and battery while windows cover it.",
+                "Poupa CPU e bateria com janelas cobrindo a tela.",
+            )),
             toggle("wallpaper.pause_on_battery_saver", w("Pause on battery saver", "Pausar na economia de bateria")),
             toggle("wallpaper.pause_on_battery", w("Pause on battery", "Pausar na bateria")),
-            toggle("wallpaper.optimize", w("Light copy of heavy videos", "Cópia leve de vídeos pesados")),
+            toggle("wallpaper.optimize", w("Light copy of heavy videos", "Cópia leve de vídeos pesados")).about(w(
+                "Plays a lighter copy of 4K or very large videos.",
+                "Toca uma cópia mais leve de vídeos 4K ou muito pesados.",
+            )),
         ],
     },
     Section {
         title: w("Widgets and converter", "Widgets e conversor"),
+        intro: w("The widgets panel and the file converter.", "O painel de widgets e o conversor de arquivos."),
         rows: &[
             toggle("widgets.enabled", w("Widgets", "Widgets")),
             toggle("widgets.win_w", w("Open with Win + W", "Abrir com Win + W")),
-            toggle("widgets.on_desktop", w("Keep on the desktop", "Fixar na área de trabalho")),
+            toggle("widgets.on_desktop", w("Keep on the desktop", "Fixar na área de trabalho")).about(w(
+                "The widgets stay on the desktop, behind your windows.",
+                "Os widgets ficam na área de trabalho, atrás das janelas.",
+            )),
             toggle("widgets.fahrenheit", w("Fahrenheit", "Fahrenheit")),
-            toggle("converter.enabled", w("File converter (Ctrl + drag)", "Conversor de arquivos (Ctrl + arrastar)")),
+            toggle("converter.enabled", w("File converter (Ctrl + drag)", "Conversor de arquivos (Ctrl + arrastar)"))
+                .about(w(
+                    "Hold Ctrl while dragging a file to convert it.",
+                    "Segure Ctrl ao arrastar um arquivo para convertê-lo.",
+                )),
         ],
     },
 ];
@@ -363,17 +504,22 @@ pub fn bar_item_label(item: BarItem) -> Words {
         BarItem::Agenda => w("Next event", "Próximo compromisso"),
         BarItem::Clipboard => w("Clipboard", "Área de transferência"),
         BarItem::Focused => w("App in front", "App em foco"),
+        BarItem::Clocks => w("World clocks", "Relógios mundiais"),
     }
 }
 
 /// The menu of a top bar item, in order.
-pub const BAR_EDITS: [(BarEdit, Words); 5] = [
+pub const BAR_EDITS: [(BarEdit, Words); 6] = [
     (BarEdit::Left, w("Move left", "Mover para a esquerda")),
     (BarEdit::Right, w("Move right", "Mover para a direita")),
     (BarEdit::Center, w("Move to the center", "Mover para o centro")),
     (BarEdit::OtherSide, w("Move to the other side", "Mover para o outro lado")),
+    (BarEdit::IntoClock, w("Join to the clock", "Juntar ao relógio")),
     (BarEdit::Remove, w("Remove from the bar", "Remover da barra")),
 ];
+
+/// The menu entry that takes an item out of the clock group.
+pub const BAR_LEAVE_CLOCK: Words = w("Separate from the clock", "Separar do relógio");
 
 /// Heading of the menu that adds unused items.
 pub const BAR_ADD: Words = w("Add to the bar", "Adicionar à barra");
@@ -445,7 +591,7 @@ mod tests {
     fn every_row_points_at_a_real_setting_of_the_right_type() {
         let cfg = Config::default();
         for section in SECTIONS {
-            for row in section.rows {
+            for row in section.rows.iter().filter(|r| r.control.has_value()) {
                 let v = get(&cfg, row.key).unwrap_or_else(|| panic!("missing {}", row.key));
                 match row.control {
                     Control::Toggle => assert!(v.is_bool(), "{} is not a bool", row.key),
@@ -453,6 +599,7 @@ mod tests {
                     Control::Number { integer, .. } => {
                         assert!(if integer { v.is_integer() } else { v.is_float() }, "{} number type", row.key)
                     }
+                    Control::Heading | Control::BarPreview => {}
                     Control::Choice(options) => {
                         let s = v.as_str().unwrap_or_else(|| panic!("{} is not text", row.key));
                         assert!(options.iter().any(|(o, _)| *o == s), "{}: default {s} not offered", row.key);

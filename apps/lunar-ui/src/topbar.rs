@@ -22,15 +22,25 @@ use windows::core::Result;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, GetCursorPos, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
     KillTimer, PostMessageW, SetTimer, SetWindowPos, ShowWindow, HICON, HWND_TOPMOST, SWP_NOACTIVATE, SW_HIDE,
-    SW_SHOWNOACTIVATE, WM_APP, WM_LBUTTONUP, WM_MOUSEWHEEL, WM_RBUTTONUP, WM_TIMER,
+    SW_SHOWNOACTIVATE, WM_APP, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP, WM_TIMER,
 };
 use windows::UI::Composition::{CompositionSurfaceBrush, SpriteVisual};
 
 /// AppBar notifications for the top bar.
 pub const WM_TOPBAR_APPBAR: u32 = WM_APP + 3;
+
+/// The mouse left the window (TrackMouseEvent).
+const WM_MOUSELEAVE: u32 = 0x02A3;
+
+/// Room kept right of the bell for its unread count.
+const BADGE_ROOM: f32 = 9.0;
+
+/// Space between the clock and the items joined to it.
+const CLOCK_GROUP_GAP: f32 = 12.0;
 
 const TIMER_CLOCK: usize = 10;
 const TIMER_STATS: usize = 11;
@@ -97,6 +107,7 @@ const TRAY_GAP: f32 = 10.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Zone {
     Weather,
+    Clocks,
     Agenda,
     Clipboard,
     Focused,
@@ -202,6 +213,18 @@ pub struct TopBar {
     focused_hwnd: isize,
     focused_name: Option<String>,
     graph_used: usize,
+    clocks_icon: SpriteVisual,
+    clocks: SpriteVisual,
+    /// The world clocks, such as "Lisboa 20:54".
+    world: Vec<String>,
+    /// The mouse is over the clock group (`clock_with_hover`).
+    clock_hover: bool,
+    /// Items joined to the clock that have something to show, with their
+    /// width, from the last [`TopBar::prepare`] of the clock.
+    clock_parts: Vec<(BarItem, f32)>,
+    /// Screen span (bar pixels) of the clock with its group.
+    clock_span: (f32, f32),
+    tracking: bool,
 }
 
 impl TopBar {
@@ -224,6 +247,7 @@ impl TopBar {
         let tray_arrow = sprite()?;
         let (stats_ram, weather_icon, weather_text) = (sprite()?, sprite()?, sprite()?);
         let (agenda_icon, agenda, clip_icon, focused) = (sprite()?, sprite()?, sprite()?, sprite()?);
+        let (clocks_icon, clocks) = (sprite()?, sprite()?);
         let mut bar = Self {
             hwnd,
             comp: comp.clone(),
@@ -294,6 +318,13 @@ impl TopBar {
             focused_hwnd: 0,
             focused_name: None,
             graph_used: 0,
+            clocks_icon,
+            clocks,
+            world: Vec::new(),
+            clock_hover: false,
+            clock_parts: Vec::new(),
+            clock_span: (0.0, 0.0),
+            tracking: false,
         };
         bar.sync_tray_host();
         bar.cpu.sample();
@@ -404,6 +435,8 @@ impl TopBar {
             &self.agenda,
             &self.clip_icon,
             &self.focused,
+            &self.clocks_icon,
+            &self.clocks,
         ]) {
             sprite.SetOpacity(0.0)?;
         }
@@ -538,7 +571,25 @@ impl TopBar {
                     Some(date) => format!("{}   {time}", sysinfo::date_picture(&date)),
                     None => time,
                 };
-                Some(self.put_text(&self.clock, &clock, TEXT_FONT, 12.5, Weight::SemiBold, 240)?.0)
+                let mut w = self.put_text(&self.clock, &clock, TEXT_FONT, 12.5, Weight::SemiBold, 240)?.0;
+                self.clock_parts.clear();
+                if self.clock_group_open() {
+                    for part in self.cfg.clock_with.clone() {
+                        if let Some(pw) = self.prepare(part)? {
+                            self.clock_parts.push((part, pw));
+                            w += CLOCK_GROUP_GAP * s + pw;
+                        }
+                    }
+                }
+                Some(w)
+            }
+            BarItem::Clocks if self.world.is_empty() => None,
+            BarItem::Clocks => {
+                let icon = GLYPH_GLOBE.to_string();
+                let (iw, _) = self.put_text(&self.clocks_icon, &icon, ICON_FONT, 12.0, Weight::Regular, 215)?;
+                let text = self.world.join("   ");
+                let (tw, _) = self.put_text(&self.clocks, &text, TEXT_FONT, 12.0, Weight::Regular, 225)?;
+                Some(iw + 6.0 * s + tw)
             }
             BarItem::Quick => {
                 let quick = format!("{}   {GLYPH_VOLUME}", network_glyphs(&self.link));
@@ -547,13 +598,13 @@ impl TopBar {
             BarItem::Notifications => {
                 let glyph = if self.quiet { GLYPH_QUIET } else { GLYPH_BELL };
                 let (bw, _) = self.put_text(&self.bell, &glyph.to_string(), ICON_FONT, 13.0, Weight::Regular, 230)?;
-                if self.unread == 0 {
-                    Some(bw)
-                } else {
+                if self.unread > 0 {
                     let count = if self.unread > 9 { "9+".to_string() } else { self.unread.to_string() };
-                    let (cw, _) = self.put_text(&self.bell_count, &count, TEXT_FONT, 11.5, Weight::SemiBold, 235)?;
-                    Some(bw + 4.0 * s + cw)
+                    self.put_text(&self.bell_count, &count, TEXT_FONT, 9.5, Weight::SemiBold, 245)?;
                 }
+                // The count sits on the bell's corner like a badge, in room
+                // kept for it, so the items beside never move when it goes.
+                Some(bw + BADGE_ROOM * s)
             }
             BarItem::Weather => match self.weather.clone() {
                 Some((emoji, temp)) => {
@@ -588,11 +639,48 @@ impl TopBar {
     /// the screen edge (`from` or `to`) when it is the outermost item.
     fn put_item(&mut self, item: BarItem, x: f32, w: f32, from: Option<f32>, to: Option<f32>) -> Result<()> {
         let s = self.scale;
+        match item {
+            // The tray adds one zone per icon.
+            BarItem::Tray => return self.render_tray(x),
+            BarItem::Clock => {
+                self.clock.SetOpacity(1.0)?;
+                self.place(&self.clock, x, self.clock.Size()?.y)?;
+                let cw = self.clock.Size()?.x;
+                let half = 9.0 * s;
+                let gap = CLOCK_GROUP_GAP * s;
+                let parts = self.clock_parts.clone();
+                self.clock_span = (x, x + w);
+                // The joined items keep their own clicks; the clock's zone
+                // covers the time only.
+                let mut px = x + cw + gap;
+                for (n, (part, pw)) in parts.iter().enumerate() {
+                    let last = n + 1 == parts.len();
+                    let zone = self.place_item(*part, px)?;
+                    let end = if last { to.unwrap_or(px + pw + half) } else { px + pw + gap / 2.0 };
+                    self.zones.push((px - gap / 2.0, end, zone));
+                    px += pw + gap;
+                }
+                let end = if parts.is_empty() { to.unwrap_or(x + cw + half) } else { x + cw + gap / 2.0 };
+                self.zones.push((from.unwrap_or(x - half), end, Zone::Clock));
+                return Ok(());
+            }
+            _ => {}
+        }
+        let zone = self.place_item(item, x)?;
+        let half = 9.0 * s;
+        self.zones.push((from.unwrap_or(x - half), to.unwrap_or(x + w + half), zone));
+        Ok(())
+    }
+
+    /// Shows a prepared item (not the tray or the clock) at `x` and returns
+    /// its click zone.
+    fn place_item(&mut self, item: BarItem, x: f32) -> Result<Zone> {
+        let s = self.scale;
         let show = |bar: &Self, sprite: &SpriteVisual, x: f32| -> Result<()> {
             bar.place(sprite, x, sprite.Size()?.y)?;
             sprite.SetOpacity(1.0)
         };
-        let zone = match item {
+        Ok(match item {
             BarItem::Widgets => {
                 show(self, &self.widgets, x)?;
                 Zone::Widgets
@@ -655,10 +743,6 @@ impl TopBar {
                 show(self, &self.brightness_text, x + iw + 5.0 * s)?;
                 Zone::Brightness
             }
-            BarItem::Clock => {
-                show(self, &self.clock, x)?;
-                Zone::Clock
-            }
             BarItem::Quick => {
                 show(self, &self.quick, x)?;
                 Zone::QuickSettings
@@ -667,16 +751,20 @@ impl TopBar {
                 show(self, &self.bell, x)?;
                 if self.unread > 0 {
                     let bw = self.bell.Size()?.x;
-                    show(self, &self.bell_count, x + bw + 4.0 * s)?;
+                    let top = self.bell.Offset()?.y - 4.0 * s;
+                    self.bell_count.SetOffset(Vector3 { x: (x + bw - 3.0 * s).round(), y: top.round(), z: 0.0 })?;
+                    self.bell_count.SetOpacity(1.0)?;
                 }
                 Zone::Notifications
             }
-            // The tray adds one zone per icon.
-            BarItem::Tray => return self.render_tray(x),
-        };
-        let half = 9.0 * s;
-        self.zones.push((from.unwrap_or(x - half), to.unwrap_or(x + w + half), zone));
-        Ok(())
+            BarItem::Clocks => {
+                show(self, &self.clocks_icon, x)?;
+                let iw = self.clocks_icon.Size()?.x;
+                show(self, &self.clocks, x + iw + 6.0 * s)?;
+                Zone::Clocks
+            }
+            BarItem::Clock | BarItem::Tray => Zone::Clock,
+        })
     }
 
     /// The key that places a tray icon (see [`tray_drawer::icon_key`]).
@@ -1104,7 +1192,9 @@ impl TopBar {
             Zone::Notifications => self.notifications_requested = true,
             Zone::Clock => self.widgets_requested = true,
             Zone::QuickSettings | Zone::Brightness => self.controls_requested = true,
-            Zone::Widgets | Zone::Pomodoro | Zone::Weather | Zone::Agenda => self.widgets_requested = true,
+            Zone::Widgets | Zone::Pomodoro | Zone::Weather | Zone::Agenda | Zone::Clocks => {
+                self.widgets_requested = true
+            }
             Zone::Clipboard => self.clip_menu(),
             Zone::Focused => self.focused_menu(),
         }
@@ -1294,6 +1384,54 @@ impl TopBar {
 
     fn has(&self, item: BarItem) -> bool {
         [&self.cfg.left, &self.cfg.center, &self.cfg.right].iter().any(|part| part.contains(&item))
+            || (self.cfg.clock_with.contains(&item) && self.has(BarItem::Clock))
+    }
+
+    /// Whether the items joined to the clock show now: always, or while
+    /// the mouse is over the clock with `clock_with_hover`.
+    fn clock_group_open(&self) -> bool {
+        !self.cfg.clock_with_hover || self.clock_hover
+    }
+
+    /// The world clocks for the bar's world clocks item.
+    pub fn set_clocks(&mut self, clocks: Vec<String>) {
+        if clocks != self.world {
+            self.world = clocks;
+            if !self.hidden && self.has(BarItem::Clocks) {
+                self.render();
+            }
+        }
+    }
+
+    /// Opens or closes the clock group as the mouse comes and goes.
+    fn on_mouse_move(&mut self, x: f32) {
+        if !self.cfg.clock_with_hover || self.cfg.clock_with.is_empty() {
+            return;
+        }
+        let half = 9.0 * self.scale;
+        let over = x >= self.clock_span.0 - half && x <= self.clock_span.1 + half;
+        if over && !self.tracking {
+            let mut tme = TRACKMOUSEEVENT {
+                cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: self.hwnd,
+                dwHoverTime: 0,
+            };
+            unsafe {
+                let _ = TrackMouseEvent(&mut tme);
+            }
+            self.tracking = true;
+        }
+        self.set_clock_hover(over);
+    }
+
+    fn set_clock_hover(&mut self, over: bool) {
+        if over != self.clock_hover {
+            self.clock_hover = over;
+            if !self.hidden {
+                self.render();
+            }
+        }
     }
 
     /// Follows the window in front, for the focused-app item. Cheap: one
@@ -1515,6 +1653,11 @@ impl TopBar {
                 if !self.hidden {
                     self.render();
                 }
+            }
+            WM_MOUSEMOVE => self.on_mouse_move((lparam.0 & 0xFFFF) as u16 as i16 as f32),
+            WM_MOUSELEAVE => {
+                self.tracking = false;
+                self.set_clock_hover(false);
             }
             WM_LBUTTONUP => self.on_click((lparam.0 & 0xFFFF) as u16 as i16 as f32, false),
             WM_MOUSEWHEEL => {

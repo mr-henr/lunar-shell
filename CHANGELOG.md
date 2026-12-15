@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Join items to the clock (`[topbar] clock_with`): weather, the next event, world clocks or any other item show right after the time as one group, and with `clock_with_hover` they appear only while the mouse is over the clock. In Settings, an item's menu has "Join to the clock".
+- `clocks` top bar item: the World clocks widget's cities with their time.
+- Settings explain themselves: each section opens with a sentence about it, rows are grouped under headings, many options have a line saying what they do, the top bar has a live preview, the row under the mouse is lit, and a change shows "Saved and applied" with the changed row highlighted for a moment.
 - Top bar modules: `weather` (emoji and temperature; with no city typed, the place comes from Windows' location service when it is on and allowed), `agenda` (the event under way or the next one), `clipboard` (the newest copied texts in a click) and `focused` (the app in front, with minimize and close). CPU and memory get small graphs of the last 24 seconds (`stats_graph`), and the bar can drop its glass (`background = false`).
 - Tray drawer on the top bar: tray icons wait in a drawer that an arrow slides open, and it closes by itself after a few seconds. Right-click the arrow for the "Tray icons" panel: each app with its icon and a switch for Bar, Drawer or Hidden, plus a line explaining the drawer (`[topbar] tray_drawer`, `tray_bar`, `tray_hidden`). A drawer icon that changes shows in the bar for a moment (`tray_reveal`).
 - A new notification center under the bell: notifications grouped by app with the app's icon, title, text and time, a close button on each, "Clear all", folding of long groups and Do Not Disturb in the header.
@@ -352,6 +355,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Settings: the items of a top bar part take a line of their own under its name, so a long list no longer covers the name.
+- The notification count sits on the bell's corner as a badge, so the items beside it no longer move when it appears or goes.
 - Memory no longer creeps up with use: the notification center, the tray icons panel and every menu let go of their images when they close, memory is handed back once all panels are closed and every few minutes, and the log records Lunar's memory use every 5 minutes.
 - "Clear all" in the notification center removes every notification for good; before, they came back as soon as the panel closed.
 - Clicking an administrator confirmation (UAC) or a program run as administrator on the dock now brings it to the front: when Windows refuses the plain switch, Lunar tries the Alt + Tab switch and then an Alt tap.

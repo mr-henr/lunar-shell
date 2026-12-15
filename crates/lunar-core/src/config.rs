@@ -76,11 +76,13 @@ pub enum BarItem {
     Clipboard,
     /// The app in front; a click offers to minimize or close it.
     Focused,
+    /// The World clocks widget's cities with their time.
+    Clocks,
 }
 
 impl BarItem {
     /// Every item, in the order the settings offer them.
-    pub const ALL: [BarItem; 13] = [
+    pub const ALL: [BarItem; 14] = [
         BarItem::Widgets,
         BarItem::Focused,
         BarItem::Pomodoro,
@@ -92,6 +94,7 @@ impl BarItem {
         BarItem::Brightness,
         BarItem::Weather,
         BarItem::Agenda,
+        BarItem::Clocks,
         BarItem::Clipboard,
         BarItem::Notifications,
     ];
@@ -112,11 +115,18 @@ impl BarItem {
             BarItem::Agenda => "agenda",
             BarItem::Clipboard => "clipboard",
             BarItem::Focused => "focused",
+            BarItem::Clocks => "clocks",
         }
     }
 
     pub fn from_key(key: &str) -> Option<BarItem> {
         BarItem::ALL.into_iter().find(|i| i.key() == key)
+    }
+
+    /// Whether the item can join the clock (`[topbar] clock_with`): all
+    /// but the clock itself and the tray.
+    pub fn joins_clock(self) -> bool {
+        !matches!(self, BarItem::Clock | BarItem::Tray)
     }
 }
 
@@ -842,6 +852,12 @@ pub struct TopBarConfig {
     /// Items on the right part of the bar, in order from left to right
     /// (the last one sits at the right edge).
     pub right: Vec<BarItem>,
+    /// Items joined to the clock: they show right after the time, as one
+    /// group with it, wherever the clock is.
+    pub clock_with: Vec<BarItem>,
+    /// The items joined to the clock show only while the mouse is over
+    /// the clock; the rest of the time the bar shows just the time.
+    pub clock_with_hover: bool,
     /// What the clock's date shows: weekday, day, month and year.
     pub clock_weekday: bool,
     pub clock_day: bool,
@@ -878,6 +894,8 @@ impl Default for TopBarConfig {
             left: vec![BarItem::Widgets, BarItem::Pomodoro, BarItem::Stats],
             center: Vec::new(),
             right: vec![BarItem::Tray, BarItem::Clock, BarItem::Quick, BarItem::Notifications],
+            clock_with: Vec::new(),
+            clock_with_hover: false,
             clock_weekday: true,
             clock_day: true,
             clock_month: true,
@@ -900,6 +918,8 @@ pub enum BarEdit {
     OtherSide,
     /// To the center of the bar, beside the island.
     Center,
+    /// Joined to the clock (see [`TopBarConfig::clock_with`]).
+    IntoClock,
     Remove,
 }
 
@@ -909,6 +929,8 @@ pub enum BarPart {
     Left,
     Center,
     Right,
+    /// Joined to the clock.
+    Clock,
 }
 
 /// Whether the clock writes hours from 0 to 23 or from 1 to 12.
@@ -949,14 +971,20 @@ impl TopBarConfig {
             BarPart::Left => &mut self.left,
             BarPart::Center => &mut self.center,
             BarPart::Right => &mut self.right,
+            BarPart::Clock => &mut self.clock_with,
         }
     }
 
     /// The part `item` is in and its place there.
     fn find(&self, item: BarItem) -> Option<(BarPart, usize)> {
-        [(BarPart::Left, &self.left), (BarPart::Center, &self.center), (BarPart::Right, &self.right)]
-            .into_iter()
-            .find_map(|(part, list)| list.iter().position(|x| *x == item).map(|i| (part, i)))
+        [
+            (BarPart::Left, &self.left),
+            (BarPart::Center, &self.center),
+            (BarPart::Right, &self.right),
+            (BarPart::Clock, &self.clock_with),
+        ]
+        .into_iter()
+        .find_map(|(part, list)| list.iter().position(|x| *x == item).map(|i| (part, i)))
     }
 
     /// Applies `edit` to `item`, wherever it is. The three parts read as
@@ -970,6 +998,19 @@ impl TopBarConfig {
         };
         match edit {
             BarEdit::Remove => take(self),
+            BarEdit::IntoClock if part != BarPart::Clock && item.joins_clock() => {
+                take(self);
+                self.clock_with.push(item);
+            }
+            BarEdit::IntoClock => {}
+            // Out of the clock: beside it, in the clock's part.
+            BarEdit::OtherSide if part == BarPart::Clock => {
+                take(self);
+                match self.find(BarItem::Clock) {
+                    Some((p, at)) => self.part(p).insert(at + 1, item),
+                    None => self.right.insert(0, item),
+                }
+            }
             BarEdit::OtherSide => {
                 take(self);
                 match part {
@@ -994,7 +1035,7 @@ impl TopBarConfig {
                     take(self);
                     self.center.push(item);
                 }
-                BarPart::Left => {}
+                BarPart::Left | BarPart::Clock => {}
             },
             BarEdit::Right if i + 1 < len => self.part(part).swap(i, i + 1),
             BarEdit::Right => match part {
@@ -1006,7 +1047,7 @@ impl TopBarConfig {
                     take(self);
                     self.right.insert(0, item);
                 }
-                BarPart::Right => {}
+                BarPart::Right | BarPart::Clock => {}
             },
             BarEdit::Center => {}
         }
@@ -1022,6 +1063,8 @@ impl TopBarConfig {
             BarPart::Left => self.left.push(item),
             BarPart::Center => self.center.push(item),
             BarPart::Right => self.right.insert(0, item),
+            BarPart::Clock if item.joins_clock() => self.clock_with.push(item),
+            BarPart::Clock => {}
         }
     }
 
@@ -1401,7 +1444,8 @@ impl Config {
         // Each bar item at most once: the left part wins, then the center.
         let t = &mut self.topbar;
         let mut seen = Vec::new();
-        for list in [&mut t.left, &mut t.center, &mut t.right] {
+        t.clock_with.retain(|item| item.joins_clock());
+        for list in [&mut t.left, &mut t.center, &mut t.right, &mut t.clock_with] {
             list.retain(|item| {
                 let fresh = !seen.contains(item);
                 seen.push(*item);
@@ -1491,6 +1535,27 @@ mod tests {
         let cfg = Config::default();
         let back = Config::from_toml(&cfg.to_toml()).unwrap();
         assert_eq!(cfg, back);
+    }
+
+    #[test]
+    fn items_join_and_leave_the_clock() {
+        let mut t =
+            TopBarConfig { right: vec![BarItem::Weather, BarItem::Clock, BarItem::Quick], ..Default::default() };
+        t.edit(BarItem::Weather, BarEdit::IntoClock);
+        assert_eq!(t.clock_with, vec![BarItem::Weather]);
+        assert_eq!(t.right, vec![BarItem::Clock, BarItem::Quick]);
+        assert!(!t.unused().contains(&BarItem::Weather));
+        // The clock and the tray never join it.
+        t.edit(BarItem::Quick, BarEdit::IntoClock);
+        t.edit(BarItem::Clock, BarEdit::IntoClock);
+        assert_eq!(t.clock_with, vec![BarItem::Weather, BarItem::Quick]);
+        // Leaving puts it right after the clock.
+        t.edit(BarItem::Weather, BarEdit::OtherSide);
+        assert_eq!(t.right, vec![BarItem::Clock, BarItem::Weather]);
+        assert_eq!(t.clock_with, vec![BarItem::Quick]);
+        let cfg = Config::from_toml("[topbar]\nright = [\"clock\"]\nclock_with = [\"agenda\", \"tray\", \"clock\"]\n")
+            .unwrap();
+        assert_eq!(cfg.topbar.clock_with, vec![BarItem::Agenda]);
     }
 
     #[test]

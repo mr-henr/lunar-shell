@@ -516,6 +516,7 @@ impl App {
                 self.bar_fed = std::time::Instant::now();
                 bar.set_weather(self.widgets.bar_weather());
                 bar.set_event(self.widgets.bar_event());
+                bar.set_clocks(self.widgets.bar_clocks());
             }
             bar.check_focused();
             if bar.take_brightness_refresh() {

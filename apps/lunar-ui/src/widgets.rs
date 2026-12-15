@@ -596,6 +596,20 @@ impl Widgets {
         Some(lunar_core::ical::bar_label(e, now, word, 28))
     }
 
+    /// The world clocks for the top bar, such as "Lisboa 20:54".
+    pub fn bar_clocks(&self) -> Vec<String> {
+        let (utc, _) = sysinfo::utc_minutes_and_offset();
+        self.data
+            .clocks
+            .iter()
+            .map(|c| {
+                let city = c.place.name.split(',').next().unwrap_or(&c.place.name).trim();
+                let (h, m) = c.time(utc);
+                format!("{city} {h:02}:{m:02}")
+            })
+            .collect()
+    }
+
     /// The pomodoro countdown for the top bar, while one is under way, for
     /// example "Foco 24:58" or "Pausa curta 04:10 · pausado".
     pub fn topbar_label(&self) -> Option<String> {

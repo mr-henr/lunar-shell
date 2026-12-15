@@ -18,11 +18,14 @@ use windows::core::{Result, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_ESCAPE, VK_UP};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_DOWN, VK_ESCAPE, VK_UP,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, GetWindowRect, IsIconic, KillTimer, SetTimer,
     SetWindowPos, ShowWindow, TrackPopupMenu, HTCAPTION, HWND_NOTOPMOST, MF_GRAYED, MF_STRING, SWP_NOACTIVATE, SW_HIDE,
-    SW_RESTORE, SW_SHOW, TPM_LEFTALIGN, TPM_RETURNCMD, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEWHEEL, WM_NCHITTEST, WM_TIMER,
+    SW_RESTORE, SW_SHOW, TPM_LEFTALIGN, TPM_RETURNCMD, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_NCHITTEST, WM_TIMER,
 };
 use windows::UI::Composition::{CompositionSurfaceBrush, ContainerVisual, SpriteVisual};
 
@@ -31,7 +34,15 @@ const WIDTH: f32 = 780.0;
 const SIDE: f32 = 220.0;
 const PAD: f32 = 20.0;
 const HEADER_H: f32 = 60.0;
-const ROW_H: f32 = 40.0;
+/// Space under the title for the section's intro line.
+const INTRO_H: f32 = 30.0;
+const ROW_H: f32 = 44.0;
+/// Extra height of a row with an explanation line.
+const HINT_H: f32 = 18.0;
+const HEADING_H: f32 = 38.0;
+const PREVIEW_H: f32 = 74.0;
+/// A top bar part: its label, then its items on a line of their own.
+const ORDER_H: f32 = 78.0;
 const FOOTER_H: f32 = 52.0;
 const SECTION_H: f32 = 34.0;
 
@@ -54,6 +65,22 @@ enum Hit {
 /// frame is drawn.
 const TIMER_REVEAL: usize = 90;
 const REVEAL_MS: u32 = 80;
+/// Clears the "saved" note and the changed row's highlight.
+const TIMER_SAVED: usize = 91;
+const SAVED_MS: u32 = 2500;
+/// The mouse left the window (TrackMouseEvent).
+const WM_MOUSELEAVE: u32 = 0x02A3;
+
+/// Height of `row` in logical pixels.
+fn row_h(row: &settings::Row) -> f32 {
+    let base = match row.control {
+        Control::Heading => return HEADING_H,
+        Control::BarPreview => return PREVIEW_H,
+        Control::Order => ORDER_H,
+        _ => ROW_H,
+    };
+    base + if row.hint.is_some() { HINT_H } else { 0.0 }
+}
 
 pub struct SettingsWindow {
     hwnd: HWND,
@@ -79,6 +106,13 @@ pub struct SettingsWindow {
     /// The first row shown of the section, when its rows scroll.
     first_row: usize,
     changed: bool,
+    /// The row under the mouse, highlighted.
+    hover: Option<usize>,
+    /// Rows on screen, for the hover highlight.
+    row_rects: Vec<((f32, f32, f32, f32), usize)>,
+    /// The key just saved, shown with a note and a highlight for a moment.
+    saved: Option<String>,
+    tracking: bool,
 }
 
 impl SettingsWindow {
@@ -117,6 +151,10 @@ impl SettingsWindow {
             avail_h: 0,
             first_row: 0,
             changed: false,
+            hover: None,
+            row_rects: Vec::new(),
+            saved: None,
+            tracking: false,
         })
     }
 
@@ -219,25 +257,39 @@ impl SettingsWindow {
     /// The window's size: tall enough for the longest section, but never
     /// taller than the screen's free area; the rows scroll then.
     fn size(&self) -> (i32, i32) {
-        let rows = SECTIONS.iter().map(|s| s.rows.len()).max().unwrap_or(0) as f32;
-        let h = HEADER_H + rows * ROW_H + FOOTER_H + PAD;
+        let rows = SECTIONS.iter().map(|s| s.rows.iter().map(row_h).sum::<f32>()).fold(0.0, f32::max);
+        let h = HEADER_H + INTRO_H + rows + FOOTER_H + PAD;
         let s = self.scale;
         let full = (h * s).round() as i32;
         let h = if self.avail_h > 0 { full.min(self.avail_h) } else { full };
         ((WIDTH * s).round() as i32, h)
     }
 
-    /// How many rows fit between the header and the footer.
-    fn rows_shown(&self) -> usize {
-        let s = self.scale;
+    /// Height (logical pixels) left for rows between the header and the
+    /// footer.
+    fn rows_area(&self) -> f32 {
         let (_, h) = self.size();
-        (((h as f32 - (HEADER_H + FOOTER_H + PAD) * s) / (ROW_H * s)).floor().max(1.0)) as usize
+        h as f32 / self.scale - (HEADER_H + INTRO_H + FOOTER_H + PAD)
+    }
+
+    /// The first row the section can scroll to: from there on, every row
+    /// fits.
+    fn last_first_row(&self) -> usize {
+        let rows = SECTIONS[self.section].rows;
+        let area = self.rows_area();
+        let mut sum = 0.0;
+        for (i, row) in rows.iter().enumerate().rev() {
+            sum += row_h(row);
+            if sum > area {
+                return i + 1;
+            }
+        }
+        0
     }
 
     /// Scrolls the rows by `rows` (down is positive).
     fn scroll_by(&mut self, rows: i32) {
-        let total = SECTIONS[self.section].rows.len();
-        let max = total.saturating_sub(self.rows_shown());
+        let max = self.last_first_row();
         let first = (self.first_row as i32 + rows).clamp(0, max as i32) as usize;
         if first != self.first_row {
             self.first_row = first;
@@ -349,6 +401,7 @@ impl SettingsWindow {
         let x1 = w - 24.0 * s;
         let section = &SECTIONS[self.section];
         self.text(label(&section.title), 20.0, true, white(245), x0, 16.0 * s)?;
+        self.text(label(&section.intro), 12.5, false, white(150), x0, 50.0 * s)?;
         let close = (w - 44.0 * s, 14.0 * s, 28.0 * s, 28.0 * s);
         self.rect(close, 8.0 * s, white(18))?;
         let (cw, ch) = self.measure("✕", 13.0, false, white(220))?;
@@ -357,27 +410,65 @@ impl SettingsWindow {
 
         // Rows.
         let snapshot = settings::snapshot(&self.cfg);
-        let shown = self.rows_shown();
-        let first = self.first_row.min(section.rows.len().saturating_sub(shown));
-        if section.rows.len() > shown {
+        let first = self.first_row.min(self.last_first_row());
+        let area = self.rows_area() * s;
+        let top = (HEADER_H + INTRO_H) * s;
+        let total: f32 = section.rows.iter().map(row_h).sum::<f32>() * s;
+        if total > area {
             // A thin scrollbar on the right edge.
-            let top = HEADER_H * s;
-            let track = shown as f32 * ROW_H * s;
-            let thumb = (track * shown as f32 / section.rows.len() as f32).max(24.0 * s);
-            let at = top + (track - thumb) * first as f32 / (section.rows.len() - shown) as f32;
-            self.rect((w - 8.0 * s, top, 3.0 * s, track), 1.5 * s, white(14))?;
-            self.rect((w - 8.0 * s, at, 3.0 * s, thumb), 1.5 * s, white(90))?;
+            let before: f32 = section.rows[..first].iter().map(row_h).sum::<f32>() * s;
+            let thumb = (area * area / total).max(24.0 * s);
+            let at = top + (area - thumb) * before / (total - area).max(1.0);
+            self.rect((w - 8.0 * s, top, 3.0 * s, area), 1.5 * s, white(14))?;
+            self.rect((w - 8.0 * s, at.min(top + area - thumb), 3.0 * s, thumb), 1.5 * s, white(90))?;
         }
-        for (i, row) in section.rows.iter().enumerate().skip(first).take(shown) {
-            let y = (HEADER_H + (i - first) as f32 * ROW_H) * s;
-            let rh = ROW_H * s;
+        self.row_rects.clear();
+        let mut y = top;
+        for (i, row) in section.rows.iter().enumerate().skip(first) {
+            let rh = row_h(row) * s;
+            if y + rh > top + area + 0.5 {
+                break;
+            }
+            let row_y = y;
+            y += rh;
+            let band = (x0 - 10.0 * s, row_y + 2.0 * s, x1 - x0 + 20.0 * s, rh - 4.0 * s);
+            match row.control {
+                Control::Heading => {
+                    let (_, th) = self.measure(label(&row.label), 12.0, true, accent(255))?;
+                    self.text(label(&row.label), 12.0, true, accent(255), x0, row_y + rh - th - 8.0 * s)?;
+                    continue;
+                }
+                Control::BarPreview => {
+                    self.bar_preview(x0, x1, row_y, label(&row.label))?;
+                    continue;
+                }
+                _ => {}
+            }
+            // The row just changed glows for a moment; the one under the
+            // mouse is lit.
+            if self.saved.as_deref() == Some(row.key) {
+                self.rect(band, 8.0 * s, accent(40))?;
+            } else if self.hover == Some(i) {
+                self.rect(band, 8.0 * s, white(10))?;
+            }
+            self.row_rects.push((band, i));
+            let next_is_row = section.rows.get(i + 1).is_some_and(|r| r.control.has_value());
+            if next_is_row {
+                self.rect((x0, row_y + rh - 1.0, x1 - x0, 1.0), 0.0, white(12))?;
+            }
+            // The label (and its explanation) sits in the middle of the row,
+            // or at its top for a bar part, whose items take a line below.
             let (_, lh) = self.measure(label(&row.label), 14.0, false, white(230))?;
-            self.text(label(&row.label), 14.0, false, white(230), x0, y + (rh - lh) / 2.0)?;
-            if i + 1 < section.rows.len() {
-                self.rect((x0, y + rh - 1.0, x1 - x0, 1.0), 0.0, white(12))?;
+            let block = lh + if row.hint.is_some() { HINT_H * s } else { 0.0 };
+            let ly = if matches!(row.control, Control::Order) { row_y + 8.0 * s } else { row_y + (rh - block) / 2.0 };
+            self.text(label(&row.label), 14.0, false, white(230), x0, ly)?;
+            if let Some(hint) = row.hint {
+                self.text(label(&hint), 12.0, false, white(140), x0, ly + lh + 1.0 * s)?;
             }
             let value = snapshot.as_ref().and_then(|v| settings::lookup(v, row.key)).cloned();
+            let y = row_y;
             match row.control {
+                Control::Heading | Control::BarPreview => {}
                 Control::Toggle => {
                     let on = value.and_then(|v| v.as_bool()).unwrap_or(false);
                     let (tw, th) = (40.0 * s, 22.0 * s);
@@ -430,13 +521,13 @@ impl SettingsWindow {
                     }
                 }
                 Control::Order => {
+                    // The items take a line of their own under the label,
+                    // the whole width of the row, so they never cover it.
                     let items = self.bar_part(row.key);
                     let names: Vec<&str> = items.iter().map(|i| label(&settings::bar_item_label(*i))).collect();
-                    let (lw, _) = self.measure(label(&row.label), 14.0, false, white(230))?;
-                    let room = x1 - (x0 + lw + 20.0 * s);
+                    let room = x1 - x0;
                     let (gap, inner) = (6.0 * s, 20.0 * s);
                     let add = 26.0 * s;
-                    // Shrink the chip text until every chip fits beside the label.
                     let mut size = 12.5;
                     let widths = loop {
                         let mut widths = Vec::with_capacity(names.len());
@@ -449,10 +540,9 @@ impl SettingsWindow {
                         }
                         size -= 0.5;
                     };
-                    let total: f32 = widths.iter().sum::<f32>() + gap * names.len() as f32 + add;
-                    let ch = 26.0 * s;
-                    let top = y + (rh - ch) / 2.0;
-                    let mut x = x1 - total;
+                    let ch = 28.0 * s;
+                    let top = y + rh - ch - 8.0 * s;
+                    let mut x = x0;
                     for (k, (name, cw)) in names.iter().zip(widths).enumerate() {
                         let chip = (x, top, cw, ch);
                         self.rect(chip, 7.0 * s, white(26))?;
@@ -466,6 +556,14 @@ impl SettingsWindow {
                     let (pw, ph) = self.measure("+", 15.0, true, white(245))?;
                     self.text("+", 15.0, true, white(245), x + (add - pw) / 2.0, top + (ch - ph) / 2.0)?;
                     self.hits.push((plus, Hit::Add(i)));
+                    if names.is_empty() {
+                        let empty = match lang {
+                            Lang::En => "Empty. Use + to add an item.",
+                            Lang::PtBr => "Vazio. Use + para adicionar um item.",
+                        };
+                        let (_, eh) = self.measure(empty, 12.5, false, white(130))?;
+                        self.text(empty, 12.5, false, white(130), x + add + 10.0 * s, top + (ch - eh) / 2.0)?;
+                    }
                 }
                 Control::Number { .. } => {
                     let text = value.as_ref().map(settings::format_number).unwrap_or_default();
@@ -503,7 +601,91 @@ impl SettingsWindow {
         let rx = x0 + mw + 28.0 * s;
         self.text(report, 13.0, false, white(190), rx, fy)?;
         self.hits.push(((rx, fy, rw, rh), Hit::Diagnostics));
+        if self.saved.is_some() {
+            let note = match lang {
+                Lang::En => "✓ Saved and applied",
+                Lang::PtBr => "✓ Salvo e já aplicado",
+            };
+            let (nw, nh) = self.measure(note, 12.5, true, white(245))?;
+            let pill = (x1 - nw - 20.0 * s, fy - 5.0 * s, nw + 20.0 * s, nh + 10.0 * s);
+            self.rect(pill, pill.3 / 2.0, accent(200))?;
+            self.text(note, 12.5, true, white(245), pill.0 + 10.0 * s, fy)?;
+        }
         self.end()
+    }
+
+    /// Draws the top bar as its parts place the items: the left part,
+    /// the center beside the island, the right part, and the items joined
+    /// to the clock in one group with it.
+    fn bar_preview(&mut self, x0: f32, x1: f32, y: f32, title: &str) -> Result<()> {
+        let s = self.scale;
+        let white = crate::theme::ink;
+        let accent = crate::theme::accent;
+        self.text(title, 12.0, false, white(150), x0, y + 6.0 * s)?;
+        let bar = (x0, y + 28.0 * s, x1 - x0, 34.0 * s);
+        self.rect(bar, 9.0 * s, argb(255, 10, 11, 14))?;
+        self.rect((bar.0, bar.1, bar.2, 1.0 * s), 0.0, white(24))?;
+        let island_w = 64.0 * s;
+        let island = (bar.0 + (bar.2 - island_w) / 2.0, bar.1 + 6.0 * s, island_w, bar.3 - 12.0 * s);
+        self.rect(island, island.3 / 2.0, argb(255, 0, 0, 0))?;
+        let t = &self.cfg.topbar;
+        let lang = self.lang;
+        let name = |item: BarItem| settings::bar_item_label(item).get(lang);
+        // One label per item; the clock carries its group.
+        let groups = |list: &[BarItem]| -> Vec<(String, bool)> {
+            list.iter()
+                .map(|&item| {
+                    if item == BarItem::Clock && !t.clock_with.is_empty() {
+                        let mut parts = vec![name(item)];
+                        parts.extend(t.clock_with.iter().map(|i| name(*i)));
+                        (parts.join(" · "), true)
+                    } else {
+                        (name(item).to_string(), false)
+                    }
+                })
+                .collect()
+        };
+        let (left, center, right) = (groups(&t.left), groups(&t.center), groups(&t.right));
+        let size = 10.0;
+        let gap = 6.0 * s;
+        let pad = 8.0 * s;
+        let chip = |bar_x: f32, text: &str, group: bool, this: &mut Self| -> Result<f32> {
+            let (tw, th) = this.measure(text, size, group, white(225))?;
+            let cw = tw + 12.0 * s;
+            let r = (bar_x, bar.1 + (bar.3 - th - 6.0 * s) / 2.0, cw, th + 6.0 * s);
+            this.rect(r, 5.0 * s, if group { accent(90) } else { white(22) })?;
+            this.text(text, size, group, white(225), bar_x + 6.0 * s, r.1 + 3.0 * s)?;
+            Ok(cw)
+        };
+        let mut x = bar.0 + pad;
+        for (text, group) in &left {
+            x += chip(x, text, *group, self)? + gap;
+        }
+        let mut widths = Vec::new();
+        for (text, group) in center.iter().chain(right.iter()) {
+            widths.push(self.measure(text, size, *group, white(225))?.0 + 12.0 * s);
+        }
+        let (cw, rw) = widths.split_at(center.len());
+        let center_total: f32 = cw.iter().map(|w| w + gap).sum();
+        let mut x = island.0 - 6.0 * s - center_total;
+        for (text, group) in &center {
+            x += chip(x, text, *group, self)? + gap;
+        }
+        let right_total: f32 = rw.iter().map(|w| w + gap).sum::<f32>() - gap;
+        let mut x = bar.0 + bar.2 - pad - right_total;
+        for (text, group) in &right {
+            x += chip(x, text, *group, self)? + gap;
+        }
+        Ok(())
+    }
+
+    fn set_hover(&mut self, row: Option<usize>) {
+        if row != self.hover {
+            self.hover = row;
+            if self.visible {
+                self.render();
+            }
+        }
     }
 
     // ------------------------------------------------------------- input
@@ -524,11 +706,17 @@ impl SettingsWindow {
         log::info!("settings: {what} changed");
         self.cfg = cfg;
         self.changed = true;
+        self.saved = Some(what.to_string());
+        unsafe {
+            SetTimer(Some(self.hwnd), TIMER_SAVED, SAVED_MS, None);
+        }
     }
 
     /// The top bar part a row's `key` names (`topbar.left`, `.center`, `.right`).
     fn part_of_key(key: &str) -> BarPart {
-        if key.ends_with("right") {
+        if key.ends_with("clock_with") {
+            BarPart::Clock
+        } else if key.ends_with("right") {
             BarPart::Right
         } else if key.ends_with("center") {
             BarPart::Center
@@ -543,6 +731,7 @@ impl SettingsWindow {
             BarPart::Left => self.cfg.topbar.left.clone(),
             BarPart::Center => self.cfg.topbar.center.clone(),
             BarPart::Right => self.cfg.topbar.right.clone(),
+            BarPart::Clock => self.cfg.topbar.clock_with.clone(),
         }
     }
 
@@ -570,8 +759,18 @@ impl SettingsWindow {
     fn edit_chip(&mut self, key: &str, k: usize) {
         let Some(&item) = self.bar_part(key).get(k) else { return };
         let lang = self.lang;
-        let entries: Vec<(usize, &str)> =
-            settings::BAR_EDITS.iter().enumerate().map(|(n, (_, words))| (n + 1, words.get(lang))).collect();
+        let in_clock = Self::part_of_key(key) == BarPart::Clock;
+        // In the clock group "the other side" means leaving the group.
+        let entries: Vec<(usize, &str)> = settings::BAR_EDITS
+            .iter()
+            .enumerate()
+            .filter_map(|(n, (edit, words))| match edit {
+                config::BarEdit::Center if in_clock => None,
+                config::BarEdit::IntoClock if in_clock || !item.joins_clock() => None,
+                config::BarEdit::OtherSide if in_clock => Some((n + 1, settings::BAR_LEAVE_CLOCK.get(lang))),
+                _ => Some((n + 1, words.get(lang))),
+            })
+            .collect();
         let picked = self.popup(&entries);
         if let Some((edit, _)) = picked.checked_sub(1).and_then(|n| settings::BAR_EDITS.get(n)) {
             let mut cfg = self.cfg.clone();
@@ -583,7 +782,10 @@ impl SettingsWindow {
     /// The menu of items not on the bar; the picked one joins this part.
     fn add_chip(&mut self, key: &str) {
         let lang = self.lang;
-        let unused = self.cfg.topbar.unused();
+        let mut unused = self.cfg.topbar.unused();
+        if Self::part_of_key(key) == BarPart::Clock {
+            unused.retain(|item| item.joins_clock());
+        }
         let mut entries: Vec<(usize, &str)> = vec![(0, settings::BAR_ADD.get(lang))];
         if unused.is_empty() {
             entries.push((0, settings::BAR_ALL_USED.get(lang)));
@@ -671,6 +873,40 @@ impl SettingsWindow {
                     let _ = KillTimer(Some(self.hwnd), TIMER_REVEAL);
                 }
                 windows_list::set_cloaked(self.hwnd, false);
+            }
+            WM_TIMER if wparam.0 == TIMER_SAVED => {
+                unsafe {
+                    let _ = KillTimer(Some(self.hwnd), TIMER_SAVED);
+                }
+                self.saved = None;
+                if self.visible {
+                    self.render();
+                }
+            }
+            WM_MOUSEMOVE => {
+                let (x, y) = point();
+                if !self.tracking {
+                    let mut tme = TRACKMOUSEEVENT {
+                        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: self.hwnd,
+                        dwHoverTime: 0,
+                    };
+                    unsafe {
+                        let _ = TrackMouseEvent(&mut tme);
+                    }
+                    self.tracking = true;
+                }
+                let over = self
+                    .row_rects
+                    .iter()
+                    .find(|((rx, ry, rw, rh), _)| x >= *rx && x <= rx + rw && y >= *ry && y <= ry + rh)
+                    .map(|(_, i)| *i);
+                self.set_hover(over);
+            }
+            WM_MOUSELEAVE => {
+                self.tracking = false;
+                self.set_hover(None);
             }
             WM_LBUTTONUP => {
                 let (x, y) = point();
