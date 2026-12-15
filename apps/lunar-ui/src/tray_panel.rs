@@ -169,6 +169,7 @@ impl TrayPanel {
         }
         self.visible = false;
         self.entries.clear();
+        self.canvas.release();
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_FOCUS);
             let _ = ShowWindow(self.hwnd, SW_HIDE);

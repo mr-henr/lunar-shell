@@ -181,7 +181,10 @@ fn run(rx: Receiver<Command>, hwnd: isize, msg: u32, started: i64) {
                         }
                     }
                 }
-                log::info!("notifications: cleared ({} left after clear all, {failed} could not be removed)", left.len());
+                log::info!(
+                    "notifications: cleared ({} left after clear all, {failed} could not be removed)",
+                    left.len()
+                );
             }
             Err(RecvTimeoutError::Timeout) => {}
         }

@@ -228,6 +228,8 @@ const THEME_RECHECK_MS: u32 = 600;
 /// Gives memory back once the surfaces have settled after a settings change.
 const TIMER_TRIM: usize = 42;
 const TRIM_AFTER_MS: u32 = 3000;
+/// Dock watch ticks (2 s each) between memory log lines: 5 minutes.
+const MEMORY_LOG_TICKS: u32 = 150;
 
 struct App {
     comp: Rc<Composition>,
@@ -269,6 +271,11 @@ struct App {
     notices_refresh: bool,
     /// When the top bar last got the weather and the next event.
     bar_fed: std::time::Instant,
+    /// A panel (notifications, tray icons, settings, widgets) was open at
+    /// the last check; once all close, memory is handed back.
+    panels_open: bool,
+    /// Watch ticks since memory use was last logged.
+    memory_ticks: u32,
     /// `--smoke` self-test in progress.
     smoke: Option<crate::smoke::Smoke>,
 }
@@ -396,6 +403,7 @@ impl App {
                 if wparam.0 == TIMER_WATCH {
                     self.check_config_file();
                     self.check_quiet();
+                    self.check_memory();
                 }
             }
             WM_HOTKEY => {
@@ -802,6 +810,35 @@ impl App {
     }
 
     /// Follows Do Not Disturb and full-screen games (every watch tick, 2 s).
+    /// Hands memory back once every panel has closed, and logs this
+    /// process's memory use every few minutes, so growth shows in the log.
+    fn check_memory(&mut self) {
+        let open = self.notices.is_visible()
+            || self.tray_panel.is_visible()
+            || self.settings.is_visible()
+            || self.widgets.is_visible();
+        if self.panels_open && !open {
+            unsafe {
+                SetTimer(Some(self.dock.hwnd()), TIMER_TRIM, TRIM_AFTER_MS, None);
+            }
+        }
+        self.panels_open = open;
+        self.memory_ticks += 1;
+        if self.memory_ticks >= MEMORY_LOG_TICKS {
+            self.memory_ticks = 0;
+            let u = shell_win::sysinfo::process_usage();
+            log::info!(
+                "memory: private {:.1} MB, working set {:.1} MB",
+                u.private as f64 / 1_048_576.0,
+                u.working_set as f64 / 1_048_576.0
+            );
+            // Text images redrawn every few seconds (clock, stats) leave
+            // freed surfaces behind: hand them back now and then.
+            self.comp.graphics.trim();
+            shell_win::sysinfo::compact_heap();
+        }
+    }
+
     fn check_quiet(&mut self) {
         let q = shell_win::focus::read();
         self.do_not_disturb = q.do_not_disturb || q.presentation || self.lunar_quiet;
@@ -1165,6 +1202,8 @@ pub fn run() -> Result<i32> {
         notifications_pending: false,
         notices_refresh: false,
         bar_fed: std::time::Instant::now() - std::time::Duration::from_secs(5),
+        panels_open: false,
+        memory_ticks: 0,
         smoke: crate::smoke::Smoke::from_args(),
     };
     APP.with(|a| *a.borrow_mut() = Some(app));

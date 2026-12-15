@@ -352,6 +352,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Memory no longer creeps up with use: the notification center, the tray icons panel and every menu let go of their images when they close, memory is handed back once all panels are closed and every few minutes, and the log records Lunar's memory use every 5 minutes.
 - "Clear all" in the notification center removes every notification for good; before, they came back as soon as the panel closed.
 - Clicking an administrator confirmation (UAC) or a program run as administrator on the dock now brings it to the front: when Windows refuses the plain switch, Lunar tries the Alt + Tab switch and then an Alt tap.
 - The top bar and the dock come back by themselves when "minimize all" (Win + M) or another app minimizes them; before, they stayed parked in a corner while their space stayed reserved. Both are also put back where they belong if something moves them.

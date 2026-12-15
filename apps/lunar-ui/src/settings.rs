@@ -196,6 +196,10 @@ impl SettingsWindow {
     }
 
     /// Closes the window and frees its text images.
+    pub fn is_visible(&self) -> bool {
+        self.visible
+    }
+
     pub fn hide(&mut self) {
         if !self.visible {
             return;

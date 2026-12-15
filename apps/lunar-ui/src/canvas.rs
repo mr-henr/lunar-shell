@@ -71,6 +71,15 @@ impl Canvas {
         self.texts.clear();
     }
 
+    /// Lets go of every text image and every image a sprite still holds,
+    /// so a hidden panel keeps no surfaces alive. Visuals stay pooled.
+    pub fn release(&mut self) {
+        self.texts.clear();
+        for s in &self.sprites {
+            let _ = s.SetBrush(None::<&windows::UI::Composition::CompositionBrush>);
+        }
+    }
+
     pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, color: Color) -> Result<()> {
         if self.used_rects == self.rects.len() {
             self.rects.push(Rounded::new(&self.comp.compositor, &self.rect_layer)?);

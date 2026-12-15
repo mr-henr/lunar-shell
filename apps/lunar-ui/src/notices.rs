@@ -112,6 +112,14 @@ impl Pool {
         Ok(())
     }
 
+    /// Lets go of the images the sprites hold, so a hidden panel keeps no
+    /// surfaces alive.
+    fn release(&self) {
+        for s in &self.sprites {
+            let _ = s.SetBrush(None::<&windows::UI::Composition::CompositionBrush>);
+        }
+    }
+
     fn rect(
         &mut self,
         comp: &Composition,
@@ -289,6 +297,7 @@ impl NoticePanel {
         // Icons and text images are only kept while the panel shows.
         self.texts.clear();
         self.icons.clear();
+        self.pool.release();
         self.list = None;
         self.groups.clear();
     }

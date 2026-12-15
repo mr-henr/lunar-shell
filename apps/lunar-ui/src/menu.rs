@@ -169,7 +169,11 @@ fn register() -> Result<()> {
 /// Shows `entries` next to `at` (screen pixels) on `side`, inside `work`,
 /// and returns the chosen command once the menu closes.
 pub fn show(comp: &Rc<Composition>, entries: Vec<Entry>, at: POINT, side: Side, work: RECT) -> Option<usize> {
-    match run(comp, entries, at, side, work) {
+    let result = run(comp, entries, at, side, work);
+    // The menu's window and surfaces are gone: hand their memory back.
+    comp.graphics.trim();
+    shell_win::sysinfo::compact_heap();
+    match result {
         Ok(r) => r,
         Err(e) => {
             log::warn!("menu: {e}");
