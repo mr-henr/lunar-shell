@@ -37,10 +37,10 @@ cargo clippy --workspace --target x86_64-pc-windows-gnu -- -D warnings
 cargo build --release --target x86_64-pc-windows-gnu   # needs mingw-w64
 ```
 
-These GNU builds run on Windows and are fine for trying changes, but they
-are not what ships: `lunar-ui.exe` built this way idles at about 42 MB of
-private memory, against about 26 MB for the MSVC build that CI and the
-release workflow make. Measure memory and CPU on MSVC builds only.
+These GNU builds run on Windows and are fine for trying changes; measured
+at rest they use about as much memory and CPU as the MSVC build that CI and
+the release workflow make (about 25 MB private for `lunar-ui.exe`). Releases
+are still built with MSVC.
 
 ## Smoke test on Windows
 
