@@ -29,6 +29,8 @@ const TIMER_TOP: usize = 1;
 const TOP_MS: u32 = 5000;
 /// `WM_COPYDATA` kind used by `Shell_NotifyIcon`.
 const COPY_TRAY: usize = 1;
+/// `WM_COPYDATA` kind used by `Shell_NotifyIconGetRect`.
+const COPY_ICON_RECT: usize = 3;
 /// Messages from apps so far, for the log.
 static RECEIVED: AtomicU32 = AtomicU32::new(0);
 /// The one-time check of which window apps find has been logged.
@@ -226,6 +228,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 log::info!("tray host: message {} from an app (kind {}, {} bytes)", seen + 1, copy.dwData, copy.cbData);
             }
             let forwarded = forward(msg, wparam, lparam);
+            // Shell_NotifyIconGetRect asks where an icon is, to place a menu
+            // or flyout: logged to learn its layout before answering it.
+            if copy.dwData == COPY_ICON_RECT && !copy.lpData.is_null() && seen < LOGGED {
+                // SAFETY: `lpData` points at `cbData` bytes for this call.
+                let data = unsafe { std::slice::from_raw_parts(copy.lpData as *const u8, copy.cbData as usize) };
+                log::info!(
+                    "tray host: icon rect asked ({} bytes: {:02x?}), Explorer answered {:#x}",
+                    data.len(),
+                    &data[..data.len().min(48)],
+                    forwarded.map_or(0, |r| r.0)
+                );
+            }
             if copy.dwData == COPY_TRAY && !copy.lpData.is_null() {
                 // SAFETY: `lpData` points at `cbData` bytes for this call.
                 let data = unsafe { std::slice::from_raw_parts(copy.lpData as *const u8, copy.cbData as usize) };
