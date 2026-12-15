@@ -20,9 +20,9 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, GetCursorPos, GetWindowThreadProcessId, IsWindow, KillTimer, PostMessageW, SetTimer,
-    SetWindowPos, ShowWindow, HICON, HWND_TOPMOST, SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE, WM_APP, WM_LBUTTONUP,
-    WM_MOUSEWHEEL, WM_RBUTTONUP, WM_TIMER,
+    AllowSetForegroundWindow, GetCursorPos, GetWindowThreadProcessId, IsWindow, IsWindowVisible, KillTimer,
+    PostMessageW, SetTimer, SetWindowPos, ShowWindow, HICON, HWND_TOPMOST, SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE,
+    WM_APP, WM_LBUTTONUP, WM_MOUSEWHEEL, WM_RBUTTONUP, WM_TIMER,
 };
 use windows::UI::Composition::{CompositionSurfaceBrush, SpriteVisual};
 
@@ -737,8 +737,13 @@ impl TopBar {
 
     /// Hides the bar while a full-screen app is in front.
     pub fn set_hidden(&mut self, hidden: bool) {
-        if hidden == self.hidden {
+        // Shown again if anything else hid the window meanwhile.
+        let lost = !hidden && !unsafe { IsWindowVisible(self.hwnd) }.as_bool();
+        if hidden == self.hidden && !lost {
             return;
+        }
+        if lost && hidden == self.hidden {
+            log::info!("top bar was hidden by something else: showing it again");
         }
         self.hidden = hidden;
         unsafe {

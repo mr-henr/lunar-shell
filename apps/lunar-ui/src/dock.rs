@@ -2877,7 +2877,7 @@ fn covers_monitor(hwnd: HWND, mon: RECT) -> bool {
     if matches!(class.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
         return false;
     }
-    if unsafe { IsZoomed(hwnd) }.as_bool() {
+    if unsafe { IsZoomed(hwnd) }.as_bool() || is_overlay(hwnd) {
         return false;
     }
     let mut rc = RECT::default();
@@ -2885,6 +2885,18 @@ fn covers_monitor(hwnd: HWND, mon: RECT) -> bool {
         return false;
     }
     rc.left <= mon.left && rc.top <= mon.top && rc.right >= mon.right && rc.bottom >= mon.bottom
+}
+
+/// A window drawn over the screen that is not an app in use: clicks pass
+/// through it, or it never takes focus, or it is a tool window (such as an
+/// app's screen-sharing or recording frame). It covers the monitor without
+/// being a full-screen app.
+fn is_overlay(hwnd: HWND) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, GWL_EXSTYLE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+    };
+    let ex = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
+    ex & (WS_EX_TRANSPARENT.0 | WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0) != 0
 }
 
 /// What to call a pinned app with no name in the settings: the program's
