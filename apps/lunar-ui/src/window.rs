@@ -267,6 +267,8 @@ struct App {
     notifications_pending: bool,
     /// The list asked for only refreshes the open notification center.
     notices_refresh: bool,
+    /// When the top bar last got the weather and the next event.
+    bar_fed: std::time::Instant,
     /// `--smoke` self-test in progress.
     smoke: Option<crate::smoke::Smoke>,
 }
@@ -501,6 +503,13 @@ impl App {
             }
             bar.set_widgets_button(self.cfg.widgets.enabled);
             bar.set_pomodoro(self.widgets.topbar_label());
+            // Weather and agenda change slowly: looked at once a second.
+            if self.bar_fed.elapsed() >= std::time::Duration::from_secs(1) {
+                self.bar_fed = std::time::Instant::now();
+                bar.set_weather(self.widgets.bar_weather());
+                bar.set_event(self.widgets.bar_event());
+            }
+            bar.check_focused();
             if bar.take_brightness_refresh() {
                 self.controls.refresh();
             }
@@ -584,6 +593,9 @@ impl App {
         if self.launcher.clip_changes() != self.clips_seen {
             self.clips_seen = self.launcher.clip_changes();
             self.widgets.set_clips(self.launcher.recent_clips(8));
+            if let Some(bar) = self.topbar.as_mut() {
+                bar.set_clips(self.launcher.recent_clips(10));
+            }
         }
         for notice in self.widgets.take_notices() {
             match self.island.as_mut() {
@@ -1152,6 +1164,7 @@ pub fn run() -> Result<i32> {
         lunar_quiet: false,
         notifications_pending: false,
         notices_refresh: false,
+        bar_fed: std::time::Instant::now() - std::time::Duration::from_secs(5),
         smoke: crate::smoke::Smoke::from_args(),
     };
     APP.with(|a| *a.borrow_mut() = Some(app));

@@ -139,6 +139,8 @@ turned off or Lunar quits, the normal Windows wallpaper is repainted.
 | `clock_long_names` | bool | `false` | | Weekday and month spelled out ("segunda-feira", "dezembro") |
 | `clock_format` | string | `""` | Windows date picture | A date of your own, such as `"dddd, d 'de' MMMM"` (`d`/`dd` day, `ddd`/`dddd` weekday, `M`/`MM`/`MMM`/`MMMM` month, `yy`/`yyyy` year, text in single quotes). Replaces the four date options; with all four off and this empty, the clock shows only the time |
 | `reserve_space` | bool | `true` | | Keep maximized windows below the bar |
+| `stats_graph` | bool | `true` | | Small graphs of the last 24 seconds beside the CPU and memory figures |
+| `background` | bool | `true` | | The bar's glass. Off: the items float over the wallpaper and windows |
 | `tray_icons` | bool | `true` | | Show the apps' notification-area (tray) icons in the bar (item `tray`), read from Explorer's tray. Left and right clicks reach the app as in the native tray. Windows' own battery, network, volume and Bluetooth icons are left out (Lunar has its own) |
 | `tray_drawer` | bool | `true` | | Tray icons not placed in the bar wait in a drawer: an arrow beside the tray slides it open and it closes by itself after 8 seconds without use. Right-click the arrow to put each icon in the bar, in the drawer or always hidden. Off: every icon not hidden sits in the bar |
 | `tray_bar` | list | `[]` | icon keys | Tray icons always in the bar. Keys are `program.exe:id` or the icon's GUID; the arrow's menu writes them |
@@ -162,7 +164,11 @@ of every list is hidden:
 | `clock` | Date and time | Widgets with the calendar (the notification list when widgets are off) |
 | `quick` | The connection in use (cable, Wi-Fi with its signal, a warning without internet) and volume | Lunar control center |
 | `notifications` | Bell, with the number of waiting notifications (a moon during Do Not Disturb) | Lunar's notification list |
-| `brightness` | Screen brightness, on laptops and DDC/CI monitors (read every 30 s) | Lunar control center; scroll to change by 5% |
+| `brightness` | Screen brightness, on laptops and DDC/CI monitors (read every 30 s); a dash when the screen does not report it | Lunar control center; scroll to change by 5% |
+| `weather` | The weather where you are (emoji and temperature), from the Weather widget's place | Opens the widgets panel |
+| `agenda` | The calendar event under way ("Agora: Almoço") or the next one within 12 hours ("15:30 Reunião"), from the Agenda widget's calendar | Opens the widgets panel |
+| `clipboard` | Clipboard icon | The newest copied texts; a pick copies it again |
+| `focused` | The name of the app in front | Minimize or close its window |
 
 Settings > Top bar and island arranges both lists: click an item to move it
 left or right (past the inner end it crosses to the other part), send it to

@@ -160,6 +160,14 @@ pub fn foreground() -> isize {
     unsafe { GetForegroundWindow() }.0 as isize
 }
 
+/// Whether `hwnd` is the desktop itself (Explorer's `Progman` or a
+/// `WorkerW` behind the icons), not an app window.
+pub fn is_desktop(hwnd: HWND) -> bool {
+    let mut buf = [0u16; 32];
+    let n = unsafe { windows::Win32::UI::WindowsAndMessaging::GetClassNameW(hwnd, &mut buf) } as usize;
+    matches!(String::from_utf16_lossy(&buf[..n]).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd")
+}
+
 /// Brings a window to the front, as a taskbar button click does.
 ///
 /// Windows of programs run as administrator, and the administrator

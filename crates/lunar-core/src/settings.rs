@@ -230,6 +230,8 @@ pub const SECTIONS: &[Section] = &[
             toggle("topbar.clock_long_names", w("Weekday and month in full", "Dia da semana e mês por extenso")),
             toggle("topbar.show_cpu", w("CPU usage", "Uso de CPU")),
             toggle("topbar.show_ram", w("Memory usage", "Uso de memória")),
+            toggle("topbar.stats_graph", w("Graphs beside CPU and memory", "Gráficos ao lado de CPU e memória")),
+            toggle("topbar.background", w("Bar background (glass)", "Fundo da barra (vidro)")),
             toggle("topbar.tray_icons", w("App icons (tray)", "Ícones dos apps (bandeja)")),
             toggle("topbar.tray_drawer", w("Tray drawer (arrow)", "Gaveta da bandeja (seta)")),
             toggle(
@@ -357,6 +359,10 @@ pub fn bar_item_label(item: BarItem) -> Words {
         BarItem::Quick => w("Wi-Fi and volume", "Wi-Fi e volume"),
         BarItem::Notifications => w("Notifications", "Notificações"),
         BarItem::Brightness => w("Brightness", "Brilho"),
+        BarItem::Weather => w("Weather", "Clima"),
+        BarItem::Agenda => w("Next event", "Próximo compromisso"),
+        BarItem::Clipboard => w("Clipboard", "Área de transferência"),
+        BarItem::Focused => w("App in front", "App em foco"),
     }
 }
 

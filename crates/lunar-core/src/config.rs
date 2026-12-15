@@ -67,12 +67,22 @@ pub enum BarItem {
     Notifications,
     /// Screen brightness (laptops and DDC/CI monitors); scroll to change.
     Brightness,
+    /// The weather where you are, from the Weather widget's place.
+    Weather,
+    /// The calendar event under way or coming next (the Agenda widget's
+    /// calendar).
+    Agenda,
+    /// The newest copied texts, one click away.
+    Clipboard,
+    /// The app in front; a click offers to minimize or close it.
+    Focused,
 }
 
 impl BarItem {
     /// Every item, in the order the settings offer them.
-    pub const ALL: [BarItem; 9] = [
+    pub const ALL: [BarItem; 13] = [
         BarItem::Widgets,
+        BarItem::Focused,
         BarItem::Pomodoro,
         BarItem::Stats,
         BarItem::Disk,
@@ -80,6 +90,9 @@ impl BarItem {
         BarItem::Clock,
         BarItem::Quick,
         BarItem::Brightness,
+        BarItem::Weather,
+        BarItem::Agenda,
+        BarItem::Clipboard,
         BarItem::Notifications,
     ];
 
@@ -95,6 +108,10 @@ impl BarItem {
             BarItem::Quick => "quick",
             BarItem::Notifications => "notifications",
             BarItem::Brightness => "brightness",
+            BarItem::Weather => "weather",
+            BarItem::Agenda => "agenda",
+            BarItem::Clipboard => "clipboard",
+            BarItem::Focused => "focused",
         }
     }
 
@@ -800,6 +817,10 @@ pub struct TopBarConfig {
     pub show_seconds: bool,
     /// Reserve screen space so maximized windows start below the bar.
     pub reserve_space: bool,
+    /// Small graphs of the last minute beside the CPU and memory figures.
+    pub stats_graph: bool,
+    /// The bar's glass. Off: the items float on the wallpaper and windows.
+    pub background: bool,
     /// Show the apps' notification-area (tray) icons in the bar.
     pub tray_icons: bool,
     /// Tray icons not placed in the bar wait in a drawer that an arrow
@@ -847,6 +868,8 @@ impl Default for TopBarConfig {
             show_ram: true,
             show_seconds: false,
             reserve_space: true,
+            stats_graph: true,
+            background: true,
             tray_icons: true,
             tray_drawer: true,
             tray_bar: Vec::new(),

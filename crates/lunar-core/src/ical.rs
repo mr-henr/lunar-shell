@@ -288,6 +288,33 @@ pub fn parse(ics: &str, offset_min: i32, from: i64, to: i64) -> Vec<Event> {
     events
 }
 
+/// What the top bar shows beside the clock: the event under way, else the
+/// next one starting within `within` minutes. All-day events are left out:
+/// they say nothing about the next hours. `now` and the events are in local
+/// minutes since 1970-01-01.
+pub fn next_up(events: &[Event], now: i64, within: i64) -> Option<&Event> {
+    events
+        .iter()
+        .filter(|e| !e.all_day && e.end > now && e.start <= now + within)
+        .min_by_key(|e| (e.start.max(now), e.start))
+}
+
+/// "14:30 Title" for an event to come, "Now: Title" (`now_word`) for one
+/// under way; the title is cut to `max_chars` with an ellipsis.
+pub fn bar_label(e: &Event, now: i64, now_word: &str, max_chars: usize) -> String {
+    let title: String = if e.title.chars().count() > max_chars {
+        e.title.chars().take(max_chars.saturating_sub(1)).collect::<String>().trim_end().to_string() + "…"
+    } else {
+        e.title.clone()
+    };
+    if e.start <= now {
+        format!("{now_word}: {title}")
+    } else {
+        let m = e.start.rem_euclid(1440);
+        format!("{:02}:{:02} {title}", m / 60, m % 60)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -364,5 +391,34 @@ mod tests {
         );
         assert_eq!(normalize_url("http://example.com/a.ics"), None);
         assert_eq!(normalize_url("ligar Ana"), None);
+    }
+
+    #[test]
+    fn next_up_picks_the_event_under_way_then_the_next() {
+        let ev = |title: &str, start: i64, end: i64, all_day: bool| Event { title: title.into(), start, end, all_day };
+        let day = 20_000 * 1440;
+        let list = vec![
+            ev("Feriado", day, day + 1440, true),
+            ev("Almoço", day + 12 * 60, day + 13 * 60, false),
+            ev("Reunião", day + 15 * 60 + 30, day + 16 * 60, false),
+        ];
+        // 12:20: lunch is under way.
+        let now = day + 12 * 60 + 20;
+        assert_eq!(next_up(&list, now, 12 * 60).map(|e| e.title.as_str()), Some("Almoço"));
+        assert_eq!(bar_label(next_up(&list, now, 720).unwrap(), now, "Agora", 30), "Agora: Almoço");
+        // 13:10: the meeting at 15:30 is next.
+        let now = day + 13 * 60 + 10;
+        let e = next_up(&list, now, 12 * 60).unwrap();
+        assert_eq!(bar_label(e, now, "Agora", 30), "15:30 Reunião");
+        // Too far ahead: nothing.
+        assert!(next_up(&list, now, 60).is_none());
+        // After the last one: nothing (the all-day event is left out).
+        assert!(next_up(&list, day + 17 * 60, 720).is_none());
+    }
+
+    #[test]
+    fn bar_label_cuts_long_titles() {
+        let e = Event { title: "Planejamento trimestral com a equipe".into(), start: 600, end: 660, all_day: false };
+        assert_eq!(bar_label(&e, 0, "Now", 12), "10:00 Planejament…");
     }
 }

@@ -55,6 +55,19 @@ const TRAY_SETTLE_MS: u32 = 250;
 const STATS_INTERVAL_MS: u32 = 2000;
 
 const TEXT_FONT: &str = "Segoe UI Variable Text";
+const EMOJI_FONT: &str = "Segoe UI Emoji";
+const GLYPH_CLIPBOARD: char = '\u{E77F}';
+const GLYPH_CALENDAR: char = '\u{E787}';
+/// Samples kept for the CPU and memory graphs (one per stats tick, 2 s).
+const GRAPH_SAMPLES: usize = 12;
+/// Width of one graph bar and the space after it (logical pixels).
+const GRAPH_BAR: f32 = 2.0;
+const GRAPH_STEP: f32 = 3.0;
+/// Height of the graphs (logical pixels).
+const GRAPH_H: f32 = 13.0;
+const CMD_CLIP: usize = 100;
+const CMD_MINIMIZE: usize = 1;
+const CMD_CLOSE: usize = 2;
 const ICON_FONT: &str = "Segoe MDL2 Assets";
 const GLYPH_WIFI: char = '\u{E701}';
 const GLYPH_ETHERNET: char = '\u{E839}';
@@ -83,6 +96,10 @@ const TRAY_GAP: f32 = 10.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Zone {
+    Weather,
+    Agenda,
+    Clipboard,
+    Focused,
     Tray(usize),
     /// The arrow that opens the tray drawer.
     TrayArrow,
@@ -167,6 +184,24 @@ pub struct TopBar {
     /// Settings changed from the bar (a tray icon moved), for the host.
     config_change: Option<TopBarConfig>,
     tray_panel_request: Option<(Vec<crate::tray_panel::Entry>, i32)>,
+    /// The memory figure, beside its graph (the CPU one uses `stats`).
+    stats_ram: SpriteVisual,
+    cpu_hist: std::collections::VecDeque<u32>,
+    ram_hist: std::collections::VecDeque<u32>,
+    graph_bars: Vec<SpriteVisual>,
+    weather_icon: SpriteVisual,
+    weather_text: SpriteVisual,
+    weather: Option<(&'static str, String)>,
+    agenda_icon: SpriteVisual,
+    agenda: SpriteVisual,
+    event: Option<String>,
+    clip_icon: SpriteVisual,
+    clips: Vec<String>,
+    focused: SpriteVisual,
+    /// The window in front and its app's name.
+    focused_hwnd: isize,
+    focused_name: Option<String>,
+    graph_used: usize,
 }
 
 impl TopBar {
@@ -187,6 +222,8 @@ impl TopBar {
         let (widgets, pomodoro, pomodoro_icon, disk) = (sprite()?, sprite()?, sprite()?, sprite()?);
         let (brightness_icon, brightness_text) = (sprite()?, sprite()?);
         let tray_arrow = sprite()?;
+        let (stats_ram, weather_icon, weather_text) = (sprite()?, sprite()?, sprite()?);
+        let (agenda_icon, agenda, clip_icon, focused) = (sprite()?, sprite()?, sprite()?, sprite()?);
         let mut bar = Self {
             hwnd,
             comp: comp.clone(),
@@ -241,6 +278,22 @@ impl TopBar {
             revealed: HashMap::new(),
             config_change: None,
             tray_panel_request: None,
+            stats_ram,
+            cpu_hist: Default::default(),
+            ram_hist: Default::default(),
+            graph_bars: Vec::new(),
+            weather_icon,
+            weather_text,
+            weather: None,
+            agenda_icon,
+            agenda,
+            event: None,
+            clip_icon,
+            clips: Vec::new(),
+            focused,
+            focused_hwnd: 0,
+            focused_name: None,
+            graph_used: 0,
         };
         bar.sync_tray_host();
         bar.cpu.sample();
@@ -344,9 +397,21 @@ impl TopBar {
             &self.bell,
             &self.bell_count,
             &self.tray_arrow,
+            &self.stats_ram,
+            &self.weather_icon,
+            &self.weather_text,
+            &self.agenda_icon,
+            &self.agenda,
+            &self.clip_icon,
+            &self.focused,
         ]) {
             sprite.SetOpacity(0.0)?;
         }
+        for bar in &self.graph_bars {
+            bar.SetIsVisible(false)?;
+        }
+        self.graph_used = 0;
+        self.glass.visual.SetOpacity(if self.cfg.background { 1.0 } else { 0.0 })?;
         for sprite in &self.tray_sprites {
             sprite.SetIsVisible(false)?;
         }
@@ -409,6 +474,24 @@ impl TopBar {
                 }
                 None => None,
             },
+            BarItem::Stats if self.cfg.stats_graph && (self.cfg.show_cpu || self.cfg.show_ram) => {
+                let graph = GRAPH_SAMPLES as f32 * GRAPH_STEP * s;
+                let mut w = 0.0;
+                if self.cfg.show_cpu {
+                    let text = format!("CPU {}%", self.cpu_pct);
+                    w += graph + 5.0 * s + self.put_text(&self.stats, &text, TEXT_FONT, 12.0, Weight::Regular, 215)?.0;
+                }
+                if self.cfg.show_ram {
+                    if w > 0.0 {
+                        w += 14.0 * s;
+                    }
+                    let text = format!("RAM {}%", sysinfo::memory_load());
+                    w += graph
+                        + 5.0 * s
+                        + self.put_text(&self.stats_ram, &text, TEXT_FONT, 12.0, Weight::Regular, 215)?.0;
+                }
+                Some(w)
+            }
             BarItem::Stats => {
                 let mut parts = Vec::new();
                 if self.cfg.show_cpu {
@@ -472,6 +555,31 @@ impl TopBar {
                     Some(bw + 4.0 * s + cw)
                 }
             }
+            BarItem::Weather => match self.weather.clone() {
+                Some((emoji, temp)) => {
+                    let (iw, _) = self.put_text(&self.weather_icon, emoji, EMOJI_FONT, 12.0, Weight::Regular, 255)?;
+                    let (tw, _) = self.put_text(&self.weather_text, &temp, TEXT_FONT, 12.0, Weight::SemiBold, 230)?;
+                    Some(iw + 4.0 * s + tw)
+                }
+                None => None,
+            },
+            BarItem::Agenda => match self.event.clone() {
+                Some(label) => {
+                    let icon = GLYPH_CALENDAR.to_string();
+                    let (iw, _) = self.put_text(&self.agenda_icon, &icon, ICON_FONT, 12.0, Weight::Regular, 215)?;
+                    let (tw, _) = self.put_text(&self.agenda, &label, TEXT_FONT, 12.0, Weight::Regular, 225)?;
+                    Some(iw + 6.0 * s + tw)
+                }
+                None => None,
+            },
+            BarItem::Clipboard => {
+                let icon = GLYPH_CLIPBOARD.to_string();
+                Some(self.put_text(&self.clip_icon, &icon, ICON_FONT, 13.0, Weight::Regular, 225)?.0)
+            }
+            BarItem::Focused => match self.focused_name.clone() {
+                Some(name) => Some(self.put_text(&self.focused, &name, TEXT_FONT, 12.5, Weight::SemiBold, 240)?.0),
+                None => None,
+            },
             BarItem::Widgets => None,
         })
     }
@@ -495,9 +603,47 @@ impl TopBar {
                 show(self, &self.pomodoro, x + iw + 6.0 * s)?;
                 Zone::Pomodoro
             }
+            BarItem::Stats if self.cfg.stats_graph && (self.cfg.show_cpu || self.cfg.show_ram) => {
+                let graph = GRAPH_SAMPLES as f32 * GRAPH_STEP * s;
+                let mut cx = x;
+                if self.cfg.show_cpu {
+                    let hist: Vec<u32> = self.cpu_hist.iter().copied().collect();
+                    self.render_graph(cx, &hist)?;
+                    cx += graph + 5.0 * s;
+                    show(self, &self.stats, cx)?;
+                    cx += self.stats.Size()?.x + 14.0 * s;
+                }
+                if self.cfg.show_ram {
+                    let hist: Vec<u32> = self.ram_hist.iter().copied().collect();
+                    self.render_graph(cx, &hist)?;
+                    cx += graph + 5.0 * s;
+                    show(self, &self.stats_ram, cx)?;
+                }
+                Zone::Stats
+            }
             BarItem::Stats => {
                 show(self, &self.stats, x)?;
                 Zone::Stats
+            }
+            BarItem::Weather => {
+                show(self, &self.weather_icon, x)?;
+                let iw = self.weather_icon.Size()?.x;
+                show(self, &self.weather_text, x + iw + 4.0 * s)?;
+                Zone::Weather
+            }
+            BarItem::Agenda => {
+                show(self, &self.agenda_icon, x)?;
+                let iw = self.agenda_icon.Size()?.x;
+                show(self, &self.agenda, x + iw + 6.0 * s)?;
+                Zone::Agenda
+            }
+            BarItem::Clipboard => {
+                show(self, &self.clip_icon, x)?;
+                Zone::Clipboard
+            }
+            BarItem::Focused => {
+                show(self, &self.focused, x)?;
+                Zone::Focused
             }
             BarItem::Disk => {
                 show(self, &self.disk, x)?;
@@ -958,7 +1104,9 @@ impl TopBar {
             Zone::Notifications => self.notifications_requested = true,
             Zone::Clock => self.widgets_requested = true,
             Zone::QuickSettings | Zone::Brightness => self.controls_requested = true,
-            Zone::Widgets | Zone::Pomodoro => self.widgets_requested = true,
+            Zone::Widgets | Zone::Pomodoro | Zone::Weather | Zone::Agenda => self.widgets_requested = true,
+            Zone::Clipboard => self.clip_menu(),
+            Zone::Focused => self.focused_menu(),
         }
     }
 
@@ -1095,6 +1243,145 @@ impl TopBar {
         }
     }
 
+    /// Draws a small bar graph of `samples` (percent, oldest first) from `x`.
+    fn render_graph(&mut self, x: f32, samples: &[u32]) -> Result<()> {
+        let s = self.scale;
+        let h = GRAPH_H * s;
+        let top = ((self.height - h) / 2.0).round();
+        let skip = GRAPH_SAMPLES.saturating_sub(samples.len());
+        for (i, &v) in samples.iter().rev().take(GRAPH_SAMPLES).rev().enumerate() {
+            let bh = (h * v.min(100) as f32 / 100.0).max(1.0 * s).round();
+            if self.graph_used == self.graph_bars.len() {
+                let bar = self.comp.compositor.CreateSpriteVisual()?;
+                bar.SetBrush(&self.comp.compositor.CreateColorBrushWithColor(crate::theme::ink(150))?)?;
+                self._win.root.Children()?.InsertAtTop(&bar)?;
+                self.graph_bars.push(bar);
+            }
+            let bar = &self.graph_bars[self.graph_used];
+            self.graph_used += 1;
+            let bx = x + (skip + i) as f32 * GRAPH_STEP * s;
+            bar.SetSize(Vector2 { x: (GRAPH_BAR * s).round().max(1.0), y: bh })?;
+            bar.SetOffset(Vector3 { x: bx.round(), y: top + h - bh, z: 0.0 })?;
+            bar.SetIsVisible(true)?;
+        }
+        Ok(())
+    }
+
+    /// The weather for the bar's weather item (`None` until it is known).
+    pub fn set_weather(&mut self, weather: Option<(&'static str, String)>) {
+        if weather != self.weather {
+            self.weather = weather;
+            if !self.hidden && self.has(BarItem::Weather) {
+                self.render();
+            }
+        }
+    }
+
+    /// The calendar event for the bar's agenda item.
+    pub fn set_event(&mut self, event: Option<String>) {
+        if event != self.event {
+            self.event = event;
+            if !self.hidden && self.has(BarItem::Agenda) {
+                self.render();
+            }
+        }
+    }
+
+    /// The newest copied texts, for the clipboard item's menu.
+    pub fn set_clips(&mut self, clips: Vec<String>) {
+        self.clips = clips;
+    }
+
+    fn has(&self, item: BarItem) -> bool {
+        [&self.cfg.left, &self.cfg.center, &self.cfg.right].iter().any(|part| part.contains(&item))
+    }
+
+    /// Follows the window in front, for the focused-app item. Cheap: one
+    /// call, and the name is looked up only when the window changes.
+    pub fn check_focused(&mut self) {
+        if !self.has(BarItem::Focused) {
+            return;
+        }
+        let fg = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+        if fg.0 as isize == self.focused_hwnd {
+            return;
+        }
+        self.focused_hwnd = fg.0 as isize;
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(fg, Some(&mut pid)) };
+        // Lunar's own surfaces and the desktop keep the last app's name.
+        if pid == std::process::id() || fg.0.is_null() {
+            return;
+        }
+        let name = shell_win::windows_list::exe_path_of(fg).and_then(|exe| {
+            let stem = exe.rsplit('\\').next().unwrap_or("").to_lowercase();
+            if stem == "explorer.exe" && shell_win::windows_list::is_desktop(fg) {
+                return None;
+            }
+            shell_win::apps::exe_description(&exe)
+                .or_else(|| Some(stem.trim_end_matches(".exe").to_string()))
+                .filter(|n| !n.is_empty())
+        });
+        if name != self.focused_name {
+            self.focused_name = name;
+            if !self.hidden {
+                self.render();
+            }
+        }
+    }
+
+    /// The clipboard item: the newest copied texts; a pick copies it again.
+    fn clip_menu(&mut self) {
+        use crate::menu::Entry;
+        let pt = self.lang == Lang::PtBr;
+        let title = if pt { "Área de transferência" } else { "Clipboard" }.to_string();
+        let mut entries = vec![Entry::Header { icon: None, title, note: None }];
+        if self.clips.is_empty() {
+            entries.push(Entry::item(0, GLYPH_CLIPBOARD, "—").disabled(true));
+        }
+        for (i, clip) in self.clips.iter().enumerate() {
+            let line: String = clip.split_whitespace().collect::<Vec<_>>().join(" ");
+            let mut label: String = line.chars().take(48).collect();
+            if line.chars().count() > 48 {
+                label.push('…');
+            }
+            entries.push(Entry::item(CMD_CLIP + i, GLYPH_CLIPBOARD, &label));
+        }
+        if let Some(id) = self.menu_at_cursor(entries) {
+            if let Some(text) = id.checked_sub(CMD_CLIP).and_then(|i| self.clips.get(i)) {
+                shell_win::clipboard::set_text(self.hwnd, text);
+            }
+        }
+    }
+
+    /// The focused-app item: minimize or close the window in front.
+    fn focused_menu(&mut self) {
+        use crate::menu::Entry;
+        let hwnd = HWND(self.focused_hwnd as *mut _);
+        let Some(name) = self.focused_name.clone() else { return };
+        let pt = self.lang == Lang::PtBr;
+        let entries = vec![
+            Entry::Header { icon: None, title: name, note: None },
+            Entry::item(CMD_MINIMIZE, '\u{E921}', if pt { "Minimizar" } else { "Minimize" }),
+            Entry::danger(CMD_CLOSE, '\u{E8BB}', if pt { "Fechar janela" } else { "Close window" }),
+        ];
+        match self.menu_at_cursor(entries) {
+            Some(CMD_MINIMIZE) => shell_win::windows_list::minimize(hwnd),
+            Some(CMD_CLOSE) => shell_win::windows_list::close(hwnd),
+            _ => {}
+        }
+    }
+
+    fn menu_at_cursor(&self, entries: Vec<crate::menu::Entry>) -> Option<usize> {
+        let mut pt = POINT::default();
+        unsafe {
+            let _ = GetCursorPos(&mut pt);
+        }
+        let work = shell_win::monitors::chosen().work;
+        let at = POINT { x: pt.x + 150, y: work.top };
+        crate::menu::show(&self.comp, entries, at, crate::menu::Side::Left, work)
+    }
+
     pub fn apply_config(&mut self, cfg: TopBarConfig) {
         self.cfg = cfg;
         match Glass::new(
@@ -1223,6 +1510,8 @@ impl TopBar {
                 self.brightness_due = self.brightness_due.saturating_sub(1);
                 self.sync_tray();
                 self.cpu_pct = self.cpu.sample();
+                push_sample(&mut self.cpu_hist, self.cpu_pct);
+                push_sample(&mut self.ram_hist, sysinfo::memory_load());
                 if !self.hidden {
                     self.render();
                 }
@@ -1266,5 +1555,13 @@ fn network_glyphs(link: &shell_win::controls::Link) -> String {
     match link.reach {
         Reach::Internet => base.to_string(),
         _ => format!("{base}{GLYPH_WARNING}"),
+    }
+}
+
+/// Keeps the last [`GRAPH_SAMPLES`] percentages.
+fn push_sample(hist: &mut std::collections::VecDeque<u32>, value: u32) {
+    hist.push_back(value.min(100));
+    while hist.len() > GRAPH_SAMPLES {
+        hist.pop_front();
     }
 }

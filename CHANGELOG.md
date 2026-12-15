@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Top bar modules: `weather` (emoji and temperature), `agenda` (the event under way or the next one), `clipboard` (the newest copied texts in a click) and `focused` (the app in front, with minimize and close). CPU and memory get small graphs of the last 24 seconds (`stats_graph`), and the bar can drop its glass (`background = false`).
 - Tray drawer on the top bar: tray icons wait in a drawer that an arrow slides open, and it closes by itself after a few seconds. Right-click the arrow for the "Tray icons" panel: each app with its icon and a switch for Bar, Drawer or Hidden, plus a line explaining the drawer (`[topbar] tray_drawer`, `tray_bar`, `tray_hidden`). A drawer icon that changes shows in the bar for a moment (`tray_reveal`).
 - A new notification center under the bell: notifications grouped by app with the app's icon, title, text and time, a close button on each, "Clear all", folding of long groups and Do Not Disturb in the header.
 - Only the island shows notifications, if you want (`[island] replace_banners`, Settings > Island): Windows' banner in the corner is turned off for every app, so a notification no longer shows twice. Lunar records what it changed and puts it back when the option is turned off or Lunar exits.

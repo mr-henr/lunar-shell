@@ -573,6 +573,26 @@ impl Widgets {
         std::mem::take(&mut self.notices)
     }
 
+    /// The weather for the top bar: its emoji and the temperature, once
+    /// the Weather widget's place has been read.
+    pub fn bar_weather(&self) -> Option<(&'static str, String)> {
+        let wx = self.weather.as_ref()?;
+        let (emoji, _) = lunar_core::widgets::describe(wx.code, wx.is_day, self.lang);
+        Some((emoji, format!("{:.0}°", wx.temperature)))
+    }
+
+    /// The calendar event under way or coming in the next 12 hours, for the
+    /// top bar ("15:30 Reunião", "Agora: Almoço").
+    pub fn bar_event(&self) -> Option<String> {
+        let now = lunar_core::reminders::minutes(Self::now_civil());
+        let e = lunar_core::ical::next_up(&self.events, now, 12 * 60)?;
+        let word = match self.lang {
+            Lang::PtBr => "Agora",
+            _ => "Now",
+        };
+        Some(lunar_core::ical::bar_label(e, now, word, 28))
+    }
+
     /// The pomodoro countdown for the top bar, while one is under way, for
     /// example "Foco 24:58" or "Pausa curta 04:10 · pausado".
     pub fn topbar_label(&self) -> Option<String> {
