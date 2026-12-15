@@ -197,6 +197,9 @@ pub struct Island {
     counts: Vec<lunar_core::badges::AppCount>,
     /// The answer to [`Island::request_list`], until the host takes it.
     listing: Option<Vec<Toast>>,
+    /// Notifications whose arrival turned their app's banner off: a removal
+    /// that follows is Windows reacting to the setting, not the person.
+    keep_shown: Vec<u32>,
     /// Double-clicked open: stays open when the pointer leaves.
     pinned: bool,
     last_click: Option<(Instant, f32, f32)>,
@@ -347,6 +350,7 @@ impl Island {
             quiet: false,
             counts: Vec::new(),
             listing: None,
+            keep_shown: Vec::new(),
             pinned: false,
             last_click: None,
             show_lyrics: true,
@@ -1262,8 +1266,14 @@ impl Island {
             Event::Arrived(toast) => {
                 // An app new to Windows' settings showed its banner too:
                 // turn it off for the next ones.
-                if self.replaces_banners() {
-                    shell_win::banners::silence(Some(&toast.app_id));
+                // Windows may take that notification back from the action
+                // center when its banner setting changes; the island still
+                // shows it.
+                if self.replaces_banners() && shell_win::banners::silence(Some(&toast.app_id)) > 0 {
+                    self.keep_shown.push(toast.id);
+                    if self.keep_shown.len() > 16 {
+                        self.keep_shown.remove(0);
+                    }
                 }
                 self.toasts.push_back(toast);
                 if self.toasts.len() == 1 {
@@ -1274,7 +1284,12 @@ impl Island {
             Event::All(list) => self.listing = Some(list),
             Event::Removed(ids) => {
                 let showing = self.toasts.front().map(|t| t.id);
-                self.toasts.retain(|t| !ids.contains(&t.id));
+                let (kept, gone): (Vec<u32>, Vec<u32>) = ids.into_iter().partition(|id| self.keep_shown.contains(id));
+                if !kept.is_empty() {
+                    self.keep_shown.retain(|id| !kept.contains(id));
+                    log::info!("island: kept a notification Windows took back when its banner was turned off");
+                }
+                self.toasts.retain(|t| !gone.contains(&t.id));
                 if showing != self.toasts.front().map(|t| t.id) {
                     self.next_toast();
                 }
