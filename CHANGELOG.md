@@ -342,6 +342,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Widgets panel: its glass background follows the panel's height at once, so the gallery or a removed page no longer shows widgets past the glass, straight on the wallpaper.
 - Top bar tray (experimental): icons that apps added before Lunar started are read from Explorer's tray, with the message a click sends, so they show and respond to clicks instead of appearing only after the app changes them, without a click target. Each icon is copied when it arrives, so it still draws after the app frees its own.
 - Apps pinned from "All apps" that are packaged, such as Claude and ChatGPT, are one dock item with their open windows, matched by AppUserModelID or package, instead of a pin plus a second running item. Their icon drops the wide transparent margin Store logos carry, so it is as big as other app icons. A Store logo that is a filled tile of its own (Claude's orange square) is cut out of the accent-colored plate Windows 10 puts behind it, and a web app's window groups under its own pin before the browser's.
 - With the dock on a side of the screen, the widgets panel opens beside

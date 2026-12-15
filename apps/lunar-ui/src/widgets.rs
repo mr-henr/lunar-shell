@@ -1732,6 +1732,12 @@ impl Widgets {
         }
         if self.visible || self.height > 0.0 {
             self.fit_window();
+            // The glass follows the window's new height: sized from the
+            // previous one, a taller page (the gallery, say) showed its
+            // widgets below the glass, straight on the wallpaper.
+            if let Err(e) = self.glass.set_bounds(0.0, 0.0, self.width, self.window_h) {
+                log::warn!("widgets: {e}");
+            }
         }
     }
 
