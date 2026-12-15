@@ -112,6 +112,8 @@ const LABEL_FONT: &str = "Segoe UI Variable Text";
 const LABEL_SIZE: f32 = 13.0;
 const LABEL_PAD: (f32, f32) = (10.0, 5.0);
 const LABEL_GAP: f32 = 6.0;
+/// Room past each end of the plate, while hovered, for an end icon's name.
+const LABEL_ROOM: f32 = 90.0;
 /// Widest label on a side dock, in logical pixels.
 const LABEL_MAX_WIDTH: f32 = 240.0;
 
@@ -1618,7 +1620,14 @@ impl Dock {
         // Distance from the screen-side edge of the window to the icon's far side.
         let reach = m.padding + m.icon * lay.scale + self.items[i].lift * self.lift_px;
         let (along, across) = if self.vertical() { (bh, bw) } else { (bw, bh) };
-        let main = (lay.center - along / 2.0).min(self.axis_len - along).max(0.0).round();
+        // Kept inside the window region along the axis, so it is never cut.
+        let (lo, hi) = if self.vertical() {
+            (self.last_region.1 as f32, self.last_region.3 as f32)
+        } else {
+            (self.last_region.0 as f32, self.last_region.2 as f32)
+        };
+        let (lo, hi) = if hi - lo >= along { (lo, hi) } else { (0.0, self.axis_len) };
+        let main = (lay.center - along / 2.0).min(hi - along).max(lo).round();
         let cross = match self.cfg.dock.position {
             DockPosition::Bottom | DockPosition::Right => t - reach - gap - across,
             DockPosition::Left => reach + gap,
@@ -1648,6 +1657,9 @@ impl Dock {
         // grow past its resting size; the region must not clip it. At rest it
         // matches the plate, so clicks beside the dock reach the windows below.
         let grow = if self.expanded { self.metrics.max_growth() } else { 0.0 };
+        // Hovered, an end icon's name pill can reach past the plate: leave
+        // it room, or the window region cuts it off.
+        let grow = grow + if self.expanded && self.cfg.dock.labels { LABEL_ROOM * self.dpi_scale() } else { 0.0 };
         let mut start = (rest.plate_start - grow).max(0.0).floor() as i32;
         let mut end = (rest.plate_start + rest.plate_length + grow).min(self.axis_len).ceil() as i32;
         if self.cfg.dock.full_width() {

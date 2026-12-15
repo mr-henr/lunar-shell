@@ -348,6 +348,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Dock: the name pill of an icon at either end (such as "Energia" over the Windows button) is no longer cut off at the dock's edge; the hovered dock leaves room for it and keeps it inside.
 - Dock previews and window lists leave out see-through overlays (click-through or never focused windows, such as an app's screen-sharing frame), so Claude no longer shows a second, blank window while its screen control is on.
 - A see-through overlay that covers the screen (an app's screen-sharing or recording frame: click-through, never focused, or a tool window) no longer counts as a full-screen app, which hid the dock, top bar and island and flipped game mode on and off. The top bar also shows itself again if anything else hid it.
 - Widgets panel: its glass background follows the panel's height at once, so the gallery or a removed page no longer shows widgets past the glass, straight on the wallpaper.
