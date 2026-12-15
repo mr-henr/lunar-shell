@@ -68,10 +68,11 @@ pub(crate) fn explorer_tray() -> Option<HWND> {
     found
 }
 
-/// The icons Explorer's tray shows now, in the shown row and the overflow,
-/// as `NIM_ADD` calls. Apps add an icon once, at start: without these, a
-/// host started after them would only learn of icons they change later,
-/// and then without the message that a click must send them.
+/// The icons Explorer's tray holds now, in the shown row and the overflow,
+/// as `NIM_ADD` calls with Explorer's own icon handles (copy one with
+/// [`copy_icon`] to keep it). Every call apps make reaches Explorer, which
+/// keeps the complete list, click messages included, so the bar shows this
+/// list instead of rebuilding it from the calls it sees.
 ///
 /// Reads the toolbar buttons of Windows 10's notification area from
 /// Explorer's memory, as accessibility tools do; on a Windows whose tray has
@@ -164,7 +165,7 @@ pub fn explorer_icons() -> Vec<Command> {
                     uid: u32_at(8),
                     flags,
                     callback: u32_at(12),
-                    icon: own_copy(flags, icon),
+                    icon,
                     tip,
                     state: u32::from(state & TBSTATE_HIDDEN != 0),
                     state_mask: 1,
@@ -183,12 +184,13 @@ pub fn explorer_icons() -> Vec<Command> {
     out
 }
 
-/// A copy, owned by Lunar, of the icon a call carries (`NIF_ICON`), so it
-/// outlives the app's own handle; release it with [`release_icon`].
-fn own_copy(flags: u32, icon: u32) -> u32 {
+/// A copy, owned by Lunar, of an icon handle from Explorer's tray, so it
+/// stays drawable whatever Explorer or the app does with theirs; free it
+/// with [`release_icon`]. Zero when it cannot be copied.
+pub fn copy_icon(icon: u32) -> u32 {
     use windows::Win32::UI::WindowsAndMessaging::{CopyIcon, HICON};
-    if flags & tray::NIF_ICON == 0 || icon == 0 {
-        return icon;
+    if icon == 0 {
+        return 0;
     }
     match unsafe { CopyIcon(HICON(icon as usize as *mut _)) } {
         Ok(copy) => copy.0 as usize as u32,
@@ -196,7 +198,7 @@ fn own_copy(flags: u32, icon: u32) -> u32 {
     }
 }
 
-/// Frees an icon copy made when a call came in.
+/// Frees a copy made by [`copy_icon`].
 pub fn release_icon(icon: u32) {
     use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON};
     if icon != 0 {
@@ -246,10 +248,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                         ),
                     }
                 }
-                if let Some(mut cmd) = parsed {
-                    // Apps often destroy the icon as soon as the call
-                    // returns: keep a copy of our own, as Explorer does.
-                    cmd.icon = own_copy(cmd.flags, cmd.icon);
+                if let Some(cmd) = parsed {
                     PENDING.with(|p| p.borrow_mut().push(cmd));
                     let notify = NOTIFY.load(Ordering::Relaxed);
                     unsafe {
@@ -339,14 +338,11 @@ pub fn start(notify: HWND, msg: u32) -> bool {
         BROADCAST_AT.with(|b| b.set(Some(std::time::Instant::now())));
         let _ = PostMessageW(Some(HWND_BROADCAST), taskbar_created(), WPARAM(0), LPARAM(0));
     }
-    // Icons apps added before the host started come from Explorer's tray.
-    let known = explorer_icons();
-    log::info!("tray host started with {} icons from Explorer's tray; asked apps to add theirs", known.len());
-    if !known.is_empty() {
-        PENDING.with(|p| p.borrow_mut().extend(known));
-        unsafe {
-            let _ = PostMessageW(Some(notify), msg, WPARAM(0), LPARAM(0));
-        }
+    log::info!("tray host started; asked apps to add their icons");
+    // The icons themselves are read from Explorer's tray, which gets every
+    // call first: tell the bar to read them now.
+    unsafe {
+        let _ = PostMessageW(Some(notify), msg, WPARAM(0), LPARAM(0));
     }
     true
 }

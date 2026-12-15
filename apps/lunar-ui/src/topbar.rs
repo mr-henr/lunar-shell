@@ -20,9 +20,9 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, GetCursorPos, GetWindowThreadProcessId, IsWindow, IsWindowVisible, KillTimer,
-    PostMessageW, SetTimer, SetWindowPos, ShowWindow, HICON, HWND_TOPMOST, SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE,
-    WM_APP, WM_LBUTTONUP, WM_MOUSEWHEEL, WM_RBUTTONUP, WM_TIMER,
+    AllowSetForegroundWindow, GetCursorPos, GetWindowThreadProcessId, IsWindowVisible, KillTimer, PostMessageW,
+    SetTimer, SetWindowPos, ShowWindow, HICON, HWND_TOPMOST, SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE, WM_APP,
+    WM_LBUTTONUP, WM_MOUSEWHEEL, WM_RBUTTONUP, WM_TIMER,
 };
 use windows::UI::Composition::{CompositionSurfaceBrush, SpriteVisual};
 
@@ -31,6 +31,9 @@ pub const WM_TOPBAR_APPBAR: u32 = WM_APP + 3;
 
 const TIMER_CLOCK: usize = 10;
 const TIMER_STATS: usize = 11;
+/// Reads the tray again shortly after apps changed it.
+const TIMER_TRAY: usize = 12;
+const TRAY_SETTLE_MS: u32 = 250;
 const STATS_INTERVAL_MS: u32 = 2000;
 
 const TEXT_FONT: &str = "Segoe UI Variable Text";
@@ -120,6 +123,10 @@ pub struct TopBar {
     tray_sprites: Vec<SpriteVisual>,
     /// Icon images by 32-bit icon handle; `None` when it could not be read.
     tray_images: HashMap<u32, Option<CompositionSurfaceBrush>>,
+    /// Lunar's copy of each Explorer icon handle in use.
+    tray_copies: HashMap<u32, u32>,
+    /// `NOTIFYICON_VERSION` each icon asked for, by window and id.
+    tray_versions: HashMap<(u32, u32), u32>,
 }
 
 impl TopBar {
@@ -179,6 +186,8 @@ impl TopBar {
             island_width: None,
             tray_sprites: Vec::new(),
             tray_images: HashMap::new(),
+            tray_copies: HashMap::new(),
+            tray_versions: HashMap::new(),
         };
         bar.sync_tray_host();
         bar.cpu.sample();
@@ -505,51 +514,76 @@ impl TopBar {
             tray_host::start(self.hwnd, WM_TOPBAR_TRAY);
         } else if tray_host::is_running() {
             tray_host::stop();
-            for icon in std::mem::take(&mut self.tray).icons {
-                tray_host::release_icon(icon.icon);
-            }
-            self.tray_images.clear();
+            self.clear_tray();
         }
     }
 
+    /// Apps changed their icons: note the versions they ask for, and read
+    /// the icons from Explorer's tray once the calls settle.
     fn on_tray_commands(&mut self) {
-        let mut changed = false;
-        let mut handles: Vec<u32> = self.tray.icons.iter().map(|i| i.icon).collect();
         for cmd in tray_host::take_commands() {
-            if cmd.flags & tray::NIF_ICON != 0 {
-                handles.push(cmd.icon);
+            if cmd.message == tray::NIM_SETVERSION {
+                self.tray_versions.insert((cmd.hwnd, cmd.uid), cmd.version);
             }
-            changed |= self.tray.apply(&cmd);
         }
-        self.release_tray_icons(handles);
-        if changed {
-            log::debug!("tray: {} icons, {} visible", self.tray.icons.len(), self.tray.visible().count());
+        unsafe {
+            SetTimer(Some(self.hwnd), TIMER_TRAY, TRAY_SETTLE_MS, None);
+        }
+    }
+
+    /// Takes the icon list from Explorer's tray, which gets every call
+    /// first and so always has the full list, with what a click must send.
+    fn sync_tray(&mut self) {
+        if !self.cfg.tray_icons || !tray_host::is_running() {
+            return;
+        }
+        let mut copies = HashMap::new();
+        let mut icons = Vec::new();
+        for c in tray_host::explorer_icons() {
+            let copy = match self.tray_copies.get(&c.icon).or_else(|| copies.get(&c.icon)) {
+                Some(&copy) => copy,
+                None => tray_host::copy_icon(c.icon),
+            };
+            copies.insert(c.icon, copy);
+            icons.push(tray::Icon {
+                hwnd: c.hwnd,
+                uid: c.uid,
+                guid: None,
+                callback: c.callback,
+                icon: copy,
+                tip: c.tip,
+                hidden: c.state & 1 != 0,
+                version: self.tray_versions.get(&(c.hwnd, c.uid)).copied().unwrap_or(0),
+            });
+        }
+        for (source, copy) in &self.tray_copies {
+            if !copies.contains_key(source) {
+                tray_host::release_icon(*copy);
+            }
+        }
+        self.tray_copies = copies;
+        let used: Vec<u32> = icons.iter().map(|i| i.icon).collect();
+        self.tray_images.retain(|h, _| used.contains(h));
+        if icons != self.tray.icons {
+            log::info!(
+                "tray: {} icons from Explorer's tray: {}",
+                icons.len(),
+                icons.iter().map(|i| format!("{:#x}/{}", i.hwnd, i.uid)).collect::<Vec<_>>().join(", ")
+            );
+            self.tray.icons = icons;
             if !self.hidden {
                 self.render();
             }
         }
     }
 
-    /// Drops icons of apps that closed without removing them.
-    fn prune_tray(&mut self) {
-        let handles: Vec<u32> = self.tray.icons.iter().map(|i| i.icon).collect();
-        let pruned = self.tray.retain_alive(|h| unsafe { IsWindow(Some(HWND(h as usize as *mut _))) }.as_bool());
-        self.release_tray_icons(handles);
-        if pruned && !self.hidden {
-            self.render();
+    /// Drops the icons and Lunar's copies of them.
+    fn clear_tray(&mut self) {
+        for copy in std::mem::take(&mut self.tray_copies).into_values() {
+            tray_host::release_icon(copy);
         }
-    }
-
-    /// Frees the icon copies among `handles` that no icon uses any more,
-    /// with their cached images.
-    fn release_tray_icons(&mut self, mut handles: Vec<u32>) {
-        let used: Vec<u32> = self.tray.icons.iter().map(|i| i.icon).collect();
-        handles.sort_unstable();
-        handles.dedup();
-        for h in handles.into_iter().filter(|h| !used.contains(h)) {
-            tray_host::release_icon(h);
-        }
-        self.tray_images.retain(|h, _| used.contains(h));
+        self.tray = Tray::default();
+        self.tray_images.clear();
     }
 
     /// Sends a click on tray icon `index` to its app, the way the native
@@ -804,9 +838,15 @@ impl TopBar {
                     self.render();
                 }
             }
+            WM_TIMER if wparam.0 == TIMER_TRAY => {
+                unsafe {
+                    let _ = KillTimer(Some(self.hwnd), TIMER_TRAY);
+                }
+                self.sync_tray();
+            }
             WM_TIMER if wparam.0 == TIMER_STATS => {
                 self.brightness_due = self.brightness_due.saturating_sub(1);
-                self.prune_tray();
+                self.sync_tray();
                 self.cpu_pct = self.cpu.sample();
                 if !self.hidden {
                     self.render();
