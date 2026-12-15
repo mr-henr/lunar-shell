@@ -342,6 +342,10 @@ All notable changes to this project are documented here. The format follows
 - English and Portuguese (Brazil) interface, following the Windows language or
   set with `shell.language`.
 
+### Changed
+
+- The top bar shows other apps' tray icons by default (`[topbar] tray_icons = true`), now that they are read from Explorer's tray and clicks reach the apps. Turn it off in Settings > Top bar and island.
+
 ### Fixed
 
 - Dock previews and window lists leave out see-through overlays (click-through or never focused windows, such as an app's screen-sharing frame), so Claude no longer shows a second, blank window while its screen control is on.

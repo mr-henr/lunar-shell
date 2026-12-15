@@ -831,7 +831,7 @@ impl Default for TopBarConfig {
             show_ram: true,
             show_seconds: false,
             reserve_space: true,
-            tray_icons: false,
+            tray_icons: true,
             left: vec![BarItem::Widgets, BarItem::Pomodoro, BarItem::Stats],
             center: Vec::new(),
             right: vec![BarItem::Tray, BarItem::Clock, BarItem::Quick, BarItem::Notifications],

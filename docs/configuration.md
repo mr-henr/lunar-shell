@@ -139,7 +139,7 @@ turned off or Lunar quits, the normal Windows wallpaper is repainted.
 | `clock_long_names` | bool | `false` | | Weekday and month spelled out ("segunda-feira", "dezembro") |
 | `clock_format` | string | `""` | Windows date picture | A date of your own, such as `"dddd, d 'de' MMMM"` (`d`/`dd` day, `ddd`/`dddd` weekday, `M`/`MM`/`MMM`/`MMMM` month, `yy`/`yyyy` year, text in single quotes). Replaces the four date options; with all four off and this empty, the clock shows only the time |
 | `reserve_space` | bool | `true` | | Keep maximized windows below the bar |
-| `tray_icons` | bool | `false` | | Show the apps' notification-area (tray) icons in the bar (item `tray`). Left and right clicks reach the app as in the native tray. Experimental, see the architecture notes |
+| `tray_icons` | bool | `true` | | Show the apps' notification-area (tray) icons in the bar (item `tray`), read from Explorer's tray. Left and right clicks reach the app as in the native tray. Windows' own battery, network, volume and Bluetooth icons are left out (Lunar has its own) |
 | `left` | list | `["widgets", "pomodoro", "stats"]` | items below | Items on the left part, from the left edge inwards |
 | `center` | list | `[]` | items below | Items in the middle of the bar, left to right. While the island shows what is playing they sit right beside it, so a centered clock and the music read as one group |
 | `right` | list | `["tray", "clock", "quick", "notifications"]` | items below | Items on the right part, left to right (the last one sits at the right edge) |
