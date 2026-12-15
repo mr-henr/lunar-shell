@@ -30,7 +30,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::UI::Composition::{CompositionSurfaceBrush, ContainerVisual, SpriteVisual};
 
 const FONT: &str = "Segoe UI Variable Text";
-const WIDTH: f32 = 780.0;
+const ICONS: &str = "Segoe MDL2 Assets";
+const WIDTH: f32 = 860.0;
 const SIDE: f32 = 220.0;
 const PAD: f32 = 20.0;
 const HEADER_H: f32 = 60.0;
@@ -41,8 +42,12 @@ const ROW_H: f32 = 44.0;
 const HINT_H: f32 = 18.0;
 const HEADING_H: f32 = 38.0;
 const PREVIEW_H: f32 = 74.0;
-/// A top bar part: its label, then its items on a line of their own.
+/// A top bar part: its label, then its items on lines of their own.
 const ORDER_H: f32 = 78.0;
+const CHIP_H: f32 = 28.0;
+/// Height of one line of chips, with the space under it.
+const CHIP_LINE: f32 = 34.0;
+const CHIP_TEXT: f32 = 12.5;
 const FOOTER_H: f32 = 52.0;
 const SECTION_H: f32 = 34.0;
 
@@ -113,6 +118,8 @@ pub struct SettingsWindow {
     /// The key just saved, shown with a note and a highlight for a moment.
     saved: Option<String>,
     tracking: bool,
+    /// Wheel movement not yet turned into rows.
+    wheel: i32,
 }
 
 impl SettingsWindow {
@@ -155,6 +162,7 @@ impl SettingsWindow {
             row_rects: Vec::new(),
             saved: None,
             tracking: false,
+            wheel: 0,
         })
     }
 
@@ -274,12 +282,12 @@ impl SettingsWindow {
 
     /// The first row the section can scroll to: from there on, every row
     /// fits.
-    fn last_first_row(&self) -> usize {
-        let rows = SECTIONS[self.section].rows;
+    fn last_first_row(&mut self) -> usize {
+        let heights = self.heights();
         let area = self.rows_area();
         let mut sum = 0.0;
-        for (i, row) in rows.iter().enumerate().rev() {
-            sum += row_h(row);
+        for (i, h) in heights.iter().enumerate().rev() {
+            sum += h;
             if sum > area {
                 return i + 1;
             }
@@ -322,10 +330,21 @@ impl SettingsWindow {
 
     /// Measures `text` (cached) without drawing it.
     fn measure(&mut self, text: &str, size: f32, bold: bool, color: Color) -> Result<(f32, f32)> {
-        let key = format!("{size}|{bold}|{}{}{}{}|{text}", color.A, color.R, color.G, color.B);
+        self.measure_in(FONT, text, size, bold, color)
+    }
+
+    fn measure_in(
+        &mut self,
+        font: &'static str,
+        text: &str,
+        size: f32,
+        bold: bool,
+        color: Color,
+    ) -> Result<(f32, f32)> {
+        let key = format!("{font}|{size}|{bold}|{}{}{}{}|{text}", color.A, color.R, color.G, color.B);
         if !self.texts.contains_key(&key) {
             let style = TextStyle {
-                font: FONT,
+                font,
                 size: size * self.scale,
                 weight: if bold { Weight::SemiBold } else { Weight::Regular },
                 color,
@@ -339,8 +358,22 @@ impl SettingsWindow {
     }
 
     fn text(&mut self, text: &str, size: f32, bold: bool, color: Color, x: f32, y: f32) -> Result<(f32, f32)> {
-        let (w, h) = self.measure(text, size, bold, color)?;
-        let key = format!("{size}|{bold}|{}{}{}{}|{text}", color.A, color.R, color.G, color.B);
+        self.text_in(FONT, text, size, bold, color, x, y)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn text_in(
+        &mut self,
+        font: &'static str,
+        text: &str,
+        size: f32,
+        bold: bool,
+        color: Color,
+        x: f32,
+        y: f32,
+    ) -> Result<(f32, f32)> {
+        let (w, h) = self.measure_in(font, text, size, bold, color)?;
+        let key = format!("{font}|{size}|{bold}|{}{}{}{}|{text}", color.A, color.R, color.G, color.B);
         let brush = self.texts[&key].0.clone();
         if self.used.1 == self.sprites.len() {
             let v = self.comp.compositor.CreateSpriteVisual()?;
@@ -413,10 +446,11 @@ impl SettingsWindow {
         let first = self.first_row.min(self.last_first_row());
         let area = self.rows_area() * s;
         let top = (HEADER_H + INTRO_H) * s;
-        let total: f32 = section.rows.iter().map(row_h).sum::<f32>() * s;
+        let heights = self.heights();
+        let total: f32 = heights.iter().sum::<f32>() * s;
         if total > area {
             // A thin scrollbar on the right edge.
-            let before: f32 = section.rows[..first].iter().map(row_h).sum::<f32>() * s;
+            let before: f32 = heights[..first].iter().sum::<f32>() * s;
             let thumb = (area * area / total).max(24.0 * s);
             let at = top + (area - thumb) * before / (total - area).max(1.0);
             self.rect((w - 8.0 * s, top, 3.0 * s, area), 1.5 * s, white(14))?;
@@ -425,7 +459,7 @@ impl SettingsWindow {
         self.row_rects.clear();
         let mut y = top;
         for (i, row) in section.rows.iter().enumerate().skip(first) {
-            let rh = row_h(row) * s;
+            let rh = heights[i] * s;
             if y + rh > top + area + 0.5 {
                 break;
             }
@@ -434,8 +468,12 @@ impl SettingsWindow {
             let band = (x0 - 10.0 * s, row_y + 2.0 * s, x1 - x0 + 20.0 * s, rh - 4.0 * s);
             match row.control {
                 Control::Heading => {
-                    let (_, th) = self.measure(label(&row.label), 12.0, true, accent(255))?;
-                    self.text(label(&row.label), 12.0, true, accent(255), x0, row_y + rh - th - 8.0 * s)?;
+                    // A short accent bar before a light title reads well on
+                    // any glass.
+                    let (_, th) = self.measure(label(&row.label), 12.5, true, white(205))?;
+                    let ty = row_y + rh - th - 8.0 * s;
+                    self.rect((x0, ty + th * 0.2, 3.0 * s, th * 0.6), 1.5 * s, accent(255))?;
+                    self.text(label(&row.label), 12.5, true, white(205), x0 + 10.0 * s, ty)?;
                     continue;
                 }
                 Control::BarPreview => {
@@ -521,48 +559,40 @@ impl SettingsWindow {
                     }
                 }
                 Control::Order => {
-                    // The items take a line of their own under the label,
+                    // The items take lines of their own under the label,
                     // the whole width of the row, so they never cover it.
                     let items = self.bar_part(row.key);
                     let names: Vec<&str> = items.iter().map(|i| label(&settings::bar_item_label(*i))).collect();
-                    let room = x1 - x0;
-                    let (gap, inner) = (6.0 * s, 20.0 * s);
-                    let add = 26.0 * s;
-                    let mut size = 12.5;
-                    let widths = loop {
-                        let mut widths = Vec::with_capacity(names.len());
-                        for name in &names {
-                            widths.push(self.measure(name, size, false, white(235))?.0 + inner);
-                        }
-                        let total: f32 = widths.iter().sum::<f32>() + gap * names.len() as f32 + add;
-                        if total <= room || size <= 9.5 {
-                            break widths;
-                        }
-                        size -= 0.5;
-                    };
-                    let ch = 28.0 * s;
-                    let top = y + rh - ch - 8.0 * s;
-                    let mut x = x0;
-                    for (k, (name, cw)) in names.iter().zip(widths).enumerate() {
-                        let chip = (x, top, cw, ch);
+                    let (chips, plus) = self.chip_layout(&names, x1 - x0)?;
+                    let lines = plus.1 + 1;
+                    let ch = CHIP_H * s;
+                    let top = y + rh - lines as f32 * CHIP_LINE * s - 4.0 * s;
+                    for (k, (name, (cx, line, cw))) in names.iter().zip(chips).enumerate() {
+                        let chip = (x0 + cx, top + line as f32 * CHIP_LINE * s, cw, ch);
                         self.rect(chip, 7.0 * s, white(26))?;
-                        let (tw, th) = self.measure(name, size, false, white(235))?;
-                        self.text(name, size, false, white(235), x + (cw - tw) / 2.0, top + (ch - th) / 2.0)?;
+                        let (tw, th) = self.measure(name, CHIP_TEXT, false, white(235))?;
+                        self.text(
+                            name,
+                            CHIP_TEXT,
+                            false,
+                            white(235),
+                            chip.0 + (cw - tw) / 2.0,
+                            chip.1 + (ch - th) / 2.0,
+                        )?;
                         self.hits.push((chip, Hit::Chip(i, k)));
-                        x += cw + gap;
                     }
-                    let plus = (x, top, add, ch);
-                    self.rect(plus, 7.0 * s, accent(150))?;
+                    let add = (x0 + plus.0, top + plus.1 as f32 * CHIP_LINE * s, CHIP_H * s, ch);
+                    self.rect(add, 7.0 * s, accent(150))?;
                     let (pw, ph) = self.measure("+", 15.0, true, white(245))?;
-                    self.text("+", 15.0, true, white(245), x + (add - pw) / 2.0, top + (ch - ph) / 2.0)?;
-                    self.hits.push((plus, Hit::Add(i)));
+                    self.text("+", 15.0, true, white(245), add.0 + (add.2 - pw) / 2.0, add.1 + (ch - ph) / 2.0)?;
+                    self.hits.push((add, Hit::Add(i)));
                     if names.is_empty() {
                         let empty = match lang {
                             Lang::En => "Empty. Use + to add an item.",
                             Lang::PtBr => "Vazio. Use + para adicionar um item.",
                         };
                         let (_, eh) = self.measure(empty, 12.5, false, white(130))?;
-                        self.text(empty, 12.5, false, white(130), x + add + 10.0 * s, top + (ch - eh) / 2.0)?;
+                        self.text(empty, 12.5, false, white(130), add.0 + add.2 + 10.0 * s, add.1 + (ch - eh) / 2.0)?;
                     }
                 }
                 Control::Number { .. } => {
@@ -589,9 +619,9 @@ impl SettingsWindow {
             Lang::En => "More options in config.toml…",
             Lang::PtBr => "Mais opções no config.toml…",
         };
-        let (mw, mh) = self.measure(more, 13.0, false, accent(255))?;
+        let (mw, mh) = self.measure(more, 13.0, true, white(215))?;
         let fy = h - (FOOTER_H - 10.0) * s;
-        self.text(more, 13.0, false, accent(255), x0, fy)?;
+        self.text(more, 13.0, true, white(215), x0, fy)?;
         self.hits.push(((x0, fy, mw, mh), Hit::OpenFile));
         let report = match lang {
             Lang::En => "Diagnostics report…",
@@ -616,67 +646,131 @@ impl SettingsWindow {
 
     /// Draws the top bar as its parts place the items: the left part,
     /// the center beside the island, the right part, and the items joined
-    /// to the clock in one group with it.
+    /// to the clock in one group with it. Items show sample content, as on
+    /// the real bar, so the whole bar fits the row.
     fn bar_preview(&mut self, x0: f32, x1: f32, y: f32, title: &str) -> Result<()> {
         let s = self.scale;
         let white = crate::theme::ink;
-        let accent = crate::theme::accent;
         self.text(title, 12.0, false, white(150), x0, y + 6.0 * s)?;
         let bar = (x0, y + 28.0 * s, x1 - x0, 34.0 * s);
         self.rect(bar, 9.0 * s, argb(255, 10, 11, 14))?;
-        self.rect((bar.0, bar.1, bar.2, 1.0 * s), 0.0, white(24))?;
-        let island_w = 64.0 * s;
-        let island = (bar.0 + (bar.2 - island_w) / 2.0, bar.1 + 6.0 * s, island_w, bar.3 - 12.0 * s);
+        self.rect((bar.0 + 9.0 * s, bar.1, bar.2 - 18.0 * s, 1.0 * s), 0.0, white(28))?;
+        let island_w = 56.0 * s;
+        let island = (bar.0 + (bar.2 - island_w) / 2.0, bar.1 + 7.0 * s, island_w, bar.3 - 14.0 * s);
         self.rect(island, island.3 / 2.0, argb(255, 0, 0, 0))?;
-        let t = &self.cfg.topbar;
-        let lang = self.lang;
-        let name = |item: BarItem| settings::bar_item_label(item).get(lang);
-        // One label per item; the clock carries its group.
-        let groups = |list: &[BarItem]| -> Vec<(String, bool)> {
-            list.iter()
-                .map(|&item| {
-                    if item == BarItem::Clock && !t.clock_with.is_empty() {
-                        let mut parts = vec![name(item)];
-                        parts.extend(t.clock_with.iter().map(|i| name(*i)));
-                        (parts.join(" · "), true)
-                    } else {
-                        (name(item).to_string(), false)
-                    }
-                })
-                .collect()
+        let t = self.cfg.topbar.clone();
+        let (pad, gap) = (10.0 * s, 9.0 * s);
+        let mid = bar.1 + bar.3 / 2.0;
+        // The largest text size at which every part fits its side.
+        let mut size = 10.0;
+        let widths = loop {
+            let mut part_w = Vec::new();
+            for list in [&t.left, &t.center, &t.right] {
+                let mut w = 0.0;
+                for &item in list {
+                    w += self.preview_group(item, &t.clock_with, size, 0.0, mid, false)? + gap;
+                }
+                part_w.push((w - gap).max(0.0));
+            }
+            let side = (bar.2 - island_w) / 2.0 - pad - 6.0 * s;
+            if part_w[0] + part_w[1] + gap <= side && part_w[2] <= side || size <= 7.0 {
+                break part_w;
+            }
+            size -= 0.5;
         };
-        let (left, center, right) = (groups(&t.left), groups(&t.center), groups(&t.right));
-        let size = 10.0;
-        let gap = 6.0 * s;
-        let pad = 8.0 * s;
-        let chip = |bar_x: f32, text: &str, group: bool, this: &mut Self| -> Result<f32> {
-            let (tw, th) = this.measure(text, size, group, white(225))?;
-            let cw = tw + 12.0 * s;
-            let r = (bar_x, bar.1 + (bar.3 - th - 6.0 * s) / 2.0, cw, th + 6.0 * s);
-            this.rect(r, 5.0 * s, if group { accent(90) } else { white(22) })?;
-            this.text(text, size, group, white(225), bar_x + 6.0 * s, r.1 + 3.0 * s)?;
-            Ok(cw)
+        let place = |list: &[BarItem], mut x: f32, this: &mut Self| -> Result<()> {
+            for &item in list {
+                x += this.preview_group(item, &t.clock_with, size, x, mid, true)? + gap;
+            }
+            Ok(())
         };
-        let mut x = bar.0 + pad;
-        for (text, group) in &left {
-            x += chip(x, text, *group, self)? + gap;
-        }
-        let mut widths = Vec::new();
-        for (text, group) in center.iter().chain(right.iter()) {
-            widths.push(self.measure(text, size, *group, white(225))?.0 + 12.0 * s);
-        }
-        let (cw, rw) = widths.split_at(center.len());
-        let center_total: f32 = cw.iter().map(|w| w + gap).sum();
-        let mut x = island.0 - 6.0 * s - center_total;
-        for (text, group) in &center {
-            x += chip(x, text, *group, self)? + gap;
-        }
-        let right_total: f32 = rw.iter().map(|w| w + gap).sum::<f32>() - gap;
-        let mut x = bar.0 + bar.2 - pad - right_total;
-        for (text, group) in &right {
-            x += chip(x, text, *group, self)? + gap;
-        }
+        place(&t.left, bar.0 + pad, self)?;
+        place(&t.center, island.0 - 6.0 * s - widths[1], self)?;
+        place(&t.right, bar.0 + bar.2 - pad - widths[2], self)?;
         Ok(())
+    }
+
+    /// One item of the preview, with the items joined to it when it is the
+    /// clock (on a tinted backing). Draws it at `x` when `draw`; returns its
+    /// width.
+    fn preview_group(
+        &mut self,
+        item: BarItem,
+        joined: &[BarItem],
+        size: f32,
+        x: f32,
+        mid: f32,
+        draw: bool,
+    ) -> Result<f32> {
+        let s = self.scale;
+        if item != BarItem::Clock || joined.is_empty() {
+            return self.preview_item(item, size, x, mid, draw);
+        }
+        let inner = 6.0 * s;
+        let mut w = inner;
+        let mut pieces = vec![item];
+        pieces.extend_from_slice(joined);
+        let total = {
+            let mut tw = 0.0;
+            for (n, &p) in pieces.iter().enumerate() {
+                tw += self.preview_item(p, size, 0.0, mid, false)? + if n > 0 { 8.0 * s } else { 0.0 };
+            }
+            tw + 2.0 * inner
+        };
+        if draw {
+            let h = 20.0 * s;
+            self.rect((x, mid - h / 2.0, total, h), 6.0 * s, crate::theme::accent(80))?;
+        }
+        for (n, &p) in pieces.iter().enumerate() {
+            if n > 0 {
+                w += 8.0 * s;
+            }
+            w += self.preview_item(p, size, x + w, mid, draw)?;
+        }
+        Ok(w + inner)
+    }
+
+    /// Sample content of a bar item (an icon and/or a short text).
+    fn preview_item(&mut self, item: BarItem, size: f32, x: f32, mid: f32, draw: bool) -> Result<f32> {
+        let s = self.scale;
+        let pt = self.lang == Lang::PtBr;
+        let (glyph, text): (Option<&str>, Option<&str>) = match item {
+            BarItem::Widgets => (Some("\u{F0E2}"), None),
+            BarItem::Focused => (None, Some("Chrome")),
+            BarItem::Pomodoro => (Some("\u{E916}"), Some("25:00")),
+            BarItem::Stats => (None, Some("CPU 12%  RAM 48%")),
+            BarItem::Disk => (None, Some("C: 61%")),
+            BarItem::Tray => (Some("\u{E76B}  \u{E7F4}  \u{E8BD}"), None),
+            BarItem::Clock => (None, Some(if pt { "ter 15 dez  17:54" } else { "Tue 15 Dec  17:54" })),
+            BarItem::Quick => (Some("\u{E701}  \u{E767}"), None),
+            BarItem::Notifications => (Some("\u{EA8F}"), None),
+            BarItem::Brightness => (Some("\u{E706}"), Some("80%")),
+            BarItem::Weather => (Some("\u{E753}"), Some("28°")),
+            BarItem::Agenda => (Some("\u{E787}"), Some(if pt { "18:00 Reunião" } else { "18:00 Meeting" })),
+            BarItem::Clipboard => (Some("\u{E77F}"), None),
+            BarItem::Clocks => (Some("\u{E774}"), Some(if pt { "Lisboa 20:54" } else { "London 20:54" })),
+        };
+        let color = crate::theme::ink(225);
+        let mut w = 0.0;
+        if let Some(g) = glyph {
+            let (gw, gh) = self.measure_in(ICONS, g, size, false, color)?;
+            if draw {
+                self.text_in(ICONS, g, size, false, color, x, mid - gh / 2.0)?;
+            }
+            w += gw;
+        }
+        if let Some(t) = text {
+            if glyph.is_some() {
+                w += 4.0 * s;
+            }
+            let bold = item == BarItem::Clock;
+            let (tw, th) = self.measure_in(FONT, t, size, bold, color)?;
+            if draw {
+                self.text_in(FONT, t, size, bold, color, x + w, mid - th / 2.0)?;
+            }
+            w += tw;
+        }
+        Ok(w)
     }
 
     fn set_hover(&mut self, row: Option<usize>) {
@@ -686,6 +780,51 @@ impl SettingsWindow {
                 self.render();
             }
         }
+    }
+
+    /// Where the chips of a bar part go in a row `room` wide (physical
+    /// pixels): `(x, line, width)` per chip, then `(x, line)` of the add
+    /// button. Chips wrap onto more lines rather than shrink.
+    #[allow(clippy::type_complexity)]
+    fn chip_layout(&mut self, names: &[&str], room: f32) -> Result<(Vec<(f32, usize, f32)>, (f32, usize))> {
+        let s = self.scale;
+        let (gap, inner, add) = (6.0 * s, 20.0 * s, CHIP_H * s);
+        let mut out = Vec::with_capacity(names.len());
+        let (mut x, mut line) = (0.0, 0);
+        for name in names {
+            let w = self.measure(name, CHIP_TEXT, false, crate::theme::ink(235))?.0 + inner;
+            if x > 0.0 && x + w > room {
+                (x, line) = (0.0, line + 1);
+            }
+            out.push((x, line, w));
+            x += w + gap;
+        }
+        if x > 0.0 && x + add > room {
+            (x, line) = (0.0, line + 1);
+        }
+        Ok((out, (x, line)))
+    }
+
+    /// Heights (logical pixels) of the current section's rows; a bar part
+    /// grows by a line for each extra line of items.
+    fn heights(&mut self) -> Vec<f32> {
+        let s = self.scale;
+        let room = (WIDTH - SIDE - 48.0) * s;
+        let rows = SECTIONS[self.section].rows;
+        rows.iter()
+            .map(|row| {
+                let mut h = row_h(row);
+                if matches!(row.control, Control::Order) {
+                    let items = self.bar_part(row.key);
+                    let lang = self.lang;
+                    let names: Vec<&str> = items.iter().map(|i| settings::bar_item_label(*i).get(lang)).collect();
+                    if let Ok((_, plus)) = self.chip_layout(&names, room) {
+                        h += plus.1 as f32 * CHIP_LINE;
+                    }
+                }
+                h
+            })
+            .collect()
     }
 
     // ------------------------------------------------------------- input
@@ -913,8 +1052,14 @@ impl SettingsWindow {
                 self.on_click(x, y);
             }
             WM_MOUSEWHEEL => {
+                // Three rows a notch; smaller steps (touchpads) add up.
                 let delta = ((wparam.0 >> 16) & 0xFFFF) as u16 as i16;
-                self.scroll_by(if delta < 0 { 2 } else { -2 });
+                self.wheel -= delta as i32;
+                let rows = self.wheel * 3 / 120;
+                if rows != 0 {
+                    self.wheel -= rows * 120 / 3;
+                    self.scroll_by(rows);
+                }
             }
             WM_KEYDOWN => match wparam.0 as u16 {
                 k if k == VK_ESCAPE.0 => self.hide(),
