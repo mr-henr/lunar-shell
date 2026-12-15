@@ -13,6 +13,7 @@
        Explorer: the log has "top bar: space reserved".
     4. No crash of lunar or lunar-ui (Application event 1000) since start.
     5. No ERROR or panic line in ui.log since the last start.
+    6. The top bar and the dock are shown and not minimized.
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File scripts\check-install.ps1
@@ -65,6 +66,22 @@ if ($enabled -and $reserve) {
   Report ($gap -ge $need) "work area starts below the top bar (top $gap px, bar about $([math]::Round($height * $scale)) px)"
 } else {
   Write-Output 'SKIP  top bar off or not reserving space'
+}
+
+# 2b. The top bar and the dock are on screen, not minimized.
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class LunarWin {
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+}
+'@
+foreach ($cls in @('LunarShell.Dock') + $(if ($enabled) { @('LunarShell.TopBar') } else { @() })) {
+  $h = [LunarWin]::FindWindow($cls, $null)
+  $ok = $h -ne [IntPtr]::Zero -and [LunarWin]::IsWindowVisible($h) -and -not [LunarWin]::IsIconic($h)
+  Report $ok "$cls is shown and not minimized"
 }
 
 # 3 and 5. The log since the last start.

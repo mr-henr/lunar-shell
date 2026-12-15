@@ -32,9 +32,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowRect,
-    IsZoomed, KillTimer, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TrackPopupMenu, HWND_TOPMOST,
-    MF_GRAYED, MF_SEPARATOR, MF_STRING, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SW_HIDE,
-    SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_LEFTBUTTON, TPM_RETURNCMD, WM_APP,
+    IsIconic, IsZoomed, KillTimer, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TrackPopupMenu,
+    HWND_TOPMOST, MF_GRAYED, MF_SEPARATOR, MF_STRING, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
+    SW_HIDE, SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_LEFTBUTTON, TPM_RETURNCMD, WM_APP,
 };
 use windows::UI::Composition::{
     CompositionBrush, CompositionSurfaceBrush, ContainerVisual, ImplicitAnimationCollection, SpriteVisual, Visual,
@@ -2594,6 +2594,16 @@ impl Dock {
                 self.update_covered();
             }
             TIMER_WATCH => {
+                // "Minimize all" (Win + M) or an app can minimize the dock,
+                // parking it in a corner: it is never meant to be.
+                if unsafe { IsIconic(self.hwnd) }.as_bool() {
+                    log::info!("dock was minimized by something else: restoring it");
+                    unsafe {
+                        let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+                    }
+                    self.layout_window();
+                    self.render();
+                }
                 self.update_fullscreen();
                 self.update_covered();
                 // Explorer sometimes brings its taskbar back (updates, restarts).
