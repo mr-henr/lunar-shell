@@ -160,12 +160,39 @@ pub fn foreground() -> isize {
     unsafe { GetForegroundWindow() }.0 as isize
 }
 
+/// Brings a window to the front, as a taskbar button click does.
+///
+/// Windows of programs run as administrator, and the administrator
+/// confirmation (UAC) shown on the normal desktop, can refuse a plain
+/// `SetForegroundWindow` from Lunar, which runs without elevation. Then
+/// the switch Alt + Tab uses is tried, and last a tap of Alt, which lets
+/// the calling process set the foreground window again.
 pub fn activate(hwnd: HWND) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{keybd_event, KEYEVENTF_KEYUP, VK_MENU};
+    use windows::Win32::UI::WindowsAndMessaging::SwitchToThisWindow;
     unsafe {
         if IsIconic(hwnd).as_bool() {
             let _ = ShowWindow(hwnd, SW_RESTORE);
         }
+        if SetForegroundWindow(hwnd).as_bool() && GetForegroundWindow() == hwnd {
+            return;
+        }
+        SwitchToThisWindow(hwnd, true);
+        if GetForegroundWindow() == hwnd {
+            log::info!("activate: {:#x} came to the front through the window switch", hwnd.0 as usize);
+            return;
+        }
+        keybd_event(VK_MENU.0 as u8, 0, Default::default(), 0);
+        keybd_event(VK_MENU.0 as u8, 0, KEYEVENTF_KEYUP, 0);
         let _ = SetForegroundWindow(hwnd);
+        let _ = BringWindowToTop(hwnd);
+        let ok = GetForegroundWindow() == hwnd;
+        log::info!(
+            "activate: {:#x} {} after an Alt tap ({})",
+            hwnd.0 as usize,
+            if ok { "came to the front" } else { "still refused" },
+            exe_path_of(hwnd).unwrap_or_default().rsplit('\\').next().unwrap_or("?")
+        );
     }
 }
 

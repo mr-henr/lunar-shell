@@ -351,6 +351,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Clicking an administrator confirmation (UAC) or a program run as administrator on the dock now brings it to the front: when Windows refuses the plain switch, Lunar tries the Alt + Tab switch and then an Alt tap.
 - The top bar and the dock come back by themselves when "minimize all" (Win + M) or another app minimizes them; before, they stayed parked in a corner while their space stayed reserved. Both are also put back where they belong if something moves them.
 - The settings window no longer runs past the bottom of the screen: it fits the free area and its rows scroll with the mouse wheel, with a thin scrollbar.
 - The brightness item on the top bar now shows even when no screen lets Lunar read its brightness (a monitor without DDC/CI), with a dash instead of a number.
