@@ -71,6 +71,23 @@ from other apps while quiet (Windows keeps them in its notification
 center); during a game `set_background_mode` sets `BELOW_NORMAL_PRIORITY_CLASS`
 and EcoQoS execution-speed throttling, and restores both afterwards.
 
+## Notification banners and the notification center
+
+With `[island] replace_banners`, `shell_win::banners::silence` sets
+`ShowBanner = 0` under `HKCU\...\Notifications\Settings\<app>` for every app
+that still shows banners, and for each new sender as its first notification
+arrives. The previous value of each key it changes goes to `banners.txt`
+(`lunar_core::notices`), and `banners::restore` puts them back when the
+option is turned off or the UI exits, so Lunar never leaves Windows changed.
+Notifications still reach the action center, where the island and the
+notification center read them. The smoke run never touches these keys.
+
+The notification center (`apps/lunar-ui/src/notices.rs`) is a glass panel
+drawn from a pool of visuals, like the widgets. It asks the island's
+listener for the whole list when it opens, groups it with
+`lunar_core::notices::group`, and asks again only when the per-app counts
+change while it is open. Icons and text images are dropped when it closes.
+
 ## Tray icons
 
 `shell_win::tray` creates a window of class `Shell_TrayWnd`, kept topmost

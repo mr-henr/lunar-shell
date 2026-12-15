@@ -750,6 +750,10 @@ pub struct IslandConfig {
     /// Show new notifications from other apps. Older Windows builds need
     /// Lunar registered as an app (see the development guide).
     pub show_notifications: bool,
+    /// Turn off Windows' own notification banners (the pop-ups in the
+    /// corner) while the island shows notifications, so each shows once.
+    /// Lunar puts every banner setting back when this is off or it quits.
+    pub replace_banners: bool,
     /// How long a notification stays in the island, in seconds.
     pub notification_seconds: f32,
     pub tint: String,
@@ -771,6 +775,7 @@ impl Default for IslandConfig {
             media_place: MediaPlace::Both,
             show_volume: true,
             show_notifications: true,
+            replace_banners: false,
             notification_seconds: 5.0,
             tint: "#000000".into(),
             tint_opacity: 0.86,

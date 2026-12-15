@@ -10,6 +10,7 @@ pub mod accent;
 pub mod appbar;
 pub mod apps;
 pub mod audio;
+pub mod banners;
 pub mod bluetooth;
 pub mod brightness;
 pub mod clipboard;

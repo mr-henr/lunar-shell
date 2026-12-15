@@ -21,6 +21,8 @@ mod launcher;
 #[cfg(windows)]
 mod menu;
 #[cfg(windows)]
+mod notices;
+#[cfg(windows)]
 mod previews;
 #[cfg(windows)]
 mod radial;

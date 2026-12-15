@@ -371,7 +371,23 @@ impl Island {
         Glass::new(c, &style, &anim::implicit(c, MORPH_MS, &["Offset"], &["Size"])?)
     }
 
+    /// Whether Windows' own banners are turned off for the island.
+    fn replaces_banners(&self) -> bool {
+        self.cfg.enabled && self.cfg.show_notifications && self.cfg.replace_banners && !crate::smoke::running()
+    }
+
+    /// Turns Windows' notification banners off while the island shows the
+    /// notifications instead, and back on otherwise.
+    fn sync_banners(&self) {
+        if self.replaces_banners() {
+            shell_win::banners::silence(None);
+        } else if !crate::smoke::running() {
+            shell_win::banners::restore();
+        }
+    }
+
     fn start_services(&mut self) {
+        self.sync_banners();
         if self.cfg.show_media && self.media_service.is_none() {
             self.media_service = Some(MediaService::start(self.hwnd, WM_ISLAND_MEDIA));
         } else if !self.cfg.show_media {
@@ -1244,6 +1260,11 @@ impl Island {
                 log::debug!("island: notification held (do not disturb)");
             }
             Event::Arrived(toast) => {
+                // An app new to Windows' settings showed its banner too:
+                // turn it off for the next ones.
+                if self.replaces_banners() {
+                    shell_win::banners::silence(Some(&toast.app_id));
+                }
                 self.toasts.push_back(toast);
                 if self.toasts.len() == 1 {
                     self.next_toast();
@@ -1555,5 +1576,8 @@ impl Island {
         self.media_service = None;
         self.notifications = None;
         self.volume = None;
+        if !crate::smoke::running() {
+            shell_win::banners::restore();
+        }
     }
 }

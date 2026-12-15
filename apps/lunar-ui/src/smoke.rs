@@ -110,3 +110,9 @@ impl Smoke {
         text
     }
 }
+
+/// True when this process was started for a smoke run. Global settings
+/// such as banner suppression stay untouched during those runs.
+pub fn running() -> bool {
+    std::env::args().any(|a| a == "--smoke")
+}

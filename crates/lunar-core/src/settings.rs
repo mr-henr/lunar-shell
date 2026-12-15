@@ -244,6 +244,10 @@ pub const SECTIONS: &[Section] = &[
             ),
             toggle("island.lyrics", w("Synced lyrics (LRCLIB)", "Letras sincronizadas (LRCLIB)")),
             toggle("island.show_notifications", w("Notifications", "Notificações")),
+            toggle(
+                "island.replace_banners",
+                w("Only the island shows notifications", "Só a ilha mostra as notificações"),
+            ),
         ],
     },
     Section {

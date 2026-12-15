@@ -16,6 +16,7 @@ pub mod launcher;
 pub mod layout;
 pub mod logging;
 pub mod lyrics;
+pub mod notices;
 pub mod plate;
 pub mod reminders;
 pub mod settings;

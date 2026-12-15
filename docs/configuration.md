@@ -166,8 +166,12 @@ the other side or remove it; **+** adds the items not on the bar.
 
 By default the date and time sit on the right, next to the network and volume
 icons; the center always stays free for the dynamic island. Clicking the stats opens Task
-Manager. Clicking the bell opens Lunar's notification list (the notifications waiting
-in Windows; a click opens the app and clears it). Clicking the clock opens the
+Manager. Clicking the bell opens Lunar's notification center: the notifications waiting
+in Windows, grouped by app with the app's icon, each with its title, up to
+three lines of text and how long ago it came. A click opens the app and clears
+the notification; the × on a notification or on a group clears it, groups
+longer than three fold behind "+N more", and the header holds "Clear all" and
+Lunar's Do Not Disturb. Clicking the clock opens the
 widgets with the calendar. The network icon shows the
 connection in use: a cable for Ethernet, Wi-Fi with its real signal, and a
 warning sign when the internet does not answer. Clicking it or the volume icon
@@ -221,6 +225,7 @@ card opens, once per song, and kept in `%LOCALAPPDATA%\Lunar\lyrics`
 | `volume_step` | number | `0.02` | 0.005 to 0.2 | Volume change per wheel notch |
 | `lyrics` | bool | `true` | | Synced lyrics from LRCLIB in the media card (the button in the card hides them for the session) |
 | `show_notifications` | bool | `true` | | Show new notifications from other apps (Windows asks once for access; older builds need the registration in the development guide) |
+| `replace_banners` | bool | `false` | | Only the island shows notifications: Lunar turns off Windows' banners (the pop-up in the corner) for every app, so a notification no longer shows twice. The notifications still reach the notification center. Lunar records what it changed in `banners.txt` beside the config and puts it back when the option is turned off or Lunar exits; apps whose banners were already off stay as they were |
 | `notification_seconds` | number | `5` | 1 to 30 | How long a notification stays; hovering keeps it |
 
 ## `[launcher]`

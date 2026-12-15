@@ -11,6 +11,7 @@ use crate::dock::{
 };
 use crate::island::Island;
 use crate::launcher::Launcher;
+use crate::notices::NoticePanel;
 use crate::previews::Previews;
 use crate::radial::Radial;
 use crate::settings::SettingsWindow;
@@ -54,6 +55,7 @@ const CLASS_CONTROLS: PCWSTR = w!("LunarShell.Controls");
 const CLASS_RADIAL: PCWSTR = w!("LunarShell.Radial");
 const CLASS_WIDGETS: PCWSTR = w!("LunarShell.Widgets");
 const CLASS_PREVIEWS: PCWSTR = w!("LunarShell.Previews");
+const CLASS_NOTICES: PCWSTR = w!("LunarShell.Notices");
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
@@ -239,6 +241,10 @@ struct App {
     radial: Option<Radial>,
     widgets: Widgets,
     previews: Previews,
+    /// The notification center under the bell.
+    notices: NoticePanel,
+    /// Notification counts last seen, to refresh the open list on a change.
+    notice_counts: Vec<(String, u32)>,
     /// Do Not Disturb and game state last seen.
     quiet: shell_win::focus::Quiet,
     /// Lunar runs at low priority while a game plays.
@@ -253,6 +259,8 @@ struct App {
     lunar_quiet: bool,
     /// The bell asked for the notification list; it shows once it arrives.
     notifications_pending: bool,
+    /// The list asked for only refreshes the open notification center.
+    notices_refresh: bool,
     /// `--smoke` self-test in progress.
     smoke: Option<crate::smoke::Smoke>,
 }
@@ -279,6 +287,9 @@ impl App {
             }
             if hwnd != self.widgets.hwnd() && !topbar {
                 self.widgets.hide();
+            }
+            if hwnd != self.notices.hwnd() && !topbar {
+                self.notices.hide();
             }
         }
         let result = if hwnd == self.dock.hwnd() {
@@ -310,6 +321,11 @@ impl App {
                 self.widgets.on_display_change();
             }
             self.widgets.handle(msg, wparam, lparam)
+        } else if hwnd == self.notices.hwnd() {
+            if display {
+                self.notices.on_display_change();
+            }
+            self.notices.handle(msg, wparam, lparam)
         } else if hwnd == self.settings.hwnd() {
             self.settings.handle(msg, wparam, lparam)
         } else if let Some(radial) = self.radial.as_mut().filter(|r| r.hwnd() == hwnd) {
@@ -491,10 +507,14 @@ impl App {
                 self.request_notifications();
             }
         }
+        self.sync_notices();
         if self.notifications_pending {
             if let Some(list) = self.island.as_mut().and_then(|i| i.take_listing()) {
                 self.notifications_pending = false;
-                self.show_notifications(Some(list));
+                // A refresh only redraws a list that still shows.
+                if !std::mem::take(&mut self.notices_refresh) || self.notices.is_visible() {
+                    self.show_notifications(Some(list));
+                }
             }
         }
         if let Some(widgets) = self.widgets.take_config_change() {
@@ -606,9 +626,14 @@ impl App {
 
     /// The bell: asks the island's listener for every notification.
     fn request_notifications(&mut self) {
+        if self.notices.is_visible() {
+            self.notices.hide();
+            return;
+        }
         self.launcher.hide();
         self.widgets.hide();
         self.controls.hide();
+        self.notices_refresh = false;
         if self.island.as_ref().is_some_and(|i| i.request_list()) {
             self.notifications_pending = true;
         } else {
@@ -616,72 +641,56 @@ impl App {
         }
     }
 
-    /// Lunar's own notification list, under the bell: Windows 10 does not
-    /// open its Action Center while its taskbar is hidden. `None` when
+    /// Lunar's own notification center, under the bell: Windows 10 does
+    /// not open its Action Center while its taskbar is hidden. `None` when
     /// Lunar cannot read notifications.
     fn show_notifications(&mut self, list: Option<Vec<shell_win::notifications::Toast>>) {
-        use crate::menu::Entry;
-        const CMD_TOAST: usize = 100;
-        const CMD_CLEAR: usize = 1;
-        const CMD_SETTINGS: usize = 2;
-        let lang = resolve_lang(&self.cfg);
-        let tr = lunar_core::i18n::tr;
-        use lunar_core::i18n::Text;
-        const BELL: char = '\u{EA8F}';
-        const CLEAR: char = '\u{E894}';
-        const SETTINGS: char = '\u{E713}';
-        let now = shell_win::notifications::now_ticks();
-        let toasts = list.clone().unwrap_or_default();
-        let note = list.as_ref().map(|l| l.len().to_string());
-        let mut entries = vec![Entry::Header { icon: None, title: tr(lang, Text::Notifications).to_string(), note }];
-        match &list {
-            None => entries.push(Entry::item(0, BELL, tr(lang, Text::NotificationsOff)).disabled(true)),
-            Some(l) if l.is_empty() => {
-                entries.push(Entry::item(0, BELL, tr(lang, Text::NoNotifications)).disabled(true))
-            }
-            Some(_) => {}
-        }
-        for (i, t) in toasts.iter().take(15).enumerate() {
-            let mut label = if t.app_name.is_empty() || t.app_name == t.title {
-                t.title.clone()
-            } else {
-                format!("{}: {}", t.app_name, t.title)
-            };
-            if let Some(line) = t.body.lines().next().filter(|l| !l.is_empty()) {
-                label = format!("{label} · {line}");
-            }
-            if t.created > 0 {
-                label = format!("{label} · {}", ago(lang, ((now - t.created).max(0) / 600_000_000) as u64));
-            }
-            entries.push(Entry::item(CMD_TOAST + i, BELL, &label));
-        }
-        entries.push(Entry::Line);
-        if !toasts.is_empty() {
-            entries.push(Entry::item(CMD_CLEAR, CLEAR, tr(lang, Text::ClearAll)));
-        }
-        entries.push(Entry::item(CMD_SETTINGS, SETTINGS, tr(lang, Text::NotificationSettings)));
-        let work = shell_win::monitors::chosen().work;
-        let at = windows::Win32::Foundation::POINT { x: work.right, y: work.top };
-        match crate::menu::show(&self.comp, entries, at, crate::menu::Side::Left, work) {
-            Some(CMD_CLEAR) => {
-                if let Some(island) = &self.island {
-                    island.clear_notifications();
-                }
-            }
-            Some(CMD_SETTINGS) => {
-                shell_win::launch::open("ms-settings:notifications", None);
-            }
-            Some(n) if n >= CMD_TOAST => {
-                if let Some(t) = toasts.get(n - CMD_TOAST) {
-                    if !t.app_id.is_empty() {
-                        shell_win::launch::open(&format!("shell:AppsFolder\\{}", t.app_id), None);
-                    }
+        self.notices.set_quiet(self.lunar_quiet);
+        self.notices.show(list);
+        self.notice_counts = self.current_counts();
+    }
+
+    fn current_counts(&self) -> Vec<(String, u32)> {
+        self.island
+            .as_ref()
+            .map(|i| i.notification_counts().iter().map(|c| (c.app_id.clone(), c.count)).collect())
+            .unwrap_or_default()
+    }
+
+    /// Carries out what the notification center asked for, and keeps its
+    /// list in step with Windows while it shows.
+    fn sync_notices(&mut self) {
+        for action in self.notices.take_actions() {
+            match action {
+                crate::notices::Action::Dismiss(id) => {
                     if let Some(island) = &self.island {
-                        island.dismiss_notification(t.id);
+                        island.dismiss_notification(id);
                     }
                 }
+                crate::notices::Action::ClearAll => {
+                    if let Some(island) = &self.island {
+                        island.clear_notifications();
+                    }
+                }
+                crate::notices::Action::Quiet(on) => {
+                    self.lunar_quiet = on;
+                    self.check_quiet();
+                    self.controls.set_quiet(on);
+                }
             }
-            _ => {}
+        }
+        if !self.notices.is_visible() {
+            self.notice_counts.clear();
+            return;
+        }
+        self.notices.set_quiet(self.lunar_quiet);
+        let counts = self.current_counts();
+        if counts != self.notice_counts {
+            self.notice_counts = counts;
+            if self.island.as_ref().is_some_and(|i| i.request_list()) {
+                self.notifications_pending = true;
+                self.notices_refresh = true;
+            }
         }
     }
 
@@ -819,6 +828,7 @@ impl App {
         self.launcher.apply_config(cfg.launcher.clone(), cfg.clipboard.clone(), lang);
         self.start.apply_config(cfg.start.clone(), lang);
         self.controls.set_lang(lang);
+        self.notices.set_lang(lang);
         if let Some(radial) = self.radial.as_mut() {
             radial.apply_config(cfg.converter.clone(), lang);
         }
@@ -847,6 +857,7 @@ impl App {
         }
         self.controls.on_display_change();
         self.widgets.on_display_change();
+        self.notices.on_display_change();
         self.launcher.hide();
         self.start.hide();
         self.previews.hide();
@@ -1017,6 +1028,7 @@ pub fn run() -> Result<i32> {
         CLASS_RADIAL,
         CLASS_WIDGETS,
         CLASS_PREVIEWS,
+        CLASS_NOTICES,
         CLASS_SETTINGS,
     ] {
         register_class(class)?;
@@ -1049,6 +1061,9 @@ pub fn run() -> Result<i32> {
     let widgets_hwnd = create_window(CLASS_WIDGETS, w!("Lunar Widgets"), launcher_ex)?;
     WIDGETS_HWND.with(|h| h.set(widgets_hwnd.0 as isize));
     let widgets = Widgets::new(widgets_hwnd, comp.clone(), cfg.widgets.clone(), lang)?;
+
+    let notices_hwnd = create_window(CLASS_NOTICES, w!("Lunar Notifications"), launcher_ex)?;
+    let notices = NoticePanel::new(notices_hwnd, comp.clone(), lang)?;
 
     let radial = create_radial(&comp, &cfg, lang);
     let wallpaper = if cfg.wallpaper.enabled { start_wallpaper() } else { None };
@@ -1085,6 +1100,8 @@ pub fn run() -> Result<i32> {
         radial,
         widgets,
         previews,
+        notices,
+        notice_counts: Vec::new(),
         quiet: shell_win::focus::Quiet::default(),
         background: false,
         do_not_disturb: false,
@@ -1092,6 +1109,7 @@ pub fn run() -> Result<i32> {
         media_seen: u64::MAX,
         lunar_quiet: false,
         notifications_pending: false,
+        notices_refresh: false,
         smoke: crate::smoke::Smoke::from_args(),
     };
     APP.with(|a| *a.borrow_mut() = Some(app));
@@ -1113,17 +1131,4 @@ pub fn run() -> Result<i32> {
         }
     }
     Ok(EXIT_CODE.with(|c| c.get()))
-}
-
-/// "now", "5 min", "2 h", "3 d": how long ago, from minutes.
-fn ago(lang: Lang, minutes: u64) -> String {
-    match minutes {
-        0 => match lang {
-            Lang::PtBr => "agora".to_string(),
-            _ => "now".to_string(),
-        },
-        m if m < 60 => format!("{m} min"),
-        m if m < 60 * 24 => format!("{} h", m / 60),
-        m => format!("{} d", m / (60 * 24)),
-    }
 }
