@@ -74,6 +74,52 @@ pub fn unplate(px: &Pixels) -> Option<Pixels> {
     Some(Pixels { width: side as u32, height: side as u32, bgra: out })
 }
 
+/// Share of the icon a trimmed logo spans, about what program icons use.
+const TRIM_SHARE: f32 = 0.9;
+/// A transparent icon whose drawing spans less than this share is trimmed.
+const SMALL_DRAWING: f32 = 0.8;
+/// Alpha below which a pixel counts as empty margin.
+const CLEAR: u8 = 16;
+
+/// The icon cropped to a square around its drawing, or `None` when `px`
+/// has no wide transparent margin. Store apps ship their logo with a large
+/// margin, so without this they look smaller than program icons.
+pub fn trim(px: &Pixels) -> Option<Pixels> {
+    let (w, h) = (px.width as usize, px.height as usize);
+    if w < 8 || h < 8 || px.bgra.len() < w * h * 4 {
+        return None;
+    }
+    let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
+    for y in 0..h {
+        for x in 0..w {
+            if px.bgra[(y * w + x) * 4 + 3] >= CLEAR {
+                x0 = x0.min(x);
+                y0 = y0.min(y);
+                x1 = x1.max(x + 1);
+                y1 = y1.max(y + 1);
+            }
+        }
+    }
+    if x1 <= x0 || y1 <= y0 {
+        return None;
+    }
+    let drawing = (x1 - x0).max(y1 - y0) as f32;
+    if drawing >= SMALL_DRAWING * w.min(h) as f32 {
+        return None;
+    }
+    let side = ((drawing / TRIM_SHARE).round() as usize).clamp(1, w.min(h));
+    let cx = (x0 + x1) as f32 / 2.0;
+    let cy = (y0 + y1) as f32 / 2.0;
+    let left = ((cx - side as f32 / 2.0).round().max(0.0) as usize).min(w - side);
+    let top = ((cy - side as f32 / 2.0).round().max(0.0) as usize).min(h - side);
+    let mut out = Vec::with_capacity(side * side * 4);
+    for y in top..top + side {
+        let row = (y * w + left) * 4;
+        out.extend_from_slice(&px.bgra[row..row + side * 4]);
+    }
+    Some(Pixels { width: side as u32, height: side as u32, bgra: out })
+}
+
 /// How much of the pixel centered at `x, y` lies inside a `side` square
 /// with corners rounded by `r` (soft one-pixel edge).
 fn coverage(x: f32, y: f32, side: f32, r: f32) -> f32 {
@@ -148,6 +194,28 @@ mod tests {
         assert_eq!(unplate(&clear), None);
         // Plain plate with no logo.
         assert_eq!(unplate(&tile(32, 0)), None);
+    }
+
+    #[test]
+    fn a_logo_with_a_wide_margin_is_trimmed() {
+        // 64x64, transparent but for an 18x18 square at 20..38.
+        let size = 64usize;
+        let mut bgra = vec![0u8; size * size * 4];
+        for y in 20..38 {
+            for x in 20..38 {
+                bgra[(y * size + x) * 4..(y * size + x) * 4 + 4].copy_from_slice(&[9, 9, 9, 255]);
+            }
+        }
+        let out = trim(&Pixels { width: 64, height: 64, bgra }).expect("trimmed");
+        assert_eq!(out.width, 20);
+        assert_eq!(out.height, 20);
+        assert_eq!(out.bgra[3], 0);
+        let mid = (10 * 20 + 10) * 4;
+        assert_eq!(&out.bgra[mid..mid + 4], &[9, 9, 9, 255]);
+        // An icon that already fills its square stays as it is.
+        assert_eq!(trim(&tile(32, 0)), None);
+        let clear = Pixels { width: 16, height: 16, bgra: vec![0; 16 * 16 * 4] };
+        assert_eq!(trim(&clear), None);
     }
 
     #[test]

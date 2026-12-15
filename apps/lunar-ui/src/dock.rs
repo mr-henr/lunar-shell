@@ -989,7 +989,7 @@ impl Dock {
             }
             // Windows of a pinned app group under the pin, even when the
             // pin is a stub that starts a packaged app elsewhere.
-            let key = match pins.iter().find(|(_, p)| p.matches(&w.app_key)) {
+            let key = match pins.iter().find(|(_, p)| p.matches_window(&w.app_key, w.app_id.as_deref())) {
                 Some((key, _)) => key.clone(),
                 None => w.app_key.clone(),
             };

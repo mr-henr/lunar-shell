@@ -1021,6 +1021,46 @@ impl PinnedApp {
         let stub = pinned.starts_with(&windows_dir()) || pinned.contains("\\microsoft\\windowsapps\\");
         stub && pinned.ends_with(".exe") && app_key.contains("\\windowsapps\\") && file(&pinned) == file(app_key)
     }
+
+    /// Like [`matches`](Self::matches), and also for an app pinned from
+    /// "All apps" (`shell:AppsFolder\<AppUserModelID>`): its windows match
+    /// by their AppUserModelID, or by the package they run from, so a
+    /// packaged app such as a Store app is one dock item, pinned or open.
+    pub fn matches_window(&self, app_key: &str, app_id: Option<&str>) -> bool {
+        if self.matches(app_key) {
+            return true;
+        }
+        let Some(aumid) =
+            self.path.get(..17).filter(|p| p.eq_ignore_ascii_case("shell:AppsFolder\\")).map(|_| &self.path[17..])
+        else {
+            return false;
+        };
+        if app_id.is_some_and(|id| id.eq_ignore_ascii_case(aumid)) {
+            return true;
+        }
+        let pinned_family = aumid.split_once('!').map(|(f, _)| f);
+        pinned_family.zip(package_family(app_key)).is_some_and(|(p, w)| p.eq_ignore_ascii_case(&w))
+    }
+}
+
+/// Package family name (`Name_PublisherId`) of an executable installed by a
+/// package under `...\WindowsApps\<Name>_<Version>_<Arch>_<Resource>_<PublisherId>\`.
+pub fn package_family(exe: &str) -> Option<String> {
+    let lower = exe.to_ascii_lowercase();
+    let at = lower.find("\\windowsapps\\")? + "\\windowsapps\\".len();
+    let folder = exe[at..].split(['\\', '/']).next()?;
+    let parts: Vec<&str> = folder.split('_').collect();
+    match parts.as_slice() {
+        // Full package name; its resource id may be empty.
+        [name, _version, _arch, .., publisher] if parts.len() >= 4 && !name.is_empty() && !publisher.is_empty() => {
+            Some(format!("{name}_{publisher}"))
+        }
+        // App execution aliases sit in a folder named by the family.
+        [name, publisher] if !name.is_empty() && !publisher.is_empty() && exe[at..].contains(['\\', '/']) => {
+            Some(format!("{name}_{publisher}"))
+        }
+        _ => None,
+    }
 }
 
 /// The tile a pinned path (any case) stands for, if it is one.
@@ -1399,6 +1439,31 @@ mod tests {
         assert!(!pin(r"C:\Windows\System32\notepad.exe").matches(r"c:\tools\notepad.exe"));
         assert!(!pin(r"D:\Apps\notepad.exe").matches(store));
         assert!(!pin(r"C:\Windows\System32\calc.exe").matches(store));
+    }
+
+    #[test]
+    fn apps_pinned_from_all_apps_match_their_windows() {
+        let pin = |path: &str| PinnedApp { path: path.into(), args: None, name: None };
+        let claude = pin(r"shell:AppsFolder\Claude_pzs8sxrjxfjjc!Claude");
+        let exe = r"c:\program files\windowsapps\claude_1.0.3218.0_x64__pzs8sxrjxfjjc\app\claude.exe";
+        assert!(claude.matches_window(exe, None));
+        assert!(claude.matches_window(r"c:\tools\claude.exe", Some("claude_pzs8sxrjxfjjc!claude")));
+        assert!(!claude.matches_window(r"c:\tools\claude.exe", None));
+        assert!(!claude.matches_window(r"c:\program files\windowsapps\other_1.0.0.0_x64__pzs8sxrjxfjjc\o.exe", None));
+        // A plain program pin still matches by path only.
+        assert!(pin(r"C:\Apps\a.exe").matches_window(r"c:\apps\a.exe", None));
+        assert!(!pin(r"C:\Apps\a.exe").matches_window(r"c:\apps\b.exe", Some("a")));
+        assert_eq!(
+            package_family(
+                r"C:\Program Files\WindowsApps\OpenAI.ChatGPT-Desktop_1.2025.1.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe"
+            ),
+            Some("OpenAI.ChatGPT-Desktop_2p2nqsd0c76g0".into())
+        );
+        assert_eq!(
+            package_family(r"C:\Program Files\WindowsApps\Microsoft.UI.Xaml.2.8_8.0.0.0_x64__8wekyb3d8bbwe\a.dll"),
+            Some("Microsoft.UI.Xaml.2.8_8wekyb3d8bbwe".into())
+        );
+        assert_eq!(package_family(r"c:\windows\notepad.exe"), None);
     }
 
     #[test]

@@ -213,10 +213,10 @@ pub fn for_shell_item(parsing_name: &str, size: i32) -> Option<IconPixels> {
         return Some(px);
     }
     let plated = lunar_core::plate::Pixels { width: px.width, height: px.height, bgra: px.bgra };
-    Some(match lunar_core::plate::unplate(&plated) {
-        Some(p) => IconPixels { width: p.width, height: p.height, bgra: p.bgra },
-        None => IconPixels { width: plated.width, height: plated.height, bgra: plated.bgra },
-    })
+    // A plated logo is cropped out of its tile; a bare logo loses the wide
+    // margin Store apps draw around it, so it is as big as a program's.
+    let p = lunar_core::plate::unplate(&plated).or_else(|| lunar_core::plate::trim(&plated)).unwrap_or(plated);
+    Some(IconPixels { width: p.width, height: p.height, bgra: p.bgra })
 }
 
 /// A picture file's thumbnail, at most `size` pixels on its longer side,

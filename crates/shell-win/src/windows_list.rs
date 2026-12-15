@@ -20,6 +20,8 @@ pub struct AppWindow {
     /// Grouping key: lowercase executable path.
     pub app_key: String,
     pub exe_path: String,
+    /// AppUserModelID the window is grouped under, when it sets one.
+    pub app_id: Option<String>,
     pub title: String,
     pub minimized: bool,
 }
@@ -125,8 +127,9 @@ pub fn enumerate() -> Vec<AppWindow> {
             let lower = exe.to_lowercase();
             // UWP apps all run inside ApplicationFrameHost: the window's
             // app id names the app (as "All apps" does), else its title.
+            let app_id = app_id_of(h);
             let (app_key, exe) = if lower.ends_with("applicationframehost.exe") {
-                match app_id_of(h) {
+                match app_id.clone() {
                     Some(id) => {
                         let path = format!("shell:AppsFolder\\{id}");
                         (path.to_lowercase(), path)
@@ -140,6 +143,7 @@ pub fn enumerate() -> Vec<AppWindow> {
                 hwnd: h.0 as isize,
                 app_key,
                 exe_path: exe,
+                app_id,
                 title,
                 minimized: unsafe { IsIconic(h) }.as_bool(),
             })
