@@ -11,7 +11,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, EnumWindows, GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowTextLengthW,
     GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, PostMessageW,
     RegisterShellHookWindow, RegisterWindowMessageW, SetForegroundWindow, ShowWindow, GWL_EXSTYLE, GW_OWNER,
-    SW_MINIMIZE, SW_RESTORE, WM_CLOSE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    SW_MINIMIZE, SW_RESTORE, WM_CLOSE, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,6 +95,11 @@ fn belongs_on_dock(hwnd: HWND) -> bool {
         let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
         let has_owner = GetWindow(hwnd, GW_OWNER).map(|h| !h.is_invalid()).unwrap_or(false);
         if ex & WS_EX_APPWINDOW.0 == 0 && (has_owner || ex & WS_EX_TOOLWINDOW.0 != 0) {
+            return false;
+        }
+        // Overlays such as an app's screen-sharing frame: clicks pass
+        // through them, or they never take focus.
+        if ex & WS_EX_TRANSPARENT.0 != 0 || (ex & WS_EX_NOACTIVATE.0 != 0 && ex & WS_EX_APPWINDOW.0 == 0) {
             return false;
         }
     }
