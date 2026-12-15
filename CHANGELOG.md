@@ -342,7 +342,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
-- Apps pinned from "All apps" that are packaged, such as Claude and ChatGPT, are one dock item with their open windows, matched by AppUserModelID or package, instead of a pin plus a second running item. Their icon drops the wide transparent margin Store logos carry, so it is as big as other app icons.
+- Apps pinned from "All apps" that are packaged, such as Claude and ChatGPT, are one dock item with their open windows, matched by AppUserModelID or package, instead of a pin plus a second running item. Their icon drops the wide transparent margin Store logos carry, so it is as big as other app icons. A Store logo that is a filled tile of its own (Claude's orange square) is cut out of the accent-colored plate Windows 10 puts behind it, and a web app's window groups under its own pin before the browser's.
 - With the dock on a side of the screen, the widgets panel opens beside
   it instead of over it.
 - Lunar's settings window is an ordinary window again: Show desktop

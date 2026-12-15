@@ -52,7 +52,7 @@ pub fn unplate(px: &Pixels) -> Option<Pixels> {
     }
     let logo = (x1 - x0).max(y1 - y0) as f32;
     if logo > SMALL_LOGO * w.min(h) as f32 {
-        return None;
+        return solid_logo(px, (x0, y0, x1, y1), &differs);
     }
     let side = ((logo / LOGO_SHARE).round() as usize).clamp(1, w.min(h));
     let cx = (x0 + x1) as f32 / 2.0;
@@ -72,6 +72,40 @@ pub fn unplate(px: &Pixels) -> Option<Pixels> {
         }
     }
     Some(Pixels { width: side as u32, height: side as u32, bgra: out })
+}
+
+/// Share of its box a logo must cover to count as a tile of its own.
+const SOLID: f32 = 0.85;
+
+/// A logo that is itself a filled tile (say an orange rounded square) on a
+/// plate of another color: cut out of the plate, with the plate around its
+/// corners made clear, so only the app's own tile shows.
+fn solid_logo(
+    px: &Pixels,
+    (x0, y0, x1, y1): (usize, usize, usize, usize),
+    differs: &dyn Fn([u8; 4]) -> bool,
+) -> Option<Pixels> {
+    let w = px.width as usize;
+    let (bw, bh) = (x1 - x0, y1 - y0);
+    if bw.abs_diff(bh) > bw.max(bh) / 10 {
+        return None;
+    }
+    let at = |x: usize, y: usize| {
+        let i = (y * w + x) * 4;
+        [px.bgra[i], px.bgra[i + 1], px.bgra[i + 2], px.bgra[i + 3]]
+    };
+    let covered = (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).filter(|&(x, y)| differs(at(x, y))).count();
+    if (covered as f32) < SOLID * (bw * bh) as f32 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(bw * bh * 4);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let p = at(x, y);
+            out.extend_from_slice(if differs(p) { &p } else { &[0, 0, 0, 0] });
+        }
+    }
+    Some(Pixels { width: bw as u32, height: bh as u32, bgra: out })
 }
 
 /// Share of the icon a trimmed logo spans, about what program icons use.
@@ -189,11 +223,35 @@ mod tests {
 
     #[test]
     fn large_logos_and_transparent_icons_stay() {
-        assert_eq!(unplate(&tile(64, 50)), None);
+        // A large logo that is not a filled tile, here a 50px outline.
+        let mut outline = tile(64, 50);
+        for y in 14..50 {
+            for x in 14..50 {
+                outline.bgra[(y * 64 + x) * 4..(y * 64 + x) * 4 + 4].copy_from_slice(&[215, 120, 0, 255]);
+            }
+        }
+        assert_eq!(unplate(&outline), None);
         let clear = Pixels { width: 16, height: 16, bgra: vec![0; 16 * 16 * 4] };
         assert_eq!(unplate(&clear), None);
         // Plain plate with no logo.
         assert_eq!(unplate(&tile(32, 0)), None);
+    }
+
+    #[test]
+    fn a_tile_shaped_logo_is_cut_out_of_its_plate() {
+        // Orange 48x48 square on a red 64x64 plate, one corner pixel red.
+        let size = 64usize;
+        let mut bgra = Vec::new();
+        for y in 0..size {
+            for x in 0..size {
+                let logo = (8..56).contains(&x) && (8..56).contains(&y) && (x, y) != (8, 8);
+                bgra.extend_from_slice(if logo { &[80, 120, 220, 255] } else { &[40, 30, 230, 255] });
+            }
+        }
+        let out = unplate(&Pixels { width: 64, height: 64, bgra }).expect("cut out");
+        assert_eq!((out.width, out.height), (48, 48));
+        assert_eq!(&out.bgra[0..4], &[0, 0, 0, 0]);
+        assert_eq!(&out.bgra[4..8], &[80, 120, 220, 255]);
     }
 
     #[test]

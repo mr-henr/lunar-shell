@@ -989,7 +989,11 @@ impl Dock {
             }
             // Windows of a pinned app group under the pin, even when the
             // pin is a stub that starts a packaged app elsewhere.
-            let key = match pins.iter().find(|(_, p)| p.matches_window(&w.app_key, w.app_id.as_deref())) {
+            // A pin of the window's own app id (a web app, say) wins over a
+            // pin of the program that hosts it.
+            let own = w.app_id.as_deref().and_then(|id| pins.iter().find(|(_, p)| p.matches_window("", Some(id))));
+            let key = match own.or_else(|| pins.iter().find(|(_, p)| p.matches_window(&w.app_key, w.app_id.as_deref())))
+            {
                 Some((key, _)) => key.clone(),
                 None => w.app_key.clone(),
             };
