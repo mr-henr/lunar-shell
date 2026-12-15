@@ -68,6 +68,120 @@ pub(crate) fn explorer_tray() -> Option<HWND> {
     found
 }
 
+/// The icons Explorer's tray shows now, in the shown row and the overflow,
+/// as `NIM_ADD` calls. Apps add an icon once, at start: without these, a
+/// host started after them would only learn of icons they change later,
+/// and then without the message that a click must send them.
+///
+/// Reads the toolbar buttons of Windows 10's notification area from
+/// Explorer's memory, as accessibility tools do; on a Windows whose tray has
+/// no such toolbar the list is empty.
+pub fn explorer_icons() -> Vec<Command> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
+    use windows::Win32::System::Memory::{VirtualAllocEx, VirtualFreeEx, MEM_COMMIT, MEM_RELEASE, PAGE_READWRITE};
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_OPERATION, PROCESS_VM_READ, PROCESS_VM_WRITE,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, SendMessageW};
+
+    const TB_GETBUTTON: u32 = WM_USER + 23;
+    const TB_BUTTONCOUNT: u32 = WM_USER + 24;
+    const TB_GETBUTTONTEXTW: u32 = WM_USER + 75;
+    const TBSTATE_HIDDEN: u8 = 0x08;
+    /// `TBBUTTON` on 64-bit Windows.
+    const BUTTON: usize = 32;
+    /// The start of `TRAYDATA`: window, id, callback message, two reserved
+    /// values, icon.
+    const DATA: usize = 32;
+    const TEXT_CHARS: usize = 256;
+
+    let child = |parent: Option<HWND>, class: PCWSTR| {
+        unsafe { FindWindowExW(parent, None, class, PCWSTR::null()) }.ok().filter(|h| !h.is_invalid())
+    };
+    let Some(tray) = explorer_tray() else { return Vec::new() };
+    let shown = child(Some(tray), w!("TrayNotifyWnd"))
+        .and_then(|n| child(Some(n), w!("SysPager")))
+        .and_then(|p| child(Some(p), w!("ToolbarWindow32")));
+    let overflow = child(None, w!("NotifyIconOverflowWindow")).and_then(|o| child(Some(o), w!("ToolbarWindow32")));
+    let toolbars: Vec<HWND> = [shown, overflow].into_iter().flatten().collect();
+    let Some(first) = toolbars.first() else { return Vec::new() };
+
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(*first, Some(&mut pid)) };
+    let access = PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE | PROCESS_QUERY_INFORMATION;
+    let Ok(process) = (unsafe { OpenProcess(access, false, pid) }) else { return Vec::new() };
+    let size = BUTTON + TEXT_CHARS * 2;
+    let remote = unsafe { VirtualAllocEx(process, None, size, MEM_COMMIT, PAGE_READWRITE) };
+    let mut out = Vec::new();
+    if !remote.is_null() {
+        let read = |at: usize, buf: &mut [u8]| unsafe {
+            ReadProcessMemory(process, at as *const _, buf.as_mut_ptr() as *mut _, buf.len(), None).is_ok()
+        };
+        for toolbar in toolbars {
+            let count = unsafe { SendMessageW(toolbar, TB_BUTTONCOUNT, None, None) }.0.max(0) as usize;
+            for index in 0..count {
+                let got =
+                    unsafe { SendMessageW(toolbar, TB_GETBUTTON, Some(WPARAM(index)), Some(LPARAM(remote as isize))) };
+                let mut button = [0u8; BUTTON];
+                if got.0 == 0 || !read(remote as usize, &mut button) {
+                    continue;
+                }
+                let id = i32::from_le_bytes([button[4], button[5], button[6], button[7]]);
+                let state = button[8];
+                let data_at = usize::from_le_bytes(button[16..24].try_into().unwrap_or_default());
+                let mut data = [0u8; DATA];
+                if data_at == 0 || !read(data_at, &mut data) {
+                    continue;
+                }
+                let u32_at = |at: usize| u32::from_le_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]]);
+                let text_at = remote as usize + BUTTON;
+                let chars = unsafe {
+                    SendMessageW(
+                        toolbar,
+                        TB_GETBUTTONTEXTW,
+                        Some(WPARAM(id as u32 as usize)),
+                        Some(LPARAM(text_at as isize)),
+                    )
+                }
+                .0;
+                let mut tip = String::new();
+                if chars > 0 {
+                    let mut text = vec![0u8; (chars as usize).min(TEXT_CHARS - 1) * 2];
+                    if read(text_at, &mut text) {
+                        let units: Vec<u16> = text.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+                        tip = String::from_utf16_lossy(&units);
+                    }
+                }
+                let (hwnd, icon) = (u32_at(0), u32_at(24));
+                if hwnd == 0 || icon == 0 {
+                    continue;
+                }
+                out.push(Command {
+                    message: tray::NIM_ADD,
+                    hwnd,
+                    uid: u32_at(8),
+                    flags: tray::NIF_MESSAGE | tray::NIF_ICON | tray::NIF_TIP | tray::NIF_STATE,
+                    callback: u32_at(12),
+                    icon,
+                    tip,
+                    state: u32::from(state & TBSTATE_HIDDEN != 0),
+                    state_mask: 1,
+                    version: 0,
+                    guid: None,
+                });
+            }
+        }
+        unsafe {
+            let _ = VirtualFreeEx(process, remote, 0, MEM_RELEASE);
+        }
+    }
+    unsafe {
+        let _ = CloseHandle(process);
+    }
+    out
+}
+
 /// Passes a message on to Explorer's tray and returns its answer.
 fn forward(msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
     let target = explorer_tray()?;
@@ -198,7 +312,15 @@ pub fn start(notify: HWND, msg: u32) -> bool {
         BROADCAST_AT.with(|b| b.set(Some(std::time::Instant::now())));
         let _ = PostMessageW(Some(HWND_BROADCAST), taskbar_created(), WPARAM(0), LPARAM(0));
     }
-    log::info!("tray host started; asked apps to add their icons");
+    // Icons apps added before the host started come from Explorer's tray.
+    let known = explorer_icons();
+    log::info!("tray host started with {} icons from Explorer's tray; asked apps to add theirs", known.len());
+    if !known.is_empty() {
+        PENDING.with(|p| p.borrow_mut().extend(known));
+        unsafe {
+            let _ = PostMessageW(Some(notify), msg, WPARAM(0), LPARAM(0));
+        }
+    }
     true
 }
 

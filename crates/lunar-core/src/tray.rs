@@ -15,10 +15,10 @@ pub const NIM_MODIFY: u32 = 1;
 pub const NIM_DELETE: u32 = 2;
 pub const NIM_SETVERSION: u32 = 4;
 
-const NIF_MESSAGE: u32 = 0x01;
-const NIF_ICON: u32 = 0x02;
-const NIF_TIP: u32 = 0x04;
-const NIF_STATE: u32 = 0x08;
+pub const NIF_MESSAGE: u32 = 0x01;
+pub const NIF_ICON: u32 = 0x02;
+pub const NIF_TIP: u32 = 0x04;
+pub const NIF_STATE: u32 = 0x08;
 const NIF_GUID: u32 = 0x20;
 const NIS_HIDDEN: u32 = 0x01;
 
