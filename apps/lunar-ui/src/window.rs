@@ -56,6 +56,7 @@ const CLASS_RADIAL: PCWSTR = w!("LunarShell.Radial");
 const CLASS_WIDGETS: PCWSTR = w!("LunarShell.Widgets");
 const CLASS_PREVIEWS: PCWSTR = w!("LunarShell.Previews");
 const CLASS_NOTICES: PCWSTR = w!("LunarShell.Notices");
+const CLASS_TRAY_PANEL: PCWSTR = w!("LunarShell.TrayIcons");
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
@@ -246,6 +247,8 @@ struct App {
     previews: Previews,
     /// The notification center under the bell.
     notices: NoticePanel,
+    /// Where each tray icon goes, from the drawer arrow's right click.
+    tray_panel: crate::tray_panel::TrayPanel,
     /// Notification counts last seen, to refresh the open list on a change.
     notice_counts: Vec<(String, u32)>,
     /// Do Not Disturb and game state last seen.
@@ -294,6 +297,9 @@ impl App {
             if hwnd != self.notices.hwnd() && !topbar {
                 self.notices.hide();
             }
+            if hwnd != self.tray_panel.hwnd() && !topbar {
+                self.tray_panel.hide();
+            }
         }
         let result = if hwnd == self.dock.hwnd() {
             self.dock_message(msg, wparam, lparam)
@@ -324,6 +330,8 @@ impl App {
                 self.widgets.on_display_change();
             }
             self.widgets.handle(msg, wparam, lparam)
+        } else if hwnd == self.tray_panel.hwnd() {
+            self.tray_panel.handle(msg, wparam, lparam)
         } else if hwnd == self.notices.hwnd() {
             if display {
                 self.notices.on_display_change();
@@ -518,6 +526,21 @@ impl App {
                 if !std::mem::take(&mut self.notices_refresh) || self.notices.is_visible() {
                     self.show_notifications(Some(list));
                 }
+            }
+        }
+        if let Some(bar) = self.topbar.as_mut() {
+            if let Some((entries, anchor)) = bar.take_tray_panel_request() {
+                // A second right click on the arrow closes it.
+                if self.tray_panel.is_visible() {
+                    self.tray_panel.hide();
+                } else {
+                    self.tray_panel.show(entries, self.cfg.topbar.tray_drawer, anchor);
+                }
+            }
+            let choices = self.tray_panel.take_choices();
+            let drawer = self.tray_panel.take_drawer_change();
+            if !choices.is_empty() || drawer.is_some() {
+                bar.place_tray_icons(&choices, drawer);
             }
         }
         if let Some(topbar) = self.topbar.as_mut().and_then(|b| b.take_config_change()) {
@@ -843,6 +866,7 @@ impl App {
         self.start.apply_config(cfg.start.clone(), lang);
         self.controls.set_lang(lang);
         self.notices.set_lang(lang);
+        self.tray_panel.set_lang(lang);
         if let Some(radial) = self.radial.as_mut() {
             radial.apply_config(cfg.converter.clone(), lang);
         }
@@ -1043,6 +1067,7 @@ pub fn run() -> Result<i32> {
         CLASS_WIDGETS,
         CLASS_PREVIEWS,
         CLASS_NOTICES,
+        CLASS_TRAY_PANEL,
         CLASS_SETTINGS,
     ] {
         register_class(class)?;
@@ -1078,6 +1103,8 @@ pub fn run() -> Result<i32> {
 
     let notices_hwnd = create_window(CLASS_NOTICES, w!("Lunar Notifications"), launcher_ex)?;
     let notices = NoticePanel::new(notices_hwnd, comp.clone(), lang)?;
+    let tray_panel_hwnd = create_window(CLASS_TRAY_PANEL, w!("Lunar Tray Icons"), launcher_ex)?;
+    let tray_panel = crate::tray_panel::TrayPanel::new(tray_panel_hwnd, comp.clone(), lang)?;
 
     let radial = create_radial(&comp, &cfg, lang);
     let wallpaper = if cfg.wallpaper.enabled { start_wallpaper() } else { None };
@@ -1115,6 +1142,7 @@ pub fn run() -> Result<i32> {
         widgets,
         previews,
         notices,
+        tray_panel,
         notice_counts: Vec::new(),
         quiet: shell_win::focus::Quiet::default(),
         background: false,

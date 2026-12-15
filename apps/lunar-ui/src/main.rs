@@ -9,6 +9,8 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(windows)]
+mod canvas;
+#[cfg(windows)]
 mod control;
 #[cfg(windows)]
 mod diagnostics;
@@ -36,6 +38,8 @@ mod start;
 mod theme;
 #[cfg(windows)]
 mod topbar;
+#[cfg(windows)]
+mod tray_panel;
 #[cfg(windows)]
 mod wallpaper;
 #[cfg(windows)]

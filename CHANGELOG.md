@@ -8,7 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
-- Tray drawer on the top bar: tray icons wait in a drawer that an arrow slides open, and it closes by itself after a few seconds. Right-click the arrow to put each icon in the bar, in the drawer or always hidden (`[topbar] tray_drawer`, `tray_bar`, `tray_hidden`). A drawer icon that changes shows in the bar for a moment (`tray_reveal`).
+- Tray drawer on the top bar: tray icons wait in a drawer that an arrow slides open, and it closes by itself after a few seconds. Right-click the arrow for the "Tray icons" panel: each app with its icon and a switch for Bar, Drawer or Hidden, plus a line explaining the drawer (`[topbar] tray_drawer`, `tray_bar`, `tray_hidden`). A drawer icon that changes shows in the bar for a moment (`tray_reveal`).
 - A new notification center under the bell: notifications grouped by app with the app's icon, title, text and time, a close button on each, "Clear all", folding of long groups and Do Not Disturb in the header.
 - Only the island shows notifications, if you want (`[island] replace_banners`, Settings > Island): Windows' banner in the corner is turned off for every app, so a notification no longer shows twice. Lunar records what it changed and puts it back when the option is turned off or Lunar exits.
 - Top bar, more to choose: a `center` part (items in the middle, or right beside the island while music plays, as one group), the clock's date parts (weekday, day, month, year, spelled out or short), 12- or 24-hour time, and a date format of your own. Everything is in Settings > Top bar and island, and each item's menu now has "Move to the center".
@@ -351,6 +351,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The settings window no longer runs past the bottom of the screen: it fits the free area and its rows scroll with the mouse wheel, with a thin scrollbar.
+- The brightness item on the top bar now shows even when no screen lets Lunar read its brightness (a monitor without DDC/CI), with a dash instead of a number.
 - Maximized windows covered the top bar (and could cover the dock) while the tray icons were on: the space Lunar reserves went to its own tray host instead of Explorer. Lunar's AppBar calls now always reach Explorer, and the top bar checks every 3 seconds that the space is still reserved and reserves it again if not.
 - Dock: the name pill of an icon at either end (such as "Energia" over the Windows button) is no longer cut off at the dock's edge; the hovered dock leaves room for it and keeps it inside.
 - Dock previews and window lists leave out see-through overlays (click-through or never focused windows, such as an app's screen-sharing frame), so Claude no longer shows a second, blank window while its screen control is on.

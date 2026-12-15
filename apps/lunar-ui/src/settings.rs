@@ -22,7 +22,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_ESCAPE, VK_UP};
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, GetWindowRect, IsIconic, KillTimer, SetTimer,
     SetWindowPos, ShowWindow, TrackPopupMenu, HTCAPTION, HWND_NOTOPMOST, MF_GRAYED, MF_STRING, SWP_NOACTIVATE, SW_HIDE,
-    SW_RESTORE, SW_SHOW, TPM_LEFTALIGN, TPM_RETURNCMD, WM_KEYDOWN, WM_LBUTTONUP, WM_NCHITTEST, WM_TIMER,
+    SW_RESTORE, SW_SHOW, TPM_LEFTALIGN, TPM_RETURNCMD, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEWHEEL, WM_NCHITTEST, WM_TIMER,
 };
 use windows::UI::Composition::{CompositionSurfaceBrush, ContainerVisual, SpriteVisual};
 
@@ -74,6 +74,10 @@ pub struct SettingsWindow {
     visible: bool,
     /// Where the window was placed, in screen coordinates.
     placed: RECT,
+    /// The tallest the window may be (physical pixels; 0 before shown).
+    avail_h: i32,
+    /// The first row shown of the section, when its rows scroll.
+    first_row: usize,
     changed: bool,
 }
 
@@ -110,6 +114,8 @@ impl SettingsWindow {
             scale: 1.0,
             visible: false,
             placed: RECT::default(),
+            avail_h: 0,
+            first_row: 0,
             changed: false,
         })
     }
@@ -142,9 +148,11 @@ impl SettingsWindow {
     pub fn show(&mut self, dock: Option<RECT>) {
         let dpi = unsafe { GetDpiForWindow(self.hwnd) };
         self.scale = if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 };
-        let (w, h) = self.size();
         let work = shell_win::monitors::chosen().work;
         let margin = (12.0 * self.scale) as i32;
+        self.avail_h = (work.bottom - work.top - 2 * margin).max(240);
+        self.first_row = 0;
+        let (w, h) = self.size();
         let free = dock.map_or(work, |d| beside(work, d, margin));
         let fits = free.right - free.left >= w && free.bottom - free.top >= h;
         let area = if fits { free } else { work };
@@ -204,11 +212,33 @@ impl SettingsWindow {
         }
     }
 
+    /// The window's size: tall enough for the longest section, but never
+    /// taller than the screen's free area; the rows scroll then.
     fn size(&self) -> (i32, i32) {
         let rows = SECTIONS.iter().map(|s| s.rows.len()).max().unwrap_or(0) as f32;
         let h = HEADER_H + rows * ROW_H + FOOTER_H + PAD;
         let s = self.scale;
-        ((WIDTH * s).round() as i32, (h * s).round() as i32)
+        let full = (h * s).round() as i32;
+        let h = if self.avail_h > 0 { full.min(self.avail_h) } else { full };
+        ((WIDTH * s).round() as i32, h)
+    }
+
+    /// How many rows fit between the header and the footer.
+    fn rows_shown(&self) -> usize {
+        let s = self.scale;
+        let (_, h) = self.size();
+        (((h as f32 - (HEADER_H + FOOTER_H + PAD) * s) / (ROW_H * s)).floor().max(1.0)) as usize
+    }
+
+    /// Scrolls the rows by `rows` (down is positive).
+    fn scroll_by(&mut self, rows: i32) {
+        let total = SECTIONS[self.section].rows.len();
+        let max = total.saturating_sub(self.rows_shown());
+        let first = (self.first_row as i32 + rows).clamp(0, max as i32) as usize;
+        if first != self.first_row {
+            self.first_row = first;
+            self.render();
+        }
     }
 
     // ------------------------------------------------------------ drawing
@@ -323,8 +353,19 @@ impl SettingsWindow {
 
         // Rows.
         let snapshot = settings::snapshot(&self.cfg);
-        for (i, row) in section.rows.iter().enumerate() {
-            let y = (HEADER_H + i as f32 * ROW_H) * s;
+        let shown = self.rows_shown();
+        let first = self.first_row.min(section.rows.len().saturating_sub(shown));
+        if section.rows.len() > shown {
+            // A thin scrollbar on the right edge.
+            let top = HEADER_H * s;
+            let track = shown as f32 * ROW_H * s;
+            let thumb = (track * shown as f32 / section.rows.len() as f32).max(24.0 * s);
+            let at = top + (track - thumb) * first as f32 / (section.rows.len() - shown) as f32;
+            self.rect((w - 8.0 * s, top, 3.0 * s, track), 1.5 * s, white(14))?;
+            self.rect((w - 8.0 * s, at, 3.0 * s, thumb), 1.5 * s, white(90))?;
+        }
+        for (i, row) in section.rows.iter().enumerate().skip(first).take(shown) {
+            let y = (HEADER_H + (i - first) as f32 * ROW_H) * s;
             let rh = ROW_H * s;
             let (_, lh) = self.measure(label(&row.label), 14.0, false, white(230))?;
             self.text(label(&row.label), 14.0, false, white(230), x0, y + (rh - lh) / 2.0)?;
@@ -565,7 +606,10 @@ impl SettingsWindow {
         };
         let rows = SECTIONS[self.section].rows;
         match hit {
-            Hit::Section(i) => self.section = i,
+            Hit::Section(i) => {
+                self.section = i;
+                self.first_row = 0;
+            }
             Hit::Close => {
                 self.hide();
                 return;
@@ -628,13 +672,19 @@ impl SettingsWindow {
                 let (x, y) = point();
                 self.on_click(x, y);
             }
+            WM_MOUSEWHEEL => {
+                let delta = ((wparam.0 >> 16) & 0xFFFF) as u16 as i16;
+                self.scroll_by(if delta < 0 { 2 } else { -2 });
+            }
             WM_KEYDOWN => match wparam.0 as u16 {
                 k if k == VK_ESCAPE.0 => self.hide(),
                 k if k == VK_DOWN.0 => {
+                    self.first_row = 0;
                     self.section = (self.section + 1) % SECTIONS.len();
                     self.render();
                 }
                 k if k == VK_UP.0 => {
+                    self.first_row = 0;
                     self.section = (self.section + SECTIONS.len() - 1) % SECTIONS.len();
                     self.render();
                 }

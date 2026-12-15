@@ -5,7 +5,7 @@
 
 use crate::dock::Dock;
 use lunar_core::config::{self, BarItem, TopBarConfig};
-use lunar_core::i18n::{tr, Lang, Text};
+use lunar_core::i18n::Lang;
 use lunar_core::tray::{self, Tray};
 use lunar_core::tray_drawer::{self, Place, Slide};
 use shell_win::appbar::{AppBar, Edge};
@@ -51,11 +51,6 @@ const TIMER_REVEAL: usize = 16;
 const REVEAL_FOR: Duration = Duration::from_secs(6);
 const GLYPH_DRAWER_CLOSED: char = '\u{E76B}';
 const GLYPH_DRAWER_OPEN: char = '\u{E76C}';
-const GLYPH_PIN: char = '\u{E718}';
-const GLYPH_HIDE: char = '\u{ED1A}';
-const GLYPH_CHECK: char = '\u{E73E}';
-/// Menu ids for moving tray icons: base + icon * 3 + place.
-const CMD_PLACE: usize = 1000;
 const TRAY_SETTLE_MS: u32 = 250;
 const STATS_INTERVAL_MS: u32 = 2000;
 
@@ -169,6 +164,7 @@ pub struct TopBar {
     revealed: HashMap<String, Instant>,
     /// Settings changed from the bar (a tray icon moved), for the host.
     config_change: Option<TopBarConfig>,
+    tray_panel_request: Option<(Vec<crate::tray_panel::Entry>, i32)>,
 }
 
 impl TopBar {
@@ -241,6 +237,7 @@ impl TopBar {
             tray_sigs: Vec::new(),
             revealed: HashMap::new(),
             config_change: None,
+            tray_panel_request: None,
         };
         bar.sync_tray_host();
         bar.cpu.sample();
@@ -418,16 +415,19 @@ impl TopBar {
                 let text = format!("{} {}%", sysinfo::system_drive(), sysinfo::disk_load());
                 Some(self.put_text(&self.disk, &text, TEXT_FONT, 12.0, Weight::Regular, 215)?.0)
             }
-            BarItem::Brightness => match self.brightness {
-                Some(pct) => {
-                    let icon = GLYPH_BRIGHTNESS.to_string();
-                    let (iw, _) = self.put_text(&self.brightness_icon, &icon, ICON_FONT, 12.5, Weight::Regular, 225)?;
-                    let text = format!("{pct}%");
-                    let (tw, _) = self.put_text(&self.brightness_text, &text, TEXT_FONT, 12.0, Weight::Regular, 215)?;
-                    Some(iw + 5.0 * s + tw)
-                }
-                None => None,
-            },
+            // Shown even when no screen lets Lunar read its brightness (a
+            // monitor without DDC/CI): a dash says so, and a click opens
+            // the control center, which explains it.
+            BarItem::Brightness => {
+                let icon = GLYPH_BRIGHTNESS.to_string();
+                let known = self.brightness.is_some();
+                let alpha = if known { 225 } else { 150 };
+                let (iw, _) = self.put_text(&self.brightness_icon, &icon, ICON_FONT, 12.5, Weight::Regular, alpha)?;
+                let text = self.brightness.map_or("–".to_string(), |pct| format!("{pct}%"));
+                let (tw, _) =
+                    self.put_text(&self.brightness_text, &text, TEXT_FONT, 12.0, Weight::Regular, alpha - 10)?;
+                Some(iw + 5.0 * s + tw)
+            }
             BarItem::Tray => {
                 let (bar, drawer) = self.tray_sets();
                 let (size, gap) = ((TRAY_ICON * s).round(), TRAY_GAP * s);
@@ -662,56 +662,57 @@ impl TopBar {
         self.render();
     }
 
-    /// The arrow's right-click menu: where each tray icon goes.
-    fn tray_menu(&mut self) {
-        use crate::menu::Entry;
-        let lang = self.lang;
-        let icons: Vec<(usize, tray::Icon)> = self
+    /// The arrow's right click: asks the host to open the "Tray icons"
+    /// panel, where each icon is placed.
+    fn ask_tray_panel(&mut self) {
+        let icons: Vec<tray::Icon> = self
             .tray
             .visible()
             .filter(|(_, icon)| !tray_host::owned_by_explorer(icon.hwnd))
-            .map(|(i, icon)| (i, icon.clone()))
+            .map(|(_, icon)| icon.clone())
             .collect();
-        let mut entries = vec![Entry::Header { icon: None, title: tr(lang, Text::TrayIcons).to_string(), note: None }];
-        let mut keys = Vec::new();
-        for (n, (_, icon)) in icons.iter().enumerate() {
+        let mut entries = Vec::new();
+        for icon in &icons {
             let key = self.tray_key(icon);
+            if entries.iter().any(|e: &crate::tray_panel::Entry| e.key == key) {
+                continue;
+            }
             let place = tray_drawer::place_of(&key, &self.cfg.tray_bar, &self.cfg.tray_hidden, self.cfg.tray_drawer);
             let exe = self.tray_exes.get(&icon.hwnd).cloned().unwrap_or_default();
             let name =
                 icon.tip.lines().next().map(str::trim).filter(|t| !t.is_empty()).map(String::from).unwrap_or_else(
                     || exe.rsplit(['\\', '/']).next().unwrap_or("?").trim_end_matches(".exe").to_string(),
                 );
-            let label: String = name.chars().take(40).collect();
-            let choice = |id: usize, text: Text, this: Place| {
-                Entry::item(CMD_PLACE + n * 3 + id, if place == this { GLYPH_CHECK } else { ' ' }, tr(lang, text))
-            };
-            let mut options = vec![choice(0, Text::InTheBar, Place::Bar)];
-            if self.cfg.tray_drawer {
-                options.push(choice(1, Text::InTheDrawer, Place::Drawer));
-            }
-            options.push(choice(2, Text::AlwaysHidden, Place::Hidden));
-            let glyph = match place {
-                Place::Bar => GLYPH_PIN,
-                Place::Drawer => GLYPH_DRAWER_CLOSED,
-                Place::Hidden => GLYPH_HIDE,
-            };
-            entries.push(Entry::Page { glyph: Some(glyph), label, entries: options });
-            keys.push(key);
+            let image = self.tray_image(icon.icon);
+            entries.push(crate::tray_panel::Entry { key, name, image, place });
         }
         let mut pt = POINT::default();
         unsafe {
             let _ = GetCursorPos(&mut pt);
         }
-        let work = shell_win::monitors::chosen().work;
-        let at = POINT { x: pt.x + 120, y: work.top };
-        let Some(id) = crate::menu::show(&self.comp, entries, at, crate::menu::Side::Left, work) else { return };
-        let Some(n) = id.checked_sub(CMD_PLACE) else { return };
-        let Some(key) = keys.get(n / 3) else { return };
-        let place = [Place::Bar, Place::Drawer, Place::Hidden][n % 3];
-        tray_drawer::set_place(&mut self.cfg.tray_bar, &mut self.cfg.tray_hidden, key, place);
-        self.revealed.remove(key);
-        log::info!("tray: {key} moved to {place:?}");
+        self.tray_panel_request = Some((entries, pt.x + (60.0 * self.scale) as i32));
+    }
+
+    /// The "Tray icons" panel to open: its rows and the screen x its right
+    /// edge goes to.
+    pub fn take_tray_panel_request(&mut self) -> Option<(Vec<crate::tray_panel::Entry>, i32)> {
+        self.tray_panel_request.take()
+    }
+
+    /// Places tray icons as chosen in the panel; the host saves the
+    /// settings from [`TopBar::take_config_change`].
+    pub fn place_tray_icons(&mut self, choices: &[(String, Place)], drawer: Option<bool>) {
+        if let Some(on) = drawer {
+            self.cfg.tray_drawer = on;
+        }
+        for (key, place) in choices {
+            tray_drawer::set_place(&mut self.cfg.tray_bar, &mut self.cfg.tray_hidden, key, *place);
+            self.revealed.remove(key);
+            log::info!("tray: {key} moved to {place:?}");
+        }
+        if !self.cfg.tray_drawer && self.drawer.is_open() {
+            self.drawer.set_open(false, false);
+        }
         self.config_change = Some(self.cfg.clone());
         self.render();
     }
@@ -922,7 +923,7 @@ impl TopBar {
         }
         if zone == Zone::TrayArrow {
             if right {
-                self.tray_menu();
+                self.ask_tray_panel();
             } else {
                 self.toggle_drawer();
             }
@@ -979,7 +980,7 @@ impl TopBar {
 
     /// Whether the bar shows the brightness item.
     fn shows_brightness(&self) -> bool {
-        self.cfg.left.contains(&BarItem::Brightness) || self.cfg.right.contains(&BarItem::Brightness)
+        [&self.cfg.left, &self.cfg.center, &self.cfg.right].iter().any(|part| part.contains(&BarItem::Brightness))
     }
 
     /// Unread notifications and Do Not Disturb, for the bell.
