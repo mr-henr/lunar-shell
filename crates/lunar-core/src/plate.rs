@@ -50,9 +50,14 @@ pub fn unplate(px: &Pixels) -> Option<Pixels> {
     if x1 <= x0 || y1 <= y0 {
         return None;
     }
+    // A logo that is a filled tile of its own (Claude's orange square on
+    // the accent color, say) is cut out whole, whatever its size.
+    if let Some(tile) = solid_logo(px, (x0, y0, x1, y1), &differs) {
+        return Some(tile);
+    }
     let logo = (x1 - x0).max(y1 - y0) as f32;
     if logo > SMALL_LOGO * w.min(h) as f32 {
-        return solid_logo(px, (x0, y0, x1, y1), &differs);
+        return None;
     }
     let side = ((logo / LOGO_SHARE).round() as usize).clamp(1, w.min(h));
     let cx = (x0 + x1) as f32 / 2.0;
@@ -212,13 +217,22 @@ mod tests {
 
     #[test]
     fn small_logo_on_a_plate_is_cropped_and_rounded() {
-        let out = unplate(&tile(64, 20)).expect("cropped");
+        // A logo that is not a filled square: a 20px ring.
+        let mut ring = tile(64, 20);
+        for y in 26..38 {
+            for x in 26..38 {
+                ring.bgra[(y * 64 + x) * 4..(y * 64 + x) * 4 + 4].copy_from_slice(&[215, 120, 0, 255]);
+            }
+        }
+        let out = unplate(&ring).expect("cropped");
         assert_eq!(out.width, 30);
         assert_eq!(out.height, 30);
-        // Corners are cut away, the middle is the logo.
+        // Corners are cut away; the ring is kept, its middle shows the plate.
         assert_eq!(out.bgra[3], 0);
+        let ring_at = ((15 * 30 + 6) * 4) as usize;
+        assert_eq!(&out.bgra[ring_at..ring_at + 4], &[255, 255, 255, 255]);
         let mid = ((15 * 30 + 15) * 4) as usize;
-        assert_eq!(&out.bgra[mid..mid + 4], &[255, 255, 255, 255]);
+        assert_eq!(&out.bgra[mid..mid + 4], &[215, 120, 0, 255]);
     }
 
     #[test]
