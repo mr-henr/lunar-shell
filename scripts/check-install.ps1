@@ -55,11 +55,11 @@ $section = if ($text -match '(?ms)^\[topbar\](.*?)(^\[|\z)') { $Matches[1] } els
 $enabled = -not ($section -match '(?m)^\s*enabled\s*=\s*false')
 $reserve = -not ($section -match '(?m)^\s*reserve_space\s*=\s*false')
 $height = if ($section -match '(?m)^\s*height\s*=\s*([0-9.]+)') { [double]$Matches[1] } else { 30.0 }
+$info = New-Object LunarCheck+MONITORINFO
+$info.cbSize = [Runtime.InteropServices.Marshal]::SizeOf($info)
+$mon = [LunarCheck]::MonitorFromPoint(0, 1)
+[void][LunarCheck]::GetMonitorInfo($mon, [ref]$info)
 if ($enabled -and $reserve) {
-  $info = New-Object LunarCheck+MONITORINFO
-  $info.cbSize = [Runtime.InteropServices.Marshal]::SizeOf($info)
-  $mon = [LunarCheck]::MonitorFromPoint(0, 1)
-  [void][LunarCheck]::GetMonitorInfo($mon, [ref]$info)
   $scale = [LunarCheck]::GetDpiForSystem() / 96.0
   $need = [math]::Round($height * $scale) - 1
   $gap = $info.rcWork.Top - $info.rcMonitor.Top
@@ -76,12 +76,21 @@ public static class LunarWin {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
 }
 '@
 foreach ($cls in @('LunarShell.Dock') + $(if ($enabled) { @('LunarShell.TopBar') } else { @() })) {
-  $h = [LunarWin]::FindWindow($cls, $null)
+  # [NullString]::Value: PowerShell would pass $null as an empty title.
+  $h = [LunarWin]::FindWindow($cls, [NullString]::Value)
   $ok = $h -ne [IntPtr]::Zero -and [LunarWin]::IsWindowVisible($h) -and -not [LunarWin]::IsIconic($h)
   Report $ok "$cls is shown and not minimized"
+  if ($ok -and $cls -eq 'LunarShell.TopBar') {
+    $r = New-Object LunarWin+RECT
+    [void][LunarWin]::GetWindowRect($h, [ref]$r)
+    $atTop = $r.Top -eq $info.rcMonitor.Top -and $r.Left -eq $info.rcMonitor.Left -and $r.Right -eq $info.rcMonitor.Right
+    Report $atTop "top bar spans the top of the screen ($($r.Left),$($r.Top)-$($r.Right),$($r.Bottom))"
+  }
 }
 
 # 3 and 5. The log since the last start.

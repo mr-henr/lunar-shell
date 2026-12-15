@@ -23,9 +23,9 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, GetCursorPos, GetWindowThreadProcessId, IsIconic, IsWindowVisible, KillTimer,
-    PostMessageW, SetTimer, SetWindowPos, ShowWindow, HICON, HWND_TOPMOST, SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE,
-    WM_APP, WM_LBUTTONUP, WM_MOUSEWHEEL, WM_RBUTTONUP, WM_TIMER,
+    AllowSetForegroundWindow, GetCursorPos, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+    KillTimer, PostMessageW, SetTimer, SetWindowPos, ShowWindow, HICON, HWND_TOPMOST, SWP_NOACTIVATE, SW_HIDE,
+    SW_SHOWNOACTIVATE, WM_APP, WM_LBUTTONUP, WM_MOUSEWHEEL, WM_RBUTTONUP, WM_TIMER,
 };
 use windows::UI::Composition::{CompositionSurfaceBrush, SpriteVisual};
 
@@ -131,6 +131,8 @@ pub struct TopBar {
     reserve_lost: u32,
     /// The first check that found the space reserved was logged.
     reserve_told: bool,
+    /// Where the window was last put, in screen pixels.
+    placed: RECT,
     width: f32,
     height: f32,
     scale: f32,
@@ -213,6 +215,7 @@ impl TopBar {
             appbar: None,
             reserve_lost: 0,
             reserve_told: false,
+            placed: RECT::default(),
             width: 0.0,
             height: 0.0,
             scale: 1.0,
@@ -280,8 +283,9 @@ impl TopBar {
             if let Some(mut bar) = self.appbar.take() {
                 bar.remove();
             }
+            // Still checks every few seconds that the bar is in place.
             unsafe {
-                let _ = KillTimer(Some(self.hwnd), TIMER_RESERVE);
+                SetTimer(Some(self.hwnd), TIMER_RESERVE, RESERVE_CHECK_MS, None);
             }
         }
         self.width = w as f32;
@@ -289,6 +293,14 @@ impl TopBar {
         unsafe {
             let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), mon.left, mon.top, w, h, SWP_NOACTIVATE);
         }
+        self.placed = RECT { left: mon.left, top: mon.top, right: mon.left + w, bottom: mon.top + h };
+    }
+
+    /// Whether the window is no longer where [`TopBar::layout_window`] put
+    /// it: restored from minimized, Windows can leave it in the corner.
+    fn moved_away(&self) -> bool {
+        let mut r = RECT::default();
+        unsafe { GetWindowRect(self.hwnd, &mut r) }.is_ok() && self.placed != RECT::default() && r != self.placed
     }
 
     fn put_text(
@@ -1137,7 +1149,15 @@ impl TopBar {
     /// Then maximized windows go under the bar, so it is checked every few
     /// seconds (one monitor query) and reserved again when lost.
     fn check_reserved(&mut self) {
-        if !self.cfg.reserve_space || self.hidden {
+        if self.hidden {
+            return;
+        }
+        if self.moved_away() {
+            log::info!("top bar was moved by something else: putting it back");
+            self.layout_window();
+            self.render();
+        }
+        if !self.cfg.reserve_space {
             return;
         }
         if self.space_reserved() {

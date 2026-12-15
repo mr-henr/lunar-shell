@@ -450,6 +450,8 @@ pub struct Dock {
     fullscreen: bool,
     last_region: (i32, i32, i32, i32),
     appbar: Option<AppBar>,
+    /// Where the window was last put, in screen pixels.
+    placed: RECT,
     shell_msg: u32,
     taskbar_created_msg: u32,
 }
@@ -536,6 +538,7 @@ impl Dock {
             fullscreen: false,
             last_region: (0, 0, 0, 0),
             appbar: None,
+            placed: RECT::default(),
             shell_msg: windows_list::register_shell_hook(hwnd),
             taskbar_created_msg: windows_list::taskbar_created_message(),
         };
@@ -771,6 +774,14 @@ impl Dock {
         unsafe {
             let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);
         }
+        self.placed = RECT { left: x, top: y, right: x + w, bottom: y + h };
+    }
+
+    /// Whether the window is no longer where [`Dock::layout_window`] put it
+    /// (restored from minimized into the corner, say).
+    fn moved_away(&self) -> bool {
+        let mut r = RECT::default();
+        unsafe { GetWindowRect(self.hwnd, &mut r) }.is_ok() && self.placed != RECT::default() && r != self.placed
     }
 
     // ---------------------------------------------------------------- items
@@ -2601,6 +2612,10 @@ impl Dock {
                     unsafe {
                         let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
                     }
+                    self.layout_window();
+                    self.render();
+                } else if !self.fullscreen && self.moved_away() {
+                    log::info!("dock was moved by something else: putting it back");
                     self.layout_window();
                     self.render();
                 }
