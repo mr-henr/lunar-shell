@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Notifications on the island have a × in the corner: it dismisses the notification without opening the app that sent it.
 - Join items to the clock (`[topbar] clock_with`): weather, the next event, world clocks or any other item show right after the time as one group, and with `clock_with_hover` they appear only while the mouse is over the clock. In Settings, an item's menu has "Join to the clock".
 - `clocks` top bar item: the World clocks widget's cities with their time.
 - Settings explain themselves: each section opens with a sentence about it, rows are grouped under headings, many options have a line saying what they do, the top bar has a live preview, the row under the mouse is lit, and a change shows "Saved and applied" with the changed row highlighted for a moment.

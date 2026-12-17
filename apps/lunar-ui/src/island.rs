@@ -62,6 +62,8 @@ const COLLAPSE_AFTER_MS: u128 = 300;
 
 const TEXT_FONT: &str = "Segoe UI Variable Text";
 const ICON_FONT: &str = "Segoe MDL2 Assets";
+/// The close button of a notification, in logical pixels.
+const CLOSE_SIZE: f32 = 22.0;
 const GLYPH_PREV: char = '\u{E892}';
 const GLYPH_PLAY: char = '\u{E768}';
 const GLYPH_PAUSE: char = '\u{E769}';
@@ -115,6 +117,9 @@ struct NotifyLayer {
     app: SpriteVisual,
     title: SpriteVisual,
     body: SpriteVisual,
+    /// The × that dismisses the notification without opening it.
+    close_back: Rounded,
+    close: SpriteVisual,
 }
 
 struct CompactLayer {
@@ -311,6 +316,8 @@ impl Island {
             app: sprite(&root)?,
             title: sprite(&root)?,
             body: sprite(&root)?,
+            close_back: Rounded::new(c, &root)?,
+            close: sprite(&root)?,
             root,
         };
 
@@ -1126,6 +1133,24 @@ impl Island {
 
     fn on_click(&mut self, x: f32, y: f32) {
         if self.mode == Mode::Notification {
+            // The × dismisses it without opening the sender.
+            let s = self.scale;
+            let (px, py) = (x - self.plate.0, y - self.plate.1);
+            let cb = CLOSE_SIZE * s;
+            let cx = self.plate.2 - 14.0 * s - cb;
+            let slack = 6.0 * s;
+            if px >= cx - slack && px <= cx + cb + slack && py >= 10.0 * s - slack && py <= 10.0 * s + cb + slack {
+                if let Some(t) = self.toasts.pop_front() {
+                    if t.reveal.is_none() {
+                        if let Some(n) = &self.notifications {
+                            n.dismiss(t.id);
+                        }
+                    }
+                    log::info!("island: notification dismissed with its close button");
+                }
+                self.next_toast();
+                return;
+            }
             // Open the sender and clear the notification.
             if let Some(t) = self.toasts.pop_front() {
                 if let Some(path) = &t.reveal {
@@ -1397,7 +1422,14 @@ impl Island {
         }
         n.icon.set_rect(m, (h - icon) / 2.0, icon, icon, 10.0 * s)?;
         let x = m + icon + 12.0 * s;
-        let max = w - x - m;
+        // The × sits in the top right corner, clear of the text.
+        let cb = CLOSE_SIZE * s;
+        let (cx, cy) = (w - m - cb, 10.0 * s);
+        n.close_back.visual.SetBrush(&ui_kit::ink::brush(&self.comp.compositor, 28)?)?;
+        n.close_back.set_rect(cx, cy, cb, cb, cb / 2.0)?;
+        let (gw, gh) = self.text(&n.close, "\u{E711}", Style(ICON_FONT, 9.0, Weight::Regular, 220), cb)?;
+        n.close.SetOffset(Vector3 { x: (cx + (cb - gw) / 2.0).round(), y: (cy + (cb - gh) / 2.0).round(), z: 0.0 })?;
+        let max = w - x - m - cb - 8.0 * s;
         let (_, ah) = self.text(&n.app, &t.app_name, Style(TEXT_FONT, 11.0, Weight::Regular, 150), max)?;
         let (_, th) = self.text(&n.title, &t.title, Style(TEXT_FONT, 13.0, Weight::SemiBold, 245), max)?;
         let body = t.body.replace('\n', "  ·  ");
