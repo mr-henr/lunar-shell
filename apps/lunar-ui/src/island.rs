@@ -1777,8 +1777,13 @@ impl Island {
                     let _ = children.Remove(&self.glass.visual);
                     let _ = children.InsertAtBottom(&glass.visual);
                 }
-                for layer in [&self.compact.root, &self.expanded.root, &self.volume_layer.root, &self.notify_layer.root]
-                {
+                for layer in [
+                    &self.compact.root,
+                    &self.expanded.root,
+                    &self.volume_layer.root,
+                    &self.notify_layer.root,
+                    &self.activity_layer.root,
+                ] {
                     let _ = self.glass.visual.Children().and_then(|c| c.Remove(layer));
                     let _ = glass.visual.Children().and_then(|c| c.InsertAtTop(layer));
                 }

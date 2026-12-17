@@ -944,11 +944,14 @@ impl ControlCenter {
             ));
         }
         let mut cfg = lunar_core::config::ControlsConfig { tiles: self.tiles.clone() };
+        let mut again = false;
         match self.list(entries, y) {
             Some(CMD_TILE_LEFT) => under.into_iter().for_each(|t| cfg.shift(t, -1)),
             Some(CMD_TILE_RIGHT) => under.into_iter().for_each(|t| cfg.shift(t, 1)),
             Some(n) if (CMD_TILE..CMD_TILE + QuickTile::ALL.len()).contains(&n) => {
-                cfg.toggle(QuickTile::ALL[n - CMD_TILE])
+                cfg.toggle(QuickTile::ALL[n - CMD_TILE]);
+                // The list opens again, to pick several in a row.
+                again = true;
             }
             _ => return,
         }
@@ -957,6 +960,10 @@ impl ControlCenter {
         self.tiles_change = Some(cfg.tiles);
         self.place();
         self.render();
+        if again {
+            // Away from the buttons: only the list of buttons, no moves.
+            self.tiles_menu(-1.0, y);
+        }
     }
 
     /// The password field for a Wi-Fi network: typed dots, Enter joins.

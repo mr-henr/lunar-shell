@@ -232,10 +232,7 @@ pub const SECTIONS: &[Section] = &[
                     ("mono", w("Grey", "Cinza")),
                 ],
             )
-            .about(w(
-                "Tones every app icon in the accent color or in grey, for a calmer dock.",
-                "Pinta todos os ícones de apps na cor de destaque ou em cinza, para uma dock mais calma.",
-            )),
+            .about(w("App icons in the accent color or grey.", "Ícones na cor de destaque ou em cinza.")),
             choice(
                 "dock.indicator",
                 w("Running apps", "Apps abertos"),

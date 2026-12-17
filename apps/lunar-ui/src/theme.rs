@@ -31,7 +31,10 @@ fn wallpaper_accent() -> Option<(u8, u8, u8)> {
         return found;
     }
     let accent = shell_win::accent::small_picture(&path, 48).and_then(|px| lunar_core::theme::picture_accent(&px));
-    log::info!("theme: accent from the wallpaper {accent:?}");
+    match accent {
+        Some((r, g, b)) => log::info!("theme: accent from the wallpaper #{r:02X}{g:02X}{b:02X}"),
+        None => log::info!("theme: the wallpaper has no lively color, the Windows accent is used"),
+    }
     WALLPAPER.with(|w| *w.borrow_mut() = Some((key, accent)));
     accent
 }
