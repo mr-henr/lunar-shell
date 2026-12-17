@@ -1193,6 +1193,11 @@ pub enum DockTile {
     Weather,
     /// The focus timer: its countdown while it runs.
     Focus,
+    /// A group of apps under one icon, opened as a small dock of its own
+    /// (see [`DockGroup`]).
+    Group,
+    /// The time and date.
+    Clock,
 }
 
 impl DockTile {
@@ -1202,12 +1207,14 @@ impl DockTile {
             DockTile::Separator => "lunar:separator:",
             DockTile::Weather => "lunar:weather:",
             DockTile::Focus => "lunar:focus:",
+            DockTile::Group => "lunar:group:",
+            DockTile::Clock => "lunar:clock:",
         }
     }
 
     /// A small widget (weather, focus) rather than a spacer or separator.
     pub fn is_widget(self) -> bool {
-        matches!(self, DockTile::Weather | DockTile::Focus)
+        matches!(self, DockTile::Weather | DockTile::Focus | DockTile::Clock)
     }
 }
 
@@ -1288,7 +1295,7 @@ pub fn package_family(exe: &str) -> Option<String> {
 /// The tile a pinned path (any case) stands for, if it is one.
 pub fn tile_of(path: &str) -> Option<DockTile> {
     let path = path.to_ascii_lowercase();
-    [DockTile::Spacer, DockTile::Separator, DockTile::Weather, DockTile::Focus]
+    [DockTile::Spacer, DockTile::Separator, DockTile::Weather, DockTile::Focus, DockTile::Group, DockTile::Clock]
         .into_iter()
         .find(|t| path.starts_with(t.prefix()))
 }
@@ -1318,6 +1325,81 @@ pub struct Config {
     pub launcher: LauncherConfig,
     pub start: StartConfig,
     pub pinned: Vec<PinnedApp>,
+    /// The apps of each group tile on the dock.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<DockGroup>,
+}
+
+/// A group of apps on the dock: one icon (a `lunar:group:N` pin) that
+/// opens its apps in a small dock of their own.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DockGroup {
+    /// The pin's path, such as `lunar:group:3`.
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub apps: Vec<PinnedApp>,
+}
+
+impl Config {
+    /// The group a `lunar:group:N` pin stands for.
+    pub fn group(&self, id: &str) -> Option<&DockGroup> {
+        self.groups.iter().find(|g| g.id.eq_ignore_ascii_case(id))
+    }
+
+    /// Adds a new, empty group to the dock after pin `at` (or at the end)
+    /// and returns its id. Groups are named "Group 1", "Group 2", ...
+    /// after `word` in the interface language.
+    pub fn new_group(&mut self, at: Option<usize>, word: &str) -> String {
+        let pin = PinnedApp::new_tile(DockTile::Group, &self.pinned);
+        let id = pin.path.clone();
+        let n = (1..).find(|n| !self.groups.iter().any(|g| g.name == format!("{word} {n}"))).unwrap_or(1);
+        self.groups.push(DockGroup { id: id.clone(), name: format!("{word} {n}"), apps: Vec::new() });
+        let at = at.map_or(self.pinned.len(), |i| (i + 1).min(self.pinned.len()));
+        self.pinned.insert(at, pin);
+        id
+    }
+
+    /// Moves the pinned app at `path` into group `id` (out of the dock's
+    /// own pins); an app not pinned is added to the group as it is.
+    pub fn add_to_group(&mut self, id: &str, app: PinnedApp) {
+        let key = app.path.to_lowercase();
+        self.pinned.retain(|p| p.path.to_lowercase() != key);
+        if let Some(g) = self.groups.iter_mut().find(|g| g.id.eq_ignore_ascii_case(id)) {
+            if !g.apps.iter().any(|a| a.path.to_lowercase() == key) {
+                g.apps.push(app);
+            }
+        }
+    }
+
+    /// Takes app `n` out of group `id` and pins it on the dock right after
+    /// the group.
+    pub fn take_from_group(&mut self, id: &str, n: usize) {
+        let Some(g) = self.groups.iter_mut().find(|g| g.id.eq_ignore_ascii_case(id)) else { return };
+        if n >= g.apps.len() {
+            return;
+        }
+        let app = g.apps.remove(n);
+        let at = self.pinned.iter().position(|p| p.path.eq_ignore_ascii_case(id)).map_or(self.pinned.len(), |i| i + 1);
+        self.pinned.insert(at, app);
+    }
+
+    /// Removes group `id` from the dock; its apps go back on the dock in
+    /// its place.
+    pub fn remove_group(&mut self, id: &str) {
+        let apps = self
+            .groups
+            .iter()
+            .position(|g| g.id.eq_ignore_ascii_case(id))
+            .map(|i| self.groups.remove(i).apps)
+            .unwrap_or_default();
+        if let Some(at) = self.pinned.iter().position(|p| p.path.eq_ignore_ascii_case(id)) {
+            self.pinned.remove(at);
+            for (k, app) in apps.into_iter().enumerate() {
+                self.pinned.insert(at + k, app);
+            }
+        }
+    }
 }
 
 impl Default for Config {
@@ -1339,6 +1421,7 @@ impl Default for Config {
                 PinnedApp { path: r"C:\Windows\explorer.exe".into(), args: None, name: Some("File Explorer".into()) },
                 PinnedApp { path: r"C:\Windows\System32\notepad.exe".into(), args: None, name: Some("Notepad".into()) },
             ],
+            groups: Vec::new(),
         }
     }
 }
@@ -1535,6 +1618,29 @@ mod tests {
         let cfg = Config::default();
         let back = Config::from_toml(&cfg.to_toml()).unwrap();
         assert_eq!(cfg, back);
+    }
+
+    #[test]
+    fn apps_move_in_and_out_of_dock_groups() {
+        let pin = |p: &str| PinnedApp { path: p.into(), args: None, name: None };
+        let mut cfg = Config { pinned: vec![pin("a.exe"), pin("b.exe"), pin("c.exe")], ..Default::default() };
+        let id = cfg.new_group(Some(0), "Group");
+        assert_eq!(cfg.pinned[1].path, id);
+        assert_eq!(cfg.group(&id).unwrap().name, "Group 1");
+        cfg.add_to_group(&id, pin("B.exe"));
+        cfg.add_to_group(&id, pin("c.exe"));
+        assert_eq!(cfg.pinned.iter().map(|p| p.path.as_str()).collect::<Vec<_>>(), vec!["a.exe", id.as_str()]);
+        assert_eq!(cfg.group(&id).unwrap().apps.len(), 2);
+        cfg.take_from_group(&id, 0);
+        assert_eq!(cfg.pinned[2].path, "B.exe");
+        // A second group gets the next name; removing one puts its apps back.
+        let other = cfg.new_group(None, "Group");
+        assert_eq!(cfg.group(&other).unwrap().name, "Group 2");
+        cfg.remove_group(&id);
+        assert!(cfg.group(&id).is_none());
+        assert!(cfg.pinned.iter().any(|p| p.path == "c.exe"));
+        let back = Config::from_toml(&cfg.to_toml()).unwrap();
+        assert_eq!(back.groups, cfg.groups);
     }
 
     #[test]

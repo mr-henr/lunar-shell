@@ -1,6 +1,7 @@
 //! Dock state, layout and input handling.
 
 use crate::previews::PreviewRequest;
+use crate::stack_panel::{Action as StackAction, Cell as StackCell, Source as StackSource};
 use crate::window::request_exit;
 use lunar_core::config::{
     self, Config, DockLayoutStyle, DockMode, DockPosition, DockShape, DockTile, Highlight, Indicator, PinnedApp,
@@ -31,10 +32,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowRect,
-    IsIconic, IsZoomed, KillTimer, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TrackPopupMenu,
-    HWND_TOPMOST, MF_GRAYED, MF_SEPARATOR, MF_STRING, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
-    SW_HIDE, SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_LEFTBUTTON, TPM_RETURNCMD, WM_APP,
+    GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowRect, IsIconic, IsZoomed, KillTimer, SetTimer,
+    SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SW_HIDE,
+    SW_SHOWNOACTIVATE, WM_APP,
 };
 use windows::UI::Composition::{
     CompositionBrush, CompositionSurfaceBrush, ContainerVisual, ImplicitAnimationCollection, SpriteVisual, Visual,
@@ -91,18 +91,33 @@ const CMD_ADD_SPACER: usize = 14;
 const CMD_ADD_SEPARATOR: usize = 15;
 const CMD_OPEN_TRASH: usize = 16;
 const CMD_EMPTY_TRASH: usize = 17;
-const CMD_FOLDER_OPEN: usize = 18;
 const CMD_ADD_WEATHER: usize = 19;
 const CMD_ADD_FOCUS: usize = 20;
-/// Folder menu entries: this plus their index.
-const CMD_FOLDER: usize = 200;
+/// A new, empty app group on the dock.
+const CMD_ADD_GROUP: usize = 21;
+/// A new group holding the app clicked.
+const CMD_NEW_GROUP_WITH: usize = 22;
+const CMD_UNGROUP: usize = 23;
+const CMD_ADD_CLOCK: usize = 24;
+/// "Add to group": this plus the group's index in the settings.
+const CMD_GROUP: usize = 600;
 /// Shows window n of the item (n up to [`CMD_WINDOW_MAX`]).
 const CMD_WINDOW: usize = 400;
 /// Closes window n of the item.
 const CMD_CLOSE_ONE: usize = 500;
 const CMD_WINDOW_MAX: usize = 50;
-/// Items listed in a pinned folder's menu.
-const FOLDER_MENU_ITEMS: usize = 20;
+/// Items shown in a folder's stack.
+const STACK_ITEMS: usize = 40;
+
+/// A stack panel the dock asks the host to open.
+pub struct StackRequest {
+    pub title: String,
+    pub source: StackSource,
+    pub cells: Vec<StackCell>,
+    pub by_name: bool,
+    pub anchor: (i32, i32),
+    pub side: DockPosition,
+}
 
 const DOT: f32 = 5.0;
 
@@ -281,6 +296,79 @@ fn folder_entries(folder: &std::path::Path, max: usize) -> Vec<(String, PathBuf)
     items.into_iter().map(|(_, name, path)| (name, path)).collect()
 }
 
+/// A group's icon: up to four of its apps' icons in a 2 × 2 grid on a
+/// soft rounded plate, like a folder of apps on a phone. Premultiplied
+/// BGRA, `size` square.
+fn group_icon(size: u32, icons: &[shell_win::icons::IconPixels], plate: (u8, u8, u8, u8)) -> Vec<u8> {
+    let n = size.max(8) as usize;
+    let mut px = vec![0u8; n * n * 4];
+    let nf = n as f32;
+    // The plate: a rounded square, antialiased at its edge.
+    let radius = nf * 0.24;
+    let (pr, pg, pb, pa) = plate;
+    for y in 0..n {
+        for x in 0..n {
+            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+            let dx = (radius - fx).max(fx - (nf - radius)).max(0.0);
+            let dy = (radius - fy).max(fy - (nf - radius)).max(0.0);
+            let d = dx.hypot(dy) - radius;
+            let a = (0.5 - d).clamp(0.0, 1.0) * pa as f32 / 255.0;
+            let pm = |c: u8| (c as f32 * a).round() as u8;
+            let o = (y * n + x) * 4;
+            px[o..o + 4].copy_from_slice(&[pm(pb), pm(pg), pm(pr), (a * 255.0).round() as u8]);
+        }
+    }
+    // The minis, scaled with a bilinear filter and laid over the plate.
+    let mini = (nf * 0.36).round() as usize;
+    let gap = nf * 0.08;
+    let start = (nf - 2.0 * mini as f32 - gap) / 2.0;
+    for (k, icon) in icons.iter().take(4).enumerate() {
+        let (w, h) = (icon.width as usize, icon.height as usize);
+        if w == 0 || h == 0 || icon.bgra.len() < w * h * 4 {
+            continue;
+        }
+        let ox = (start + (k % 2) as f32 * (mini as f32 + gap)).round() as usize;
+        let oy = (start + (k / 2) as f32 * (mini as f32 + gap)).round() as usize;
+        for y in 0..mini {
+            for x in 0..mini {
+                let sx = ((x as f32 + 0.5) * w as f32 / mini as f32 - 0.5).clamp(0.0, (w - 1) as f32);
+                let sy = ((y as f32 + 0.5) * h as f32 / mini as f32 - 0.5).clamp(0.0, (h - 1) as f32);
+                let (x0, y0) = (sx.floor() as usize, sy.floor() as usize);
+                let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
+                let (tx, ty) = (sx - x0 as f32, sy - y0 as f32);
+                let at = |xx: usize, yy: usize, c: usize| icon.bgra[(yy * w + xx) * 4 + c] as f32;
+                let mut src = [0f32; 4];
+                for (c, v) in src.iter_mut().enumerate() {
+                    let top = at(x0, y0, c) * (1.0 - tx) + at(x1, y0, c) * tx;
+                    let bottom = at(x0, y1, c) * (1.0 - tx) + at(x1, y1, c) * tx;
+                    *v = top * (1.0 - ty) + bottom * ty;
+                }
+                let (dx, dy) = (ox + x, oy + y);
+                if dx >= n || dy >= n {
+                    continue;
+                }
+                let o = (dy * n + dx) * 4;
+                let ia = src[3] / 255.0;
+                for c in 0..4 {
+                    let d = px[o + c] as f32;
+                    px[o + c] = (src[c] + d * (1.0 - ia)).round().min(255.0) as u8;
+                }
+            }
+        }
+    }
+    px
+}
+
+/// An app's icon pixels, from its path (or `shell:` name).
+fn app_pixels(path: &str) -> Option<shell_win::icons::IconPixels> {
+    let shell_item = path.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("shell:"));
+    if shell_item {
+        icons::for_shell_item(path, 64)
+    } else {
+        icons::for_path(path)
+    }
+}
+
 /// The hide and show slide lasts this many times `animation_ms`.
 const HIDE_SLIDE: f32 = 2.0;
 
@@ -341,6 +429,8 @@ pub struct LiveTiles {
     pub weather: Option<(String, String)>,
     /// The focus countdown ("24:58") while a session is under way.
     pub focus: Option<String>,
+    /// The date ("15 dez") and time ("17:54") for the clock tile.
+    pub clock: Option<(String, String)>,
 }
 
 /// Everything needed to create the visuals of a dock item.
@@ -404,6 +494,9 @@ pub struct Dock {
     preview_hover: Option<String>,
     /// Previews to show, for the app to pick up.
     preview_request: Option<PreviewRequest>,
+    stack_request: Option<StackRequest>,
+    /// Folders whose stack is sorted by name (lowercase paths), this session.
+    stacks_by_name: Vec<String>,
     /// App whose previews are on screen.
     previews_open: Option<String>,
     /// When a widened input region is surely in effect; growing waits for it.
@@ -464,9 +557,6 @@ fn edge_of(p: DockPosition) -> Edge {
     }
 }
 
-fn wide(s: &str) -> Vec<u16> {
-    shell_win::wide(s)
-}
 
 impl Dock {
     pub fn new(hwnd: HWND, comp: Rc<Composition>, cfg: Config, lang: Lang) -> Result<Self> {
@@ -527,6 +617,8 @@ impl Dock {
             icon_cache: HashMap::new(),
             live: LiveTiles::default(),
             widgets_requested: false,
+            stack_request: None,
+            stacks_by_name: Vec::new(),
             metrics: DockMetrics { icon: 48.0, spacing: 6.0, padding: 8.0, max_scale: 1.6, range: 2.5 },
             axis_len: 0.0,
             thickness: 0.0,
@@ -813,7 +905,20 @@ impl Dock {
         }
         match config::tile_of(path) {
             Some(DockTile::Spacer) => return None,
-            Some(t @ (DockTile::Weather | DockTile::Focus)) => {
+            Some(DockTile::Group) => {
+                let size = (self.metrics.icon * self.metrics.max_scale).ceil() as u32;
+                let apps = self.cfg.group(path).map(|g| g.apps.clone()).unwrap_or_default();
+                let icons: Vec<_> = apps.iter().take(4).filter_map(|a| app_pixels(&a.path)).collect();
+                let ink = crate::theme::ink(60);
+                let pixels = group_icon(size, &icons, (ink.R, ink.G, ink.B, ink.A));
+                let brush: Option<CompositionBrush> =
+                    self.comp.graphics.image_brush(size, size, &pixels, size).and_then(|b| b.cast()).ok();
+                if let Some(b) = &brush {
+                    self.icon_cache.insert(key.to_string(), b.clone());
+                }
+                return brush;
+            }
+            Some(t @ (DockTile::Weather | DockTile::Focus | DockTile::Clock)) => {
                 let brush = self.live_brush(t);
                 if let Some(b) = &brush {
                     self.icon_cache.insert(key.to_string(), b.clone());
@@ -865,14 +970,21 @@ impl Dock {
                 let (emoji, temp) = self.live.weather.clone().unwrap_or(("🌤️".into(), "—".into()));
                 (argb(255, 52, 118, 210), emoji, temp)
             }
+            DockTile::Clock => {
+                let (date, time) = self.live.clock.clone().unwrap_or_default();
+                (argb(255, 38, 40, 48), date, time)
+            }
             _ => {
                 let label = self.live.focus.clone().unwrap_or_else(|| tr(self.lang, Text::Focus).to_string());
                 (argb(255, 214, 72, 60), "🍅".to_string(), label)
             }
         };
+        // The clock's date is text, not an emoji.
+        let top_font = if tile == DockTile::Clock { LABEL_FONT } else { "Segoe UI Emoji" };
+        let top_size = if tile == DockTile::Clock { n * 0.2 } else { n * 0.34 };
         let emoji = TextStyle {
-            font: "Segoe UI Emoji",
-            size: n * 0.34,
+            font: top_font,
+            size: top_size,
             weight: Weight::Regular,
             color: argb(255, 255, 255, 255),
             max_width: n,
@@ -1031,7 +1143,9 @@ impl Dock {
                 Some(mut it) => {
                     // A running app that was just pinned keeps its name
                     // unless the settings give one.
-                    if let Some(t) = p.tile() {
+                    if let Some(g) = self.cfg.group(&p.path) {
+                        it.name = g.name.clone();
+                    } else if let Some(t) = p.tile() {
                         it.name = tile_name(t, lang);
                     } else if let Some(name) = &p.name {
                         it.name = name.clone();
@@ -1047,7 +1161,9 @@ impl Dock {
                     path: p.path.clone(),
                     args: p.args.clone(),
                     // Tiles have no name, so no label shows over them.
-                    name: if let Some(t) = p.tile() {
+                    name: if let Some(g) = self.cfg.group(&p.path) {
+                        g.name.clone()
+                    } else if let Some(t) = p.tile() {
                         tile_name(t, lang)
                     } else {
                         p.name.clone().unwrap_or_else(|| app_name(&p.path))
@@ -1885,6 +2001,8 @@ impl Dock {
     }
 
     fn save_pins(&mut self) {
+        // Group icons show their apps: draw them again.
+        self.icon_cache.retain(|k, _| config::tile_of(k) != Some(DockTile::Group));
         if let Err(e) = self.cfg.save(&config::config_path()) {
             log::error!("could not save settings: {e}");
         }
@@ -2188,6 +2306,11 @@ impl Dock {
             self.power_menu();
             return;
         }
+        if config::tile_of(&it.key) == Some(DockTile::Group) {
+            let id = it.key.clone();
+            self.request_stack(i, StackSource::Group(id));
+            return;
+        }
         if let Some(tile) = config::tile_of(&it.key) {
             self.widgets_requested = tile.is_widget();
             return;
@@ -2197,7 +2320,8 @@ impl Dock {
             return;
         }
         if !middle && it.windows.is_empty() && std::path::Path::new(&it.path).is_dir() {
-            self.folder_menu(i);
+            let folder = it.path.clone();
+            self.request_stack(i, StackSource::Folder(folder));
             return;
         }
         if middle || it.windows.is_empty() {
@@ -2231,6 +2355,8 @@ impl Dock {
                 Entry::item(CMD_ADD_SEPARATOR, glyph::ADD, t(Text::AddSeparator)),
                 Entry::item(CMD_ADD_WEATHER, glyph::ADD, t(Text::AddWeatherTile)),
                 Entry::item(CMD_ADD_FOCUS, glyph::ADD, t(Text::AddFocusTile)),
+                Entry::item(CMD_ADD_GROUP, glyph::ADD, add_group_word(lang)),
+                Entry::item(CMD_ADD_CLOCK, glyph::ADD, add_clock_word(lang)),
                 Entry::Line,
                 Entry::item(CMD_SETTINGS, glyph::SETTINGS, t(Text::LunarSettings)),
                 Entry::item(CMD_EDIT_CONFIG, glyph::EDIT, t(Text::EditSettings)),
@@ -2293,6 +2419,28 @@ impl Dock {
                     (false, false) => (glyph::PIN, Text::Pin),
                 };
                 entries.push(Entry::item(CMD_PIN, pin_glyph, t(pin_text)));
+                if config::tile_of(&it.key) == Some(DockTile::Group) {
+                    entries.push(Entry::item(CMD_UNGROUP, glyph::UNPIN, ungroup_word(lang)));
+                } else if !tile && !it.path.is_empty() {
+                    // Into an app group: one of the dock's, or a new one.
+                    let mut page: Vec<Entry> = self
+                        .cfg
+                        .groups
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, g)| self.cfg.pinned.iter().any(|p| p.path.eq_ignore_ascii_case(&g.id)))
+                        .map(|(k, g)| Entry::item(CMD_GROUP + k, glyph::FOLDER, &g.name))
+                        .collect();
+                    if !page.is_empty() {
+                        page.push(Entry::Line);
+                    }
+                    page.push(Entry::item(CMD_NEW_GROUP_WITH, glyph::ADD, new_group_word(lang)));
+                    entries.push(Entry::Page {
+                        glyph: Some(glyph::FOLDER),
+                        label: add_to_group_word(lang).to_string(),
+                        entries: page,
+                    });
+                }
                 if open > 0 {
                     let close = if open > 1 { Text::CloseAllWindows } else { Text::CloseWindow };
                     entries.push(Entry::danger(CMD_CLOSE, glyph::CLOSE, t(close)));
@@ -2312,6 +2460,8 @@ impl Dock {
                 entries.push(Entry::item(CMD_ADD_SEPARATOR, glyph::ADD, t(Text::AddSeparator)));
                 entries.push(Entry::item(CMD_ADD_WEATHER, glyph::ADD, t(Text::AddWeatherTile)));
                 entries.push(Entry::item(CMD_ADD_FOCUS, glyph::ADD, t(Text::AddFocusTile)));
+                entries.push(Entry::item(CMD_ADD_GROUP, glyph::ADD, add_group_word(lang)));
+                entries.push(Entry::item(CMD_ADD_CLOCK, glyph::ADD, add_clock_word(lang)));
                 entries.push(Entry::Line);
                 entries.push(Entry::item(CMD_SETTINGS, glyph::SETTINGS, t(Text::LunarSettings)));
                 entries.push(Entry::item(CMD_EDIT_CONFIG, glyph::EDIT, t(Text::EditSettings)));
@@ -2343,50 +2493,132 @@ impl Dock {
         }
     }
 
-    /// A pinned folder opens as a menu of its newest items, like a stack
-    /// on the macOS dock, with a way to open it in Explorer.
-    fn folder_menu(&mut self, i: usize) {
-        let folder = self.items[i].path.clone();
-        let entries = folder_entries(std::path::Path::new(&folder), FOLDER_MENU_ITEMS);
-        let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return };
-        let add = |id: usize, text: &str, flags| {
-            // "&" would underline the next letter in a menu.
-            let t = wide(&text.replace('&', "&&"));
-            unsafe {
-                let _ = AppendMenuW(menu, flags, id, windows::core::PCWSTR(t.as_ptr()));
+    /// A pinned folder or an app group opens as a stack: a panel of big
+    /// icons next to the dock icon, like the stacks of the macOS dock.
+    fn request_stack(&mut self, i: usize, source: StackSource) {
+        let (title, cells) = match &source {
+            StackSource::Folder(folder) => {
+                let by_name = self.stacks_by_name.contains(&folder.to_lowercase());
+                let mut entries = folder_entries(std::path::Path::new(folder), STACK_ITEMS);
+                if by_name {
+                    entries.sort_by_key(|(name, _)| name.to_lowercase());
+                }
+                let cells = entries
+                    .into_iter()
+                    .map(|(name, path)| StackCell { name, path: path.to_string_lossy().into_owned(), args: None })
+                    .collect();
+                (self.items[i].name.clone(), cells)
+            }
+            StackSource::Group(id) => {
+                let Some(g) = self.cfg.group(id) else { return };
+                let cells = g
+                    .apps
+                    .iter()
+                    .map(|a| StackCell {
+                        name: a.name.clone().unwrap_or_else(|| app_name(&a.path)),
+                        path: a.path.clone(),
+                        args: a.args.clone(),
+                    })
+                    .collect();
+                (g.name.clone(), cells)
             }
         };
-        if entries.is_empty() {
-            add(0, tr(self.lang, Text::EmptyFolder), MF_STRING | MF_GRAYED);
-        }
-        for (n, (name, _)) in entries.iter().enumerate() {
-            add(CMD_FOLDER + n, name, MF_STRING);
-        }
-        unsafe {
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-        }
-        add(CMD_FOLDER_OPEN, tr(self.lang, Text::OpenInExplorer), MF_STRING);
-        let mut cursor = POINT::default();
-        let cmd = unsafe {
-            let _ = GetCursorPos(&mut cursor);
-            let _ = SetForegroundWindow(self.hwnd);
-            let r = TrackPopupMenu(
-                menu,
-                TPM_RETURNCMD | TPM_LEFTBUTTON | TPM_BOTTOMALIGN,
-                cursor.x,
-                cursor.y,
-                None,
-                self.hwnd,
-                None,
-            );
-            let _ = DestroyMenu(menu);
-            r.0 as usize
+        let by_name = match &source {
+            StackSource::Folder(f) => self.stacks_by_name.contains(&f.to_lowercase()),
+            StackSource::Group(_) => false,
         };
-        if cmd == CMD_FOLDER_OPEN {
-            launch::open(&folder, None);
-        } else if let Some((_, path)) = cmd.checked_sub(CMD_FOLDER).and_then(|n| entries.get(n)) {
-            launch::open(&path.to_string_lossy(), None);
+        let Some(anchor) = self.anchor_of(i) else { return };
+        let _ = self.label.hide();
+        self.stack_request = Some(StackRequest {
+            title,
+            source,
+            cells,
+            by_name,
+            anchor,
+            side: self.cfg.dock.position,
+        });
+    }
+
+    pub fn take_stack_request(&mut self) -> Option<StackRequest> {
+        self.stack_request.take()
+    }
+
+    /// Carries out what was done in a stack panel. Returns a fresh request
+    /// when the open panel should show the change.
+    pub fn on_stack_action(&mut self, source: StackSource, action: StackAction, cell: Option<StackCell>) {
+        let reopen = |dock: &mut Self, source: StackSource| {
+            let key = match &source {
+                StackSource::Folder(f) => f.to_lowercase(),
+                StackSource::Group(g) => g.to_lowercase(),
+            };
+            if let Some(i) = dock.items.iter().position(|it| it.key == key) {
+                dock.request_stack(i, source);
+            }
+        };
+        match action {
+            StackAction::Open(_) => {
+                if let Some(c) = cell {
+                    launch::open(&c.path, c.args.as_deref());
+                }
+            }
+            StackAction::Reveal(_) => {
+                if let Some(c) = cell {
+                    launch::show_in_folder(&c.path);
+                }
+            }
+            StackAction::OpenFolder => {
+                if let StackSource::Folder(f) = &source {
+                    launch::open(f, None);
+                }
+            }
+            StackAction::SortByName(by_name) => {
+                if let StackSource::Folder(f) = &source {
+                    let key = f.to_lowercase();
+                    self.stacks_by_name.retain(|k| *k != key);
+                    if by_name {
+                        self.stacks_by_name.push(key);
+                    }
+                }
+                reopen(self, source);
+            }
+            StackAction::TakeOut(n) => {
+                if let StackSource::Group(id) = &source {
+                    log::info!("dock: took an app out of {id}");
+                    self.cfg.take_from_group(id, n);
+                    self.icon_cache.remove(&id.to_lowercase());
+                    self.save_pins();
+                }
+                reopen(self, source);
+            }
+            StackAction::Ungroup => {
+                if let StackSource::Group(id) = &source {
+                    log::info!("dock: undid {id}");
+                    self.cfg.remove_group(id);
+                    self.save_pins();
+                }
+            }
         }
+    }
+
+    /// Screen point at the far side of item `i` from the dock's edge, where
+    /// panels about it point.
+    fn anchor_of(&self, i: usize) -> Option<(i32, i32)> {
+        let shown = self.shown_layout();
+        let lay = shown.items.get(i).copied()?;
+        let mut rc = RECT::default();
+        unsafe {
+            let _ = GetWindowRect(self.hwnd, &mut rc);
+        }
+        let m = self.metrics;
+        let s = self.dpi_scale();
+        let reach = m.padding + m.icon * m.max_scale.max(lay.scale) + self.lift_px + 6.0 * s;
+        let t = self.thickness;
+        let center = lay.center.round() as i32;
+        Some(match self.cfg.dock.position {
+            DockPosition::Bottom => (rc.left + center, rc.top + (t - reach).round() as i32),
+            DockPosition::Left => (rc.left + (self.gap + reach).round() as i32, rc.top + center),
+            DockPosition::Right => (rc.left + (t - reach).round() as i32, rc.top + center),
+        })
     }
 
     /// The Windows button: the Lunar Start menu when the Windows key opens
@@ -2438,6 +2670,35 @@ impl Dock {
             (CMD_ADD_SEPARATOR, _) => self.add_tile(DockTile::Separator, target),
             (CMD_ADD_WEATHER, _) => self.add_tile(DockTile::Weather, target),
             (CMD_ADD_FOCUS, _) => self.add_tile(DockTile::Focus, target),
+            (CMD_ADD_CLOCK, _) => self.add_tile(DockTile::Clock, target),
+            (CMD_ADD_GROUP, _) => {
+                let at = target.and_then(|i| self.pin_index(i));
+                let id = self.cfg.new_group(at, group_word(self.lang));
+                log::info!("dock: added {id}");
+                self.save_pins();
+            }
+            (CMD_NEW_GROUP_WITH, Some(i)) => {
+                let at = self.pin_index(i);
+                let id = self.cfg.new_group(at, group_word(self.lang));
+                let app = self.pin_of(i);
+                self.cfg.add_to_group(&id, app);
+                log::info!("dock: added {id} with an app");
+                self.save_pins();
+            }
+            (CMD_UNGROUP, Some(i)) => {
+                let id = self.items[i].key.clone();
+                self.cfg.remove_group(&id);
+                self.save_pins();
+            }
+            (c, Some(i)) if (CMD_GROUP..CMD_GROUP + 100).contains(&c) => {
+                if let Some(id) = self.cfg.groups.get(c - CMD_GROUP).map(|g| g.id.clone()) {
+                    let app = self.pin_of(i);
+                    self.cfg.add_to_group(&id, app);
+                    self.icon_cache.remove(&id.to_lowercase());
+                    log::info!("dock: moved an app into {id}");
+                    self.save_pins();
+                }
+            }
             (CMD_EDIT_CONFIG, _) => {
                 launch::open(&config::config_path().to_string_lossy(), None);
             }
@@ -2531,12 +2792,30 @@ impl Dock {
         self.save_pins();
     }
 
+    /// Index in the pinned list of dock item `i`, if it is pinned.
+    fn pin_index(&self, i: usize) -> Option<usize> {
+        let key = &self.items.get(i)?.key;
+        self.cfg.pinned.iter().position(|p| p.path.to_lowercase() == *key)
+    }
+
+    /// Dock item `i` as a pin: its settings entry, or a new one for an app
+    /// that is only running.
+    fn pin_of(&self, i: usize) -> PinnedApp {
+        let it = &self.items[i];
+        self.pin_index(i)
+            .map(|n| self.cfg.pinned[n].clone())
+            .unwrap_or_else(|| PinnedApp { path: it.path.clone(), args: it.args.clone(), name: Some(it.name.clone()) })
+    }
+
     fn toggle_pin(&mut self, i: usize) {
         let it = &self.items[i];
         if it.key == POWER_KEY || it.key == TRASH_KEY {
             return;
         }
-        if it.pinned {
+        if config::tile_of(&it.key) == Some(DockTile::Group) {
+            let id = it.key.clone();
+            self.cfg.remove_group(&id);
+        } else if it.pinned {
             let key = it.key.clone();
             self.cfg.pinned.retain(|p| p.path.to_lowercase() != key);
         } else if !it.path.is_empty() {
@@ -2955,13 +3234,71 @@ fn tile_name(tile: DockTile, lang: Lang) -> String {
     match tile {
         DockTile::Weather => tr(lang, Text::Weather).to_string(),
         DockTile::Focus => tr(lang, Text::Focus).to_string(),
+        DockTile::Group => group_word(lang).to_string(),
+        DockTile::Clock => match lang {
+            Lang::PtBr => "Relógio".to_string(),
+            _ => "Clock".to_string(),
+        },
         _ => String::new(),
+    }
+}
+
+fn group_word(lang: Lang) -> &'static str {
+    match lang {
+        Lang::PtBr => "Grupo",
+        _ => "Group",
+    }
+}
+
+fn add_clock_word(lang: Lang) -> &'static str {
+    match lang {
+        Lang::PtBr => "Adicionar relógio",
+        _ => "Add a clock",
+    }
+}
+
+fn add_group_word(lang: Lang) -> &'static str {
+    match lang {
+        Lang::PtBr => "Adicionar grupo de apps",
+        _ => "Add an app group",
+    }
+}
+
+fn new_group_word(lang: Lang) -> &'static str {
+    match lang {
+        Lang::PtBr => "Novo grupo",
+        _ => "New group",
+    }
+}
+
+fn add_to_group_word(lang: Lang) -> &'static str {
+    match lang {
+        Lang::PtBr => "Adicionar ao grupo",
+        _ => "Add to group",
+    }
+}
+
+fn ungroup_word(lang: Lang) -> &'static str {
+    match lang {
+        Lang::PtBr => "Desfazer grupo",
+        _ => "Ungroup",
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn group_icon_draws_a_plate_and_minis() {
+        let red = shell_win::icons::IconPixels { width: 2, height: 2, bgra: [0, 0, 255, 255].repeat(4) };
+        let px = group_icon(40, &[red], (255, 255, 255, 60));
+        assert_eq!(px.len(), 40 * 40 * 4);
+        // Corner outside the plate: clear. Middle of the first mini: red.
+        assert_eq!(&px[0..4], &[0, 0, 0, 0]);
+        let o = (10 * 40 + 10) * 4;
+        assert_eq!(&px[o..o + 4], &[0, 0, 255, 255]);
+    }
 
     #[test]
     fn ease_in_out_starts_and_ends_gently() {

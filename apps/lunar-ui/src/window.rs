@@ -57,6 +57,7 @@ const CLASS_WIDGETS: PCWSTR = w!("LunarShell.Widgets");
 const CLASS_PREVIEWS: PCWSTR = w!("LunarShell.Previews");
 const CLASS_NOTICES: PCWSTR = w!("LunarShell.Notices");
 const CLASS_TRAY_PANEL: PCWSTR = w!("LunarShell.TrayIcons");
+const CLASS_STACK: PCWSTR = w!("LunarShell.Stack");
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
@@ -251,6 +252,7 @@ struct App {
     notices: NoticePanel,
     /// Where each tray icon goes, from the drawer arrow's right click.
     tray_panel: crate::tray_panel::TrayPanel,
+    stack: crate::stack_panel::StackPanel,
     /// Notification counts last seen, to refresh the open list on a change.
     notice_counts: Vec<(String, u32)>,
     /// Do Not Disturb and game state last seen.
@@ -271,6 +273,9 @@ struct App {
     notices_refresh: bool,
     /// When the top bar last got the weather and the next event.
     bar_fed: std::time::Instant,
+    /// The stack panel acted: the dock's next stack request refreshes it
+    /// rather than closing it.
+    stack_refresh: bool,
     /// A panel (notifications, tray icons, settings, widgets) was open at
     /// the last check; once all close, memory is handed back.
     panels_open: bool,
@@ -309,6 +314,10 @@ impl App {
             if hwnd != self.tray_panel.hwnd() && !topbar {
                 self.tray_panel.hide();
             }
+            // The dock toggles its stacks itself.
+            if hwnd != self.stack.hwnd() && hwnd != self.dock.hwnd() {
+                self.stack.hide();
+            }
         }
         let result = if hwnd == self.dock.hwnd() {
             self.dock_message(msg, wparam, lparam)
@@ -341,6 +350,8 @@ impl App {
             self.widgets.handle(msg, wparam, lparam)
         } else if hwnd == self.tray_panel.hwnd() {
             self.tray_panel.handle(msg, wparam, lparam)
+        } else if hwnd == self.stack.hwnd() {
+            self.stack.handle(msg, wparam, lparam)
         } else if hwnd == self.notices.hwnd() {
             if display {
                 self.notices.on_display_change();
@@ -482,6 +493,22 @@ impl App {
         if let Some(request) = self.dock.take_preview_request() {
             self.previews.show(request);
         }
+        if let Some(r) = self.dock.take_stack_request() {
+            // A second click on the same icon closes its stack; a change made
+            // in the open stack shows at once.
+            let refresh = self.stack_refresh;
+            if self.stack.source() == Some(&r.source) && !refresh {
+                self.stack.hide();
+            } else {
+                self.previews.hide();
+                self.stack.show(r.title, r.source, r.cells, r.by_name, r.anchor, r.side);
+            }
+        }
+        self.stack_refresh = false;
+        for (source, action, cell) in self.stack.take_actions() {
+            self.stack_refresh = true;
+            self.dock.on_stack_action(source, action, cell);
+        }
         let hovering = self.previews.key().is_some_and(|k| self.dock.hovered_app() == Some(k));
         self.previews.keep_alive(hovering && !fullscreen);
         self.dock.set_previews_open(self.previews.key().map(String::from));
@@ -577,7 +604,12 @@ impl App {
             }
             self.reload();
         }
-        self.dock.set_live(self.widgets.dock_live());
+        let mut live = self.widgets.dock_live();
+        live.clock = Some((
+            shell_win::sysinfo::date_picture("d MMM"),
+            shell_win::sysinfo::time_picture(self.cfg.topbar.time_picture()),
+        ));
+        self.dock.set_live(live);
         if self.dock.take_widgets_request() {
             self.toggle_widgets();
         }
@@ -816,6 +848,7 @@ impl App {
     fn check_memory(&mut self) {
         let open = self.notices.is_visible()
             || self.tray_panel.is_visible()
+            || self.stack.is_visible()
             || self.settings.is_visible()
             || self.widgets.is_visible();
         if self.panels_open && !open {
@@ -917,6 +950,7 @@ impl App {
         self.controls.set_lang(lang);
         self.notices.set_lang(lang);
         self.tray_panel.set_lang(lang);
+        self.stack.set_lang(lang);
         if let Some(radial) = self.radial.as_mut() {
             radial.apply_config(cfg.converter.clone(), lang);
         }
@@ -1118,6 +1152,7 @@ pub fn run() -> Result<i32> {
         CLASS_PREVIEWS,
         CLASS_NOTICES,
         CLASS_TRAY_PANEL,
+        CLASS_STACK,
         CLASS_SETTINGS,
     ] {
         register_class(class)?;
@@ -1155,6 +1190,8 @@ pub fn run() -> Result<i32> {
     let notices = NoticePanel::new(notices_hwnd, comp.clone(), lang)?;
     let tray_panel_hwnd = create_window(CLASS_TRAY_PANEL, w!("Lunar Tray Icons"), launcher_ex)?;
     let tray_panel = crate::tray_panel::TrayPanel::new(tray_panel_hwnd, comp.clone(), lang)?;
+    let stack_hwnd = create_window(CLASS_STACK, w!("Lunar Stack"), launcher_ex)?;
+    let stack = crate::stack_panel::StackPanel::new(stack_hwnd, comp.clone(), lang)?;
 
     let radial = create_radial(&comp, &cfg, lang);
     let wallpaper = if cfg.wallpaper.enabled { start_wallpaper() } else { None };
@@ -1193,6 +1230,8 @@ pub fn run() -> Result<i32> {
         previews,
         notices,
         tray_panel,
+        stack,
+        stack_refresh: false,
         notice_counts: Vec::new(),
         quiet: shell_win::focus::Quiet::default(),
         background: false,

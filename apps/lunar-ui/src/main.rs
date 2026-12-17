@@ -39,6 +39,7 @@ mod theme;
 #[cfg(windows)]
 mod topbar;
 #[cfg(windows)]
+mod stack_panel;
 mod tray_panel;
 #[cfg(windows)]
 mod wallpaper;

@@ -3149,7 +3149,7 @@ impl Widgets {
             (emoji.to_string(), format!("{:.0}°", wx.temperature))
         });
         let focus = (!self.pomodoro.untouched()).then(|| clock(self.pomodoro.remaining(self.now())));
-        crate::dock::LiveTiles { weather, focus }
+        crate::dock::LiveTiles { weather, focus, clock: None }
     }
 
     /// Where the dock is now (screen coordinates).

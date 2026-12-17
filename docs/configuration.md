@@ -494,9 +494,12 @@ path = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
 name = "Chrome"
 ```
 
-A pinned folder (drop one from Explorer onto the dock) opens as a menu of
-its 20 newest items, like a stack on the macOS dock; the last entry opens
-the folder in File Explorer, and a middle click opens it directly.
+A pinned folder (drop one from Explorer onto the dock) opens as a stack,
+like on the macOS dock: a glass panel beside the icon with its 40 newest
+items as big icons (pictures show a thumbnail). A click opens an item; a
+right click offers **Show in folder**. The header sorts the stack by date or
+by name and opens the folder in File Explorer; a middle click on the dock
+icon opens the folder directly.
 
 Spaces and separators group the dock's apps, as on a KDE panel or the macOS
 dock. Right-click the dock and pick **Add a space** or **Add a separator**:
@@ -517,3 +520,30 @@ Two small widgets can sit on the dock the same way: **Add the weather
 widget** (the weather emoji and temperature now, `lunar:weather:N`) and
 **Add the focus widget** (a tomato, and the focus countdown while a session
 is under way, `lunar:focus:N`). A click on either opens the widgets panel.
+**Add a clock** shows the date and time (`lunar:clock:N`).
+
+### App groups
+
+An app group keeps several apps under one dock icon, which shows up to four
+of their icons; a click opens them in a small dock of their own (the same
+panel as a folder stack). Right-click an app on the dock and pick **Add to
+group** and a group, or **New group** to start one with it; **Add an app
+group** in the dock menu adds an empty one. In the group's panel, right-click
+an app and pick **Take out of the group** to put it back on the dock;
+**Ungroup** (in the panel or the icon's menu) puts all of them back.
+
+Groups are pins with a `lunar:group:N` path, and their apps are listed in
+`[[groups]]`, named "Group 1", "Group 2", ... (change `name` to rename one):
+
+```toml
+[[pinned]]
+path = "lunar:group:3"
+
+[[groups]]
+id = "lunar:group:3"
+name = "Games"
+
+[[groups.apps]]
+path = 'C:\Program Files (x86)\Steam\steam.exe'
+name = "Steam"
+```

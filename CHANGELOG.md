@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Folder stacks on the dock: a pinned folder opens a glass panel beside its icon with its newest items as big icons and thumbnails, sorted by date or name, with "Show in folder" on a right click.
+- App groups on the dock (`[[groups]]`): several apps under one icon that shows four of them, opened as a small dock of their own. "Add to group" in an app's menu, "Take out of the group" and "Ungroup" in the group.
+- A clock tile for the dock (`lunar:clock:N`), next to the weather and focus widgets.
 - Notifications on the island have a × in the corner: it dismisses the notification without opening the app that sent it.
 - Join items to the clock (`[topbar] clock_with`): weather, the next event, world clocks or any other item show right after the time as one group, and with `clock_with_hover` they appear only while the mouse is over the clock. In Settings, an item's menu has "Join to the clock".
 - `clocks` top bar item: the World clocks widget's cities with their time.
