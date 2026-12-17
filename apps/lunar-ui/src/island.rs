@@ -51,6 +51,8 @@ const TIMER_VOLUME: usize = 33;
 const TIMER_NOTIFY: usize = 34;
 /// Moves the progress bar and the lyrics while the card is open.
 const TIMER_PROGRESS: usize = 35;
+/// Redraws the running stopwatch every second.
+const TIMER_STOPWATCH: usize = 36;
 const PROGRESS_MS: u32 = 150;
 /// Lyrics kept in memory (the disk cache keeps everything).
 const LYRICS_MEMORY: usize = 32;
@@ -98,6 +100,23 @@ enum Mode {
     Expanded,
     Volume,
     Notification,
+    /// The stopwatch, a reminder coming up or files on the shelf, while
+    /// nothing plays.
+    Activity,
+}
+
+/// One part of the activity pill.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Activity {
+    Stopwatch,
+    Reminder,
+    Shelf,
+}
+
+struct ActivityLayer {
+    root: ContainerVisual,
+    /// Icon and text of each part.
+    parts: Vec<(SpriteVisual, SpriteVisual)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -172,6 +191,18 @@ pub struct Island {
     expanded: ExpandedLayer,
     volume_layer: VolumeLayer,
     notify_layer: NotifyLayer,
+    activity_layer: ActivityLayer,
+    stopwatch: lunar_core::stopwatch::Stopwatch,
+    /// The stopwatch's clock starts here.
+    epoch: Instant,
+    shelf_count: usize,
+    /// The next reminder, when it is due soon ("Dentista · 5 min").
+    reminder: Option<String>,
+    activity_w: f32,
+    /// Parts of the activity pill, from x to x in plate coordinates.
+    activity_hits: Vec<(f32, f32, Activity)>,
+    shelf_requested: bool,
+    widgets_requested: bool,
     notifications: Option<NotificationService>,
     /// Notifications waiting to be shown; the first one is on screen.
     toasts: std::collections::VecDeque<Toast>,
@@ -321,6 +352,13 @@ impl Island {
             root,
         };
 
+        let root = layer(&glass.visual)?;
+        let mut parts = Vec::new();
+        for _ in 0..3 {
+            parts.push((sprite(&root)?, sprite(&root)?));
+        }
+        let activity_layer = ActivityLayer { root, parts };
+
         let mut island = Self {
             hwnd,
             comp: comp.clone(),
@@ -332,6 +370,15 @@ impl Island {
             expanded,
             volume_layer,
             notify_layer,
+            activity_layer,
+            stopwatch: Default::default(),
+            epoch: Instant::now(),
+            shelf_count: 0,
+            reminder: None,
+            activity_w: 0.0,
+            activity_hits: Vec::new(),
+            shelf_requested: false,
+            widgets_requested: false,
             notifications: None,
             toasts: std::collections::VecDeque::new(),
             media_service: None,
@@ -479,9 +526,15 @@ impl Island {
             Mode::Volume
         } else if has_media {
             Mode::Compact
+        } else if self.has_activity() {
+            Mode::Activity
         } else {
             Mode::Hidden
         }
+    }
+
+    fn has_activity(&self) -> bool {
+        self.stopwatch.is_on() || self.reminder.is_some() || self.shelf_count > 0
     }
 
     /// Size of the plate for `mode`, in pixels.
@@ -493,6 +546,7 @@ impl Island {
             Mode::Volume => (VOLUME_W * s, self.compact_height() * s),
             Mode::Notification => (self.cfg.expanded_width * s, NOTIFY_H * s),
             Mode::Expanded => (self.cfg.expanded_width * s, self.card_height() * s),
+            Mode::Activity => (self.activity_w, self.compact_height() * s),
         }
     }
 
@@ -525,6 +579,9 @@ impl Island {
 
     fn try_apply(&mut self, previous: Mode) -> Result<()> {
         let s = self.scale;
+        if self.mode == Mode::Activity {
+            self.render_activity()?;
+        }
         let (w, h) = self.plate_size(self.mode);
         let x = ((self.win_w - w) / 2.0).round();
         let y = (self.top() * s).round();
@@ -540,6 +597,7 @@ impl Island {
         self.expanded.root.SetOpacity(if self.mode == Mode::Expanded { 1.0 } else { 0.0 })?;
         self.volume_layer.root.SetOpacity(if self.mode == Mode::Volume { 1.0 } else { 0.0 })?;
         self.notify_layer.root.SetOpacity(if self.mode == Mode::Notification { 1.0 } else { 0.0 })?;
+        self.activity_layer.root.SetOpacity(if self.mode == Mode::Activity { 1.0 } else { 0.0 })?;
         self.set_bars_playing(self.mode == Mode::Compact && self.media.as_ref().is_some_and(|m| m.playing))?;
         if self.mode == Mode::Expanded {
             self.ensure_lyrics();
@@ -1132,6 +1190,10 @@ impl Island {
     }
 
     fn on_click(&mut self, x: f32, y: f32) {
+        if self.mode == Mode::Activity {
+            self.activity_click(x, false);
+            return;
+        }
         if self.mode == Mode::Notification {
             // The × dismisses it without opening the sender.
             let s = self.scale;
@@ -1447,7 +1509,192 @@ impl Island {
     /// Width in pixels of the pill while it shows what is playing (also
     /// while its card is open, so the bar does not move with it).
     pub fn media_width(&self) -> Option<f32> {
-        matches!(self.mode, Mode::Compact | Mode::Expanded).then_some(self.compact_w)
+        match self.mode {
+            Mode::Compact | Mode::Expanded => Some(self.compact_w),
+            Mode::Activity => Some(self.activity_w),
+            _ => None,
+        }
+    }
+
+    // ---------------------------------------------------------- activities
+
+    fn now_ms(&self) -> u64 {
+        self.epoch.elapsed().as_millis() as u64
+    }
+
+    /// Lays out the activity pill: the stopwatch, a reminder coming up and
+    /// the files on the shelf, each an icon and a short text.
+    fn render_activity(&mut self) -> Result<()> {
+        let s = self.scale;
+        let h = self.compact_height() * s;
+        let lang = self.lang;
+        let mut parts: Vec<(Activity, char, String, u8)> = Vec::new();
+        if self.stopwatch.is_on() {
+            let running = self.stopwatch.running();
+            let text = lunar_core::stopwatch::format(self.stopwatch.elapsed_ms(self.now_ms()));
+            let glyph = if running { '\u{E916}' } else { '\u{E769}' };
+            parts.push((Activity::Stopwatch, glyph, text, if running { 245 } else { 170 }));
+        }
+        if let Some(r) = &self.reminder {
+            parts.push((Activity::Reminder, '\u{EA8F}', r.clone(), 240));
+        }
+        if self.shelf_count > 0 {
+            let text = match (lang, self.shelf_count) {
+                (Lang::PtBr, 1) => "1 arquivo".to_string(),
+                (Lang::PtBr, n) => format!("{n} arquivos"),
+                (_, 1) => "1 file".to_string(),
+                (_, n) => format!("{n} files"),
+            };
+            parts.push((Activity::Shelf, '\u{E8B7}', text, 240));
+        }
+        let pad = 14.0 * s;
+        let gap = 16.0 * s;
+        let mut x = pad;
+        self.activity_hits.clear();
+        for (k, (icon, text)) in self.activity_layer.parts.iter().enumerate() {
+            let Some((what, glyph, label, alpha)) = parts.get(k) else {
+                icon.SetOpacity(0.0)?;
+                text.SetOpacity(0.0)?;
+                continue;
+            };
+            let (gw, gh) =
+                self.text(icon, &glyph.to_string(), Style(ICON_FONT, 11.5, Weight::Regular, *alpha), 40.0 * s)?;
+            let (tw, th) = self.text(text, label, Style(TEXT_FONT, 12.0, Weight::SemiBold, *alpha), 220.0 * s)?;
+            icon.SetOffset(Vector3 { x: x.round(), y: ((h - gh) / 2.0).round(), z: 0.0 })?;
+            text.SetOffset(Vector3 { x: (x + gw + 6.0 * s).round(), y: ((h - th) / 2.0).round(), z: 0.0 })?;
+            icon.SetOpacity(1.0)?;
+            text.SetOpacity(1.0)?;
+            let end = x + gw + 6.0 * s + tw;
+            self.activity_hits.push((x - gap / 2.0, end + gap / 2.0, *what));
+            x = end + gap;
+        }
+        self.activity_w = (x - gap + pad).max(h);
+        Ok(())
+    }
+
+    /// Redraws the pill after a change, and resizes it when it grows.
+    fn activity_changed(&mut self) {
+        unsafe {
+            if self.stopwatch.running() {
+                SetTimer(Some(self.hwnd), TIMER_STOPWATCH, 1000, None);
+            } else {
+                let _ = KillTimer(Some(self.hwnd), TIMER_STOPWATCH);
+            }
+        }
+        if self.mode == Mode::Activity {
+            let before = self.activity_w;
+            if let Err(e) = self.render_activity() {
+                log::warn!("island activity: {e}");
+            }
+            if (self.activity_w - before).abs() > 0.5 {
+                self.apply_mode(true);
+            }
+        } else {
+            self.apply_mode(false);
+        }
+    }
+
+    /// Starts the stopwatch from zero (or resumes it).
+    pub fn start_stopwatch(&mut self) {
+        let now = self.now_ms();
+        self.stopwatch.start(now);
+        log::info!("island: stopwatch started");
+        self.activity_changed();
+    }
+
+    pub fn stopwatch_on(&self) -> bool {
+        self.stopwatch.is_on()
+    }
+
+    /// Stops the stopwatch and puts it away.
+    pub fn reset_stopwatch(&mut self) {
+        self.stopwatch.reset();
+        self.activity_changed();
+    }
+
+    /// How many files wait on the shelf.
+    pub fn set_shelf_count(&mut self, n: usize) {
+        if n != self.shelf_count {
+            self.shelf_count = n;
+            self.activity_changed();
+        }
+    }
+
+    /// The reminder coming up, shown while nothing plays.
+    pub fn set_reminder(&mut self, reminder: Option<String>) {
+        if reminder != self.reminder {
+            self.reminder = reminder;
+            self.activity_changed();
+        }
+    }
+
+    /// The pill's shelf part was clicked: the host opens the shelf.
+    pub fn take_shelf_request(&mut self) -> bool {
+        std::mem::take(&mut self.shelf_requested)
+    }
+
+    pub fn take_widgets_request(&mut self) -> bool {
+        std::mem::take(&mut self.widgets_requested)
+    }
+
+    /// Screen point under the middle of the island, where the shelf opens.
+    pub fn shelf_anchor(&self) -> (i32, i32) {
+        let mut r = windows::Win32::Foundation::RECT::default();
+        unsafe {
+            let _ = GetWindowRect(self.hwnd, &mut r);
+        }
+        let (x, y, w, h) = self.plate;
+        (r.left + (x + w / 2.0) as i32, r.top + (y + h) as i32)
+    }
+
+    fn activity_at(&self, x: f32) -> Option<Activity> {
+        let px = x - self.plate.0;
+        self.activity_hits.iter().find(|(a, b, _)| px >= *a && px <= *b).map(|h| h.2)
+    }
+
+    fn activity_click(&mut self, x: f32, right: bool) {
+        let Some(what) = self.activity_at(x) else { return };
+        match (what, right) {
+            (Activity::Stopwatch, false) => {
+                let now = self.now_ms();
+                self.stopwatch.toggle(now);
+                self.activity_changed();
+            }
+            (Activity::Stopwatch, true) => self.stopwatch_menu(),
+            (Activity::Reminder, _) => self.widgets_requested = true,
+            (Activity::Shelf, _) => self.shelf_requested = true,
+        }
+    }
+
+    fn stopwatch_menu(&mut self) {
+        use crate::menu::{Entry, Side};
+        let lang = self.lang;
+        let pause =
+            if self.stopwatch.running() { words(lang, "Pause", "Pausar") } else { words(lang, "Resume", "Continuar") };
+        let entries = vec![
+            Entry::item(1, '\u{E769}', pause),
+            Entry::item(2, '\u{E72C}', words(lang, "Restart from zero", "Recomeçar do zero")),
+            Entry::Line,
+            Entry::danger(3, '\u{E71A}', words(lang, "Stop and hide", "Parar e esconder")),
+        ];
+        let mut pt = POINT::default();
+        unsafe {
+            let _ = GetCursorPos(&mut pt);
+        }
+        // Under the bar, beside the pointer (as the bar's own menus open).
+        let work = shell_win::monitors::chosen().work;
+        let at = POINT { x: pt.x + 150, y: work.top };
+        let now = self.now_ms();
+        match crate::menu::show(&self.comp, entries, at, Side::Left, work) {
+            Some(1) => self.stopwatch.toggle(now),
+            Some(2) => {
+                self.stopwatch.reset();
+                self.stopwatch.start(now);
+            }
+            Some(3) => self.stopwatch.reset(),
+            _ => return,
+        }
+        self.activity_changed();
     }
 
     pub fn media(&self) -> Option<&MediaInfo> {
@@ -1552,6 +1799,10 @@ impl Island {
                 let event = *unsafe { Box::from_raw(lparam.0 as *mut Event) };
                 self.on_notification(event);
             }
+            WM_RBUTTONUP if self.mode == Mode::Activity => {
+                let x = (lparam.0 & 0xFFFF) as u16 as i16 as f32;
+                self.activity_click(x, true);
+            }
             WM_RBUTTONUP if self.mode == Mode::Notification => {
                 // Right click: dismiss without opening.
                 if let Some(t) = self.toasts.pop_front() {
@@ -1577,6 +1828,13 @@ impl Island {
             WM_TIMER => match wparam.0 {
                 TIMER_POLL => self.poll(),
                 TIMER_PROGRESS => self.update_progress(),
+                TIMER_STOPWATCH => {
+                    if self.mode == Mode::Activity {
+                        if let Err(e) = self.render_activity() {
+                            log::warn!("island activity: {e}");
+                        }
+                    }
+                }
                 TIMER_EXPAND => {
                     unsafe {
                         let _ = KillTimer(Some(self.hwnd), TIMER_EXPAND);
@@ -1616,7 +1874,9 @@ impl Island {
 
     pub fn shutdown(&mut self) {
         unsafe {
-            for t in [TIMER_POLL, TIMER_EXPAND, TIMER_SETTLE, TIMER_VOLUME, TIMER_NOTIFY, TIMER_PROGRESS] {
+            for t in
+                [TIMER_POLL, TIMER_EXPAND, TIMER_SETTLE, TIMER_VOLUME, TIMER_NOTIFY, TIMER_PROGRESS, TIMER_STOPWATCH]
+            {
                 let _ = KillTimer(Some(self.hwnd), t);
             }
         }

@@ -183,9 +183,50 @@ pub fn days_left(at: i64, now: Now) -> i64 {
     at.div_euclid(1440) - days_from_civil(now.0, now.1, now.2)
 }
 
+/// The timed reminder due within `window` minutes of `now` (minutes since
+/// 1970), soonest first, for the island: its text and the minutes left.
+/// All-day countdowns and reminders already past are left out.
+pub fn upcoming(list: &[Reminder], now: i64, window: i64) -> Option<(&str, i64)> {
+    list.iter()
+        .filter(|r| !r.all_day && r.at >= now && r.at - now <= window)
+        .min_by_key(|r| r.at)
+        .map(|r| (r.text.as_str(), r.at - now))
+}
+
+/// The island's reminder label, such as "Dentista · 5 min" or
+/// "Dentista · agora".
+pub fn island_label(text: &str, left: i64, now_word: &str, max_chars: usize) -> String {
+    let mut name: String = text.chars().take(max_chars).collect();
+    if text.chars().count() > max_chars {
+        name.push('…');
+    }
+    if left <= 0 {
+        format!("{name} · {now_word}")
+    } else {
+        format!("{name} · {left} min")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_island_shows_the_next_timed_reminder() {
+        let r = |id, text: &str, at, all_day| Reminder { id, text: text.into(), at, all_day, fired: false };
+        let now = at(2026, 12, 10, 14, 0);
+        let list = vec![
+            r(1, "Later", now + 40, false),
+            r(2, "Dentista", now + 5, false),
+            r(3, "Trip", now + 3, true),
+            r(4, "Past", now - 1, false),
+        ];
+        assert_eq!(upcoming(&list, now, 15), Some(("Dentista", 5)));
+        assert_eq!(upcoming(&list[..1], now, 15), None);
+        assert_eq!(island_label("Dentista", 5, "agora", 20), "Dentista · 5 min");
+        assert_eq!(island_label("Dentista", 0, "agora", 20), "Dentista · agora");
+        assert_eq!(island_label("Consulta longa", 2, "now", 8), "Consulta… · 2 min");
+    }
 
     const NOW: Now = (2026, 12, 10, 14, 0);
 

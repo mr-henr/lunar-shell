@@ -20,7 +20,7 @@ use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetForegroundWindow, KillTimer, SetTimer, SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE,
-    SW_HIDE, SW_SHOW, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP, WM_TIMER,
+    SW_HIDE, SW_SHOW, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP, WM_TIMER,
 };
 use windows::UI::Composition::CompositionSurfaceBrush;
 
@@ -52,6 +52,27 @@ pub enum Source {
     Folder(String),
     /// A group of apps, by its pin id (`lunar:group:N`).
     Group(String),
+    /// The island's file shelf.
+    Shelf,
+}
+
+/// Where the panel opens from its anchor point.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Above,
+    Below,
+    Right,
+    Left,
+}
+
+impl From<DockPosition> for Side {
+    fn from(p: DockPosition) -> Self {
+        match p {
+            DockPosition::Bottom => Side::Above,
+            DockPosition::Left => Side::Right,
+            DockPosition::Right => Side::Left,
+        }
+    }
 }
 
 /// One icon of the grid.
@@ -77,6 +98,14 @@ pub enum Action {
     TakeOut(usize),
     /// Undo the group: its apps go back onto the dock.
     Ungroup,
+    /// Put the cell's file on the clipboard, to paste in a folder.
+    Copy(usize),
+    /// Every shelf file on the clipboard.
+    CopyAll,
+    /// Take file `n` off the shelf.
+    Remove(usize),
+    /// Empty the shelf.
+    Clear,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -85,6 +114,8 @@ enum Hit {
     Explorer,
     Sort,
     Ungroup,
+    CopyAll,
+    Clear,
 }
 
 fn words(lang: Lang, en: &'static str, pt: &'static str) -> &'static str {
@@ -114,7 +145,7 @@ pub struct StackPanel {
     /// Screen point the panel points at (the dock icon's far side) and the
     /// dock's edge.
     anchor: (i32, i32),
-    side: DockPosition,
+    side: Side,
     width: f32,
     height: f32,
     window_h: f32,
@@ -127,6 +158,8 @@ pub struct StackPanel {
     had_focus: bool,
     /// A context menu of the panel is open: focus moving to it is fine.
     in_menu: bool,
+    /// A cell pressed and where, until released or dragged out.
+    press: Option<(usize, f32, f32)>,
     actions: Vec<(Source, Action, Option<Cell>)>,
 }
 
@@ -156,7 +189,8 @@ impl StackPanel {
             hover: None,
             tracking: false,
             anchor: (0, 0),
-            side: DockPosition::Bottom,
+            side: Side::Above,
+            press: None,
             width: 0.0,
             height: 0.0,
             window_h: 0.0,
@@ -201,7 +235,7 @@ impl StackPanel {
         by_name: bool,
         more: usize,
         anchor: (i32, i32),
-        side: DockPosition,
+        side: Side,
     ) {
         self.more = more;
         let same = self.visible && self.source == source;
@@ -286,9 +320,10 @@ impl StackPanel {
         let (ax, ay) = self.anchor;
         let gap = (8.0 * s) as i32;
         let (x, y) = match self.side {
-            DockPosition::Bottom => (ax - w / 2, ay - gap - h),
-            DockPosition::Left => (ax + gap, ay - h / 2),
-            DockPosition::Right => (ax - gap - w, ay - h / 2),
+            Side::Above => (ax - w / 2, ay - gap - h),
+            Side::Below => (ax - w / 2, ay + gap),
+            Side::Right => (ax + gap, ay - h / 2),
+            Side::Left => (ax - gap - w, ay - h / 2),
         };
         let x = x.clamp(work.left + margin, (work.right - margin - w).max(work.left + margin));
         let y = y.clamp(work.top + margin, (work.bottom - margin - h).max(work.top + margin));
@@ -362,6 +397,12 @@ impl StackPanel {
                 right = self.button(words(lang, "Ungroup", "Desfazer grupo"), '\u{E8C6}', right, by, Hit::Ungroup)?
                     - 6.0 * s;
             }
+            Source::Shelf if n > 0 => {
+                right = self.button(words(lang, "Clear", "Limpar"), '\u{E74D}', right, by, Hit::Clear)? - 6.0 * s;
+                right =
+                    self.button(words(lang, "Copy all", "Copiar tudo"), '\u{E8C8}', right, by, Hit::CopyAll)? - 6.0 * s;
+            }
+            Source::Shelf => {}
         }
         let title_w = (right - pad - 8.0 * s).max(60.0 * s);
         let (_, th) =
@@ -378,6 +419,11 @@ impl StackPanel {
                     lang,
                     "Empty group. Right-click an app on the dock and choose \"Add to group\".",
                     "Grupo vazio. Clique com o botão direito num app da dock e escolha \"Adicionar ao grupo\".",
+                ),
+                Source::Shelf => words(
+                    lang,
+                    "The shelf is empty. Drag files onto the top bar to keep them here, then drag them out wherever you need them.",
+                    "A prateleira está vazia. Arraste arquivos para a barra superior para guardá-los aqui e depois arraste-os para onde precisar.",
                 ),
             };
             let (_, eh) = self.canvas.text_box(
@@ -491,6 +537,11 @@ impl StackPanel {
                 self.act(Action::Ungroup, None);
                 self.hide();
             }
+            Some(Hit::CopyAll) => self.act(Action::CopyAll, None),
+            Some(Hit::Clear) => {
+                self.act(Action::Clear, None);
+                self.hide();
+            }
             None => {}
         }
     }
@@ -517,6 +568,11 @@ impl StackPanel {
             Source::Group(_) => {
                 entries.push(Entry::item(3, glyph::UNPIN, words(lang, "Take out of the group", "Tirar do grupo")))
             }
+            Source::Shelf => {
+                entries.push(Entry::item(2, glyph::FOLDER, words(lang, "Show in folder", "Mostrar na pasta")));
+                entries.push(Entry::item(4, '\u{E8C8}', words(lang, "Copy", "Copiar")));
+                entries.push(Entry::item(5, glyph::DELETE, words(lang, "Take off the shelf", "Tirar da prateleira")));
+            }
         }
         let mut at = POINT::default();
         unsafe {
@@ -539,6 +595,8 @@ impl StackPanel {
                 self.hide();
             }
             Some(3) => self.act(Action::TakeOut(i), Some(i)),
+            Some(4) => self.act(Action::Copy(i), Some(i)),
+            Some(5) => self.act(Action::Remove(i), Some(i)),
             _ => {}
         }
     }
@@ -561,6 +619,24 @@ impl StackPanel {
                     self.tracking = true;
                 }
                 let (x, y) = point();
+                // Pulled out of the panel: drag the file like from Explorer.
+                if let Some((i, px, py)) = self.press {
+                    let far = (x - px).abs().max((y - py).abs()) > 6.0 * self.canvas.scale;
+                    let down = wparam.0 & 0x0001 != 0;
+                    if !down {
+                        self.press = None;
+                    } else if far && !matches!(self.source, Source::Group(_)) {
+                        self.press = None;
+                        if let Some(c) = self.cells.get(i).cloned() {
+                            self.in_menu = true;
+                            shell_win::dragdrop::drag_files(self.hwnd, &[c.path]);
+                            self.in_menu = false;
+                            self.had_focus = false;
+                            self.shown_at = Instant::now();
+                        }
+                        return Some(LRESULT(0));
+                    }
+                }
                 let hit = self.hit(x, y);
                 if hit != self.hover {
                     self.hover = hit;
@@ -573,9 +649,18 @@ impl StackPanel {
                     self.render();
                 }
             }
+            WM_LBUTTONDOWN => {
+                let (x, y) = point();
+                if let Some(Hit::Cell(i)) = self.hit(x, y) {
+                    self.press = Some((i, x, y));
+                }
+            }
             WM_LBUTTONUP => {
                 let (x, y) = point();
-                self.on_click(x, y);
+                // A drag ends elsewhere: only a press here and now clicks.
+                if self.press.take().is_some() || !matches!(self.hit(x, y), Some(Hit::Cell(_))) {
+                    self.on_click(x, y);
+                }
             }
             WM_RBUTTONUP => {
                 let (x, y) = point();

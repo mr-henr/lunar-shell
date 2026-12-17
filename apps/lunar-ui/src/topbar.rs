@@ -97,6 +97,17 @@ const BRIGHTNESS_EVERY: u32 = 15;
 
 /// Tray icon changes, posted by `shell_win::tray`.
 pub const WM_TOPBAR_TRAY: u32 = WM_APP + 13;
+/// Files dragged over the bar (see `shell_win::dragdrop`).
+const WM_TOPBAR_DROP: u32 = WM_APP + 14;
+
+/// What the bar's own menu (a right click on its empty part) asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BarCommand {
+    StartStopwatch,
+    StopStopwatch,
+    OpenShelf,
+    NewReminder,
+}
 /// Tray icons are drawn at this size (logical pixels).
 const TRAY_ICON: f32 = 16.0;
 /// Space between the center items and the island beside them (logical pixels).
@@ -225,6 +236,14 @@ pub struct TopBar {
     /// Screen span (bar pixels) of the clock with its group.
     clock_span: (f32, f32),
     tracking: bool,
+    /// Files dropped on the bar, for the shelf.
+    dropped: Vec<String>,
+    /// Files being dragged over the bar (filled when the drag enters).
+    dragging: Vec<String>,
+    drop_hint: SpriteVisual,
+    command: Option<BarCommand>,
+    /// The island's stopwatch runs (the menu offers to stop it).
+    stopwatch_on: bool,
 }
 
 impl TopBar {
@@ -248,6 +267,7 @@ impl TopBar {
         let (stats_ram, weather_icon, weather_text) = (sprite()?, sprite()?, sprite()?);
         let (agenda_icon, agenda, clip_icon, focused) = (sprite()?, sprite()?, sprite()?, sprite()?);
         let (clocks_icon, clocks) = (sprite()?, sprite()?);
+        let drop_hint = sprite()?;
         let mut bar = Self {
             hwnd,
             comp: comp.clone(),
@@ -325,7 +345,15 @@ impl TopBar {
             clock_parts: Vec::new(),
             clock_span: (0.0, 0.0),
             tracking: false,
+            dropped: Vec::new(),
+            dragging: Vec::new(),
+            drop_hint,
+            command: None,
+            stopwatch_on: false,
         };
+        if let Err(e) = shell_win::dragdrop::register(hwnd, WM_TOPBAR_DROP) {
+            log::warn!("top bar: no file drops: {e}");
+        }
         bar.sync_tray_host();
         bar.cpu.sample();
         bar.layout_window();
@@ -1156,7 +1184,12 @@ impl TopBar {
     }
 
     fn on_click(&mut self, x: f32, right: bool) {
-        let Some(&(_, _, zone)) = self.zones.iter().find(|(a, b, _)| x >= *a && x <= *b) else { return };
+        let Some(&(_, _, zone)) = self.zones.iter().find(|(a, b, _)| x >= *a && x <= *b) else {
+            if right {
+                self.bar_menu();
+            }
+            return;
+        };
         if let Zone::Tray(i) = zone {
             self.click_tray(i, right);
             if self.drawer.is_open() {
@@ -1510,6 +1543,104 @@ impl TopBar {
         }
     }
 
+    /// The bar's own menu: the stopwatch, the shelf and a new reminder.
+    fn bar_menu(&mut self) {
+        use crate::menu::Entry;
+        let pt = self.lang == Lang::PtBr;
+        let w = |en: &'static str, p: &'static str| if pt { p } else { en };
+        let watch = if self.stopwatch_on {
+            Entry::item(2, '\u{E71A}', w("Stop the stopwatch", "Parar o cronômetro"))
+        } else {
+            Entry::item(1, '\u{E916}', w("Start a stopwatch", "Iniciar cronômetro"))
+        };
+        let entries = vec![
+            Entry::Header {
+                icon: None,
+                title: w("Top bar", "Barra superior").to_string(),
+                note: Some(
+                    w("Drop files here to keep them on the shelf", "Solte arquivos aqui para guardá-los na prateleira")
+                        .to_string(),
+                ),
+            },
+            Entry::Line,
+            watch,
+            Entry::item(3, '\u{E8B7}', w("Open the shelf", "Abrir a prateleira")),
+            Entry::item(4, '\u{EA8F}', w("New reminder", "Novo lembrete")),
+        ];
+        self.command = match self.menu_at_cursor(entries) {
+            Some(1) => Some(BarCommand::StartStopwatch),
+            Some(2) => Some(BarCommand::StopStopwatch),
+            Some(3) => Some(BarCommand::OpenShelf),
+            Some(4) => Some(BarCommand::NewReminder),
+            _ => None,
+        };
+    }
+
+    pub fn take_command(&mut self) -> Option<BarCommand> {
+        self.command.take()
+    }
+
+    pub fn set_stopwatch_on(&mut self, on: bool) {
+        self.stopwatch_on = on;
+    }
+
+    /// Files dropped on the bar since the last call.
+    pub fn take_dropped(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.dropped)
+    }
+
+    /// A drag over the bar: files are accepted for the shelf, and a line in
+    /// the middle says so while they hover.
+    fn on_drop_event(&mut self, kind: shell_win::dragdrop::DropKind, event: &shell_win::dragdrop::DropEvent) -> isize {
+        use shell_win::dragdrop::{DropKind, ACCEPT, REFUSE};
+        match kind {
+            DropKind::Enter => {
+                self.dragging = event.paths.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+                self.show_drop_hint(!self.dragging.is_empty());
+            }
+            DropKind::Over => {}
+            DropKind::Leave => {
+                self.dragging.clear();
+                self.show_drop_hint(false);
+            }
+            DropKind::Drop => {
+                self.dropped = std::mem::take(&mut self.dragging);
+                self.show_drop_hint(false);
+                log::info!("top bar: {} file(s) dropped for the shelf", self.dropped.len());
+            }
+        }
+        if self.dragging.is_empty() && kind != DropKind::Drop {
+            REFUSE
+        } else {
+            ACCEPT
+        }
+    }
+
+    fn show_drop_hint(&mut self, on: bool) {
+        let shown = (|| -> Result<()> {
+            if on {
+                let text = if self.lang == Lang::PtBr {
+                    "Solte para guardar na prateleira"
+                } else {
+                    "Drop to keep on the shelf"
+                };
+                let (w, h) = self.put_text(&self.drop_hint, text, TEXT_FONT, 12.5, Weight::SemiBold, 255)?;
+                self.drop_hint.SetOffset(Vector3 {
+                    x: ((self.width - w) / 2.0).round(),
+                    y: ((self.height - h) / 2.0).round(),
+                    z: 0.0,
+                })?;
+                self.glass.visual.SetOpacity(1.0)?;
+            } else {
+                self.glass.visual.SetOpacity(if self.cfg.background { 1.0 } else { 0.0 })?;
+            }
+            self.drop_hint.SetOpacity(if on { 1.0 } else { 0.0 })
+        })();
+        if let Err(e) = shown {
+            log::warn!("top bar drop hint: {e}");
+        }
+    }
+
     fn menu_at_cursor(&self, entries: Vec<crate::menu::Entry>) -> Option<usize> {
         let mut pt = POINT::default();
         unsafe {
@@ -1666,6 +1797,13 @@ impl TopBar {
             }
             WM_RBUTTONUP => self.on_click((lparam.0 & 0xFFFF) as u16 as i16 as f32, true),
             WM_TOPBAR_TRAY => self.on_tray_commands(),
+            WM_TOPBAR_DROP => {
+                let Some(kind) = shell_win::dragdrop::DropKind::from_wparam(wparam) else { return Some(LRESULT(0)) };
+                // SAFETY: sent synchronously by the drop target with a
+                // pointer to a live event.
+                let event = unsafe { &*(lparam.0 as *const shell_win::dragdrop::DropEvent) };
+                return Some(LRESULT(self.on_drop_event(kind, event)));
+            }
             WM_TOPBAR_APPBAR if wparam.0 as u32 == 1 => self.on_display_change(),
             _ => return None,
         }
@@ -1673,6 +1811,7 @@ impl TopBar {
     }
 
     pub fn shutdown(&mut self) {
+        shell_win::dragdrop::revoke(self.hwnd);
         tray_host::stop();
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_CLOCK);

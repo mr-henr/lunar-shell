@@ -159,3 +159,41 @@ pub fn revoke(hwnd: HWND) {
         let _ = RevokeDragDrop(hwnd);
     }
 }
+
+/// Starts dragging `paths` out of a Lunar window, as Explorer would: they
+/// can be dropped in a folder, a mail or a chat. Blocks until the drop
+/// ends. Returns false when nothing could be dragged.
+pub fn drag_files(hwnd: HWND, paths: &[String]) -> bool {
+    use windows::core::PCWSTR;
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::System::Ole::{DROPEFFECT_LINK, DROPEFFECT_MOVE};
+    use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+    use windows::Win32::UI::Shell::{
+        BHID_DataObject, IShellItemArray, SHCreateShellItemArrayFromIDLists, SHDoDragDrop, SHParseDisplayName,
+    };
+    let mut pidls: Vec<*mut ITEMIDLIST> = Vec::new();
+    for p in paths {
+        let name = crate::wide(p);
+        let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
+        if unsafe { SHParseDisplayName(PCWSTR(name.as_ptr()), None, &mut pidl, 0, None) }.is_ok() && !pidl.is_null() {
+            pidls.push(pidl);
+        }
+    }
+    if pidls.is_empty() {
+        return false;
+    }
+    let list: Vec<*const ITEMIDLIST> = pidls.iter().map(|p| *p as *const ITEMIDLIST).collect();
+    let dragged = (|| -> Result<()> {
+        let array: IShellItemArray = unsafe { SHCreateShellItemArrayFromIDLists(&list) }?;
+        let data: IDataObject = unsafe { array.BindToHandler(None, &BHID_DataObject) }?;
+        unsafe { SHDoDragDrop(Some(hwnd), &data, None, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK) }?;
+        Ok(())
+    })();
+    for p in pidls {
+        unsafe { CoTaskMemFree(Some(p as *const _)) };
+    }
+    if let Err(e) = &dragged {
+        log::warn!("drag out: {e}");
+    }
+    dragged.is_ok()
+}

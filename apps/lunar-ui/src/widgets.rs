@@ -596,6 +596,18 @@ impl Widgets {
         Some(lunar_core::ical::bar_label(e, now, word, 28))
     }
 
+    /// A timed reminder due in the next 15 minutes, for the island
+    /// ("Dentista · 5 min").
+    pub fn island_reminder(&self) -> Option<String> {
+        let now = lunar_core::reminders::minutes(Self::now_civil());
+        let (text, left) = lunar_core::reminders::upcoming(&self.data.reminders, now, 15)?;
+        let word = match self.lang {
+            Lang::PtBr => "agora",
+            _ => "now",
+        };
+        Some(lunar_core::reminders::island_label(text, left, word, 22))
+    }
+
     /// The world clocks for the top bar, such as "Lisboa 20:54".
     pub fn bar_clocks(&self) -> Vec<String> {
         let (utc, _) = sysinfo::utc_minutes_and_offset();

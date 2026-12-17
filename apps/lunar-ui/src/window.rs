@@ -276,6 +276,10 @@ struct App {
     /// The stack panel acted: the dock's next stack request refreshes it
     /// rather than closing it.
     stack_refresh: bool,
+    /// Files waiting on the island's shelf, kept in `shelf.txt`.
+    shelf: lunar_core::shelf::Shelf,
+    /// When the island's reminder was last looked up (once a second).
+    reminder_fed: std::time::Instant,
     /// A panel (notifications, tray icons, settings, widgets) was open at
     /// the last check; once all close, memory is handed back.
     panels_open: bool,
@@ -501,14 +505,23 @@ impl App {
                 self.stack.hide();
             } else {
                 self.previews.hide();
-                self.stack.show(r.title, r.source, r.cells, r.by_name, r.more, r.anchor, r.side);
+                self.stack.show(r.title, r.source, r.cells, r.by_name, r.more, r.anchor, r.side.into());
             }
         }
         self.stack_refresh = false;
+        let mut shelf_acted = false;
         for (source, action, cell) in self.stack.take_actions() {
-            self.stack_refresh = true;
-            self.dock.on_stack_action(source, action, cell);
+            if source == crate::stack_panel::Source::Shelf {
+                shelf_acted |= self.on_shelf_action(action, cell);
+            } else {
+                self.stack_refresh = true;
+                self.dock.on_stack_action(source, action, cell);
+            }
         }
+        if shelf_acted {
+            self.shelf_changed(true);
+        }
+        self.feed_island();
         self.dock.set_stack_open(self.stack.is_visible());
         let hovering = self.previews.key().is_some_and(|k| self.dock.hovered_app() == Some(k));
         self.previews.keep_alive(hovering && !fullscreen);
@@ -779,6 +792,144 @@ impl App {
                 self.notifications_pending = true;
                 self.notices_refresh = true;
             }
+        }
+    }
+
+    /// Carries out what the user did in the shelf panel. True when the
+    /// shelf changed.
+    fn on_shelf_action(&mut self, action: crate::stack_panel::Action, cell: Option<crate::stack_panel::Cell>) -> bool {
+        use crate::stack_panel::Action;
+        match action {
+            Action::Open(_) => {
+                if let Some(c) = cell {
+                    shell_win::launch::open(&c.path, None);
+                }
+                false
+            }
+            Action::Reveal(_) => {
+                if let Some(c) = cell {
+                    shell_win::launch::show_in_folder(&c.path);
+                }
+                false
+            }
+            Action::Copy(_) => {
+                if let Some(c) = cell {
+                    let files = shell_win::clipboard::Captured::Files(vec![c.path]);
+                    shell_win::clipboard::write(self.stack.hwnd(), &files);
+                }
+                false
+            }
+            Action::CopyAll => {
+                let files = shell_win::clipboard::Captured::Files(self.shelf.files().to_vec());
+                shell_win::clipboard::write(self.stack.hwnd(), &files);
+                log::info!("shelf: {} files copied", self.shelf.len());
+                false
+            }
+            Action::Remove(n) => {
+                self.shelf.remove(n);
+                true
+            }
+            Action::Clear => {
+                self.shelf.clear();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Saves the shelf, updates the island's count and, with `refresh`,
+    /// redraws an open shelf panel (or closes it once empty).
+    fn shelf_changed(&mut self, refresh: bool) {
+        save_shelf(&self.shelf);
+        if let Some(island) = self.island.as_mut() {
+            island.set_shelf_count(self.shelf.len());
+        }
+        if refresh && self.stack.source() == Some(&crate::stack_panel::Source::Shelf) {
+            if self.shelf.is_empty() {
+                self.stack.hide();
+            } else {
+                self.show_shelf();
+            }
+        }
+    }
+
+    /// Opens the shelf panel under the island.
+    fn show_shelf(&mut self) {
+        let Some(anchor) = self.island.as_ref().map(|i| i.shelf_anchor()) else {
+            return;
+        };
+        let cells = self
+            .shelf
+            .files()
+            .iter()
+            .map(|p| crate::stack_panel::Cell {
+                name: Path::new(p).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.clone()),
+                path: p.clone(),
+                args: None,
+            })
+            .collect();
+        let title = match resolve_lang(&self.cfg) {
+            Lang::PtBr => "Prateleira",
+            _ => "Shelf",
+        };
+        self.previews.hide();
+        self.stack.show(
+            title.into(),
+            crate::stack_panel::Source::Shelf,
+            cells,
+            false,
+            0,
+            anchor,
+            crate::stack_panel::Side::Below,
+        );
+    }
+
+    /// The island's activities: files dropped on the bar, the stopwatch
+    /// and bar commands, the shelf and the next reminder.
+    fn feed_island(&mut self) {
+        let mut dropped = Vec::new();
+        let mut command = None;
+        if let Some(bar) = self.topbar.as_mut() {
+            dropped = bar.take_dropped();
+            command = bar.take_command();
+        }
+        if !dropped.is_empty() {
+            let added = self.shelf.add(dropped);
+            log::info!("shelf: {added} files added, {} on the shelf", self.shelf.len());
+            self.shelf_changed(true);
+        }
+        let mut open_shelf = false;
+        let mut open_widgets = false;
+        if let Some(island) = self.island.as_mut() {
+            use crate::topbar::BarCommand;
+            match command {
+                Some(BarCommand::StartStopwatch) => island.start_stopwatch(),
+                Some(BarCommand::StopStopwatch) => island.reset_stopwatch(),
+                Some(BarCommand::OpenShelf) => open_shelf = true,
+                Some(BarCommand::NewReminder) => open_widgets = true,
+                None => {}
+            }
+            open_shelf |= island.take_shelf_request();
+            open_widgets |= island.take_widgets_request();
+            island.set_shelf_count(self.shelf.len());
+            if self.reminder_fed.elapsed() >= std::time::Duration::from_secs(1) {
+                self.reminder_fed = std::time::Instant::now();
+                island.set_reminder(self.widgets.island_reminder());
+            }
+            let on = island.stopwatch_on();
+            if let Some(bar) = self.topbar.as_mut() {
+                bar.set_stopwatch_on(on);
+            }
+        }
+        if open_shelf {
+            if self.stack.source() == Some(&crate::stack_panel::Source::Shelf) {
+                self.stack.hide();
+            } else if !self.shelf.is_empty() {
+                self.show_shelf();
+            }
+        }
+        if open_widgets && !self.widgets.is_visible() {
+            self.toggle_widgets();
         }
     }
 
@@ -1233,6 +1384,8 @@ pub fn run() -> Result<i32> {
         tray_panel,
         stack,
         stack_refresh: false,
+        shelf: load_shelf(),
+        reminder_fed: std::time::Instant::now(),
         notice_counts: Vec::new(),
         quiet: shell_win::focus::Quiet::default(),
         background: false,
@@ -1266,4 +1419,24 @@ pub fn run() -> Result<i32> {
         }
     }
     Ok(EXIT_CODE.with(|c| c.get()))
+}
+
+fn shelf_path() -> std::path::PathBuf {
+    config::config_path().with_file_name("shelf.txt")
+}
+
+/// The shelf as it was left, without files that have gone since.
+fn load_shelf() -> lunar_core::shelf::Shelf {
+    let text = std::fs::read_to_string(shelf_path()).unwrap_or_default();
+    let mut shelf = lunar_core::shelf::Shelf::parse(&text);
+    if shelf.prune(|p| Path::new(p).exists()) {
+        save_shelf(&shelf);
+    }
+    shelf
+}
+
+fn save_shelf(shelf: &lunar_core::shelf::Shelf) {
+    if let Err(e) = std::fs::write(shelf_path(), shelf.to_text()) {
+        log::error!("could not save the shelf: {e}");
+    }
 }

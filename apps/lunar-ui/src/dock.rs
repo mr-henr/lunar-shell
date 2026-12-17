@@ -2557,10 +2557,11 @@ impl Dock {
                     .collect();
                 (g.name.clone(), cells)
             }
+            StackSource::Shelf => return,
         };
         let by_name = match &source {
             StackSource::Folder(f) => self.stacks_by_name.contains(&f.to_lowercase()),
-            StackSource::Group(_) => false,
+            _ => false,
         };
         let Some(anchor) = self.anchor_of(i) else { return };
         let _ = self.label.hide();
@@ -2579,6 +2580,7 @@ impl Dock {
             let key = match &source {
                 StackSource::Folder(f) => f.to_lowercase(),
                 StackSource::Group(g) => g.to_lowercase(),
+                StackSource::Shelf => return,
             };
             if let Some(i) = dock.items.iter().position(|it| it.key == key) {
                 dock.request_stack(i, source);
@@ -2638,6 +2640,8 @@ impl Dock {
                     self.save_pins();
                 }
             }
+            // The shelf's own actions are the host's.
+            StackAction::Copy(_) | StackAction::CopyAll | StackAction::Remove(_) | StackAction::Clear => {}
         }
     }
 

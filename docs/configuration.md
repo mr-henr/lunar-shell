@@ -228,6 +228,28 @@ card opens, once per song, and kept in `%LOCALAPPDATA%\Lunar\lyrics`
   them, so the card shows the thumbnail and, when LRCLIB has the song,
   its lyrics.
 
+**Activities.** While nothing plays, the island shows what you have under
+way, side by side in one pill:
+
+- **File shelf.** Drag files from Explorer onto the top bar ("Drop to keep
+  on the shelf" shows while you hold them) and they wait there, up to 50.
+  Click the shelf icon on the island to open them as a grid under it: click
+  a file to open it, drag it out to drop it in a folder, an email or a chat,
+  or right-click for "Show in folder", "Copy" and "Take off the shelf".
+  "Copy all" puts every file on the clipboard and "Clear" empties the shelf.
+  The shelf is a list of paths in `shelf.txt` beside the config (the files
+  themselves stay where they were), and files that no longer exist leave it
+  when Lunar starts.
+- **Stopwatch.** Right-click an empty spot of the top bar and choose "Start
+  stopwatch". Click it on the island to pause or resume; right-click it for
+  "Restart from zero" and "Stop and hide".
+- **Next reminder.** A timed reminder from the Reminders widget due in the
+  next 15 minutes shows with the minutes left ("Dentist · 5 min"); a click
+  opens the widgets. The bar's right-click menu also has "New reminder".
+
+Media and notifications take the island's place while they show, and the
+activities come back afterwards.
+
 | Key | Type | Default | Range | Description |
 | --- | --- | --- | --- | --- |
 | `enabled` | bool | `true` | | Show the island |

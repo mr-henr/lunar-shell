@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Island activities while nothing plays: a file shelf (drop files on the top bar, open them as a grid under the island, drag them out, copy or remove them; kept in `shelf.txt`), a stopwatch (started from the top bar's right-click menu, paused with a click) and the next timed reminder with the minutes left.
 - Folder stacks on the dock: a pinned folder opens a glass panel beside its icon with its newest items as big icons and thumbnails, sorted by date or name, with "Show in folder" on a right click.
 - App groups on the dock (`[[groups]]`): several apps under one icon that shows four of them, opened as a small dock of their own. "Add to group" in an app's menu, "Take out of the group" and "Ungroup" in the group.
 - A clock tile for the dock (`lunar:clock:N`), next to the weather and focus widgets.

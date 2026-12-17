@@ -56,6 +56,7 @@ see the [roadmap](docs/roadmap.md).
 | Lunar Start menu (optional, on the Windows key and the dock button), Orbit, Phases or Bismuth look, with its own glass color: collections you create, name, color, arrange by dragging and compact, a profile picture, all apps by letter, recent files, the moon of the day, lock and power | Implemented |
 | Launcher on the Windows key: apps, settings, folders, files, recent files, calculator, web search, type filters and exclusions; optional extra hotkey | Implemented |
 | Dynamic island: now playing from any app, media controls, volume | Implemented |
+| Island activities: file shelf (drop files on the bar, drag them out later), stopwatch, next reminder | Implemented |
 | Media card: progress bar with seeking, synced lyrics (LRCLIB), video thumbnails, double-click to pin | Implemented |
 | Integrated with Windows: light or dark mode, accent, transparency, animation effects and high contrast followed live | Implemented |
 | Smart dock hiding: hides only while a window overlaps it | Implemented |
