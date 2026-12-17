@@ -1,0 +1,239 @@
+<section class="chapter" data-n="16">
+<div class="chap-head"><div class="glyph"></div><div class="num">Capítulo 16</div><h1>Configuração avançada: config.toml</h1><p>Tudo o que a janela de configurações faz, e um pouco mais, num arquivo de texto simples.</p></div>
+
+<h2>Onde fica e como editar</h2>
+<p>As configurações ficam em <span class="path">%APPDATA%\Lunar\config.toml</span>. Para abrir: botão direito na dock › <strong>Editar configurações (config.toml)</strong>, ou <strong>Mais opções no config.toml…</strong> na janela de configurações.</p>
+<ul>
+  <li>As mudanças valem <strong>assim que você salva</strong> o arquivo.</li>
+  <li>Chaves que faltam usam o valor padrão, e valores fora da faixa são ajustados ao limite. Um arquivo parcial funciona.</li>
+  <li>Use <strong>aspas simples</strong> para caminhos do Windows, assim as barras invertidas não precisam de escape: <code>'C:\Pasta\app.exe'</code>.</li>
+  <li>Opções de texto livre (caminhos, cores, listas, atalhos) existem só no arquivo.</li>
+</ul>
+
+<h2>Arquivos do Lunar</h2>
+<table>
+  <thead><tr><th>Arquivo</th><th>Conteúdo</th></tr></thead>
+  <tbody>
+    <tr><td><span class="path">%APPDATA%\Lunar\config.toml</span></td><td>Todas as configurações.</td></tr>
+    <tr><td><span class="path">%APPDATA%\Lunar\widgets.toml</span></td><td>Layout dos widgets, tarefas, notas, quadro, atalhos, lembretes, cidade e endereço da agenda.</td></tr>
+    <tr><td><span class="path">%APPDATA%\Lunar\launcher_history.toml</span></td><td>Histórico usado para ordenar o launcher.</td></tr>
+    <tr><td><span class="path">%APPDATA%\Lunar\shelf.txt</span></td><td>Caminhos dos arquivos na prateleira.</td></tr>
+    <tr><td><span class="path">%LOCALAPPDATA%\Lunar\logs</span></td><td>Registros para diagnóstico.</td></tr>
+    <tr><td><span class="path">%LOCALAPPDATA%\Lunar\clipboard.toml</span></td><td>Histórico da área de transferência, se “Manter após reiniciar” estiver ligado.</td></tr>
+  </tbody>
+</table>
+
+<h2>As seções do arquivo</h2>
+<table>
+  <thead><tr><th>Seção</th><th>Controla</th></tr></thead>
+  <tbody>
+    <tr><td><code>[shell]</code></td><td>Início com o Windows, barra nativa, tecla Windows, idioma, monitor, Não incomodar, modo jogo, renderizador.</td></tr>
+    <tr><td><code>[theme]</code></td><td>Destaque, cor e intensidade do vidro, superfícies sólidas, integração com o Windows.</td></tr>
+    <tr><td><code>[wallpaper]</code></td><td>Papel de parede animado.</td></tr>
+    <tr><td><code>[dock]</code></td><td>Aparência e comportamento da dock.</td></tr>
+    <tr><td><code>[topbar]</code></td><td>Barra superior: itens, relógio, bandeja.</td></tr>
+    <tr><td><code>[island]</code></td><td>Ilha, mídia, letras e notificações.</td></tr>
+    <tr><td><code>[controls]</code></td><td>Botões rápidos da central de controle.</td></tr>
+    <tr><td><code>[launcher]</code></td><td>Busca, indexação, atalho extra, buscador web.</td></tr>
+    <tr><td><code>[start]</code></td><td>Menu Iniciar: visual, coleções, cor, foto.</td></tr>
+    <tr><td><code>[clipboard]</code></td><td>Histórico da área de transferência.</td></tr>
+    <tr><td><code>[widgets]</code></td><td>Painel de widgets, pomodoro, clima, fotos.</td></tr>
+    <tr><td><code>[converter]</code></td><td>Conversor de arquivos.</td></tr>
+    <tr><td><code>[[pinned]]</code>, <code>[[groups]]</code></td><td>Apps fixados na dock e grupos de apps.</td></tr>
+  </tbody>
+</table>
+
+<h2>Exemplos comentados</h2>
+<h3>Fixar apps e organizar a dock</h3>
+<pre><span class="h">[[pinned]]</span>
+path = <span class="s">'C:\Program Files\Google\Chrome\Application\chrome.exe'</span>
+name = <span class="s">"Chrome"</span>
+
+<span class="h">[[pinned]]</span>
+path = <span class="s">"lunar:separator:1"</span>   <span class="c"># uma linha fina</span>
+
+<span class="h">[[pinned]]</span>
+path = <span class="s">'D:\Downloads'</span>        <span class="c"># uma pasta vira pilha</span>
+
+<span class="h">[[pinned]]</span>
+path = <span class="s">"lunar:weather:2"</span>     <span class="c"># widget de clima na dock</span></pre>
+<p>Outros blocos especiais: <code>lunar:spacer:N</code> (espaço vazio), <code>lunar:focus:N</code> (foco), <code>lunar:clock:N</code> (relógio) e <code>lunar:group:N</code> (grupo de apps).</p>
+
+<h3>Um grupo de apps com nome</h3>
+<pre><span class="h">[[pinned]]</span>
+path = <span class="s">"lunar:group:3"</span>
+
+<span class="h">[[groups]]</span>
+id   = <span class="s">"lunar:group:3"</span>
+name = <span class="s">"Jogos"</span>
+
+<span class="h">[[groups.apps]]</span>
+path = <span class="s">'C:\Program Files (x86)\Steam\steam.exe'</span>
+name = <span class="s">"Steam"</span></pre>
+
+<h3>Uma coleção no menu Iniciar</h3>
+<pre><span class="h">[start]</span>
+style = <span class="s">"orbit"</span>             <span class="c"># "orbit", "phases" ou "bismuth"</span>
+
+<span class="h">[[start.collections]]</span>
+name  = <span class="s">"Trabalho"</span>
+color = <span class="s">"#7AA2FF"</span>
+apps  = [<span class="s">'shell:AppsFolder\MSEdge'</span>, <span class="s">'C:\Program Files\Notion\Notion.exe'</span>]</pre>
+
+<h3>A barra superior por completo</h3>
+<pre><span class="h">[topbar]</span>
+left       = [<span class="s">"widgets"</span>, <span class="s">"pomodoro"</span>, <span class="s">"stats"</span>]
+center     = []
+right      = [<span class="s">"tray"</span>, <span class="s">"clock"</span>, <span class="s">"quick"</span>, <span class="s">"notifications"</span>]
+clock_with = [<span class="s">"weather"</span>, <span class="s">"agenda"</span>]  <span class="c"># aparecem junto da hora</span>
+clock_format = <span class="s">"ddd, d 'de' MMM"</span></pre>
+<p>Nomes dos itens: <code>widgets</code>, <code>pomodoro</code>, <code>stats</code>, <code>disk</code>, <code>tray</code>, <code>clock</code>, <code>quick</code>, <code>notifications</code>, <code>brightness</code>, <code>weather</code>, <code>agenda</code>, <code>clipboard</code>, <code>focused</code>, <code>clocks</code>.</p>
+
+<h3>Botões rápidos da central de controle</h3>
+<pre><span class="h">[controls]</span>
+tiles = [<span class="s">"quiet"</span>, <span class="s">"dark_mode"</span>, <span class="s">"keep_awake"</span>, <span class="s">"screenshot"</span>, <span class="s">"hotspot"</span>, <span class="s">"airplane"</span>]</pre>
+
+<h2>Vários monitores</h2>
+<p>A chave <code>[shell] display</code> (ou <strong>Geral › Monitor</strong>) escolhe o monitor da dock, da barra, da ilha e do papel de parede animado: <code>0</code> é o principal; <code>1</code>, <code>2</code>… contam da esquerda para a direita. Um monitor desconectado volta para o principal. Combine com <strong>Dock › Só janelas deste monitor</strong> para que a dock mostre só os apps daquela tela.</p>
+
+<h2>Desempenho e memória</h2>
+<p>A chave <code>[shell] renderer</code> escolhe quem desenha textos e ícones: <code>"software"</code> (padrão, mais econômico em memória) ou <code>"gpu"</code> (o driver de vídeo). Em alguns drivers, especialmente Intel, o modo GPU carrega um compilador grande dentro do processo do Lunar. Vale na próxima vez que o Lunar abrir.</p>
+</section>
+
+<section class="chapter" data-n="17">
+<div class="chap-head"><div class="glyph"></div><div class="num">Capítulo 17</div><h1>Receitas de personalização</h1><p>Combinações prontas para dar ao Lunar a cara que você quiser.</p></div>
+
+<div class="cards">
+  <div class="card"><h4>🍎 Estilo macOS</h4>
+    <p><strong>Dock:</strong> Embaixo · Flutuante · Arredondado · Efeito Ampliar (1,8×) · Ponto · Esconder quando uma janela cobrir.<br><strong>Barra:</strong> relógio à direita, ilha ligada.<br><strong>Tecla Windows:</strong> Launcher.</p></div>
+  <div class="card"><h4>🪟 Estilo Windows 11</h4>
+    <p><strong>Dock:</strong> Layout Windows 11 · Colada · Quadrado · Efeito Windows · Traço · Reservar espaço.<br><strong>Barra:</strong> desligue o fundo ou deixe só a ilha.<br><strong>Tecla Windows:</strong> Iniciar do Lunar.</p></div>
+  <div class="card"><h4>🌑 Minimalista</h4>
+    <p><strong>Dock:</strong> à Esquerda · Pílula · Tamanho 0,8× · Cinza · Sempre esconder automaticamente.<br><strong>Barra:</strong> sem fundo; só relógio e notificações.<br><strong>Aparência:</strong> Grafite, intensidade 1,4.</p></div>
+  <div class="card"><h4>🚀 Produtividade</h4>
+    <p><strong>Widgets:</strong> conjunto Produtividade, Agenda ligada, fixos na área de trabalho.<br><strong>Barra:</strong> Pomodoro, Próximo compromisso, CPU e memória.<br><strong>Launcher:</strong> atalho extra <code>Alt+Space</code>.</p></div>
+  <div class="card"><h4>🎧 Mídia</h4>
+    <p><strong>Ilha:</strong> Tocando agora nos Dois lugares, letras ligadas.<br><strong>Widgets:</strong> conjunto Mídia.<br><strong>Papel de parede:</strong> Aurora, velocidade 0,5×.</p></div>
+  <div class="card"><h4>🎨 Tudo combinando</h4>
+    <p><strong>Aparência:</strong> destaque Do papel de parede.<br><strong>Dock:</strong> Tons do destaque, Traço.<br><strong>Papel de parede:</strong> Gradiente, que usa as cores do destaque.</p></div>
+</div>
+
+<h2>Receita no arquivo: Estilo Windows 11</h2>
+<pre><span class="h">[shell]</span>
+win_key = <span class="s">"menu"</span>
+
+<span class="h">[dock]</span>
+layout        = <span class="s">"windows11"</span>
+mode          = <span class="s">"attached"</span>
+shape         = <span class="s">"square"</span>
+highlight     = <span class="s">"windows"</span>
+indicator     = <span class="s">"line"</span>
+reserve_space = <span class="b">true</span>
+
+<span class="h">[start]</span>
+style = <span class="s">"bismuth"</span></pre>
+
+<h2>Receita no arquivo: Minimalista</h2>
+<pre><span class="h">[theme]</span>
+tint  = <span class="s">"graphite"</span>
+glass = <span class="b">1.4</span>
+
+<span class="h">[dock]</span>
+position   = <span class="s">"left"</span>
+shape      = <span class="s">"pill"</span>
+scale      = <span class="b">0.8</span>
+icon_style = <span class="s">"mono"</span>
+autohide   = <span class="b">true</span>
+
+<span class="h">[topbar]</span>
+background = <span class="b">false</span>
+left  = []
+right = [<span class="s">"clock"</span>, <span class="s">"notifications"</span>]</pre>
+</section>
+
+<section class="chapter" data-n="18">
+<div class="chap-head"><div class="glyph"></div><div class="num">Capítulo 18</div><h1>Atalhos de teclado e mouse</h1><p>Uma folha de consulta rápida.</p></div>
+<div class="kgrid">
+  <h5>Sistema</h5>
+  <div><span class="kbd">Win</span></div><div>Abre o launcher (ou o que você escolheu em Geral).</div>
+  <div><span class="kbd">Win</span>+<span class="kbd">V</span></div><div>Histórico da área de transferência.</div>
+  <div><span class="kbd">Win</span>+<span class="kbd">W</span></div><div>Painel de widgets.</div>
+  <div><span class="kbd">Win</span>+<span class="kbd">Esc</span></div><div>Desliga o Lunar (volta a barra do Windows) e liga de novo.</div>
+  <div><span class="kbd">Ctrl</span>+<span class="kbd">Alt</span>+<span class="kbd">Shift</span>+<span class="kbd">Esc</span></div><div>Saída de emergência: devolve a barra do Windows e fecha o Lunar.</div>
+  <div><span class="kbd">Ctrl</span> + arrastar arquivos</div><div>Conversor de arquivos.</div>
+  <h5>Launcher</h5>
+  <div><code>a:</code> <code>s:</code> <code>p:</code> <code>f:</code> <code>v:</code> <code>w:</code> <code>=</code></div><div>Apps, configurações, pastas, arquivos, área de transferência, web, calculadora.</div>
+  <div><span class="kbd">Tab</span> / <span class="kbd">Shift</span>+<span class="kbd">Tab</span></div><div>Troca o filtro de tipo.</div>
+  <div><span class="kbd">Shift</span>+<span class="kbd">Enter</span></div><div>Mostrar no Explorador (na área de transferência: só copiar).</div>
+  <div><span class="kbd">Ctrl</span>+<span class="kbd">P</span> · <span class="kbd">Delete</span></div><div>Fixar ou apagar um item da área de transferência.</div>
+  <div>Tecla de menu / botão direito</div><div>Comandos do resultado.</div>
+  <div><span class="kbd">Esc</span></div><div>Limpa a busca, depois fecha.</div>
+  <h5>Widgets</h5>
+  <div><span class="kbd">Ctrl</span>+<span class="kbd">1</span>…<span class="kbd">9</span></div><div>Ir para a página.</div>
+  <div><span class="kbd">Ctrl</span>+<span class="kbd">T</span> · <span class="kbd">Ctrl</span>+<span class="kbd">F</span> · <span class="kbd">Ctrl</span>+<span class="kbd">E</span></div><div>Tarefas · foco · modo de edição.</div>
+  <h5>Mouse</h5>
+  <div>Roda sobre a ilha</div><div>Volume.</div>
+  <div>Roda sobre o brilho</div><div>Brilho em passos de 5%.</div>
+  <div>Duplo clique no cartão de mídia</div><div>Fixa ou solta o cartão.</div>
+  <div>Clique do meio numa pilha</div><div>Abre a pasta no Explorador.</div>
+  <div>Botão direito na dock, barra, seta da bandeja, central de controle, widgets</div><div>Menus de personalização de cada parte.</div>
+</div>
+</section>
+
+<section class="chapter" data-n="19">
+<div class="chap-head"><div class="glyph"></div><div class="num">Capítulo 19</div><h1>Solução de problemas</h1><p>O que fazer quando algo não sai como esperado.</p></div>
+
+<h2>Perguntas frequentes</h2>
+<h3>O fundo dos painéis aparece preto em vez de vidro.</h3>
+<p>Ligue <strong>Aparência › Superfícies sólidas (sem vidro)</strong>. Verifique também se os efeitos de transparência do Windows estão ligados. Em economia de bateria e área de trabalho remota, o vidro fica sólido de propósito.</p>
+<h3>A ilha e o sino não mostram notificações.</h3>
+<p>O Lunar precisa de acesso às notificações. Aceite o pedido do Windows ou libere nas configurações de privacidade. Confira também se <strong>Respeitar o Não incomodar</strong> não está segurando os avisos.</p>
+<h3>As notificações aparecem duas vezes.</h3>
+<p>Ligue <strong>Barra e ilha › Ilha › Só a ilha mostra as notificações</strong>.</p>
+<h3>A letra da música não aparece ou não acompanha.</h3>
+<p>A música pode não estar no LRCLIB, o título pode ser incomum, ou o player não informa a posição ao Windows. Nesses casos aparece uma mensagem ou só a primeira linha.</p>
+<h3>A dock some quando não devia.</h3>
+<p>Com <strong>Esconder quando uma janela cobrir</strong>, ela só some quando uma janela a sobrepõe. Se <strong>Sempre esconder automaticamente</strong> estiver ligado, ela some sempre que o mouse sai. Desligue a que não quiser.</p>
+<h3>O atalho extra do launcher não funciona.</h3>
+<p>Outro app ou o próprio Windows pode estar usando a combinação; o log registra isso. Escolha outra, como <code>Ctrl+Shift+K</code>. Um modificador (Ctrl, Alt, Shift, Win) é obrigatório, exceto em F13 a F24.</p>
+<h3>Um arquivo não aparece na busca.</h3>
+<p>Confira se a pasta está em <code>file_roots</code> e se a pasta ou a extensão não estão em <code>exclude_dirs</code> / <code>exclude_extensions</code> (pastas como <code>AppData</code> e <code>node_modules</code> ficam de fora por padrão).</p>
+<h3>O Lunar está usando memória demais.</h3>
+<p>Mantenha <code>renderer = "software"</code>. O launcher libera seu índice depois de 3 minutos fechado. Um papel de parede em vídeo roda num processo separado: desligá-lo devolve toda a memória dele.</p>
+
+<h2>Relatório de diagnóstico</h2>
+<p>Para relatar um problema, use <strong>Relatório de diagnóstico…</strong> na janela de configurações. Ele salva na Área de Trabalho um arquivo de texto com a versão do Windows, as preferências que o Lunar enxerga, os monitores, o <code>config.toml</code> e o fim dos logs. Os logs completos ficam em <span class="path">%LOCALAPPDATA%\Lunar\logs</span>.</p>
+<div class="callout warn"><span class="t">Antes de enviar</span>Abra o relatório e confira o conteúdo. O endereço secreto da agenda nunca vai para os logs, mas o arquivo inclui suas configurações.</div>
+
+<h2>Voltar ao padrão</h2>
+<ol class="steps">
+  <li>Feche o Lunar (botão direito na dock › Sair do Lunar).</li>
+  <li>Renomeie <span class="path">%APPDATA%\Lunar\config.toml</span> para <code>config.old.toml</code>.</li>
+  <li>Abra o Lunar de novo. Um arquivo novo é criado com os valores padrão.</li>
+</ol>
+<p>Os widgets ficam em <code>widgets.toml</code>, separado, então suas tarefas e notas são preservadas.</p>
+</section>
+
+<section class="chapter" data-n="A">
+<div class="chap-head"><div class="glyph"></div><div class="num">Apêndice</div><h1>Glossário</h1><p>Os termos usados neste manual.</p></div>
+<table>
+  <thead><tr><th>Termo</th><th>Significado</th></tr></thead>
+  <tbody>
+    <tr><td>Shell</td><td>A parte do sistema com que você interage: barra de tarefas, menu Iniciar, área de trabalho.</td></tr>
+    <tr><td>Dock</td><td>A barra de apps do Lunar, na borda da tela.</td></tr>
+    <tr><td>Ilha dinâmica</td><td>A pílula no centro da barra superior que muda conforme o que acontece.</td></tr>
+    <tr><td>Launcher</td><td>A caixa de busca que abre com a tecla Windows.</td></tr>
+    <tr><td>Coleção</td><td>Um grupo de apps com nome e cor no menu Iniciar.</td></tr>
+    <tr><td>Pilha</td><td>Uma pasta na dock que abre seus itens num painel; também um conjunto de widgets empilhados.</td></tr>
+    <tr><td>Grupo de apps</td><td>Vários apps sob um único ícone da dock.</td></tr>
+    <tr><td>Prateleira</td><td>Lugar na ilha para guardar arquivos temporariamente e arrastá-los depois.</td></tr>
+    <tr><td>Bandeja / gaveta</td><td>Os ícones de segundo plano dos apps; a gaveta guarda os que ficam escondidos.</td></tr>
+    <tr><td>Cor de destaque</td><td>A cor que marca controles ativos e realces.</td></tr>
+    <tr><td>Vidro</td><td>O efeito translúcido e desfocado das superfícies.</td></tr>
+    <tr><td>config.toml</td><td>O arquivo de texto com todas as configurações.</td></tr>
+    <tr><td>LRCLIB</td><td>Banco comunitário e gratuito de letras sincronizadas.</td></tr>
+    <tr><td>iCal / ICS</td><td>Formato padrão de calendário usado pelo widget Agenda.</td></tr>
+  </tbody>
+</table>
+<p class="small" style="margin-top:8mm">Lunar Shell é software livre, distribuído sob a Licença Pública Geral GNU versão 3 (GPL-3.0). Copyright © 2026 Flavio Henrique.</p>
+</section>

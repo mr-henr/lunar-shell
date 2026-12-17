@@ -1,0 +1,216 @@
+<section class="chapter" data-n="5">
+<div class="chap-head"><div class="glyph"></div><div class="num">Capítulo 5</div><h1>A barra superior</h1><p>Relógio, sistema, bandeja e atalhos sempre à vista, organizados em três partes que você monta.</p></div>
+
+<figure class="flat"><img src="img/topbar-dark.jpg" style="border-radius:1.5mm"><figcaption><b>Padrão:</b> widgets, CPU e RAM à esquerda; relógio, rede, volume e sino à direita.</figcaption></figure>
+<figure class="flat"><img src="img/topbar-left.jpg" style="border-radius:1.5mm"><figcaption><b>Personalizada:</b> relógio e uso do disco à esquerda, CPU e RAM à direita.</figcaption></figure>
+
+<h2>As três partes da barra</h2>
+<div class="diagram">
+<svg viewBox="0 0 640 118" xmlns="http://www.w3.org/2000/svg" font-family="Inter" font-size="11">
+  <rect x="5" y="20" width="630" height="34" rx="6" fill="#15182A"/>
+  <rect x="12" y="26" width="160" height="22" rx="5" fill="#2B3256"/><text x="92" y="41" text-anchor="middle" fill="#C9D0FF" font-weight="600">Esquerda</text>
+  <rect x="200" y="26" width="70" height="22" rx="5" fill="#2B3256"/><text x="235" y="41" text-anchor="middle" fill="#C9D0FF" font-weight="600">Centro</text>
+  <rect x="276" y="24" width="88" height="26" rx="13" fill="#000"/><text x="320" y="41" text-anchor="middle" fill="#fff" font-weight="700">ilha</text>
+  <rect x="370" y="26" width="70" height="22" rx="5" fill="#2B3256"/><text x="405" y="41" text-anchor="middle" fill="#C9D0FF" font-weight="600">Centro</text>
+  <rect x="468" y="26" width="160" height="22" rx="5" fill="#2B3256"/><text x="548" y="41" text-anchor="middle" fill="#C9D0FF" font-weight="600">Direita</text>
+  <g fill="#5B6380" font-size="9.5" text-anchor="middle">
+    <text x="92" y="72">da borda para dentro</text><text x="320" y="72">itens do centro ficam colados à ilha</text><text x="548" y="72">o último fica na borda</text>
+  </g>
+  <rect x="440" y="86" width="190" height="24" rx="5" fill="#EEF0FF" stroke="#C9CEFF"/><text x="535" y="102" text-anchor="middle" fill="#3B3F9E" font-weight="600">13:17 · ☀ 24° · Lisboa 17:17</text>
+  <text x="430" y="102" text-anchor="end" fill="#5B6380" font-size="10">Junto ao relógio: itens que viram um grupo com a hora →</text>
+</svg>
+</div>
+<p>Cada item pode estar em só um lugar. Um item que não está em nenhuma lista fica escondido.</p>
+
+<h2>Itens disponíveis</h2>
+<table>
+  <thead><tr><th>Item</th><th>Mostra</th><th>Ao clicar</th></tr></thead>
+  <tbody>
+    <tr><td>Widgets</td><td>Botão do painel de widgets</td><td>Abre os widgets</td></tr>
+    <tr><td>Pomodoro</td><td>A contagem do foco, só enquanto roda</td><td>Abre os widgets</td></tr>
+    <tr><td>CPU e memória</td><td>Uso de CPU e RAM, com minigráficos dos últimos 24 s</td><td>Abre o Gerenciador de Tarefas</td></tr>
+    <tr><td>Disco</td><td>Uso do disco do sistema, como “C: 81%”</td><td>Abre Este Computador</td></tr>
+    <tr><td>Bandeja</td><td>Ícones de bandeja dos outros apps</td><td>Chega ao app, como na bandeja do Windows</td></tr>
+    <tr><td>Relógio</td><td>Data e hora</td><td>Widgets com o calendário</td></tr>
+    <tr><td>Wi-Fi e volume</td><td>Conexão em uso (cabo, Wi-Fi com sinal, alerta sem internet) e volume</td><td>Central de controle</td></tr>
+    <tr><td>Notificações</td><td>Sino com o número de notificações (uma lua no Não incomodar)</td><td>Central de notificações</td></tr>
+    <tr><td>Brilho</td><td>Brilho da tela (notebooks e monitores DDC/CI)</td><td>Central de controle; rolar muda 5%</td></tr>
+    <tr><td>Clima</td><td>Emoji e temperatura da sua cidade</td><td>Abre os widgets</td></tr>
+    <tr><td>Próximo compromisso</td><td>“Agora: Almoço” ou “15:30 Reunião” (próximas 12 h)</td><td>Abre os widgets</td></tr>
+    <tr><td>Área de transferência</td><td>Ícone de prancheta</td><td>Os últimos textos copiados</td></tr>
+    <tr><td>App em foco</td><td>O nome do app em primeiro plano</td><td>Minimizar ou fechar a janela</td></tr>
+    <tr><td>Relógios mundiais</td><td>Cidades do widget com a hora, como “Lisboa 20:54”</td><td>Abre os widgets</td></tr>
+  </tbody>
+</table>
+
+<h2>Montar a barra</h2>
+<p class="where">Configurações › Barra e ilha › Itens da barra</p>
+<p>A seção mostra uma <strong>prévia ao vivo</strong> da barra e as listas Lado esquerdo, Centro (junto da ilha), Lado direito e Junto ao relógio. Clique num item para ver suas ações:</p>
+<ul>
+  <li><strong>Mover para a esquerda / direita</strong>: muda a ordem; passando da ponta, atravessa para a outra parte.</li>
+  <li><strong>Mover para o centro</strong> ou <strong>Mover para o outro lado</strong>.</li>
+  <li><strong>Juntar ao relógio</strong> e <strong>Separar do relógio</strong>.</li>
+  <li><strong>Remover da barra</strong>. O botão <strong>+</strong> adiciona de volta os itens que não estão na barra.</li>
+</ul>
+<div class="callout example"><span class="t">Exemplo: relógio com clima e fuso de outra cidade</span>
+<ol class="steps" style="margin:1mm 0 0">
+  <li>No painel de widgets, configure a cidade do <strong>Clima</strong> e adicione uma cidade em <strong>Relógios mundiais</strong>.</li>
+  <li>Em <span class="where" style="margin:0">Barra e ilha › Itens da barra</span>, clique em <em>Clima</em> e escolha <strong>Juntar ao relógio</strong>. Repita com <em>Relógios mundiais</em>.</li>
+  <li>Ligue <strong>Mostrar só com o mouse sobre o relógio</strong> se quiser ver os extras só ao passar o mouse.</li>
+</ol></div>
+
+<h2>O relógio do seu jeito</h2>
+<p class="where">Configurações › Barra e ilha › Relógio</p>
+<ul>
+  <li><strong>Horas do relógio</strong>: 24 horas ou 12 horas (AM/PM).</li>
+  <li><strong>Segundos</strong>, <strong>Dia da semana</strong>, <strong>Dia</strong>, <strong>Mês</strong> e <strong>Ano</strong>, cada um ligável.</li>
+  <li><strong>Dia da semana e mês por extenso</strong> (“segunda-feira”, “dezembro”).</li>
+</ul>
+<p>Para um formato totalmente seu, use <code>clock_format</code> no <code>config.toml</code>. Exemplo: <code>"dddd, d 'de' MMMM"</code> mostra “quinta-feira, 17 de dezembro”. Códigos: <code>d</code>/<code>dd</code> dia, <code>ddd</code>/<code>dddd</code> dia da semana, <code>M</code> a <code>MMMM</code> mês, <code>yy</code>/<code>yyyy</code> ano, e texto entre aspas simples.</p>
+
+<h2>Bandeja e gaveta</h2>
+<p>Os ícones de bandeja dos outros apps (mensageiros, nuvem, antivírus…) aparecem na barra. Os que você não quer ver o tempo todo ficam numa <strong>gaveta</strong>: a seta <strong>‹</strong> ao lado do relógio desliza a gaveta e ela fecha sozinha após 8 segundos sem uso.</p>
+<ul>
+  <li>Botão direito na seta abre o painel <strong>Ícones da bandeja</strong>: para cada app, escolha <em>Na barra</em>, <em>Na gaveta</em> ou <em>Sempre escondido</em>.</li>
+  <li>Um ícone da gaveta que muda (nova mensagem, download concluído) aparece na barra por 6 segundos.</li>
+  <li>Os ícones de bateria, rede, volume e Bluetooth do Windows ficam de fora, porque o Lunar tem os próprios.</li>
+</ul>
+
+<h2>Menu de clique direito da barra</h2>
+<p>Clique com o botão direito num espaço vazio da barra para <strong>Iniciar cronômetro</strong> ou criar um <strong>Novo lembrete</strong> (ambos aparecem na ilha, capítulo 6). Arrastar arquivos do Explorador para a barra os guarda na <strong>prateleira</strong>.</p>
+
+<h2>Outras opções</h2>
+<table>
+  <thead><tr><th>Opção</th><th>O que faz</th></tr></thead>
+  <tbody>
+    <tr><td>Fundo da barra (vidro)</td><td>Desligado, os itens flutuam direto sobre o papel de parede.</td></tr>
+    <tr><td>Uso de CPU / Uso de memória</td><td>O que o item CPU e memória mostra.</td></tr>
+    <tr><td>Gráficos ao lado de CPU e memória</td><td>Barrinhas com o uso dos últimos 24 segundos.</td></tr>
+    <tr><td>Altura e reserva de espaço</td><td>No <code>config.toml</code>: <code>height</code> (20 a 64) e <code>reserve_space</code> (janelas maximizadas ficam abaixo da barra).</td></tr>
+  </tbody>
+</table>
+</section>
+
+<section class="chapter" data-n="6">
+<div class="chap-head"><div class="glyph"></div><div class="num">Capítulo 6</div><h1>A ilha dinâmica</h1><p>Uma pílula no centro da barra que mostra o que está tocando, avisos e as suas atividades em andamento.</p></div>
+
+<figure><img src="img/desk-media.jpg"><figcaption><b>A ilha</b> mostra a música atual na barra e, ao passar o mouse, cresce no cartão de mídia.</figcaption></figure>
+
+<h2>O que está tocando</h2>
+<p>A ilha acompanha qualquer app que informa ao Windows o que está tocando: Spotify, navegadores (YouTube, YouTube Music), players de vídeo e áudio. Em repouso ela mostra a capa, o título e o artista. Ao passar o mouse, vira o <strong>cartão de mídia</strong>.</p>
+<div class="row">
+  <figure><img src="img/media-lyrics-escuro.jpg"><figcaption><b>Cartão com letra</b>, fixado com duplo clique.</figcaption></figure>
+  <figure><img src="img/media-video-escuro.jpg"><figcaption><b>Vídeo</b>, com miniatura 16:9.</figcaption></figure>
+</div>
+<table>
+  <thead><tr><th>No cartão</th><th>Como usar</th></tr></thead>
+  <tbody>
+    <tr><td>Capa</td><td>Clique para trazer o app que está tocando para a frente.</td></tr>
+    <tr><td>Barra de progresso</td><td>Mostra tempo decorrido e restante. Clique num ponto para avançar ou voltar.</td></tr>
+    <tr><td>Anterior, tocar/pausar, próxima</td><td>Controles de mídia.</td></tr>
+    <tr><td>Botão de letra (≡)</td><td>Esconde ou mostra a letra nesta sessão.</td></tr>
+    <tr><td>Duplo clique no cartão</td><td>Fixa o cartão aberto (aparece um alfinete). Outro duplo clique solta.</td></tr>
+    <tr><td>Roda do mouse sobre a ilha</td><td>Muda o volume. O nível aparece na ilha.</td></tr>
+  </tbody>
+</table>
+
+<h3>Letras sincronizadas</h3>
+<p>Com <span class="where" style="margin:0">Barra e ilha › Ilha › Letras sincronizadas (LRCLIB)</span> ligado, o cartão mostra a linha sendo cantada em destaque e a próxima esmaecida. As letras vêm do LRCLIB, um banco comunitário e gratuito que não pede conta.</p>
+<div class="callout note"><span class="t">Como funciona a busca</span>
+<ul>
+  <li>Só título, artista, álbum e duração são enviados, uma vez por música, e o resultado fica guardado no PC.</li>
+  <li>Títulos de vídeo são limpos antes da busca (“Artista - Música (Clipe Oficial)”), mas títulos incomuns podem não ser encontrados.</li>
+  <li>Se o player não informa a posição da música, o cartão não mostra a barra de progresso e a letra não acompanha.</li>
+  <li>Legendas de vídeo não estão disponíveis, porque o Windows não as expõe.</li>
+</ul></div>
+
+<h3>Onde a música aparece</h3>
+<p class="where">Configurações › Barra e ilha › Ilha › Tocando agora aparece em</p>
+<p>Escolha <strong>Barra superior</strong> (a ilha), <strong>Widgets</strong> (o widget Música) ou <strong>Os dois</strong>.</p>
+
+<h2>Notificações na ilha</h2>
+<figure style="text-align:left"><img src="img/island-notice.jpg" style="width:85mm"><figcaption style="text-align:left">Uma notificação chega e aparece na ilha por alguns segundos.</figcaption></figure>
+<p>As notificações dos apps aparecem na ilha por 5 segundos (ajustável de 1 a 30; passar o mouse segura a notificação). Clique para abrir o app. O <strong>×</strong> no canto dispensa a notificação sem abrir o app.</p>
+<ul>
+  <li>Na primeira vez o Windows pede permissão para o Lunar ler as notificações.</li>
+  <li><strong>Só a ilha mostra as notificações</strong>: desliga o balão do canto do Windows para todos os apps, para que nada apareça duas vezes. O Lunar anota o que mudou e desfaz quando a opção é desligada ou o Lunar fecha.</li>
+  <li>Com <strong>Respeitar o Não incomodar</strong> (em Geral), avisos de outros apps esperam enquanto o Não incomodar, o modo apresentação ou um jogo em tela cheia estiverem ativos.</li>
+</ul>
+
+<h2>Atividades</h2>
+<p>Quando nada está tocando, a ilha mostra o que você tem em andamento, lado a lado na mesma pílula. Mídia e notificações tomam a frente enquanto aparecem, e as atividades voltam depois.</p>
+<div class="cards three">
+  <div class="card"><span class="ico">🗂️</span><h4>Prateleira de arquivos</h4><p>Arraste arquivos para a barra superior (“Solte para guardar na prateleira”). Eles esperam ali, até 50.</p></div>
+  <div class="card"><span class="ico">⏱️</span><h4>Cronômetro</h4><p>Botão direito na barra › Iniciar cronômetro. Clique para pausar ou continuar.</p></div>
+  <div class="card"><span class="ico">🔔</span><h4>Próximo lembrete</h4><p>Um lembrete com hora nos próximos 15 minutos aparece com os minutos restantes: “Dentista · 5 min”.</p></div>
+</div>
+
+<h3>Usando a prateleira</h3>
+<ol class="steps">
+  <li>Arraste um ou mais arquivos do Explorador até a barra superior e solte.</li>
+  <li>Clique no ícone da prateleira na ilha: os arquivos abrem numa grade logo abaixo.</li>
+  <li>Clique para abrir, ou <strong>arraste para fora</strong> para soltar numa pasta, num e-mail ou num chat.</li>
+  <li>Botão direito num arquivo: <strong>Mostrar na pasta</strong>, <strong>Copiar</strong> ou <strong>Tirar da prateleira</strong>. No topo, <strong>Copiar tudo</strong> e <strong>Limpar</strong>.</li>
+</ol>
+<div class="callout note"><span class="t">Os arquivos não saem do lugar</span>A prateleira guarda só o caminho dos arquivos. Os arquivos continuam onde estavam, e os que forem apagados saem da prateleira quando o Lunar inicia.</div>
+<p>No cronômetro, o botão direito oferece <strong>Recomeçar do zero</strong> e <strong>Parar e esconder</strong>. No lembrete, um clique abre os widgets no Lembretes, com o campo pronto para digitar.</p>
+
+<h2>Opções da ilha</h2>
+<table>
+  <thead><tr><th>Opção</th><th>Onde</th></tr></thead>
+  <tbody>
+    <tr><td>Ilha dinâmica (ligar/desligar)</td><td>Barra e ilha › Ilha</td></tr>
+    <tr><td>Tocando agora</td><td>Barra e ilha › Ilha</td></tr>
+    <tr><td>Notificações e “Só a ilha mostra as notificações”</td><td>Barra e ilha › Ilha</td></tr>
+    <tr><td>Mostrar o volume ao mudar, passo da roda, largura do cartão, cor e opacidade, tempo das notificações</td><td><code>config.toml</code>, seção <code>[island]</code></td></tr>
+  </tbody>
+</table>
+</section>
+
+<section class="chapter" data-n="7">
+<div class="chap-head"><div class="glyph"></div><div class="num">Capítulo 7</div><h1>Central de notificações</h1><p>Tudo o que chegou, agrupado por app, a um clique do sino.</p></div>
+<p>Clique no <strong>sino</strong> à direita da barra. O número ao lado dele indica quantas notificações estão esperando; durante o Não incomodar, o sino vira uma lua.</p>
+<ul>
+  <li>As notificações aparecem <strong>agrupadas por app</strong>, com o ícone do app, título, até três linhas de texto e há quanto tempo chegaram.</li>
+  <li><strong>Clique</strong> numa notificação para abrir o app e limpá-la.</li>
+  <li>O <strong>×</strong> de uma notificação ou de um grupo limpa só aquilo.</li>
+  <li>Grupos com mais de três itens ficam recolhidos em “+N mais”; <strong>Mostrar menos</strong> recolhe de novo.</li>
+  <li>No cabeçalho: <strong>Limpar tudo</strong> e o botão de <strong>Não incomodar</strong> do Lunar.</li>
+</ul>
+<div class="callout warn"><span class="t">“O Lunar não tem acesso às notificações”</span>Se esta mensagem aparecer, permita o acesso quando o Windows perguntar, ou nas configurações de privacidade do Windows (Notificações). Sem acesso, a ilha, o sino e os contadores da dock não mostram notificações de outros apps.</div>
+</section>
+
+<section class="chapter" data-n="8">
+<div class="chap-head"><div class="glyph"></div><div class="num">Capítulo 8</div><h1>Central de controle</h1><p>Rede, Bluetooth, som, brilho e botões rápidos que você escolhe.</p></div>
+<div class="row">
+  <figure style="flex:1.1"><img src="img/controls.jpg"></figure>
+  <div>
+  <p>Abra clicando no ícone de <strong>rede</strong> ou de <strong>volume</strong> na barra superior.</p>
+  <ul>
+    <li><strong>Rede</strong>: mostra a conexão (Ethernet ou o nome do Wi-Fi) e se há internet. A seta abre a lista de redes.</li>
+    <li><strong>Bluetooth</strong>: liga, desliga e mostra os aparelhos.</li>
+    <li><strong>Volume</strong>: o controle deslizante; a seta abre a saída de som e o volume por app.</li>
+    <li><strong>Brilho</strong> em notebooks e monitores compatíveis.</li>
+    <li><strong>Mais configurações</strong> abre as Configurações rápidas do Windows.</li>
+  </ul>
+  </div>
+</div>
+
+<h2>A lista de redes</h2>
+<p>Mostra o cabo, o Wi-Fi (que pode ser ligado ou desligado ali), uma VPN ativa, alertas como “Entrar na rede” ou “Sem internet”, as redes ao alcance e o hotspot móvel. Clique numa rede para conectar; se ela pedir senha, digite e tecle <span class="kbd">Enter</span>. O ícone e o bloco de rede acompanham as mudanças na hora.</p>
+
+<h2>Botões rápidos</h2>
+<p>Abaixo de Wi-Fi e Bluetooth ficam botões rápidos, três por linha. <strong>Clique com o botão direito no painel</strong> para escolher quais aparecem (“Botões rápidos” lista todos com uma marca nos visíveis). Sobre um botão, o botão direito move para a esquerda ou para a direita.</p>
+<table>
+  <thead><tr><th>Botão</th><th>O que faz</th></tr></thead>
+  <tbody>
+    <tr><td>Hotspot</td><td>Liga o hotspot móvel. A seta mostra o nome da rede e a senha.</td></tr>
+    <tr><td>Modo avião</td><td>Desliga todos os rádios.</td></tr>
+    <tr><td>Não incomodar</td><td>O Não incomodar do Lunar: segura as notificações.</td></tr>
+    <tr><td>Modo escuro</td><td>Alterna o modo escuro do Windows para apps e sistema.</td></tr>
+    <tr><td>Manter acordado</td><td>Mantém o PC e a tela ligados até ser desligado ou o Lunar fechar.</td></tr>
+    <tr><td>Captura de tela</td><td>Abre o recorte de tela do Windows.</td></tr>
+  </tbody>
+</table>
+<div class="callout tip"><span class="t">Dica</span>Coloque <strong>Manter acordado</strong> nos botões rápidos para downloads longos ou apresentações; o PC não dorme enquanto ele estiver ligado.</div>
+</section>

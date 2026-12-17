@@ -26,6 +26,8 @@ cargo test --workspace
 - User-visible behavior: update `README.md` **and** `README.pt-BR.md`.
 - New or changed settings: update `docs/configuration.md`.
 - Architecture changes: update `docs/architecture.md`.
+- User-facing features: update the user manual in `docs/manual/source` and
+  rebuild the PDF with `python docs/manual/build.py`.
 - Every pull request adds a line to `CHANGELOG.md` under *Unreleased*.
 
 ## Performance budget

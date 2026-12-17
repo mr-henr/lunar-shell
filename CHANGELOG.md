@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- User manual in Brazilian Portuguese (`docs/manual/Lunar-Shell-Manual-do-Usuario.pdf`): installing, every surface and setting, customization recipes, keyboard shortcuts and troubleshooting, with screenshots and diagrams. Its HTML sources and `build.py` rebuild it with headless Chrome.
 - Right-click menu on launcher results: open, run as administrator, open file location, pin to dock, copy path and uninstall, with only the commands that fit each result. The menu key opens it for the selected result.
 - Accent from the wallpaper (`[theme] accent = "wallpaper"`): the main lively color of the desktop picture, updated when the picture changes.
 - Tinted dock icons (`[dock] icon_style`): every app icon in shades of the accent or in grey.

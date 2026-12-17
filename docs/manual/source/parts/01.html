@@ -1,0 +1,139 @@
+<section class="chapter" data-n="1">
+<div class="chap-head"><div class="glyph"></div><div class="num">Capítulo 1</div><h1>Bem-vindo ao Lunar Shell</h1><p>O que é o Lunar, o que ele substitui no Windows e como este manual está organizado.</p></div>
+
+<p class="lead">O Lunar Shell é um shell de área de trabalho para Windows 10 e 11. Ele substitui a barra de tarefas e o menu Iniciar por um conjunto de superfícies de vidro rápidas e bonitas: uma <strong>dock</strong> de apps, uma <strong>barra superior</strong>, uma <strong>ilha dinâmica</strong>, um <strong>launcher</strong> de busca instantânea, um <strong>menu Iniciar</strong> próprio, uma <strong>central de controle</strong>, um painel de <strong>widgets</strong> e muito mais.</p>
+
+<h2>O que torna o Lunar diferente</h2>
+<div class="cards">
+  <div class="card"><span class="ico">⚡</span><h4>Nativo e leve</h4><p>Tudo é desenhado pela própria camada visual do Windows. Não há navegador embutido, nem Electron, nem WebView.</p></div>
+  <div class="card"><span class="ico">🌙</span><h4>Zero trabalho em repouso</h4><p>As animações rodam dentro do compositor do sistema. Quando nada muda, o Lunar simplesmente dorme.</p></div>
+  <div class="card"><span class="ico">🧩</span><h4>Substitui o shell de verdade</h4><p>A barra e o Iniciar do Windows são escondidos e substituídos, e a tecla Windows pode abrir o Lunar.</p></div>
+  <div class="card"><span class="ico">🛟</span><h4>Nunca deixa você sem saída</h4><p>Um supervisor reinicia o que cair e devolve a barra do Windows se algo continuar falhando.</p></div>
+</div>
+
+<h2>Requisitos</h2>
+<ul>
+  <li><strong>Windows 10 versão 1903</strong> ou mais novo. O <strong>Windows 11</strong> é recomendado para o melhor efeito de vidro.</li>
+  <li>Não é preciso ser administrador: o Lunar é instalado só para o seu usuário.</li>
+  <li>Algumas funções pedem permissões do próprio Windows na primeira vez, como o acesso às notificações.</li>
+</ul>
+
+<h2>Como usar este manual</h2>
+<p>Os capítulos seguem a ordem em que você encontra cada parte do Lunar na tela. Cada capítulo explica <strong>o que a função faz</strong>, <strong>como usar no dia a dia</strong> e <strong>como personalizar</strong>. Ao longo do texto você vai ver estes elementos:</p>
+<div class="callout tip"><span class="t">Dica</span>Atalhos e jeitos mais rápidos de fazer algo.</div>
+<div class="callout note"><span class="t">Bom saber</span>Detalhes de funcionamento que ajudam a entender o comportamento do Lunar.</div>
+<div class="callout warn"><span class="t">Atenção</span>Limitações ou cuidados antes de mudar uma opção.</div>
+<div class="callout example"><span class="t">Exemplo</span>Um caso prático, passo a passo.</div>
+<p>Quando uma opção pode ser mudada na janela de configurações, o caminho aparece assim: <span class="where">Configurações › Dock › Posição</span>. O nome técnico entre parênteses, como <code>[dock] position</code>, é a chave correspondente no arquivo <code>config.toml</code>, explicado no capítulo 15.</p>
+
+<div class="callout note"><span class="t">Situação do projeto</span>O Lunar está em fase <strong>pré-alfa</strong>. Os recursos descritos aqui estão implementados, mas detalhes visuais podem mudar entre versões. As capturas de tela deste manual foram feitas em um Windows de testes; datas, nomes de usuário e apps listados podem ser diferentes no seu PC.</div>
+</section>
+
+<section class="chapter" data-n="2">
+<div class="chap-head"><div class="glyph"></div><div class="num">Capítulo 2</div><h1>Instalação e primeiros passos</h1><p>Instalar, abrir pela primeira vez, iniciar junto com o Windows e as saídas de emergência.</p></div>
+
+<h2>Instalar</h2>
+<ol class="steps">
+  <li>Baixe o instalador <code>LunarShell-Setup-&lt;versão&gt;.exe</code> na página de versões (releases) do projeto.</li>
+  <li>Execute o arquivo. Ele instala só para o seu usuário, em <span class="path">%LOCALAPPDATA%\Programs\Lunar Shell</span>, sem pedir permissão de administrador.</li>
+  <li>Na página de tarefas do instalador, marque <strong>Iniciar com o Windows</strong> se quiser que o Lunar abra quando você entrar no PC.</li>
+  <li>Conclua. O Lunar abre e a barra de tarefas do Windows dá lugar à dock e à barra superior.</li>
+</ol>
+<p>No menu Iniciar do Windows ficam dois atalhos: <strong>Lunar Shell</strong>, que abre o Lunar, e <strong>Lunar Shell - Restore taskbar</strong>, que devolve a barra do Windows se algo der errado.</p>
+<div class="callout tip"><span class="t">Versão portátil</span>Também existe um arquivo <code>.zip</code> portátil: descompacte em qualquer pasta e execute <code>lunar.exe</code>. Nada é instalado.</div>
+
+<h2>A primeira execução</h2>
+<p>Na primeira vez, o Lunar cria o arquivo de configurações com os valores padrão e aplica este visual:</p>
+<ul>
+  <li><strong>Dock</strong> flutuante no centro da borda de baixo, com efeito de ampliação ao passar o mouse.</li>
+  <li><strong>Barra superior</strong> com widgets, CPU e memória à esquerda; bandeja, relógio, rede e volume e o sino de notificações à direita.</li>
+  <li><strong>Ilha dinâmica</strong> no centro da barra, que aparece quando algo toca ou chega uma notificação.</li>
+  <li>A <strong>tecla Windows</strong> abre o launcher do Lunar.</li>
+</ul>
+<p>O idioma segue o do Windows (português ou inglês). Para fixar um idioma, use <span class="where">Configurações › Geral › Idioma</span>.</p>
+
+<h2>Abrir as configurações</h2>
+<p>Há três caminhos para a janela de configurações:</p>
+<ul>
+  <li>Clique com o botão direito em um espaço vazio da dock e escolha <strong>Configurações…</strong></li>
+  <li>Abra o launcher (tecla Windows), digite <em>Lunar settings</em> ou <em>configurações do Lunar</em> e tecle <span class="kbd">Enter</span>.</li>
+  <li>No menu Iniciar no visual Bismuth, clique na engrenagem no canto superior esquerdo.</li>
+</ul>
+<p>Toda mudança feita na janela é salva e aplicada na hora. O capítulo 14 percorre cada seção.</p>
+
+<h2>Iniciar com o Windows</h2>
+<p>Ligue <span class="where">Configurações › Geral › Iniciar com o Windows</span>. O Lunar cria uma tarefa agendada chamada <em>Lunar Shell</em>, que roda assim que você entra, sem atraso, para que a barra do Windows nem chegue a aparecer. Onde tarefas não são permitidas, ele usa a entrada de inicialização do usuário, que o Windows abre alguns segundos depois.</p>
+
+<h2>Ligar e desligar o Lunar</h2>
+<table class="keys">
+  <thead><tr><th>Ação</th><th>O que acontece</th></tr></thead>
+  <tbody>
+    <tr><td><span class="kbd">Win</span> + <span class="kbd">Esc</span></td><td>Desliga o Lunar e devolve a barra do Windows. Pressione de novo para ligar outra vez.</td></tr>
+    <tr><td>Dock › botão direito › <strong>Sair do Lunar</strong></td><td>Fecha o Lunar normalmente.</td></tr>
+    <tr><td>Dock › botão direito › <strong>Recarregar configurações</strong></td><td>Lê de novo o arquivo de configurações.</td></tr>
+  </tbody>
+</table>
+
+<h2>Saídas de emergência</h2>
+<p>O Lunar foi feito para nunca deixar você preso. Se algo parecer errado:</p>
+<table>
+  <thead><tr><th>Situação</th><th>O que fazer</th></tr></thead>
+  <tbody>
+    <tr><td>Algo parece errado</td><td>Pressione <span class="kbd">Ctrl</span> + <span class="kbd">Alt</span> + <span class="kbd">Shift</span> + <span class="kbd">Esc</span>. O Lunar devolve a barra do Windows e fecha.</td></tr>
+    <tr><td>O Lunar não está aberto e a barra continua escondida</td><td>Abra o atalho <strong>Lunar Shell - Restore taskbar</strong> no Iniciar do Windows, ou execute <code>lunar-ui.exe --restore-taskbar</code>.</td></tr>
+    <tr><td>O Lunar continua caindo</td><td>O supervisor devolve a barra sozinho depois de 3 quedas em 60 segundos.</td></tr>
+  </tbody>
+</table>
+
+<h2>Atualizar e desinstalar</h2>
+<p><strong>Atualizar:</strong> execute o instalador da nova versão. O Lunar aberto é fechado antes e reaberto no fim; suas configurações são mantidas.</p>
+<p><strong>Desinstalar:</strong> em <em>Configurações do Windows › Apps</em>. O Lunar é fechado, a barra do Windows volta e os arquivos do programa, logs e cache de papel de parede são removidos. Suas configurações em <span class="path">%APPDATA%\Lunar</span> ficam guardadas para uma futura reinstalação; apague essa pasta se quiser removê-las também.</p>
+</section>
+
+<section class="chapter" data-n="3">
+<div class="chap-head"><div class="glyph"></div><div class="num">Capítulo 3</div><h1>Conhecendo a área de trabalho</h1><p>Um mapa rápido de cada parte do Lunar e de onde encontrá-la.</p></div>
+
+<div class="anat">
+  <img src="img/hero.jpg">
+  <span class="pin" style="left:21%;top:2.6%">1</span>
+  <span class="pin" style="left:39%;top:2.6%">2</span>
+  <span class="pin" style="left:76%;top:2.6%">3</span>
+  <span class="pin" style="left:99%;top:2.6%">4</span>
+  <span class="pin" style="left:2.2%;top:12%">5</span>
+  <span class="pin" style="left:63.5%;top:12%">6</span>
+  <span class="pin" style="left:35.5%;top:94%">7</span>
+  <span class="pin" style="left:38.8%;top:88%">8</span>
+</div>
+<div class="legend">
+  <div><b class="p">1</b><span><strong>Barra superior</strong>: relógio, data, uso do disco e outros itens que você escolhe (cap. 5).</span></div>
+  <div><b class="p">2</b><span><strong>Ilha dinâmica</strong>: o que está tocando, notificações e atividades (cap. 6).</span></div>
+  <div><b class="p">3</b><span><strong>CPU e memória</strong>, bandeja, rede e volume (cap. 5 e 8).</span></div>
+  <div><b class="p">4</b><span><strong>Sino</strong>: a central de notificações (cap. 7).</span></div>
+  <div><b class="p">5</b><span><strong>Painel de widgets</strong>, aberto com <span class="kbd">Win</span>+<span class="kbd">W</span> (cap. 11).</span></div>
+  <div><b class="p">6</b><span><strong>Central de controle</strong>: Wi-Fi, Bluetooth, volume, botões rápidos (cap. 8).</span></div>
+  <div><b class="p">7</b><span><strong>Dock</strong>: apps fixados e abertos, pastas, grupos, Lixeira (cap. 4).</span></div>
+  <div><b class="p">8</b><span><strong>Botão Windows</strong> da dock: menu Iniciar ou opções de energia (cap. 4 e 10).</span></div>
+</div>
+
+<h2>As peças e como chegar a cada uma</h2>
+<table>
+  <thead><tr><th>Peça</th><th>Como abrir</th><th>Para que serve</th></tr></thead>
+  <tbody>
+    <tr><td>Launcher</td><td>Tecla <span class="kbd">Win</span> (padrão)</td><td>Buscar e abrir apps, arquivos, pastas, configurações; fazer contas; pesquisar na web.</td></tr>
+    <tr><td>Menu Iniciar do Lunar</td><td>Botão Windows da dock, ou a tecla <span class="kbd">Win</span> se escolhido</td><td>Suas coleções de apps, todos os apps, arquivos recentes, bloquear e energia.</td></tr>
+    <tr><td>Widgets</td><td><span class="kbd">Win</span>+<span class="kbd">W</span> ou o botão à esquerda da barra</td><td>Clima, foco, tarefas, notas, calendário, música, agenda e outros.</td></tr>
+    <tr><td>Central de controle</td><td>Clique no ícone de rede ou volume da barra</td><td>Rede, Bluetooth, volume, brilho e botões rápidos.</td></tr>
+    <tr><td>Notificações</td><td>Clique no sino</td><td>Ver e limpar as notificações, ligar o Não incomodar.</td></tr>
+    <tr><td>Área de transferência</td><td><span class="kbd">Win</span>+<span class="kbd">V</span></td><td>Histórico do que você copiou: textos, imagens e arquivos.</td></tr>
+    <tr><td>Conversor de arquivos</td><td>Arraste arquivos segurando <span class="kbd">Ctrl</span></td><td>Converter imagens, áudios e vídeos para outros formatos.</td></tr>
+    <tr><td>Configurações</td><td>Botão direito na dock › Configurações…</td><td>Ajustar quase tudo, com efeito imediato.</td></tr>
+  </tbody>
+</table>
+
+<h2>Claro, escuro e cores</h2>
+<p>Todas as superfícies podem seguir o modo claro ou escuro do Windows. As imagens abaixo mostram a mesma central de controle nos dois modos. Veja o capítulo 12 para cores, vidro e cor de destaque.</p>
+<div class="row">
+  <figure><img src="img/controls.jpg"><figcaption><b>Escuro.</b> Vidro escuro com destaque azul.</figcaption></figure>
+  <figure><img src="img/controls-light.jpg"><figcaption><b>Claro.</b> Com “Integrado ao Windows” ligado.</figcaption></figure>
+</div>
+</section>
