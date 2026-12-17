@@ -19,6 +19,15 @@ pub struct Monitor {
     /// Bounds without the space AppBars reserve.
     pub work: RECT,
     pub primary: bool,
+    /// Effective DPI (96 at 100 % scale).
+    pub dpi: u32,
+}
+
+impl Monitor {
+    /// The monitor's scale factor (1.0 at 100 %).
+    pub fn scale(&self) -> f32 {
+        self.dpi as f32 / 96.0
+    }
 }
 
 /// Every connected monitor, in system order.
@@ -42,7 +51,41 @@ fn info(handle: HMONITOR) -> Option<Monitor> {
         rect: mi.rcMonitor,
         work: mi.rcWork,
         primary: mi.dwFlags & PRIMARY != 0,
+        dpi: dpi_of(handle),
     })
+}
+
+fn dpi_of(handle: HMONITOR) -> u32 {
+    use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+    let (mut x, mut y) = (0u32, 0u32);
+    match unsafe { GetDpiForMonitor(handle, MDT_EFFECTIVE_DPI, &mut x, &mut y) } {
+        Ok(()) if x > 0 => x,
+        _ => 96,
+    }
+}
+
+/// One line per monitor for the log: bounds, work area, scale, primary.
+pub fn describe() -> String {
+    list()
+        .iter()
+        .map(|m| {
+            let (r, w) = (m.rect, m.work);
+            format!(
+                "[{},{} {}x{} work {},{},{},{} {}%{}]",
+                r.left,
+                r.top,
+                r.right - r.left,
+                r.bottom - r.top,
+                w.left,
+                w.top,
+                w.right,
+                w.bottom,
+                m.dpi * 100 / 96,
+                if m.primary { " primary" } else { "" }
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 static CHOSEN: AtomicU32 = AtomicU32::new(0);
@@ -67,6 +110,7 @@ pub fn chosen() -> Monitor {
         rect: RECT { left: 0, top: 0, right: 1920, bottom: 1080 },
         work: RECT { left: 0, top: 0, right: 1920, bottom: 1080 },
         primary: true,
+        dpi: 96,
     })
 }
 

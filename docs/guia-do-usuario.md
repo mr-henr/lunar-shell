@@ -177,6 +177,8 @@ O botão na direita da barra superior.
   a dock mostra só as janelas daquele monitor. No arquivo, `0` é o
   monitor principal e `1`, `2`, ... contam os monitores da esquerda para
   a direita: com o principal à esquerda, o segundo monitor é o `2`.
+- O Lunar aparece em um monitor só. A barra do Windows continua
+  escondida nos outros, então no modo Estender eles ficam sem barra.
 
 ## Atalhos de teclado
 

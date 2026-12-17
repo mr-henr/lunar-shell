@@ -174,6 +174,8 @@ The button on the right of the top bar.
   whether the dock lists only that monitor's windows. In the file, `0` is
   the primary monitor and `1`, `2`, ... count monitors from left to
   right: with the primary on the left, the second monitor is `2`.
+- Lunar shows on one monitor only. The Windows taskbar stays hidden on
+  the others, so in Extend mode they have no bar.
 
 ## Keyboard shortcuts
 

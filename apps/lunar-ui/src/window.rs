@@ -229,6 +229,11 @@ const THEME_RECHECK_MS: u32 = 600;
 /// Gives memory back once the surfaces have settled after a settings change.
 const TIMER_TRIM: usize = 42;
 const TRIM_AFTER_MS: u32 = 3000;
+/// Lays everything out again once a change of monitors (Win+P, a
+/// monitor plugged in or out) has settled: Windows moves windows and
+/// changes scales over a second or so after the first message.
+const TIMER_DISPLAY: usize = 43;
+const DISPLAY_SETTLE_MS: u32 = 1500;
 /// Dock watch ticks (2 s each) between memory log lines: 5 minutes.
 const MEMORY_LOG_TICKS: u32 = 150;
 
@@ -407,6 +412,14 @@ impl App {
                 self.comp.graphics.trim();
                 shell_win::sysinfo::compact_heap();
             }
+            WM_TIMER if wparam.0 == TIMER_DISPLAY => {
+                unsafe {
+                    let _ = KillTimer(Some(d.hwnd()), TIMER_DISPLAY);
+                }
+                log::info!("displays: {}", shell_win::monitors::describe());
+                self.on_display_change();
+                self.dock.log_place();
+            }
             WM_TIMER if wparam.0 == TIMER_THEME => {
                 unsafe {
                     let _ = KillTimer(Some(d.hwnd()), TIMER_THEME);
@@ -457,6 +470,11 @@ impl App {
                     crate::theme::refresh();
                     unsafe {
                         SetTimer(Some(d.hwnd()), TIMER_THEME, THEME_RECHECK_MS, None);
+                    }
+                }
+                if msg == WM_DISPLAYCHANGE {
+                    unsafe {
+                        SetTimer(Some(d.hwnd()), TIMER_DISPLAY, DISPLAY_SETTLE_MS, None);
                     }
                 }
                 d.on_display_change();

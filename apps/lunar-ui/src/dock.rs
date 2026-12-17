@@ -3058,6 +3058,23 @@ impl Dock {
         }
     }
 
+    /// Logs where the dock sits and at what scale, after a monitor change.
+    pub fn log_place(&self) {
+        let mut r = RECT::default();
+        unsafe {
+            let _ = GetWindowRect(self.hwnd, &mut r);
+        }
+        log::info!(
+            "dock: {},{},{},{} at {}% on monitor {}%",
+            r.left,
+            r.top,
+            r.right,
+            r.bottom,
+            (self.dpi_scale() * 100.0).round(),
+            monitors::chosen().dpi * 100 / 96
+        );
+    }
+
     /// A window was moved or resized by the user.
     /// A window of another app changed (see `WM_DOCK_LAYOUT`).
     pub fn on_layout_changed(&mut self) {
