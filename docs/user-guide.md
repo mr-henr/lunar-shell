@@ -1,0 +1,200 @@
+# Lunar Shell user guide
+
+[Português](guia-do-usuario.md) · [README](../README.md) · [Configuration](configuration.md)
+
+This guide shows how to use Lunar day to day. Every option has a name in
+**Settings** (right-click the dock > **Settings**) and a key in
+`%APPDATA%\Lunar\config.toml`, described in
+[configuration.md](configuration.md). Changes apply immediately.
+
+## Contents
+
+1. [Getting started](#getting-started)
+2. [Dock](#dock)
+3. [Top bar](#top-bar)
+4. [Dynamic island](#dynamic-island)
+5. [Search (launcher) and Start menu](#search-launcher-and-start-menu)
+6. [Control center](#control-center)
+7. [Notifications](#notifications)
+8. [Widgets](#widgets)
+9. [Clipboard and converter](#clipboard-and-converter)
+10. [Appearance and wallpaper](#appearance-and-wallpaper)
+11. [Multiple monitors](#multiple-monitors)
+12. [Keyboard shortcuts](#keyboard-shortcuts)
+13. [Troubleshooting and safety](#troubleshooting-and-safety)
+
+## Getting started
+
+- **Install:** run the installer from the releases page. It installs for
+  your user only and never asks for administrator rights. Tick **Start
+  with Windows** to launch Lunar when you sign in.
+- **Turn on and off:** **Win + Esc** toggles Lunar. When it is off, the
+  Windows taskbar comes back.
+- **Resource use:** Lunar stays idle while you are not using it, near
+  0% CPU and about 25 MB of memory. The log records memory every 5
+  minutes in `%LOCALAPPDATA%\Lunar\logs`.
+
+## Dock
+
+- **Open and switch apps:** click the icon. If the app is open, a click
+  brings its window forward; another click minimizes it.
+- **Pin and unpin:** right-click the icon > **Pin to dock** or
+  **Unpin**. You can also drag a file or shortcut from Explorer onto the
+  dock.
+- **Reorder:** drag an icon to its new place.
+- **Previews:** hover an open app to see its windows; click one to go
+  to it.
+- **Folders in the dock:** pin a folder (Downloads, for example) and
+  click it to see its items in a grid, by date or by name.
+- **App groups:** right-click an app > **Add to group**. A group shows
+  four icons and opens as a small dock.
+- **Recycle Bin:** sits at the end of the dock. Drop files on it to
+  delete them; right-click to empty it.
+- **Widgets in the dock:** weather, focus and clock can become live
+  icons (right-click the dock > **Add**).
+- **Badges:** the red number on an icon shows how many notifications
+  the app has.
+- **Appearance:** Settings > Dock sets position (bottom, left, right),
+  size, hover effect (Magnify, Subtle, Lift, Glow, Windows), the
+  running-app indicator, icon colors (the app's own, accent tints or
+  gray) and auto-hide.
+
+## Top bar
+
+- **Items:** clock, date, CPU and memory, disk, weather, agenda, world
+  clocks, brightness, Wi-Fi, sound, notifications, tray and more. In
+  Settings > Top bar and island, arrange the bar in three parts (left,
+  center, right) and use each item's menu to move it, remove it or
+  **Join the clock**.
+- **Next to the clock:** weather, next event and world clocks can show
+  right after the time, always or only on hover.
+- **Tray:** tray icons live in a drawer that the arrow opens.
+  Right-click the arrow to choose Bar, Drawer or Hidden for each app.
+- **Bar menu:** right-click an empty spot on the bar to **Start
+  stopwatch**, **Open the shelf** or **New reminder**.
+
+## Dynamic island
+
+The pill in the center of the bar.
+
+- **Media:** shows what is playing in any app (Spotify, browsers,
+  players). Hover for the card with artwork, progress, synced lyrics and
+  controls. Scroll over it to change the volume. Double-click pins the
+  card open.
+- **Notifications:** arrive in the island. The **×** in the corner
+  dismisses one without opening the app.
+- **File shelf:** drag files from Explorer onto the top bar; they are
+  kept (up to 50). Click the shelf icon in the island to open the grid:
+  click to open, drag to a folder, email or chat, or right-click for
+  **Show in folder**, **Copy** and **Remove from shelf**. Files stay
+  where they were; the shelf only keeps their paths.
+- **Stopwatch:** start it from the bar menu. A click pauses and resumes;
+  right-click to restart or stop.
+- **Next reminder:** a timed reminder shows 15 minutes ahead, with the
+  minutes left.
+
+## Search (launcher) and Start menu
+
+- **Open:** tap the **Windows** key, type and press **Enter**.
+- **Filter:** **Tab** cycles All, Apps, Settings, Folders and Files. The
+  prefixes `a:` `s:` `p:` `f:` do the same.
+- **Calculator:** type a sum (`12*(3+4)`); **Enter** copies the result.
+- **Show in folder:** **Shift + Enter** on a file or folder.
+- **Result menu:** right-click a result (or press the Menu key) for
+  **Open**, **Run as administrator**, **Open file location**, **Pin** or
+  **Unpin from dock**, **Copy path** and **Uninstall…**. Only the
+  entries that make sense for that result are shown.
+- **Close:** **Esc** clears the text and, pressed again, closes search;
+  the window that was in front gets focus back.
+- **Lunar Start menu:** in Settings you can make the Windows key open
+  Lunar's Start menu, with app collections.
+- **Memory:** three minutes after it closes, search releases the file
+  index and icons, and loads them again next time.
+
+## Control center
+
+The button on the right of the top bar.
+
+- **Wi-Fi and Bluetooth:** click to turn on or off; the arrow opens the
+  list of networks or devices. Secured networks ask for the password in
+  place.
+- **Volume and brightness:** drag the sliders; the volume arrow picks
+  the output device and per-app volume.
+- **Quick tiles:** Hotspot, Airplane mode, Do not disturb, Dark mode,
+  Keep awake and Screenshot. **Right-click the panel** to choose which
+  tiles show; over a tile, you can also move it left or right.
+
+## Notifications
+
+- The bell on the bar opens the notification center, grouped by app,
+  with **Clear all** and **Do not disturb**.
+- In Settings > Island, **Only the island shows notifications** turns
+  off the Windows toast in the corner, so a notification does not show
+  twice. Lunar reverts this when you turn the option off or quit.
+
+## Widgets
+
+- **Open:** **Win + W**, the widgets button on the bar, or a click on
+  the clock.
+- **Available:** weather with forecast, calendar, agenda (calendar from
+  its secret iCal address), tasks, note, kanban board, focus
+  (Pomodoro), reminders, world clocks, system, shortcuts, music, photos,
+  Bluetooth devices and clipboard.
+- **Edit:** the edit button lets you drag, remove, resize (small,
+  medium, large), stack and create pages. Right-click a widget for its
+  options.
+- **Reminders:** type one line, such as `Dentist tomorrow 3pm` or
+  `Trip 12/20`.
+
+## Clipboard and converter
+
+- **History:** **Win + V** opens Lunar's history. **Enter** pastes the
+  item where you were typing; **Shift + Enter** only copies it.
+- **Converter:** hold **Ctrl** and drag a file; a ring of formats
+  appears around the cursor. Drop on a slice and a converted copy is
+  created next to the original (images, PDF, audio, video and ZIP), with
+  nothing to install.
+
+## Appearance and wallpaper
+
+- **Accent color:** the Windows one, a preset, or **From wallpaper**,
+  which follows the main color of your background picture.
+- **Glass:** color and strength of the glass on every surface, or
+  **Match Windows**, which follows the system's light or dark mode,
+  color and transparency.
+- **Live wallpaper:** a looping video or the Aurora and Gradient styles.
+  Video pauses when windows cover the desktop, on battery and in
+  full-screen games, and Lunar makes a light copy of it.
+
+## Multiple monitors
+
+- **Win + P** opens the display menu: PC screen only, Duplicate, Extend
+  or Second screen only.
+- In Settings, choose the monitor for the dock, bar and island, and
+  whether the dock lists only that monitor's windows.
+
+## Keyboard shortcuts
+
+| Shortcut | What it does |
+| --- | --- |
+| Windows | Search (or Lunar's Start menu) |
+| Win + V | Clipboard history |
+| Win + W | Widgets |
+| Win + P | Display mode |
+| Win + Esc | Turn Lunar on or off |
+| Ctrl + Alt + Shift + Esc | Emergency exit: restores the Windows taskbar and quits |
+| Ctrl + drag a file | File converter |
+
+Other Win + key shortcuts stay with Windows.
+
+## Troubleshooting and safety
+
+- **Something looks wrong:** **Ctrl + Alt + Shift + Esc** closes Lunar
+  and brings back the Windows taskbar.
+- **Lunar closed and the taskbar is missing:** run
+  `lunar-ui.exe --restore-taskbar`.
+- **Report a problem:** in Settings, **Diagnostic report…** saves a text
+  file on the Desktop with the Windows version, monitors, settings and
+  the end of the logs.
+- **Privacy:** Lunar sends no data. It goes online only for weather
+  (Open-Meteo), lyrics (LRCLIB) and the agenda you set up.

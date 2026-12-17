@@ -14,6 +14,8 @@ pub const WIN_TAP: usize = 0;
 pub const WIN_V: usize = 1;
 /// What to report: Win+W was pressed.
 pub const WIN_W: usize = 2;
+/// What to report: Win+P was pressed.
+pub const WIN_P: usize = 3;
 
 /// What the hook takes over from Windows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -24,6 +26,8 @@ pub struct Capture {
     pub win_v: bool,
     /// Win+W (instead of Windows' widgets).
     pub win_w: bool,
+    /// Win+P (Windows' own menu does not open while its taskbar is hidden).
+    pub win_p: bool,
 }
 
 /// What the hook does with one key event.
@@ -72,6 +76,7 @@ impl WinKey {
             let kind = match vk {
                 k if k == u16::from(b'V') && capture.win_v => Some(WIN_V),
                 k if k == u16::from(b'W') && capture.win_w => Some(WIN_W),
+                k if k == u16::from(b'P') && capture.win_p => Some(WIN_P),
                 _ => None,
             };
             return match kind {
@@ -109,7 +114,7 @@ impl WinKey {
 mod tests {
     use super::*;
 
-    const ALL: Capture = Capture { win_tap: true, win_v: true, win_w: true };
+    const ALL: Capture = Capture { win_tap: true, win_v: true, win_w: true, win_p: true };
     const V: u16 = b'V' as u16;
     const W: u16 = b'W' as u16;
     const E: u16 = b'E' as u16;
@@ -120,6 +125,18 @@ mod tests {
 
     fn up(k: &mut WinKey, vk: u16, c: Capture) -> Decision {
         k.on_key(vk, false, true, c)
+    }
+
+    #[test]
+    fn win_p_is_taken_only_when_asked() {
+        let p = b'P' as u16;
+        let mut k = WinKey::default();
+        down(&mut k, VK_LWIN, ALL);
+        assert_eq!(down(&mut k, p, ALL).notify, Some(WIN_P));
+        let none = Capture { win_p: false, ..ALL };
+        let mut k = WinKey::default();
+        down(&mut k, VK_LWIN, none);
+        assert_eq!(down(&mut k, p, none), Decision::default());
     }
 
     #[test]

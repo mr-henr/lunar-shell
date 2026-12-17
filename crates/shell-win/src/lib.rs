@@ -33,6 +33,7 @@ pub mod networks;
 pub mod notifications;
 pub mod power;
 pub mod prefs;
+pub mod projection;
 pub mod radios;
 pub mod recent;
 pub mod recycle;

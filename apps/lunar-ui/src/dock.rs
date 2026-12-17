@@ -763,6 +763,7 @@ impl Dock {
             win_tap: self.cfg.shell.win_key != WinKeyAction::Start,
             win_v: self.cfg.clipboard.enabled && self.cfg.clipboard.win_v,
             win_w: self.cfg.widgets.enabled && self.cfg.widgets.win_w,
+            win_p: self.cfg.shell.hide_taskbar,
         };
         if capture != keyboard::Capture::default() {
             keyboard::install(self.hwnd, WM_WINKEY, capture)?;

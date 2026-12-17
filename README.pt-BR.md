@@ -6,7 +6,7 @@
 
 Dock estilo macOS · barra superior personalizável · ilha dinâmica · launcher instantâneo
 
-[English](README.md) · [Arquitetura](docs/architecture.md) · [Roadmap](docs/roadmap.md) · [Configuração](docs/configuration.md) · [Como contribuir](CONTRIBUTING.md)
+[English](README.md) · [Arquitetura](docs/architecture.md) · [Roadmap](docs/roadmap.md) · [Guia do usuário](docs/guia-do-usuario.md) · [Configuração](docs/configuration.md) · [Como contribuir](CONTRIBUTING.md)
 
 ![status](https://img.shields.io/badge/status-pre--alpha-orange)
 ![plataforma](https://img.shields.io/badge/plataforma-Windows%2010%20%7C%2011-blue)
@@ -158,7 +158,7 @@ crates/
   lunar-core/     configuração, layout, busca, calculadora, idiomas, log (independe de plataforma, com testes)
   shell-win/      integração com o shell do Windows: barra, AppBar, janelas, hooks, ícones, apps, sistema
   ui-kit/         kit de UI sobre a Visual Layer: vidro, texto, superfícies, animação
-docs/             arquitetura, roadmap, configuração, guia de desenvolvimento
+docs/             arquitetura, roadmap, guia do usuário, configuração, guia de desenvolvimento
 ```
 
 ## Licença

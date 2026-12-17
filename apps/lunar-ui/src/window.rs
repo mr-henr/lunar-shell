@@ -433,6 +433,8 @@ impl App {
                     self.launcher.toggle_clipboard();
                 } else if wparam.0 == shell_win::keyboard::WIN_W {
                     self.toggle_widgets();
+                } else if wparam.0 == shell_win::keyboard::WIN_P {
+                    crate::projection::show(&self.comp, resolve_lang(&self.cfg));
                 } else if self.cfg.shell.win_key == WinKeyAction::Launcher {
                     self.start.hide();
                     self.launcher.toggle();

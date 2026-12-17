@@ -26,6 +26,7 @@ mod menu;
 mod notices;
 #[cfg(windows)]
 mod previews;
+mod projection;
 #[cfg(windows)]
 mod radial;
 #[cfg(windows)]

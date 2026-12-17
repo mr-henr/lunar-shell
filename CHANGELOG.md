@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Win+P opens Lunar's own display menu (PC screen only, Duplicate, Extend, Second screen only) while the Windows taskbar is hidden, since Windows' menu does not open then.
+- User guide in English (`docs/user-guide.md`) and Portuguese (`docs/guia-do-usuario.md`).
 - Right-click menu on launcher results: open, run as administrator, open file location, pin to dock, copy path and uninstall, with only the commands that fit each result. The menu key opens it for the selected result.
 - Accent from the wallpaper (`[theme] accent = "wallpaper"`): the main lively color of the desktop picture, updated when the picture changes.
 - Tinted dock icons (`[dock] icon_style`): every app icon in shades of the accent or in grey.
