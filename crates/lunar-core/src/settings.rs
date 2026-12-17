@@ -184,6 +184,7 @@ pub const SECTIONS: &[Section] = &[
                 w("Accent color", "Cor de destaque"),
                 &[
                     ("auto", w("Windows", "Windows")),
+                    ("wallpaper", w("From the wallpaper", "Do papel de parede")),
                     ("#4C8DFF", w("Blue", "Azul")),
                     ("#8E6CFF", w("Violet", "Violeta")),
                     ("#2BB673", w("Green", "Verde")),
@@ -222,6 +223,19 @@ pub const SECTIONS: &[Section] = &[
                     ("square", w("Square", "Quadrado")),
                 ],
             ),
+            choice(
+                "dock.icon_style",
+                w("Icon colors", "Cores dos ícones"),
+                &[
+                    ("normal", w("App colors", "Cores do app")),
+                    ("tinted", w("Accent shades", "Tons do destaque")),
+                    ("mono", w("Grey", "Cinza")),
+                ],
+            )
+            .about(w(
+                "Tones every app icon in the accent color or in grey, for a calmer dock.",
+                "Pinta todos os ícones de apps na cor de destaque ou em cinza, para uma dock mais calma.",
+            )),
             choice(
                 "dock.indicator",
                 w("Running apps", "Apps abertos"),

@@ -276,6 +276,92 @@ pub enum Highlight {
     None,
 }
 
+/// A small button of the control center.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuickTile {
+    /// Mobile hotspot on or off; its arrow shows the network and password.
+    Hotspot,
+    /// Airplane mode.
+    Airplane,
+    /// Lunar's Do Not Disturb.
+    Quiet,
+    /// Windows' dark mode for apps and the system.
+    DarkMode,
+    /// Keeps the PC and the screen awake while on.
+    KeepAwake,
+    /// Opens Windows' screen snip.
+    Screenshot,
+}
+
+impl QuickTile {
+    pub const ALL: [QuickTile; 6] = [
+        QuickTile::Hotspot,
+        QuickTile::Airplane,
+        QuickTile::Quiet,
+        QuickTile::DarkMode,
+        QuickTile::KeepAwake,
+        QuickTile::Screenshot,
+    ];
+}
+
+/// `[controls]`: the control center.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ControlsConfig {
+    /// The small buttons under Wi-Fi and Bluetooth, in order (three a row).
+    pub tiles: Vec<QuickTile>,
+}
+
+impl Default for ControlsConfig {
+    fn default() -> Self {
+        ControlsConfig { tiles: vec![QuickTile::Hotspot, QuickTile::Airplane, QuickTile::Quiet] }
+    }
+}
+
+impl ControlsConfig {
+    /// Shows `tile` at the end, or takes it away.
+    pub fn toggle(&mut self, tile: QuickTile) {
+        if let Some(i) = self.tiles.iter().position(|t| *t == tile) {
+            self.tiles.remove(i);
+        } else {
+            self.tiles.push(tile);
+        }
+    }
+
+    /// Moves `tile` one place left (`step` -1) or right (1).
+    pub fn shift(&mut self, tile: QuickTile, step: i32) {
+        let Some(i) = self.tiles.iter().position(|t| *t == tile) else { return };
+        let j = i as i32 + step;
+        if j >= 0 && (j as usize) < self.tiles.len() {
+            self.tiles.swap(i, j as usize);
+        }
+    }
+
+    /// Drops repeats, as a hand-edited file may have.
+    pub fn sanitize(&mut self) {
+        let mut seen = Vec::new();
+        self.tiles.retain(|t| {
+            let new = !seen.contains(t);
+            seen.push(*t);
+            new
+        });
+    }
+}
+
+/// How the dock draws app icons.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum IconStyle {
+    /// The app's own colors.
+    #[default]
+    Normal,
+    /// Every icon in shades of the accent color.
+    Tinted,
+    /// Every icon in shades of grey.
+    Mono,
+}
+
 /// Mark under a running app's icon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -383,6 +469,8 @@ pub struct DockConfig {
     /// The Recycle Bin at the end of the dock: shows whether it is empty,
     /// opens it, takes dropped files and empties from its menu.
     pub trash: bool,
+    /// App icons in their own colors, in the accent's shades or in grey.
+    pub icon_style: IconStyle,
 }
 
 impl DockConfig {
@@ -427,6 +515,7 @@ impl Default for DockConfig {
             power_button: true,
             badges: true,
             trash: true,
+            icon_style: IconStyle::Normal,
         }
     }
 }
@@ -1322,6 +1411,7 @@ pub struct Config {
     pub clipboard: ClipboardConfig,
     pub converter: ConverterConfig,
     pub widgets: WidgetsConfig,
+    pub controls: ControlsConfig,
     pub launcher: LauncherConfig,
     pub start: StartConfig,
     pub pinned: Vec<PinnedApp>,
@@ -1415,6 +1505,7 @@ impl Default for Config {
             clipboard: ClipboardConfig::default(),
             converter: ConverterConfig::default(),
             widgets: WidgetsConfig::default(),
+            controls: ControlsConfig::default(),
             launcher: LauncherConfig::default(),
             start: StartConfig::default(),
             pinned: vec![
@@ -1511,6 +1602,7 @@ impl Config {
             if self.wallpaper.speed.is_finite() { self.wallpaper.speed.clamp(0.25, 4.0) } else { 1.0 };
         self.theme.glass = if self.theme.glass.is_finite() { self.theme.glass.clamp(0.2, 2.0) } else { 1.0 };
         self.start.sanitize();
+        self.controls.sanitize();
         let d = &mut self.dock;
         d.icon_size = d.icon_size.clamp(16.0, 256.0);
         d.spacing = d.spacing.clamp(0.0, 64.0);
@@ -1612,6 +1704,20 @@ pub fn log_dir() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn control_center_buttons_are_chosen_and_ordered() {
+        let mut c = ControlsConfig::default();
+        c.toggle(QuickTile::DarkMode);
+        c.toggle(QuickTile::Hotspot);
+        assert_eq!(c.tiles, vec![QuickTile::Airplane, QuickTile::Quiet, QuickTile::DarkMode]);
+        c.shift(QuickTile::DarkMode, -1);
+        c.shift(QuickTile::Airplane, -1);
+        assert_eq!(c.tiles, vec![QuickTile::Airplane, QuickTile::DarkMode, QuickTile::Quiet]);
+        let mut d: Config = toml::from_str("[controls]\ntiles = [\"quiet\", \"keep_awake\", \"quiet\"]").unwrap();
+        d.controls.sanitize();
+        assert_eq!(d.controls.tiles, vec![QuickTile::Quiet, QuickTile::KeepAwake]);
+    }
 
     #[test]
     fn default_roundtrips_through_toml() {

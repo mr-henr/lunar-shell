@@ -6,12 +6,13 @@ use crate::config::parse_color;
 /// The accent used when Windows does not report one.
 pub const DEFAULT_ACCENT: (u8, u8, u8) = (76, 141, 255);
 
-/// The accent for setting `accent`: `"auto"` follows Windows (`system`),
-/// a `#RRGGBB` value is used as is, anything else falls back to the
-/// default blue.
+/// The accent for setting `accent`: `"auto"` follows Windows and
+/// `"wallpaper"` the desktop picture (either one given as `system` by the
+/// caller), a `#RRGGBB` value is used as is, anything else falls back to
+/// the default blue.
 pub fn resolve_accent(accent: &str, system: Option<(u8, u8, u8)>) -> (u8, u8, u8) {
     let accent = accent.trim();
-    if accent.eq_ignore_ascii_case("auto") {
+    if accent.eq_ignore_ascii_case("auto") || accent.eq_ignore_ascii_case("wallpaper") {
         return system.map(readable).unwrap_or(DEFAULT_ACCENT);
     }
     let s = accent.trim_start_matches('#');
@@ -34,6 +35,112 @@ fn readable((r, g, b): (u8, u8, u8)) -> (u8, u8, u8) {
     let t = (MIN - luma) / (255.0 - luma);
     let mix = |c: u8| (c as f32 + (255.0 - c as f32) * t).round() as u8;
     (mix(r), mix(g), mix(b))
+}
+
+/// The accent a picture suggests: the hue that covers the most of it among
+/// its lively pixels (neither grey, nearly black nor nearly white),
+/// weighted by how vivid they are, as the average color of that hue.
+/// `bgra` holds `width * height` pixels, 4 bytes each (blue, green, red,
+/// alpha). `None` for a picture with no lively color, such as a black and
+/// white photo.
+pub fn picture_accent(bgra: &[u8]) -> Option<(u8, u8, u8)> {
+    const BINS: usize = 24;
+    let mut weight = [0f32; BINS];
+    let mut sum = [[0f32; 3]; BINS];
+    let mut total = 0usize;
+    for px in bgra.chunks_exact(4) {
+        let (b, g, r) = (px[0] as f32 / 255.0, px[1] as f32 / 255.0, px[2] as f32 / 255.0);
+        total += 1;
+        let max = r.max(g).max(b);
+        let min = r.min(g).min(b);
+        let d = max - min;
+        let sat = if max > 0.0 { d / max } else { 0.0 };
+        if sat < 0.25 || max < 0.2 || (min > 0.85) {
+            continue;
+        }
+        let h = if max == r {
+            ((g - b) / d).rem_euclid(6.0)
+        } else if max == g {
+            (b - r) / d + 2.0
+        } else {
+            (r - g) / d + 4.0
+        } * 60.0;
+        let bin = ((h / 360.0 * BINS as f32) as usize).min(BINS - 1);
+        let w = sat * max;
+        weight[bin] += w;
+        sum[bin][0] += r * w;
+        sum[bin][1] += g * w;
+        sum[bin][2] += b * w;
+    }
+    // Neighbouring bins count too, so a hue split across a bin edge wins
+    // over a narrow spike.
+    let score = |i: usize| weight[(i + BINS - 1) % BINS] * 0.5 + weight[i] + weight[(i + 1) % BINS] * 0.5;
+    let best = (0..BINS).max_by(|a, b| score(*a).total_cmp(&score(*b)))?;
+    // Too little color to speak for the picture.
+    if total == 0 || weight[best] < total as f32 * 0.01 {
+        return None;
+    }
+    let to = |v: f32| (v / weight[best] * 255.0).round().clamp(0.0, 255.0) as u8;
+    Some(lively((to(sum[best][0]), to(sum[best][1]), to(sum[best][2]))))
+}
+
+/// Brings a color from a picture to an accent's strength: enough
+/// saturation to read as a color, and not too dark or too pale.
+fn lively((r, g, b): (u8, u8, u8)) -> (u8, u8, u8) {
+    let (rf, gf, bf) = (r as f32, g as f32, b as f32);
+    let max = rf.max(gf).max(bf);
+    let min = rf.min(gf).min(bf);
+    if max == 0.0 {
+        return DEFAULT_ACCENT;
+    }
+    // Value to at least 0.75 and saturation to at least 0.55, keeping hue.
+    let v = (max / 255.0).max(0.75);
+    let s = ((max - min) / max).max(0.55);
+    let scale = |c: f32| {
+        let t = if max > min { (c - min) / (max - min) } else { 0.0 };
+        ((v * (1.0 - s) + v * s * t) * 255.0).round().clamp(0.0, 255.0) as u8
+    };
+    (scale(rf), scale(gf), scale(bf))
+}
+
+/// Recolors an icon (BGRA bytes with premultiplied alpha)
+/// by its lightness: in shades of `accent`, or in grey with `None`. Dark
+/// parts keep some depth, light parts go toward white, and the shape and
+/// transparency stay as they were.
+pub fn recolor_icon(bgra: &mut [u8], accent: Option<(u8, u8, u8)>) {
+    for px in bgra.chunks_exact_mut(4) {
+        let a = px[3];
+        if a == 0 {
+            continue;
+        }
+        // Lightness of the color itself, undoing premultiplication.
+        let un = |c: u8| (c as f32 * 255.0 / a as f32).min(255.0) / 255.0;
+        let l = 0.2126 * un(px[2]) + 0.7152 * un(px[1]) + 0.0722 * un(px[0]);
+        // Contrast lifted a little so flat icons do not turn into blobs.
+        let l = ((l - 0.5) * 1.2 + 0.5).clamp(0.0, 1.0);
+        let (r, g, b) = match accent {
+            Some((ar, ag, ab)) => {
+                // Dark: the accent at 45% brightness; light: toward white.
+                let shade = |c: u8| {
+                    let c = c as f32 / 255.0;
+                    if l < 0.6 {
+                        c * (0.45 + l / 0.6 * 0.55)
+                    } else {
+                        c + (1.0 - c) * (l - 0.6) / 0.4 * 0.85
+                    }
+                };
+                (shade(ar), shade(ag), shade(ab))
+            }
+            None => {
+                let v = 0.18 + l * 0.8;
+                (v, v, v)
+            }
+        };
+        let to = |v: f32| (v * a as f32).round().clamp(0.0, 255.0) as u8;
+        px[0] = to(b);
+        px[1] = to(g);
+        px[2] = to(r);
+    }
 }
 
 /// Glass color presets for `[theme] tint`, as (value, red, green, blue).
@@ -179,6 +286,38 @@ mod tests {
         assert_eq!(resolve_accent("#FF8800", Some((1, 2, 3))), (255, 136, 0));
         assert_eq!(resolve_accent("orange", None), DEFAULT_ACCENT);
         assert_eq!(resolve_accent("#12345", None), DEFAULT_ACCENT);
+    }
+
+    #[test]
+    fn a_picture_gives_its_main_lively_hue() {
+        let px = |r: u8, g: u8, b: u8, n: usize| [b, g, r, 255].repeat(n);
+        // Mostly grey sky with a lot of orange and a little blue.
+        let mut pic = px(120, 120, 120, 600);
+        pic.extend(px(230, 120, 40, 300));
+        pic.extend(px(30, 60, 200, 100));
+        let (r, g, b) = picture_accent(&pic).unwrap();
+        assert!(r > g && g > b, "orange, got {r} {g} {b}");
+        // A dark navy picture comes out light enough for an accent.
+        let (r, g, b) = picture_accent(&px(10, 20, 70, 100)).unwrap();
+        assert!(b as f32 >= 0.75 * 255.0 - 1.0 && b > r && b > g, "{r} {g} {b}");
+        // Black and white: nothing to take.
+        let mut bw = px(0, 0, 0, 50);
+        bw.extend(px(255, 255, 255, 50));
+        assert_eq!(picture_accent(&bw), None);
+        assert_eq!(resolve_accent("wallpaper", Some((1, 200, 3))), (1, 200, 3));
+    }
+
+    #[test]
+    fn icons_are_recolored_by_lightness() {
+        // A dark and a light opaque pixel, and a clear one.
+        let mut px = vec![20, 20, 20, 255, 240, 240, 240, 255, 9, 9, 9, 0];
+        recolor_icon(&mut px, Some((0, 100, 200)));
+        assert!(px[0] > px[1] && px[1] >= px[2], "accent hue kept: {:?}", &px[..4]);
+        assert!(px[4] > px[0] && px[6] > 180, "light goes toward white: {:?}", &px[4..8]);
+        assert_eq!(&px[8..], &[9, 9, 9, 0], "clear pixels untouched");
+        let mut half = vec![0, 0, 128, 128];
+        recolor_icon(&mut half, None);
+        assert!(half[0] == half[1] && half[1] == half[2] && half[0] <= 128, "grey, premultiplied: {half:?}");
     }
 
     #[test]

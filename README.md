@@ -62,6 +62,7 @@ see the [roadmap](docs/roadmap.md).
 | Smart dock hiding: hides only while a window overlaps it | Implemented |
 | Respects Do Not Disturb; game mode yields the CPU to full-screen games | Implemented |
 | Control center: Wi-Fi, Bluetooth, volume and brightness | Implemented |
+| Look: accent from the wallpaper, tinted or grey dock icons, quick buttons of the control center chosen and ordered | Implemented |
 | Notifications in the dynamic island | Implemented |
 | Clipboard history on Win + V: text, images and files, search, pin, paste | Implemented |
 | Radial file converter on Ctrl + drag: images to PNG, JPG, PDF, ICO, BMP, TIFF; audio and video to MP3, M4A, WAV, FLAC, MP4, WMV | Implemented |

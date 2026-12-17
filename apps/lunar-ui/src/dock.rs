@@ -919,7 +919,8 @@ impl Dock {
             Some(DockTile::Group) => {
                 let size = (self.metrics.icon * self.metrics.max_scale).ceil() as u32;
                 let apps = self.cfg.group(path).map(|g| g.apps.clone()).unwrap_or_default();
-                let icons: Vec<_> = apps.iter().take(4).filter_map(|a| app_pixels(&a.path)).collect();
+                let icons: Vec<_> =
+                    apps.iter().take(4).filter_map(|a| app_pixels(&a.path)).map(|px| self.styled(px)).collect();
                 let ink = crate::theme::ink(60);
                 let pixels = group_icon(size, &icons, (ink.R, ink.G, ink.B, ink.A));
                 let brush: Option<CompositionBrush> =
@@ -956,7 +957,7 @@ impl Dock {
             .flatten()
             .or_else(|| hwnd.and_then(icons::for_window));
         let size = (self.metrics.icon * self.metrics.max_scale).ceil() as u32;
-        let brush: Option<CompositionBrush> = match pixels {
+        let brush: Option<CompositionBrush> = match pixels.map(|px| self.styled(px)) {
             Some(px) => self
                 .comp
                 .graphics
@@ -970,6 +971,18 @@ impl Dock {
             self.icon_cache.insert(key.to_string(), b.clone());
         }
         brush
+    }
+
+    /// An app icon in the dock's icon colors (`[dock] icon_style`).
+    fn styled(&self, mut px: shell_win::icons::IconPixels) -> shell_win::icons::IconPixels {
+        match self.cfg.dock.icon_style {
+            config::IconStyle::Normal => {}
+            config::IconStyle::Tinted => {
+                lunar_core::theme::recolor_icon(&mut px.bgra, Some(crate::theme::accent_rgb()));
+            }
+            config::IconStyle::Mono => lunar_core::theme::recolor_icon(&mut px.bgra, None),
+        }
+        px
     }
 
     /// The picture of a small widget: an emoji over its value.

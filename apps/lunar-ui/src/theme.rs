@@ -6,6 +6,9 @@ use lunar_core::theme::{resolve, Look, System, DEFAULT_ACCENT};
 use std::cell::{Cell, RefCell};
 use ui_kit::{argb, Color};
 
+/// A picture's key (path, size and time) and the accent it gave.
+type WallpaperAccent = (String, Option<(u8, u8, u8)>);
+
 thread_local! {
     static LOOK: Cell<Look> = const {
         Cell::new(Look { accent: DEFAULT_ACCENT, dark_ink: false, tint: None, glass: 1.0, animations: true })
@@ -13,6 +16,24 @@ thread_local! {
     static SETTING: RefCell<ThemeConfig> = RefCell::new(ThemeConfig::default());
     static PREFS: Cell<shell_win::prefs::Prefs> = Cell::new(shell_win::prefs::Prefs::default());
     static CHANGED: Cell<bool> = const { Cell::new(false) };
+    /// The desktop picture's accent, by the picture's path, size and time.
+    static WALLPAPER: RefCell<Option<WallpaperAccent>> = const { RefCell::new(None) };
+}
+
+/// The accent the desktop picture suggests, worked out again only when
+/// the picture changes (a 48-pixel copy is read, then dropped).
+fn wallpaper_accent() -> Option<(u8, u8, u8)> {
+    let path = shell_win::accent::wallpaper_path()?;
+    let meta = path.metadata().ok()?;
+    let modified = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+    let key = format!("{}|{}|{:?}", path.display(), meta.len(), modified);
+    if let Some(found) = WALLPAPER.with(|w| w.borrow().as_ref().filter(|(k, _)| *k == key).map(|(_, a)| *a)) {
+        return found;
+    }
+    let accent = shell_win::accent::small_picture(&path, 48).and_then(|px| lunar_core::theme::picture_accent(&px));
+    log::info!("theme: accent from the wallpaper {accent:?}");
+    WALLPAPER.with(|w| *w.borrow_mut() = Some((key, accent)));
+    accent
 }
 
 /// Applies `[theme]` with the current Windows preferences and re-tints
@@ -26,7 +47,11 @@ pub fn apply(cfg: &ThemeConfig) {
 
 fn recompute(prefs: shell_win::prefs::Prefs) {
     let cfg = SETTING.with(|s| s.borrow().clone());
-    let system = if cfg.accent.trim().eq_ignore_ascii_case("auto") || cfg.follow_windows {
+    let from_wallpaper = cfg.accent.trim().eq_ignore_ascii_case("wallpaper") && !cfg.follow_windows;
+    let system = if from_wallpaper {
+        // A picture with no lively color falls back to Windows' accent.
+        wallpaper_accent().or_else(|| prefs.accent.or_else(shell_win::accent::system_accent))
+    } else if cfg.accent.trim().eq_ignore_ascii_case("auto") || cfg.follow_windows {
         prefs.accent.or_else(shell_win::accent::system_accent)
     } else {
         None

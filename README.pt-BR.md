@@ -62,6 +62,7 @@ implementadas; veja o [roadmap](docs/roadmap.md).
 | Dock que se esconde de forma inteligente: só quando uma janela a cobre | Pronto |
 | Respeita o Não incomodar; modo jogo libera a CPU para jogos em tela cheia | Pronto |
 | Central de controle: Wi-Fi, Bluetooth, volume e brilho | Pronto |
+| Visual: cor de destaque do papel de parede, ícones da dock tingidos ou em cinza, botões rápidos da central de controle escolhidos e ordenados | Pronto |
 | Notificações na ilha dinâmica | Implementado |
 | Histórico da área de transferência no Win + V: textos, imagens e arquivos, busca, fixar e colar | Implementado |
 | Conversor radial de arquivos no Ctrl + arrastar: imagens para PNG, JPG, PDF, ICO, BMP, TIFF; áudio e vídeo para MP3, M4A, WAV, FLAC, MP4, WMV | Implementado |

@@ -534,6 +534,14 @@ impl App {
             self.check_quiet();
         }
         self.controls.set_quiet(self.lunar_quiet);
+        if let Some(tiles) = self.controls.take_tiles_change() {
+            self.cfg.controls.tiles = tiles;
+            if let Err(e) = self.cfg.save(&config::config_path()) {
+                log::error!("could not save settings: {e}");
+            }
+            self.cfg_mtime = mtime(&config::config_path());
+        }
+        self.controls.set_tiles(self.cfg.controls.tiles.clone());
         if self.previews.take_acted() {
             self.dock.refresh_soon();
         }

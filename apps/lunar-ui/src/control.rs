@@ -4,6 +4,7 @@
 //! each radio tile opens a list beside the panel: the Wi-Fi networks in
 //! range (join, disconnect, mobile hotspot) or the paired Bluetooth devices.
 
+use lunar_core::config::QuickTile;
 use lunar_core::i18n::{tr, Lang, Text};
 use shell_win::audio::Volume;
 use shell_win::controls::{ControlsService, ControlsState, LinkKind, RadioKind, Reach, Request};
@@ -21,7 +22,8 @@ use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, KillTimer, SetTimer, SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SW_HIDE, SW_SHOW,
-    WM_ACTIVATEAPP, WM_APP, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_TIMER,
+    WM_ACTIVATEAPP, WM_APP, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_RBUTTONUP, WM_TIMER,
 };
 use windows::UI::Composition::{ContainerVisual, SpriteVisual};
 
@@ -57,6 +59,15 @@ const GLYPH_SIGNAL: [char; 5] = ['\u{E872}', '\u{E872}', '\u{E873}', '\u{E874}',
 const GLYPH_HOTSPOT: char = '\u{E88A}';
 const GLYPH_DISCONNECT: char = '\u{E8CD}';
 const GLYPH_ADD: char = '\u{E710}';
+const GLYPH_DARK: char = '\u{E771}';
+const GLYPH_AWAKE: char = '\u{E823}';
+const GLYPH_SNIP: char = '\u{E722}';
+const GLYPH_LEFT: char = '\u{E76B}';
+const GLYPH_RIGHT: char = '\u{E76C}';
+/// Commands of the buttons' menu: show or hide button `n`, move left or right.
+const CMD_TILE: usize = 500;
+const CMD_TILE_LEFT: usize = 520;
+const CMD_TILE_RIGHT: usize = 521;
 const CMD_NETWORK: usize = 100;
 const CMD_DEVICE: usize = 200;
 const CMD_DISCONNECT: usize = 1;
@@ -105,6 +116,9 @@ enum Hit {
     HotspotList,
     Airplane,
     Quiet,
+    DarkMode,
+    KeepAwake,
+    Screenshot,
     BrightnessBar,
     More,
     Settings,
@@ -152,10 +166,15 @@ pub struct ControlCenter {
     glass: Glass,
     wifi: Tile,
     bluetooth: Tile,
-    /// The second row: hotspot, airplane mode, Do Not Disturb.
-    hotspot_tile: Tile,
-    airplane_tile: Tile,
-    quiet_tile: Tile,
+    /// The small buttons, one for each kind (`QuickTile::ALL`); those not
+    /// chosen are hidden.
+    small: Vec<(QuickTile, Tile)>,
+    /// The small buttons shown, in order (`[controls] tiles`).
+    tiles: Vec<QuickTile>,
+    /// A change of the buttons for the host to save.
+    tiles_change: Option<Vec<QuickTile>>,
+    /// The PC is kept awake by the Stay awake button.
+    keep_awake: bool,
     /// Lunar's own Do Not Disturb, as last set; a click asks the host.
     quiet: bool,
     quiet_request: Option<bool>,
@@ -217,7 +236,7 @@ impl ControlCenter {
             Ok(Slider { icon, track, fill, value: sprite()? })
         };
         let (wifi, bluetooth) = (tile()?, tile()?);
-        let (hotspot_tile, airplane_tile, quiet_tile) = (tile()?, tile()?, tile()?);
+        let small = QuickTile::ALL.iter().map(|k| Ok((*k, tile()?))).collect::<Result<Vec<_>>>()?;
         let prompt_box = Rounded::filled_ink(c, &layer, 30)?;
         let (prompt_label, prompt_text) = (sprite()?, sprite()?);
         let (volume_row, brightness_row) = (slider()?, slider()?);
@@ -236,9 +255,10 @@ impl ControlCenter {
             glass,
             wifi,
             bluetooth,
-            hotspot_tile,
-            airplane_tile,
-            quiet_tile,
+            small,
+            tiles: lunar_core::config::ControlsConfig::default().tiles,
+            tiles_change: None,
+            keep_awake: false,
             quiet: false,
             quiet_request: None,
             password: None,
@@ -365,7 +385,46 @@ impl ControlCenter {
 
     fn height(&self) -> f32 {
         let sliders = if self.shows_brightness() { 2.0 } else { 1.0 };
-        PAD + TILE_H + 10.0 + SMALL_H + 14.0 + sliders * SLIDER_H + 10.0 + FOOTER_H + 10.0
+        self.full_height(sliders)
+    }
+
+    fn full_height(&self, sliders: f32) -> f32 {
+        PAD + TILE_H + 10.0 + self.small_block() + sliders * SLIDER_H + 10.0 + FOOTER_H + 10.0
+    }
+
+    /// Rows of small buttons, three a row (one for the password field).
+    fn small_rows(&self) -> usize {
+        let rows = self.tiles.len().div_ceil(3);
+        if self.password.is_some() {
+            rows.max(1)
+        } else {
+            rows
+        }
+    }
+
+    /// Height of the small buttons with the gap under them, in logical
+    /// pixels.
+    fn small_block(&self) -> f32 {
+        match self.small_rows() {
+            0 => 0.0,
+            r => r as f32 * SMALL_H + (r - 1) as f32 * 8.0 + 14.0,
+        }
+    }
+
+    /// The small buttons to show, from `[controls] tiles`.
+    pub fn set_tiles(&mut self, tiles: Vec<QuickTile>) {
+        if tiles != self.tiles {
+            self.tiles = tiles;
+            if self.visible {
+                self.place();
+                self.render();
+            }
+        }
+    }
+
+    /// The buttons were changed from the panel's menu: the host saves them.
+    pub fn take_tiles_change(&mut self) -> Option<Vec<QuickTile>> {
+        self.tiles_change.take()
     }
 
     fn shows_brightness(&self) -> bool {
@@ -379,7 +438,7 @@ impl ControlCenter {
         // Under the top bar, at the right edge of the work area.
         let work = shell_win::monitors::chosen().work;
         let w = (WIDTH * s).round() as i32;
-        let h = ((PAD + TILE_H + 10.0 + SMALL_H + 14.0 + 2.0 * SLIDER_H + 10.0 + FOOTER_H + 10.0) * s).ceil() as i32;
+        let h = (self.full_height(2.0) * s).ceil() as i32;
         let margin = (10.0 * s) as i32;
         self.width = w as f32;
         unsafe {
@@ -511,7 +570,7 @@ impl ControlCenter {
         // Sliders.
         let row_y = pad + tile_h + 10.0 * s;
         self.render_small_row(row_y)?;
-        let mut y = row_y + SMALL_H * s + 14.0 * s;
+        let mut y = row_y + self.small_block() * s;
         let vol_glyph = if self.muted || self.level <= 0.0 {
             GLYPH_MUTE
         } else {
@@ -768,12 +827,16 @@ impl ControlCenter {
     fn render_small_row(&mut self, y: f32) -> Result<()> {
         let s = self.scale;
         let zero = Vector2 { x: 0.0, y: 0.0 };
-        if self.password.is_some() {
-            for tile in [&self.hotspot_tile, &self.airplane_tile, &self.quiet_tile] {
+        let prompting = self.password.is_some();
+        // Hidden buttons, and all of them while the password is typed.
+        for (kind, tile) in &self.small {
+            if prompting || !self.tiles.contains(kind) {
                 for v in [&tile.bg.visual, &tile.icon, &tile.label, &tile.sub, &tile.more] {
                     v.SetSize(zero)?;
                 }
             }
+        }
+        if prompting {
             return self.render_prompt(y);
         }
         for v in [&self.prompt_box.visual, &self.prompt_label, &self.prompt_text] {
@@ -784,48 +847,116 @@ impl ControlCenter {
         let tw = (self.width - 2.0 * pad - 2.0 * gap) / 3.0;
         let th = SMALL_H * s;
         let airplane = self.state.wifi.map(|_| self.airplane());
-        let tiles = [
-            (&self.hotspot_tile, GLYPH_HOTSPOT, tr(lang, Text::HotspotShort), self.state.hotspot, Hit::Hotspot),
-            (&self.airplane_tile, GLYPH_AIRPLANE, tr(lang, Text::Airplane), airplane, Hit::Airplane),
-            (&self.quiet_tile, GLYPH_QUIET, tr(lang, Text::DoNotDisturb), Some(self.quiet), Hit::Quiet),
-        ];
+        let dark = !shell_win::prefs::read().light;
         let mut hits = Vec::new();
-        for (i, (tile, glyph, label, on, hit)) in tiles.into_iter().enumerate() {
-            let x = pad + i as f32 * (tw + gap);
+        for (n, kind) in self.tiles.iter().enumerate() {
+            let Some((_, tile)) = self.small.iter().find(|(k, _)| k == kind) else { continue };
+            let (glyph, label, on, hit): (char, &str, Option<bool>, Hit) = match kind {
+                QuickTile::Hotspot => (GLYPH_HOTSPOT, tr(lang, Text::HotspotShort), self.state.hotspot, Hit::Hotspot),
+                QuickTile::Airplane => (GLYPH_AIRPLANE, tr(lang, Text::Airplane), airplane, Hit::Airplane),
+                QuickTile::Quiet => (GLYPH_QUIET, tr(lang, Text::DoNotDisturb), Some(self.quiet), Hit::Quiet),
+                QuickTile::DarkMode => (GLYPH_DARK, tile_name(lang, *kind), Some(dark), Hit::DarkMode),
+                QuickTile::KeepAwake => (GLYPH_AWAKE, tile_name(lang, *kind), Some(self.keep_awake), Hit::KeepAwake),
+                QuickTile::Screenshot => (GLYPH_SNIP, tile_name(lang, *kind), Some(false), Hit::Screenshot),
+            };
+            let x = pad + (n % 3) as f32 * (tw + gap);
+            let ty = y + (n / 3) as f32 * (th + gap);
             let color = match on {
                 Some(true) => accent(),
                 Some(false) => crate::theme::ink(26),
                 None => crate::theme::ink(12),
             };
             tile.bg.set_color(&self.comp.compositor, color)?;
-            tile.bg.set_rect(x, y, tw, th, 12.0 * s)?;
+            tile.bg.set_rect(x, ty, tw, th, 12.0 * s)?;
             let alpha = if on.is_some() { 245 } else { 110 };
             let (iw, _) =
                 self.text(&tile.icon, &glyph.to_string(), Style(ICON_FONT, 15.0, Weight::Regular, alpha), 30.0 * s)?;
-            Self::at(&tile.icon, x + (tw - iw) / 2.0, y + 11.0 * s)?;
+            Self::at(&tile.icon, x + (tw - iw) / 2.0, ty + 11.0 * s)?;
             let (lw, lh) =
                 self.text(&tile.label, label, Style(TEXT_FONT, 11.5, Weight::SemiBold, alpha), tw - 12.0 * s)?;
-            Self::at(&tile.label, x + (tw - lw) / 2.0, y + th - lh - 9.0 * s)?;
-            tile.sub.SetSize(Vector2 { x: 0.0, y: 0.0 })?;
+            Self::at(&tile.label, x + (tw - lw) / 2.0, ty + th - lh - 9.0 * s)?;
+            tile.sub.SetSize(zero)?;
             // The hotspot's arrow shows its network, password and devices.
-            if i == 0 && on.is_some() {
+            if *kind == QuickTile::Hotspot && on.is_some() {
                 let (aw, _) = self.text(
                     &tile.more,
                     &GLYPH_CHEVRON.to_string(),
                     Style(ICON_FONT, 9.0, Weight::Regular, 220),
                     20.0 * s,
                 )?;
-                Self::at(&tile.more, x + tw - aw - 9.0 * s, y + 9.0 * s)?;
-                hits.push((x + tw - 30.0 * s, y, x + tw, y + th * 0.55, Hit::HotspotList));
+                Self::at(&tile.more, x + tw - aw - 9.0 * s, ty + 9.0 * s)?;
+                hits.push((x + tw - 30.0 * s, ty, x + tw, ty + th * 0.55, Hit::HotspotList));
             } else {
-                tile.more.SetSize(Vector2 { x: 0.0, y: 0.0 })?;
+                tile.more.SetSize(zero)?;
             }
             if on.is_some() {
-                hits.push((x, y, x + tw, y + th, hit));
+                hits.push((x, ty, x + tw, ty + th, hit));
             }
         }
         self.hits.extend(hits);
         Ok(())
+    }
+
+    /// The small button under (x, y), for the buttons' menu.
+    fn tile_at(&self, x: f32, y: f32) -> Option<QuickTile> {
+        let s = self.scale;
+        let (pad, gap) = (PAD * s, 8.0 * s);
+        let tw = (self.width - 2.0 * pad - 2.0 * gap) / 3.0;
+        let th = SMALL_H * s;
+        let top = (PAD + TILE_H + 10.0) * s;
+        if self.password.is_some() || x < pad || y < top {
+            return None;
+        }
+        let (col, row) = (((x - pad) / (tw + gap)) as usize, ((y - top) / (th + gap)) as usize);
+        (col < 3).then(|| self.tiles.get(row * 3 + col).copied()).flatten()
+    }
+
+    /// Right click: choose the small buttons and their order.
+    fn tiles_menu(&mut self, x: f32, y: f32) {
+        use crate::menu::Entry;
+        let lang = self.lang;
+        let w = |en: &'static str, pt: &'static str| if lang == Lang::PtBr { pt } else { en };
+        let under = self.tile_at(x, y);
+        let mut entries = vec![
+            Entry::Header {
+                icon: None,
+                title: w("Quick buttons", "Botões rápidos").to_string(),
+                note: Some(w("Choose what shows here", "Escolha o que aparece aqui").to_string()),
+            },
+            Entry::Line,
+        ];
+        if let Some(t) = under {
+            let i = self.tiles.iter().position(|k| *k == t).unwrap_or(0);
+            if i > 0 {
+                entries.push(Entry::item(CMD_TILE_LEFT, GLYPH_LEFT, w("Move left", "Mover para a esquerda")));
+            }
+            if i + 1 < self.tiles.len() {
+                entries.push(Entry::item(CMD_TILE_RIGHT, GLYPH_RIGHT, w("Move right", "Mover para a direita")));
+            }
+            entries.push(Entry::Line);
+        }
+        for (n, kind) in QuickTile::ALL.iter().enumerate() {
+            let shown = self.tiles.contains(kind);
+            entries.push(Entry::item(
+                CMD_TILE + n,
+                if shown { GLYPH_CHECK } else { GLYPH_ADD },
+                tile_name(lang, *kind),
+            ));
+        }
+        let mut cfg = lunar_core::config::ControlsConfig { tiles: self.tiles.clone() };
+        match self.list(entries, y) {
+            Some(CMD_TILE_LEFT) => under.into_iter().for_each(|t| cfg.shift(t, -1)),
+            Some(CMD_TILE_RIGHT) => under.into_iter().for_each(|t| cfg.shift(t, 1)),
+            Some(n) if (CMD_TILE..CMD_TILE + QuickTile::ALL.len()).contains(&n) => {
+                cfg.toggle(QuickTile::ALL[n - CMD_TILE])
+            }
+            _ => return,
+        }
+        log::info!("control center: buttons {:?}", cfg.tiles);
+        self.tiles = cfg.tiles.clone();
+        self.tiles_change = Some(cfg.tiles);
+        self.place();
+        self.render();
     }
 
     /// The password field for a Wi-Fi network: typed dots, Enter joins.
@@ -970,7 +1101,7 @@ impl ControlCenter {
         }
         entries.push(Entry::Line);
         entries.push(Entry::item(CMD_SOUND_SETTINGS, GLYPH_SETTINGS, tr(lang, Text::SoundSettings)));
-        let y = (PAD + TILE_H + 10.0 + SMALL_H + 14.0) * self.scale;
+        let y = (PAD + TILE_H + 10.0 + self.small_block()) * self.scale;
         match self.list(entries, y) {
             Some(n) if (CMD_OUTPUT..CMD_OUTPUT + 10).contains(&n) => {
                 if let Some(o) = outputs.get(n - CMD_OUTPUT).filter(|o| !o.default) {
@@ -1132,6 +1263,23 @@ impl ControlCenter {
                 self.quiet_request = Some(self.quiet);
                 self.render();
             }
+            Some(Hit::DarkMode) => {
+                let dark = !shell_win::prefs::read().light;
+                if shell_win::prefs::set_dark_mode(!dark) {
+                    log::info!("control center: dark mode {}", if dark { "off" } else { "on" });
+                }
+                self.render();
+            }
+            Some(Hit::KeepAwake) => {
+                self.keep_awake = !self.keep_awake;
+                shell_win::prefs::keep_awake(self.keep_awake);
+                log::info!("control center: stay awake {}", if self.keep_awake { "on" } else { "off" });
+                self.render();
+            }
+            Some(Hit::Screenshot) => {
+                self.hide();
+                launch::open("ms-screenclip:", None);
+            }
             Some(Hit::BluetoothList) => self.bluetooth_menu(),
             Some(Hit::WiFi) => {
                 if let Some(on) = self.state.wifi {
@@ -1242,6 +1390,10 @@ impl ControlCenter {
                 let (x, y) = point();
                 self.on_up(x, y);
             }
+            WM_RBUTTONUP => {
+                let (x, y) = point();
+                self.tiles_menu(x, y);
+            }
             WM_MOUSEWHEEL => {
                 // Wheel coordinates are on the screen; the panel is the only
                 // target, so the slider under the cursor is found by row.
@@ -1279,5 +1431,36 @@ impl ControlCenter {
     pub fn shutdown(&mut self) {
         self.hide();
         self.volume = None;
+    }
+}
+
+/// The name of a small button that has no text of its own elsewhere.
+fn tile_name(lang: Lang, tile: QuickTile) -> &'static str {
+    let pt = lang == Lang::PtBr;
+    match tile {
+        QuickTile::Hotspot => tr(lang, Text::HotspotShort),
+        QuickTile::Airplane => tr(lang, Text::Airplane),
+        QuickTile::Quiet => tr(lang, Text::DoNotDisturb),
+        QuickTile::DarkMode => {
+            if pt {
+                "Modo escuro"
+            } else {
+                "Dark mode"
+            }
+        }
+        QuickTile::KeepAwake => {
+            if pt {
+                "Manter ativo"
+            } else {
+                "Stay awake"
+            }
+        }
+        QuickTile::Screenshot => {
+            if pt {
+                "Capturar tela"
+            } else {
+                "Screenshot"
+            }
+        }
     }
 }

@@ -89,3 +89,50 @@ fn blur_available() -> bool {
     let remote = unsafe { GetSystemMetrics(SM_REMOTESESSION) } != 0;
     !saver && !remote
 }
+
+/// Turns Windows' dark mode on or off for apps and the system (Settings >
+/// Personalization > Colors) and tells running apps, as Settings does.
+pub fn set_dark_mode(dark: bool) -> bool {
+    use windows::core::w;
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_DWORD,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SendMessageTimeoutW, HWND_BROADCAST, SMTO_ABORTIFHUNG, WM_SETTINGCHANGE,
+    };
+    let value = u32::from(!dark).to_le_bytes();
+    let mut key = HKEY::default();
+    let path = w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+    unsafe {
+        if RegOpenKeyExW(HKEY_CURRENT_USER, path, None, KEY_SET_VALUE, &mut key).is_err() {
+            return false;
+        }
+        let ok = RegSetValueExW(key, w!("AppsUseLightTheme"), None, REG_DWORD, Some(&value)).is_ok()
+            & RegSetValueExW(key, w!("SystemUsesLightTheme"), None, REG_DWORD, Some(&value)).is_ok();
+        let _ = RegCloseKey(key);
+        let topic = w!("ImmersiveColorSet");
+        let _ = SendMessageTimeoutW(
+            HWND_BROADCAST,
+            WM_SETTINGCHANGE,
+            WPARAM(0),
+            LPARAM(topic.as_ptr() as isize),
+            SMTO_ABORTIFHUNG,
+            500,
+            None,
+        );
+        ok
+    }
+}
+
+/// Keeps the PC and the screen from sleeping while `on` (for as long as
+/// the calling thread runs).
+pub fn keep_awake(on: bool) {
+    use windows::Win32::System::Power::{
+        SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED,
+    };
+    let flags = if on { ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED } else { ES_CONTINUOUS };
+    unsafe {
+        SetThreadExecutionState(flags);
+    }
+}
