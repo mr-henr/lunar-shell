@@ -501,7 +501,7 @@ impl App {
                 self.stack.hide();
             } else {
                 self.previews.hide();
-                self.stack.show(r.title, r.source, r.cells, r.by_name, r.anchor, r.side);
+                self.stack.show(r.title, r.source, r.cells, r.by_name, r.more, r.anchor, r.side);
             }
         }
         self.stack_refresh = false;
@@ -509,6 +509,7 @@ impl App {
             self.stack_refresh = true;
             self.dock.on_stack_action(source, action, cell);
         }
+        self.dock.set_stack_open(self.stack.is_visible());
         let hovering = self.previews.key().is_some_and(|k| self.dock.hovered_app() == Some(k));
         self.previews.keep_alive(hovering && !fullscreen);
         self.dock.set_previews_open(self.previews.key().map(String::from));

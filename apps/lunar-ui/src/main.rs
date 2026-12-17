@@ -33,13 +33,13 @@ mod settings;
 #[cfg(windows)]
 mod smoke;
 #[cfg(windows)]
+mod stack_panel;
+#[cfg(windows)]
 mod start;
 #[cfg(windows)]
 mod theme;
 #[cfg(windows)]
 mod topbar;
-#[cfg(windows)]
-mod stack_panel;
 mod tray_panel;
 #[cfg(windows)]
 mod wallpaper;

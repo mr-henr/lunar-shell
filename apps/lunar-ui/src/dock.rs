@@ -107,7 +107,7 @@ const CMD_WINDOW: usize = 400;
 const CMD_CLOSE_ONE: usize = 500;
 const CMD_WINDOW_MAX: usize = 50;
 /// Items shown in a folder's stack.
-const STACK_ITEMS: usize = 40;
+const STACK_ITEMS: usize = 120;
 
 /// A stack panel the dock asks the host to open.
 pub struct StackRequest {
@@ -115,6 +115,8 @@ pub struct StackRequest {
     pub source: StackSource,
     pub cells: Vec<StackCell>,
     pub by_name: bool,
+    /// Items of the folder left out of the stack.
+    pub more: usize,
     pub anchor: (i32, i32),
     pub side: DockPosition,
 }
@@ -275,8 +277,8 @@ fn separator_icon(size: u32, vertical_dock: bool, ink: (u8, u8, u8, u8)) -> Vec<
 
 /// The newest `max` items of `folder` (hidden ones left out), newest first:
 /// display name and path.
-fn folder_entries(folder: &std::path::Path, max: usize) -> Vec<(String, PathBuf)> {
-    let Ok(dir) = std::fs::read_dir(folder) else { return Vec::new() };
+fn folder_entries(folder: &std::path::Path, max: usize, by_name: bool) -> (usize, Vec<(String, PathBuf)>) {
+    let Ok(dir) = std::fs::read_dir(folder) else { return (0, Vec::new()) };
     let mut items: Vec<(std::time::SystemTime, String, PathBuf)> = dir
         .filter_map(|e| e.ok())
         .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
@@ -291,9 +293,16 @@ fn folder_entries(folder: &std::path::Path, max: usize) -> Vec<(String, PathBuf)
             (modified, e.file_name().to_string_lossy().into_owned(), e.path())
         })
         .collect();
-    items.sort_by_key(|a| std::cmp::Reverse(a.0));
+    // Sorted over the whole folder, then cut: "by name" starts at its
+    // first name, not at the first name among the newest.
+    if by_name {
+        items.sort_by_key(|a| a.1.to_lowercase());
+    } else {
+        items.sort_by_key(|a| std::cmp::Reverse(a.0));
+    }
+    let total = items.len();
     items.truncate(max);
-    items.into_iter().map(|(_, name, path)| (name, path)).collect()
+    (total, items.into_iter().map(|(_, name, path)| (name, path)).collect())
 }
 
 /// A group's icon: up to four of its apps' icons in a 2 × 2 grid on a
@@ -499,6 +508,8 @@ pub struct Dock {
     stacks_by_name: Vec<String>,
     /// App whose previews are on screen.
     previews_open: Option<String>,
+    /// A stack panel is open: no label over it, and the dock stays.
+    stack_open: bool,
     /// When a widened input region is surely in effect; growing waits for it.
     region_ready: Instant,
     /// A drag was cancelled with the button still down: its release is not a click.
@@ -557,7 +568,6 @@ fn edge_of(p: DockPosition) -> Edge {
     }
 }
 
-
 impl Dock {
     pub fn new(hwnd: HWND, comp: Rc<Composition>, cfg: Config, lang: Lang) -> Result<Self> {
         ui_kit::backdrop::enable(hwnd);
@@ -600,6 +610,7 @@ impl Dock {
             preview_hover: None,
             preview_request: None,
             previews_open: None,
+            stack_open: false,
             link_targets: HashMap::new(),
             amount: 0.0,
             last_cursor: None,
@@ -1733,6 +1744,7 @@ impl Dock {
         let hovered = if self.cfg.dock.labels { self.cursor.and_then(|c| l.hit(c, &self.metrics)) } else { None };
         // The previews show the titles; the label would sit under them.
         let hovered = hovered.filter(|&i| self.previews_open.as_deref() != Some(self.items[i].key.as_str()));
+        let hovered = hovered.filter(|_| !self.stack_open);
         let Some(i) = hovered.filter(|&i| !self.items[i].name.is_empty()) else {
             return self.label.hide();
         };
@@ -2008,6 +2020,15 @@ impl Dock {
         }
         self.saved = Some(self.cfg.clone());
         self.sync_items();
+        // Existing group items keep their visual: give it the new picture.
+        for i in 0..self.items.len() {
+            if config::tile_of(&self.items[i].key) == Some(DockTile::Group) {
+                let (key, path) = (self.items[i].key.clone(), self.items[i].path.clone());
+                if let Some(b) = self.brush_for(&key, &path, None) {
+                    let _ = self.items[i].visual.SetBrush(&b);
+                }
+            }
+        }
         self.render();
     }
 
@@ -2203,6 +2224,21 @@ impl Dock {
     }
 
     /// Which app's previews are on screen; its label is hidden meanwhile.
+    /// Whether a stack panel is open (see [`Dock::stack_open`]).
+    pub fn set_stack_open(&mut self, open: bool) {
+        if open != self.stack_open {
+            self.stack_open = open;
+            if open {
+                let _ = self.label.hide();
+                unsafe {
+                    let _ = KillTimer(Some(self.hwnd), TIMER_AUTOHIDE);
+                }
+            } else {
+                self.schedule_autohide();
+            }
+        }
+    }
+
     pub fn set_previews_open(&mut self, key: Option<String>) {
         if key != self.previews_open {
             self.previews_open = key;
@@ -2496,13 +2532,12 @@ impl Dock {
     /// A pinned folder or an app group opens as a stack: a panel of big
     /// icons next to the dock icon, like the stacks of the macOS dock.
     fn request_stack(&mut self, i: usize, source: StackSource) {
+        let mut more = 0;
         let (title, cells) = match &source {
             StackSource::Folder(folder) => {
                 let by_name = self.stacks_by_name.contains(&folder.to_lowercase());
-                let mut entries = folder_entries(std::path::Path::new(folder), STACK_ITEMS);
-                if by_name {
-                    entries.sort_by_key(|(name, _)| name.to_lowercase());
-                }
+                let (total, entries) = folder_entries(std::path::Path::new(folder), STACK_ITEMS, by_name);
+                more = total.saturating_sub(entries.len());
                 let cells = entries
                     .into_iter()
                     .map(|(name, path)| StackCell { name, path: path.to_string_lossy().into_owned(), args: None })
@@ -2529,14 +2564,8 @@ impl Dock {
         };
         let Some(anchor) = self.anchor_of(i) else { return };
         let _ = self.label.hide();
-        self.stack_request = Some(StackRequest {
-            title,
-            source,
-            cells,
-            by_name,
-            anchor,
-            side: self.cfg.dock.position,
-        });
+        self.stack_request =
+            Some(StackRequest { title, source, cells, by_name, more, anchor, side: self.cfg.dock.position });
     }
 
     pub fn take_stack_request(&mut self) -> Option<StackRequest> {
@@ -2558,7 +2587,19 @@ impl Dock {
         match action {
             StackAction::Open(_) => {
                 if let Some(c) = cell {
-                    launch::open(&c.path, c.args.as_deref());
+                    // An app of a group that is already open comes to the
+                    // front instead of starting again.
+                    let key = c.path.to_lowercase();
+                    let open = matches!(source, StackSource::Group(_))
+                        .then(|| self.items.iter().find(|it| it.key == key && !it.windows.is_empty()))
+                        .flatten()
+                        .map(|it| it.windows[0].handle());
+                    match open {
+                        Some(w) => windows_list::activate(w),
+                        None => {
+                            launch::open(&c.path, c.args.as_deref());
+                        }
+                    }
                 }
             }
             StackAction::Reveal(_) => {
@@ -2802,9 +2843,11 @@ impl Dock {
     /// that is only running.
     fn pin_of(&self, i: usize) -> PinnedApp {
         let it = &self.items[i];
-        self.pin_index(i)
-            .map(|n| self.cfg.pinned[n].clone())
-            .unwrap_or_else(|| PinnedApp { path: it.path.clone(), args: it.args.clone(), name: Some(it.name.clone()) })
+        self.pin_index(i).map(|n| self.cfg.pinned[n].clone()).unwrap_or_else(|| PinnedApp {
+            path: it.path.clone(),
+            args: it.args.clone(),
+            name: Some(it.name.clone()),
+        })
     }
 
     fn toggle_pin(&mut self, i: usize) {
@@ -2852,7 +2895,8 @@ impl Dock {
                 unsafe {
                     let _ = KillTimer(Some(self.hwnd), TIMER_AUTOHIDE);
                 }
-                let busy = self.press.is_some() || self.incoming.is_some() || self.previews_open.is_some();
+                let busy =
+                    self.press.is_some() || self.incoming.is_some() || self.previews_open.is_some() || self.stack_open;
                 if busy {
                     self.schedule_autohide();
                 } else if self.cursor.is_none() && self.hides() {

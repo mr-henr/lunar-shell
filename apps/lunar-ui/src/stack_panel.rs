@@ -106,6 +106,8 @@ pub struct StackPanel {
     cells: Vec<Cell>,
     images: Vec<Option<CompositionSurfaceBrush>>,
     by_name: bool,
+    /// Items of the folder not in the stack.
+    more: usize,
     hits: Vec<(f32, f32, f32, f32, Hit)>,
     hover: Option<Hit>,
     tracking: bool,
@@ -116,7 +118,10 @@ pub struct StackPanel {
     width: f32,
     height: f32,
     window_h: f32,
-    scroll: f32,
+    /// First row of the grid shown.
+    scroll: usize,
+    /// Rows the grid has, for scrolling.
+    rows: usize,
     visible: bool,
     shown_at: Instant,
     had_focus: bool,
@@ -146,6 +151,7 @@ impl StackPanel {
             cells: Vec::new(),
             images: Vec::new(),
             by_name: false,
+            more: 0,
             hits: Vec::new(),
             hover: None,
             tracking: false,
@@ -154,7 +160,8 @@ impl StackPanel {
             width: 0.0,
             height: 0.0,
             window_h: 0.0,
-            scroll: 0.0,
+            scroll: 0,
+            rows: 0,
             visible: false,
             shown_at: Instant::now(),
             had_focus: false,
@@ -185,15 +192,18 @@ impl StackPanel {
 
     /// Opens the panel for `source` with `cells`, pointing at `anchor` on
     /// the screen from the dock on `side`.
+    #[allow(clippy::too_many_arguments)]
     pub fn show(
         &mut self,
         title: String,
         source: Source,
         cells: Vec<Cell>,
         by_name: bool,
+        more: usize,
         anchor: (i32, i32),
         side: DockPosition,
     ) {
+        self.more = more;
         let same = self.visible && self.source == source;
         self.title = title;
         self.source = source;
@@ -201,7 +211,7 @@ impl StackPanel {
         self.anchor = anchor;
         self.side = side;
         if !same {
-            self.scroll = 0.0;
+            self.scroll = 0;
         }
         self.hover = None;
         // Icons from the shell: thumbnails for pictures, the app's icon for
@@ -271,7 +281,6 @@ impl StackPanel {
         let h = (self.height.ceil() as i32).min(max_h);
         let w = self.width as i32;
         self.window_h = h as f32;
-        self.scroll = self.scroll.clamp(0.0, (self.height - self.window_h).max(0.0));
         let (ax, ay) = self.anchor;
         let gap = (8.0 * s) as i32;
         let (x, y) = match self.side {
@@ -326,7 +335,7 @@ impl StackPanel {
 
         // Header: name and count, and the buttons on the right.
         let n = self.cells.len();
-        let count = match (lang, n) {
+        let count = match (lang, n + self.more) {
             (Lang::PtBr, 1) => "1 item".to_string(),
             (Lang::PtBr, n) => format!("{n} itens"),
             (_, 1) => "1 item".to_string(),
@@ -336,9 +345,15 @@ impl StackPanel {
         let mut right = w - pad;
         match self.source {
             Source::Folder(_) => {
-                right = self.button(words(lang, "Open in Explorer", "Abrir no Explorer"), '\u{E838}', right, by, Hit::Explorer)?
-                    - 6.0 * s;
-                let sort = if self.by_name { words(lang, "By name", "Por nome") } else { words(lang, "Newest", "Recentes") };
+                right = self.button(
+                    words(lang, "Open in Explorer", "Abrir no Explorer"),
+                    '\u{E838}',
+                    right,
+                    by,
+                    Hit::Explorer,
+                )? - 6.0 * s;
+                let sort =
+                    if self.by_name { words(lang, "By name", "Por nome") } else { words(lang, "Newest", "Recentes") };
                 right = self.button(sort, '\u{E8CB}', right, by, Hit::Sort)? - 6.0 * s;
             }
             Source::Group(_) => {
@@ -347,7 +362,8 @@ impl StackPanel {
             }
         }
         let title_w = (right - pad - 8.0 * s).max(60.0 * s);
-        let (_, th) = self.canvas.text(&self.title, Style(TEXT_FONT, 15.0, Weight::SemiBold, 255), title_w, pad, by - 2.0 * s)?;
+        let (_, th) =
+            self.canvas.text(&self.title, Style(TEXT_FONT, 15.0, Weight::SemiBold, 255), title_w, pad, by - 2.0 * s)?;
         self.canvas.text(&count, Style(TEXT_FONT, 11.5, Weight::Regular, 160), title_w, pad, by + th - 2.0 * s)?;
 
         // The grid.
@@ -375,18 +391,27 @@ impl StackPanel {
         let cols = ((w - 2.0 * pad) / cw).floor().max(1.0) as usize;
         let grid_x = (w - cols as f32 * cw) / 2.0;
         let rows = n.div_ceil(cols);
+        self.rows = rows;
         let visible_rows = rows.min(MAX_ROWS);
+        self.scroll = self.scroll.min(rows - visible_rows);
         let view_h = visible_rows as f32 * ch;
         let cells = self.cells.clone();
         for (i, cell) in cells.iter().enumerate() {
             let (r, c) = (i / cols, i % cols);
-            let x = grid_x + c as f32 * cw;
-            let y = top + r as f32 * ch - self.scroll;
-            if y + ch < top - 1.0 || y > top + view_h + 1.0 {
+            if r < self.scroll || r >= self.scroll + visible_rows {
                 continue;
             }
+            let x = grid_x + c as f32 * cw;
+            let y = top + (r - self.scroll) as f32 * ch;
             if self.hover == Some(Hit::Cell(i)) {
-                self.canvas.rect(x + 4.0 * s, y + 2.0 * s, cw - 8.0 * s, ch - 4.0 * s, 12.0 * s, crate::theme::ink(26))?;
+                self.canvas.rect(
+                    x + 4.0 * s,
+                    y + 2.0 * s,
+                    cw - 8.0 * s,
+                    ch - 4.0 * s,
+                    12.0 * s,
+                    crate::theme::ink(26),
+                )?;
             }
             let icon = ICON * s;
             let ix = x + (cw - icon) / 2.0;
@@ -410,12 +435,28 @@ impl StackPanel {
                 x + (cw - nw.min(max_w)) / 2.0,
                 iy + icon + 6.0 * s,
             )?;
-            self.hits.push((x, y.max(top), cw, ch.min(top + view_h - y.max(top)), Hit::Cell(i)));
+            self.hits.push((x, y, cw, ch, Hit::Cell(i)));
         }
         if n > 0 {
             self.height = top + view_h + pad * 0.6;
-            // The full grid, for scrolling.
-            self.scroll = self.scroll.clamp(0.0, (rows as f32 * ch - view_h).max(0.0));
+            // A thin scrollbar when the grid has more rows than shown.
+            if rows > visible_rows {
+                let track = view_h - 8.0 * s;
+                let thumb = (track * visible_rows as f32 / rows as f32).max(20.0 * s);
+                let at = top + 4.0 * s + (track - thumb) * self.scroll as f32 / (rows - visible_rows) as f32;
+                self.canvas.rect(w - 7.0 * s, top + 4.0 * s, 3.0 * s, track, 1.5 * s, crate::theme::ink(18))?;
+                self.canvas.rect(w - 7.0 * s, at, 3.0 * s, thumb, 1.5 * s, crate::theme::ink(110))?;
+            }
+            // The folder has more than the stack shows: say so.
+            if self.more > 0 {
+                let text = match lang {
+                    Lang::PtBr => format!("+{} itens na pasta. Use \"Abrir no Explorer\" para ver todos.", self.more),
+                    _ => format!("+{} more in the folder. Use \"Open in Explorer\" to see them all.", self.more),
+                };
+                let st = Style(TEXT_FONT, 11.5, Weight::Regular, 160);
+                let (_, mh) = self.canvas.text(&text, st, w - 2.0 * pad, pad, self.height)?;
+                self.height += mh + pad * 0.6;
+            }
         }
         self.glass.set_corner_radius(18.0 * s)?;
         self.canvas.end()
@@ -456,12 +497,18 @@ impl StackPanel {
         let lang = self.lang;
         let Some(cell) = self.cells.get(i).cloned() else { return };
         let mut entries = vec![
-            Entry::Header { icon: self.images.get(i).cloned().flatten().and_then(|b| windows::core::Interface::cast(&b).ok()), title: cell.name, note: None },
+            Entry::Header {
+                icon: self.images.get(i).cloned().flatten().and_then(|b| windows::core::Interface::cast(&b).ok()),
+                title: cell.name,
+                note: None,
+            },
             Entry::Line,
             Entry::item(1, glyph::NEW_WINDOW, words(lang, "Open", "Abrir")),
         ];
         match self.source {
-            Source::Folder(_) => entries.push(Entry::item(2, glyph::FOLDER, words(lang, "Show in folder", "Mostrar na pasta"))),
+            Source::Folder(_) => {
+                entries.push(Entry::item(2, glyph::FOLDER, words(lang, "Show in folder", "Mostrar na pasta")))
+            }
             Source::Group(_) => {
                 entries.push(Entry::item(3, glyph::UNPIN, words(lang, "Take out of the group", "Tirar do grupo")))
             }
@@ -532,9 +579,15 @@ impl StackPanel {
                 }
             }
             WM_MOUSEWHEEL => {
+                // A row a notch.
                 let delta = ((wparam.0 >> 16) & 0xFFFF) as u16 as i16;
-                self.scroll = (self.scroll - f32::from(delta) / 120.0 * CELL_H * self.canvas.scale).max(0.0);
-                self.render();
+                let max = self.rows.saturating_sub(MAX_ROWS);
+                let next = if delta < 0 { (self.scroll + 1).min(max) } else { self.scroll.saturating_sub(1) };
+                if next != self.scroll {
+                    self.scroll = next;
+                    self.hover = None;
+                    self.render();
+                }
             }
             WM_TIMER if wparam.0 == TIMER_FOCUS => self.check_focus(),
             _ => return None,

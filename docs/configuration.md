@@ -495,8 +495,8 @@ name = "Chrome"
 ```
 
 A pinned folder (drop one from Explorer onto the dock) opens as a stack,
-like on the macOS dock: a glass panel beside the icon with its 40 newest
-items as big icons (pictures show a thumbnail). A click opens an item; a
+like on the macOS dock: a glass panel beside the icon with its newest
+items (up to 120, scrolled with the wheel) as big icons (pictures show a thumbnail). A click opens an item; a
 right click offers **Show in folder**. The header sorts the stack by date or
 by name and opens the folder in File Explorer; a middle click on the dock
 icon opens the folder directly.
