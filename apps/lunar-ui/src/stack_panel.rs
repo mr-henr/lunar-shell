@@ -205,12 +205,14 @@ impl StackPanel {
     ) {
         self.more = more;
         let same = self.visible && self.source == source;
+        // A new order starts from the top.
+        let resorted = same && by_name != self.by_name;
         self.title = title;
         self.source = source;
         self.by_name = by_name;
         self.anchor = anchor;
         self.side = side;
-        if !same {
+        if !same || resorted {
             self.scroll = 0;
         }
         self.hover = None;
@@ -425,6 +427,9 @@ impl StackPanel {
                 }
             }
             let name_style = Style(TEXT_FONT, 11.5, Weight::Regular, 235);
+            // A long name keeps its start and its end ("lunar-diagn…0321.txt").
+            let name = short_name(&cell.name);
+            let cell = Cell { name, ..cell.clone() };
             let max_w = cw - 10.0 * s;
             let (nw, _) = self.canvas.measure(&cell.name, name_style, max_w)?;
             self.canvas.text_box(
@@ -582,7 +587,8 @@ impl StackPanel {
                 // A row a notch.
                 let delta = ((wparam.0 >> 16) & 0xFFFF) as u16 as i16;
                 let max = self.rows.saturating_sub(MAX_ROWS);
-                let next = if delta < 0 { (self.scroll + 1).min(max) } else { self.scroll.saturating_sub(1) };
+                let steps = (i32::from(delta).unsigned_abs() as usize).div_ceil(120).max(1);
+                let next = if delta < 0 { (self.scroll + steps).min(max) } else { self.scroll.saturating_sub(steps) };
                 if next != self.scroll {
                     self.scroll = next;
                     self.hover = None;
@@ -593,5 +599,28 @@ impl StackPanel {
             _ => return None,
         }
         Some(LRESULT(0))
+    }
+}
+
+/// A long file name with its middle cut out, so both its start and its
+/// extension show under the icon.
+fn short_name(name: &str) -> String {
+    let chars: Vec<char> = name.chars().collect();
+    if chars.len() <= 24 {
+        return name.to_string();
+    }
+    let head: String = chars[..13].iter().collect();
+    let tail: String = chars[chars.len() - 9..].iter().collect();
+    format!("{head}…{tail}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_names_keep_start_and_end() {
+        assert_eq!(short_name("notes.txt"), "notes.txt");
+        assert_eq!(short_name("lunar-diagnostico-2026-12-09-0321.txt"), "lunar-diagnos…-0321.txt");
     }
 }
