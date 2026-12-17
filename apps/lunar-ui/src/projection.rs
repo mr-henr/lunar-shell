@@ -7,9 +7,11 @@ use shell_win::projection::{self, Mode};
 use std::rc::Rc;
 use ui_kit::Composition;
 use windows::Win32::Foundation::POINT;
+use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsWindowVisible};
 
-/// Shows the four display modes under the top bar, in the middle of the
-/// screen, with a check on the one in use, and switches to the choice.
+/// Shows the four display modes in the middle of the screen, with a
+/// check on the one in use, and switches to the choice. The window that
+/// was in front gets the focus back when the menu closes.
 pub fn show(comp: &Rc<Composition>, lang: Lang) {
     let pt = lang == Lang::PtBr;
     let w = |en: &'static str, p: &'static str| if pt { p } else { en };
@@ -32,9 +34,14 @@ pub fn show(comp: &Rc<Composition>, lang: Lang) {
         let glyph = if now == Some(*mode) { '\u{E73E}' } else { glyph };
         entries.push(Entry::item(n, glyph, label));
     }
+    let previous = unsafe { GetForegroundWindow() };
     let work = shell_win::monitors::chosen().work;
-    let at = POINT { x: (work.left + work.right) / 2 + 140, y: work.top };
-    if let Some(mode) = crate::menu::show(comp, entries, at, Side::Left, work).and_then(|n| Mode::ALL.get(n).copied()) {
+    let at = POINT { x: (work.left + work.right) / 2, y: (work.top + work.bottom) / 2 };
+    let picked = crate::menu::show(comp, entries, at, Side::Center, work).and_then(|n| Mode::ALL.get(n).copied());
+    if !previous.is_invalid() && unsafe { IsWindowVisible(previous) }.as_bool() {
+        shell_win::windows_list::force_foreground(previous);
+    }
+    if let Some(mode) = picked {
         if now != Some(mode) && projection::set(mode) {
             log::info!("display mode: {mode:?}");
         }

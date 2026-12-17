@@ -174,7 +174,9 @@ O botão na direita da barra superior.
 - **Win + P** abre o menu de telas: Somente tela do PC, Duplicar,
   Estender ou Somente segunda tela.
 - Em Configurações, escolha o monitor da dock, da barra e da ilha, e se
-  a dock mostra só as janelas daquele monitor.
+  a dock mostra só as janelas daquele monitor. No arquivo, `0` é o
+  monitor principal e `1`, `2`, ... contam os monitores da esquerda para
+  a direita: com o principal à esquerda, o segundo monitor é o `2`.
 
 ## Atalhos de teclado
 

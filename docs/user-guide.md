@@ -171,7 +171,9 @@ The button on the right of the top bar.
 - **Win + P** opens the display menu: PC screen only, Duplicate, Extend
   or Second screen only.
 - In Settings, choose the monitor for the dock, bar and island, and
-  whether the dock lists only that monitor's windows.
+  whether the dock lists only that monitor's windows. In the file, `0` is
+  the primary monitor and `1`, `2`, ... count monitors from left to
+  right: with the primary on the left, the second monitor is `2`.
 
 ## Keyboard shortcuts
 
