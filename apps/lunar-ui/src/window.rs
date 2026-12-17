@@ -827,10 +827,12 @@ impl App {
             }
             Action::Remove(n) => {
                 self.shelf.remove(n);
+                log::info!("shelf: a file taken off, {} left", self.shelf.len());
                 true
             }
             Action::Clear => {
                 self.shelf.clear();
+                log::info!("shelf: cleared");
                 true
             }
             _ => false,
@@ -889,9 +891,14 @@ impl App {
     fn feed_island(&mut self) {
         let mut dropped = Vec::new();
         let mut command = None;
+        let mut raised = false;
         if let Some(bar) = self.topbar.as_mut() {
             dropped = bar.take_dropped();
             command = bar.take_command();
+            raised = bar.take_raised();
+        }
+        if let (true, Some(island)) = (raised, self.island.as_ref()) {
+            island.raise();
         }
         if !dropped.is_empty() {
             let added = self.shelf.add(dropped);
@@ -928,8 +935,11 @@ impl App {
                 self.show_shelf();
             }
         }
-        if open_widgets && !self.widgets.is_visible() {
-            self.toggle_widgets();
+        if open_widgets && self.cfg.widgets.enabled {
+            self.launcher.hide();
+            self.start.hide();
+            self.controls.hide();
+            self.widgets.open_reminders();
         }
     }
 
@@ -1431,6 +1441,9 @@ fn load_shelf() -> lunar_core::shelf::Shelf {
     let mut shelf = lunar_core::shelf::Shelf::parse(&text);
     if shelf.prune(|p| Path::new(p).exists()) {
         save_shelf(&shelf);
+    }
+    if !shelf.is_empty() {
+        log::info!("shelf: {} files kept from the last session", shelf.len());
     }
     shelf
 }

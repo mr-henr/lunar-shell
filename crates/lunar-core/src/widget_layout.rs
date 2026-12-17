@@ -264,6 +264,24 @@ impl Layout {
         }
     }
 
+    /// Shows the page with a `kind` widget and turns its stack to it, or
+    /// adds one at the top of the current page. Returns the slot and
+    /// whether it was added.
+    pub fn bring_forward(&mut self, kind: WidgetKind) -> (usize, bool) {
+        for (p, page) in self.pages.iter_mut().enumerate() {
+            for (i, slot) in page.slots.iter_mut().enumerate() {
+                if let Some(n) = slot.widgets.iter().position(|w| *w == kind) {
+                    slot.shown = n;
+                    self.current = p;
+                    return (i, false);
+                }
+            }
+        }
+        self.page_mut().slots.insert(0, Slot::new(kind));
+        self.chosen = true;
+        (0, true)
+    }
+
     /// Adds a widget at the end of the current page.
     pub fn add(&mut self, kind: WidgetKind) {
         self.page_mut().slots.push(Slot::new(kind));
@@ -366,6 +384,21 @@ pub fn rows(sizes: &[WidgetSize]) -> Vec<Row> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_widget_is_brought_forward_or_added() {
+        let mut l = Layout::profile(Profile::Minimal, "A");
+        l.add_page("B");
+        l.add(WidgetKind::Tasks);
+        l.page_mut().slots[0].widgets.insert(0, WidgetKind::Note);
+        l.current = 0;
+        assert_eq!(l.bring_forward(WidgetKind::Tasks), (0, false));
+        assert_eq!((l.current, l.page().slots[0].shown), (1, 1));
+        l.current = 0;
+        assert_eq!(l.bring_forward(WidgetKind::Reminders), (0, true));
+        assert_eq!(l.page().slots[0].current(), WidgetKind::Reminders);
+        assert_eq!(l.page().slots.len(), 4);
+    }
     use WidgetSize::*;
 
     #[test]

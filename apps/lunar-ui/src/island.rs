@@ -1602,6 +1602,17 @@ impl Island {
         self.activity_changed();
     }
 
+    /// Puts the island back above the top bar, which can come to the
+    /// front when it is placed again.
+    pub fn raise(&self) {
+        if self.mode != Mode::Hidden {
+            unsafe {
+                let _ =
+                    SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
+            }
+        }
+    }
+
     pub fn stopwatch_on(&self) -> bool {
         self.stopwatch.is_on()
     }

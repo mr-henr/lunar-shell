@@ -671,6 +671,33 @@ impl Widgets {
         self.visible
     }
 
+    /// Opens the panel at the Reminders widget with its field ready to
+    /// type in, adding the widget at the top of the page when there is none.
+    pub fn open_reminders(&mut self) {
+        if self.on_desktop() || !self.visible {
+            self.toggle();
+        }
+        self.editing = false;
+        self.gallery = false;
+        let (slot, added) = self.data.layout.bring_forward(WidgetKind::Reminders);
+        if added {
+            log::info!("widgets: Reminders widget added for a new reminder");
+            self.after_layout_change();
+        }
+        self.focus(Field::Reminder);
+        self.scroll = 0.0;
+        self.render();
+        // Scrolled so the widget shows whole, as far as the panel allows.
+        if let Some(r) = self.slot_rects.iter().find(|r| r.4 == slot).copied() {
+            let top = r.1 - PAD * self.scale;
+            if top > 0.0 {
+                self.scroll = top;
+                self.render();
+            }
+        }
+        windows_list::force_foreground(self.hwnd);
+    }
+
     pub fn show(&mut self) {
         let stale = self.weather_at.is_none_or(|t| t.elapsed() > Duration::from_secs(600));
         if stale {

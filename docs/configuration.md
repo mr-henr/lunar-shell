@@ -245,7 +245,9 @@ way, side by side in one pill:
   "Restart from zero" and "Stop and hide".
 - **Next reminder.** A timed reminder from the Reminders widget due in the
   next 15 minutes shows with the minutes left ("Dentist · 5 min"); a click
-  opens the widgets. The bar's right-click menu also has "New reminder".
+  opens the widgets panel at the Reminders widget with its field ready to type
+  in. "New reminder" in the bar's right-click menu does the same, and adds
+  the Reminders widget at the top of the page when the panel has none.
 
 Media and notifications take the island's place while they show, and the
 activities come back afterwards.

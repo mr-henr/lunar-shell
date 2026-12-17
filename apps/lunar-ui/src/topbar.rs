@@ -172,6 +172,9 @@ pub struct TopBar {
     reserve_told: bool,
     /// Where the window was last put, in screen pixels.
     placed: RECT,
+    /// The window was placed (and raised) again: the island goes back
+    /// above it.
+    raised: bool,
     width: f32,
     height: f32,
     scale: f32,
@@ -241,6 +244,8 @@ pub struct TopBar {
     /// Files being dragged over the bar (filled when the drag enters).
     dragging: Vec<String>,
     drop_hint: SpriteVisual,
+    /// Covers the bar's items while files are held over it.
+    drop_back: SpriteVisual,
     command: Option<BarCommand>,
     /// The island's stopwatch runs (the menu offers to stop it).
     stopwatch_on: bool,
@@ -267,6 +272,9 @@ impl TopBar {
         let (stats_ram, weather_icon, weather_text) = (sprite()?, sprite()?, sprite()?);
         let (agenda_icon, agenda, clip_icon, focused) = (sprite()?, sprite()?, sprite()?, sprite()?);
         let (clocks_icon, clocks) = (sprite()?, sprite()?);
+        let drop_back = sprite()?;
+        drop_back.SetBrush(&c.CreateColorBrushWithColor(windows::UI::Color { A: 245, R: 18, G: 18, B: 22 })?)?;
+        drop_back.SetOpacity(0.0)?;
         let drop_hint = sprite()?;
         let mut bar = Self {
             hwnd,
@@ -297,6 +305,7 @@ impl TopBar {
             reserve_lost: 0,
             reserve_told: false,
             placed: RECT::default(),
+            raised: false,
             width: 0.0,
             height: 0.0,
             scale: 1.0,
@@ -348,6 +357,7 @@ impl TopBar {
             dropped: Vec::new(),
             dragging: Vec::new(),
             drop_hint,
+            drop_back,
             command: None,
             stopwatch_on: false,
         };
@@ -406,6 +416,7 @@ impl TopBar {
             let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), mon.left, mon.top, w, h, SWP_NOACTIVATE);
         }
         self.placed = RECT { left: mon.left, top: mon.top, right: mon.left + w, bottom: mon.top + h };
+        self.raised = true;
     }
 
     /// Whether the window is no longer where [`TopBar::layout_window`] put
@@ -1557,10 +1568,7 @@ impl TopBar {
             Entry::Header {
                 icon: None,
                 title: w("Top bar", "Barra superior").to_string(),
-                note: Some(
-                    w("Drop files here to keep them on the shelf", "Solte arquivos aqui para guardá-los na prateleira")
-                        .to_string(),
-                ),
+                note: Some(w("Drop files here for the shelf", "Solte arquivos aqui: prateleira").to_string()),
             },
             Entry::Line,
             watch,
@@ -1574,6 +1582,11 @@ impl TopBar {
             Some(4) => Some(BarCommand::NewReminder),
             _ => None,
         };
+    }
+
+    /// The bar came to the front of the topmost windows since the last call.
+    pub fn take_raised(&mut self) -> bool {
+        std::mem::take(&mut self.raised)
     }
 
     pub fn take_command(&mut self) -> Option<BarCommand> {
@@ -1624,9 +1637,18 @@ impl TopBar {
                 } else {
                     "Drop to keep on the shelf"
                 };
+                // Above every item (tray icons are added later), on a plate
+                // that hides them, in the left half: the island covers the
+                // middle.
+                let children = self._win.root.Children()?;
+                for v in [&self.drop_back, &self.drop_hint] {
+                    let _ = children.Remove(v);
+                    children.InsertAtTop(v)?;
+                }
+                self.drop_back.SetSize(Vector2 { x: self.width, y: self.height })?;
                 let (w, h) = self.put_text(&self.drop_hint, text, TEXT_FONT, 12.5, Weight::SemiBold, 255)?;
                 self.drop_hint.SetOffset(Vector3 {
-                    x: ((self.width - w) / 2.0).round(),
+                    x: (self.width / 4.0 - w / 2.0).max(12.0 * self.scale).round(),
                     y: ((self.height - h) / 2.0).round(),
                     z: 0.0,
                 })?;
@@ -1634,6 +1656,7 @@ impl TopBar {
             } else {
                 self.glass.visual.SetOpacity(if self.cfg.background { 1.0 } else { 0.0 })?;
             }
+            self.drop_back.SetOpacity(if on { 1.0 } else { 0.0 })?;
             self.drop_hint.SetOpacity(if on { 1.0 } else { 0.0 })
         })();
         if let Err(e) = shown {
