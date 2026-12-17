@@ -285,7 +285,8 @@ Right-click a result (or press the menu key on the selected one) for its
 commands, as in Windows' Start: **Open**, **Run as administrator**
 (programs, shortcuts and scripts; Windows asks for consent), **Open file
 location**, **Pin to dock**, **Copy path** and, for apps, **Uninstall…**
-(opens Windows' installed apps). Only the commands that fit the result are
+(opens Windows' installed apps). An app already on the dock offers
+**Unpin from dock** instead. Only the commands that fit the result are
 listed.
 
 | Key | Type | Default | Description |

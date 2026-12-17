@@ -109,3 +109,22 @@ pub fn exe_description(path: &str) -> Option<String> {
     let text = String::from_utf16_lossy(units).trim_end_matches('\0').trim().to_string();
     (!text.is_empty()).then_some(text)
 }
+
+/// The file behind an app of the "All apps" folder, when it has one (see
+/// [`lunar_core::launcher::app_file`]).
+pub fn file_of(target: &str) -> Option<String> {
+    use lunar_core::launcher::{app_file, AppFile};
+    use windows::Win32::UI::Shell::SHGetKnownFolderPath;
+    match app_file(target) {
+        AppFile::Path(p) => Some(p),
+        AppFile::InKnownFolder(guid, rest) => unsafe {
+            let id = windows::core::GUID::from_u128(guid);
+            let folder = SHGetKnownFolderPath(&id, KF_FLAG_DEFAULT, None).ok()?;
+            let base = folder.to_string().ok();
+            CoTaskMemFree(Some(folder.0 as *const _));
+            Some(format!("{}\\{rest}", base?))
+        },
+        AppFile::None => None,
+    }
+    .filter(|p| std::path::Path::new(p).exists())
+}

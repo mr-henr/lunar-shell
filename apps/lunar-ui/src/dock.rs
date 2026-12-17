@@ -2879,6 +2879,18 @@ impl Dock {
         true
     }
 
+    /// Takes `paths` (any of them, letter case ignored) off the dock, from
+    /// the launcher. False when none was pinned.
+    pub fn unpin_app(&mut self, paths: &[String]) -> bool {
+        let before = self.cfg.pinned.len();
+        self.cfg.pinned.retain(|p| !paths.iter().any(|q| q.eq_ignore_ascii_case(&p.path)));
+        if self.cfg.pinned.len() == before {
+            return false;
+        }
+        self.save_pins();
+        true
+    }
+
     fn toggle_pin(&mut self, i: usize) {
         let it = &self.items[i];
         if it.key == POWER_KEY || it.key == TRASH_KEY {

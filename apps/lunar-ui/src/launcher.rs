@@ -170,8 +170,12 @@ pub struct Launcher {
     /// A result's right-click menu is open: losing focus to it keeps the
     /// panel.
     in_menu: bool,
-    /// "Pin to dock" was chosen: (path, name) for the host.
-    pin_request: Option<(String, String)>,
+    /// "Pin to dock" (true) or "Unpin from dock" (false) was chosen:
+    /// (pin, target, name) for the host.
+    pin_request: Option<(bool, String, String)>,
+    /// What the dock has pinned (paths in lower case), so a result's menu
+    /// offers to unpin it.
+    dock_pins: Vec<String>,
     query: String,
     high_surrogate: Option<u16>,
     chip: usize,
@@ -234,6 +238,7 @@ impl Launcher {
             visible: false,
             in_menu: false,
             pin_request: None,
+            dock_pins: Vec::new(),
             query: String::new(),
             high_surrogate: None,
             chip: 0,
@@ -342,6 +347,10 @@ impl Launcher {
         } else {
             self.show();
         }
+    }
+
+    pub fn is_visible(&self) -> bool {
+        self.visible
     }
 
     pub fn take_settings_request(&mut self) -> bool {
@@ -1157,7 +1166,15 @@ impl Launcher {
         if item.clip.is_some() || item.target == LUNAR_SETTINGS || item.target == LUNAR_DIAGNOSTICS {
             return;
         }
-        let commands = row_commands(item.kind, &item.target);
+        // An app of "All apps" opens by its id; its file, when it has one,
+        // runs as administrator, has a location and a path.
+        let file = if item.kind == Kind::Apps { apps::file_of(&item.target) } else { Some(item.target.clone()) };
+        let path = file.clone().unwrap_or_else(|| item.target.clone());
+        let commands = row_commands(item.kind, &path);
+        let pinned = [Some(&item.target), file.as_ref()]
+            .into_iter()
+            .flatten()
+            .any(|p| self.dock_pins.contains(&p.to_lowercase()));
         if commands.is_empty() {
             return;
         }
@@ -1180,6 +1197,7 @@ impl Launcher {
                 RowCommand::Open => ('\u{E8A7}', w("Open", "Abrir")),
                 RowCommand::RunAsAdmin => ('\u{E7EF}', w("Run as administrator", "Executar como administrador")),
                 RowCommand::OpenLocation => ('\u{E838}', w("Open file location", "Abrir local do arquivo")),
+                RowCommand::PinToDock if pinned => ('\u{E77A}', w("Unpin from dock", "Desafixar da dock")),
                 RowCommand::PinToDock => ('\u{E718}', w("Pin to dock", "Fixar na dock")),
                 RowCommand::CopyPath => ('\u{E8C8}', w("Copy path", "Copiar caminho")),
                 RowCommand::Uninstall => ('\u{E74D}', w("Uninstall…", "Desinstalar…")),
@@ -1211,21 +1229,21 @@ impl Launcher {
             RowCommand::Open => self.open(i, false),
             RowCommand::OpenLocation => {
                 self.hide();
-                launch::show_in_folder(&item.target);
+                launch::show_in_folder(&path);
             }
             RowCommand::RunAsAdmin => {
                 self.hide();
-                if launch::run_as_admin(&item.target) {
+                if launch::run_as_admin(&path) {
                     self.history.record(&item.target);
                     self.history.save(&config::history_path());
                 }
             }
             RowCommand::PinToDock => {
-                self.pin_request = Some((item.target.clone(), item.name.clone()));
+                self.pin_request = Some((!pinned, item.target.clone(), item.name.clone()));
                 windows_list::force_foreground(self.hwnd);
             }
             RowCommand::CopyPath => {
-                clipboard::set_text(self.hwnd, &item.target);
+                clipboard::set_text(self.hwnd, &path);
                 self.hide();
             }
             RowCommand::Uninstall => {
@@ -1235,9 +1253,16 @@ impl Launcher {
         }
     }
 
-    /// "Pin to dock" was chosen in a result's menu: (path, name).
-    pub fn take_pin_request(&mut self) -> Option<(String, String)> {
+    /// "Pin to dock" or "Unpin from dock" was chosen in a result's menu:
+    /// (pin, target, name).
+    pub fn take_pin_request(&mut self) -> Option<(bool, String, String)> {
         self.pin_request.take()
+    }
+
+    /// The dock's pinned paths, for the results' menus.
+    pub fn set_dock_pins(&mut self, pins: impl Iterator<Item = String>) {
+        self.dock_pins.clear();
+        self.dock_pins.extend(pins.map(|p| p.to_lowercase()));
     }
 
     // ------------------------------------------------------------ clipboard

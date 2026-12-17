@@ -165,6 +165,43 @@ impl History {
     }
 }
 
+/// Where an app of the "All apps" folder (`shell:AppsFolder\<id>`) lives
+/// on disk. Classic programs have their file as id, sometimes under a
+/// known folder given by its GUID (`{1AC14E77-…}\notepad.exe` is
+/// System32); Store apps (`Package!App`) have no file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AppFile {
+    /// A full path.
+    Path(String),
+    /// A known folder (its GUID as a number) and the rest of the path.
+    InKnownFolder(u128, String),
+    /// A Store app or anything else without a file.
+    None,
+}
+
+pub fn app_file(target: &str) -> AppFile {
+    let id = match target.get(..17) {
+        Some(p) if p.eq_ignore_ascii_case("shell:AppsFolder\\") => &target[17..],
+        _ => return AppFile::None,
+    };
+    if id.contains('!') {
+        return AppFile::None;
+    }
+    let b = id.as_bytes();
+    if b.len() > 3 && b[1] == b':' && b[2] == b'\\' {
+        return AppFile::Path(id.to_string());
+    }
+    if let (Some(rest), true) = (id.get(39..), id.starts_with('{') && id.get(37..39) == Some("}\\")) {
+        let hex: String = id[1..37].chars().filter(|c| *c != '-').collect();
+        if let (32, Ok(guid)) = (hex.len(), u128::from_str_radix(&hex, 16)) {
+            if !rest.is_empty() {
+                return AppFile::InKnownFolder(guid, rest.to_string());
+            }
+        }
+    }
+    AppFile::None
+}
+
 /// A command of a result's right-click menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RowCommand {
@@ -534,6 +571,21 @@ pub fn settings_entries(lang: Lang) -> Vec<Entry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn apps_are_found_on_disk() {
+        assert_eq!(
+            app_file(r"shell:AppsFolder\D:\HWMonitor\HWMonitor.exe"),
+            AppFile::Path(r"D:\HWMonitor\HWMonitor.exe".into())
+        );
+        assert_eq!(
+            app_file(r"shell:AppsFolder\{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\notepad.exe"),
+            AppFile::InKnownFolder(0x1AC14E77_02E7_4E5D_B744_2EB1AE5198B7, "notepad.exe".into())
+        );
+        assert_eq!(app_file(r"shell:AppsFolder\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"), AppFile::None);
+        assert_eq!(app_file(r"shell:AppsFolder\{bad}\x.exe"), AppFile::None);
+        assert_eq!(app_file(r"C:\x.exe"), AppFile::None);
+    }
 
     #[test]
     fn right_click_commands_fit_the_result() {

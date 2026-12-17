@@ -488,10 +488,20 @@ impl App {
             self.widgets.hide();
             self.settings.show(Some(self.dock.footprint()));
         }
-        if let Some((path, name)) = self.launcher.take_pin_request() {
-            if self.dock.pin_app(path, name.clone()) {
-                log::info!("launcher: {name} pinned to the dock");
+        if let Some((pin, target, name)) = self.launcher.take_pin_request() {
+            if pin {
+                if self.dock.pin_app(target, name.clone()) {
+                    log::info!("launcher: {name} pinned to the dock");
+                }
+            } else {
+                let file = shell_win::apps::file_of(&target);
+                if self.dock.unpin_app(&[Some(target), file].into_iter().flatten().collect::<Vec<_>>()) {
+                    log::info!("launcher: {name} unpinned from the dock");
+                }
             }
+        }
+        if self.launcher.is_visible() {
+            self.launcher.set_dock_pins(self.cfg.pinned.iter().map(|p| p.path.clone()));
         }
         if let Some(cfg) = self.dock.take_saved_config() {
             self.cfg = cfg;
