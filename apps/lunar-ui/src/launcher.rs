@@ -38,7 +38,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetForegroundWindow, KillTimer, PostMessageW, SetTimer, SetWindowPos, ShowWindow, HWND_TOPMOST,
     SWP_NOACTIVATE, SW_HIDE, SW_SHOW, WM_ACTIVATE, WM_ACTIVATEAPP, WM_APP, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_TIMER,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WM_TIMER,
 };
 use windows::UI::Composition::{
     AnimationIterationBehavior, CompositionRoundedRectangleGeometry, CompositionSurfaceBrush, Compositor,
@@ -167,6 +167,11 @@ pub struct Launcher {
     scale: f32,
     width: f32,
     visible: bool,
+    /// A result's right-click menu is open: losing focus to it keeps the
+    /// panel.
+    in_menu: bool,
+    /// "Pin to dock" was chosen: (path, name) for the host.
+    pin_request: Option<(String, String)>,
     query: String,
     high_surrogate: Option<u16>,
     chip: usize,
@@ -227,6 +232,8 @@ impl Launcher {
             scale: 1.0,
             width: 0.0,
             visible: false,
+            in_menu: false,
+            pin_request: None,
             query: String::new(),
             high_surrogate: None,
             chip: 0,
@@ -423,6 +430,9 @@ impl Launcher {
     /// messages alone are not reliable here: the focus was taken with
     /// `AttachThreadInput`, and some deactivations never arrive.
     fn check_focus(&mut self) {
+        if self.in_menu {
+            return;
+        }
         let fg = unsafe { GetForegroundWindow() };
         if fg == self.hwnd {
             self.had_focus = true;
@@ -1019,6 +1029,12 @@ impl Launcher {
                 self.render();
             }
             k if k == VK_TAB.0 => self.cycle_chip(if shift { -1 } else { 1 }),
+            // The menu key, or Shift+F10: the selected result's menu.
+            k if k == 0x5D || (k == 0x79 && shift) => {
+                self.flush_search();
+                let y = self.rows_top + (self.selected as f32 + 0.5) * ROW_H * self.scale;
+                self.row_menu((0, y as i32));
+            }
             k if k == VK_DELETE.0 && self.selected_clip().is_some() => {
                 if let Some(id) = self.selected_clip() {
                     self.clip.remove(id);
@@ -1128,6 +1144,100 @@ impl Launcher {
             let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
             self.open(i, shift);
         }
+    }
+
+    /// Right click on a result: open, run as administrator, open its
+    /// location, pin it to the dock, copy its path or uninstall it.
+    fn row_menu(&mut self, pt: (i32, i32)) {
+        use crate::menu::Entry;
+        use lunar_core::launcher::{row_commands, RowCommand};
+        self.flush_search();
+        let Some(i) = self.row_at(pt.1 as f32) else { return };
+        let Some(item) = self.results.get(i).cloned() else { return };
+        if item.clip.is_some() || item.target == LUNAR_SETTINGS || item.target == LUNAR_DIAGNOSTICS {
+            return;
+        }
+        let commands = row_commands(item.kind, &item.target);
+        if commands.is_empty() {
+            return;
+        }
+        if i != self.selected {
+            self.selected = i;
+            self.render();
+        }
+        let pt_br = self.lang == Lang::PtBr;
+        let w = |en: &'static str, pt: &'static str| if pt_br { pt } else { en };
+        let mut entries = vec![
+            Entry::Header {
+                icon: None,
+                title: item.name.clone(),
+                note: Some(item.subtitle.clone()).filter(|s| !s.is_empty()),
+            },
+            Entry::Line,
+        ];
+        for (n, c) in commands.iter().enumerate() {
+            let (glyph, label) = match c {
+                RowCommand::Open => ('\u{E8A7}', w("Open", "Abrir")),
+                RowCommand::RunAsAdmin => ('\u{E7EF}', w("Run as administrator", "Executar como administrador")),
+                RowCommand::OpenLocation => ('\u{E838}', w("Open file location", "Abrir local do arquivo")),
+                RowCommand::PinToDock => ('\u{E718}', w("Pin to dock", "Fixar na dock")),
+                RowCommand::CopyPath => ('\u{E8C8}', w("Copy path", "Copiar caminho")),
+                RowCommand::Uninstall => ('\u{E74D}', w("Uninstall…", "Desinstalar…")),
+            };
+            if *c == RowCommand::Uninstall {
+                entries.push(Entry::Line);
+                entries.push(Entry::danger(n, glyph, label));
+            } else {
+                entries.push(Entry::item(n, glyph, label));
+            }
+        }
+        let mut at = POINT::default();
+        unsafe {
+            let _ = GetCursorPos(&mut at);
+        }
+        let work = shell_win::monitors::chosen().work;
+        self.in_menu = true;
+        let chosen = crate::menu::show(&self.comp, entries, at, crate::menu::Side::Right, work);
+        self.in_menu = false;
+        let Some(command) = chosen.and_then(|n| commands.get(n).copied()) else {
+            // Back to typing.
+            if self.visible {
+                windows_list::force_foreground(self.hwnd);
+            }
+            return;
+        };
+        log::info!("launcher: {command:?} from a result's menu");
+        match command {
+            RowCommand::Open => self.open(i, false),
+            RowCommand::OpenLocation => {
+                self.hide();
+                launch::show_in_folder(&item.target);
+            }
+            RowCommand::RunAsAdmin => {
+                self.hide();
+                if launch::run_as_admin(&item.target) {
+                    self.history.record(&item.target);
+                    self.history.save(&config::history_path());
+                }
+            }
+            RowCommand::PinToDock => {
+                self.pin_request = Some((item.target.clone(), item.name.clone()));
+                windows_list::force_foreground(self.hwnd);
+            }
+            RowCommand::CopyPath => {
+                clipboard::set_text(self.hwnd, &item.target);
+                self.hide();
+            }
+            RowCommand::Uninstall => {
+                self.hide();
+                launch::open("ms-settings:appsfeatures", None);
+            }
+        }
+    }
+
+    /// "Pin to dock" was chosen in a result's menu: (path, name).
+    pub fn take_pin_request(&mut self) -> Option<(String, String)> {
+        self.pin_request.take()
     }
 
     // ------------------------------------------------------------ clipboard
@@ -1367,7 +1477,7 @@ impl Launcher {
             WM_ACTIVATE | WM_ACTIVATEAPP => {
                 // Clicking elsewhere or switching apps closes the panel.
                 let lost = if msg == WM_ACTIVATE { wparam.0 & 0xFFFF == 0 } else { wparam.0 == 0 };
-                if lost && self.visible {
+                if lost && self.visible && !self.in_menu {
                     self.hide();
                 }
                 return None;
@@ -1377,6 +1487,7 @@ impl Launcher {
             WM_MOUSEMOVE => self.on_mouse_move(point(lparam)),
             WM_LBUTTONDOWN => {}
             WM_LBUTTONUP => self.on_click(point(lparam)),
+            WM_RBUTTONUP => self.row_menu(point(lparam)),
             WM_CLIPBOARDUPDATE => self.capture_clipboard(),
             WM_TIMER if wparam.0 == TIMER_PASTE => {
                 unsafe {

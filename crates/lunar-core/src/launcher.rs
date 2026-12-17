@@ -165,6 +165,45 @@ impl History {
     }
 }
 
+/// A command of a result's right-click menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowCommand {
+    Open,
+    RunAsAdmin,
+    OpenLocation,
+    PinToDock,
+    CopyPath,
+    Uninstall,
+}
+
+/// The commands that fit a result of `kind` opening `target`, in menu
+/// order. Only programs and scripts run as administrator; only files on
+/// disk have a location and a path to copy; apps can be uninstalled.
+pub fn row_commands(kind: Kind, target: &str) -> Vec<RowCommand> {
+    use RowCommand::*;
+    let lower = target.to_ascii_lowercase();
+    let on_disk = lower.len() > 2 && (lower.as_bytes()[1] == b':' || lower.starts_with("\\\\"));
+    let runs = on_disk && [".exe", ".lnk", ".bat", ".cmd", ".msc"].iter().any(|e| lower.ends_with(e));
+    let mut list = match kind {
+        Kind::Apps | Kind::Files | Kind::Folders => vec![Open],
+        _ => return Vec::new(),
+    };
+    if runs {
+        list.push(RunAsAdmin);
+    }
+    if on_disk {
+        list.push(OpenLocation);
+    }
+    list.push(PinToDock);
+    if on_disk {
+        list.push(CopyPath);
+    }
+    if kind == Kind::Apps {
+        list.push(Uninstall);
+    }
+    list
+}
+
 /// One ranked result: index into the entry list and its score.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Hit {
@@ -495,6 +534,21 @@ pub fn settings_entries(lang: Lang) -> Vec<Entry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn right_click_commands_fit_the_result() {
+        use RowCommand::*;
+        let lnk = r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Brave.lnk";
+        assert_eq!(row_commands(Kind::Apps, lnk), vec![Open, RunAsAdmin, OpenLocation, PinToDock, CopyPath, Uninstall]);
+        assert_eq!(
+            row_commands(Kind::Apps, r"shell:AppsFolder\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"),
+            vec![Open, PinToDock, Uninstall]
+        );
+        assert_eq!(row_commands(Kind::Files, r"D:\notes\a.txt"), vec![Open, OpenLocation, PinToDock, CopyPath]);
+        assert_eq!(row_commands(Kind::Folders, r"D:\Projects"), vec![Open, OpenLocation, PinToDock, CopyPath]);
+        assert!(row_commands(Kind::Web, "https://example.com").is_empty());
+        assert!(row_commands(Kind::Settings, "ms-settings:display").is_empty());
+    }
 
     fn entry(kind: Kind, name: &str) -> Entry {
         Entry { kind, name: name.into(), target: format!("t:{name}"), subtitle: String::new(), keywords: String::new() }

@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Right-click menu on launcher results: open, run as administrator, open file location, pin to dock, copy path and uninstall, with only the commands that fit each result. The menu key opens it for the selected result.
 - Accent from the wallpaper (`[theme] accent = "wallpaper"`): the main lively color of the desktop picture, updated when the picture changes.
 - Tinted dock icons (`[dock] icon_style`): every app icon in shades of the accent or in grey.
 - Editable control center (`[controls] tiles`): right-click the panel to choose the quick buttons and their order, with new ones for Windows' dark mode, staying awake and a screen snip.

@@ -26,6 +26,18 @@ pub fn open(path: &str, args: Option<&str>) -> bool {
     ok
 }
 
+/// Starts `path` as administrator: Windows asks for consent (UAC) first.
+pub fn run_as_admin(path: &str) -> bool {
+    let p = wide(path);
+    let result =
+        unsafe { ShellExecuteW(None, w!("runas"), PCWSTR(p.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+    let ok = result.0 as isize > 32;
+    if !ok {
+        log::info!("run as administrator of {path} was cancelled or failed");
+    }
+    ok
+}
+
 /// Opens File Explorer with `path` selected.
 pub fn show_in_folder(path: &str) -> bool {
     let args = format!("/select,\"{path}\"");

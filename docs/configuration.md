@@ -281,6 +281,13 @@ and, over a button, to move it left or right.
 
 ## `[launcher]`
 
+Right-click a result (or press the menu key on the selected one) for its
+commands, as in Windows' Start: **Open**, **Run as administrator**
+(programs, shortcuts and scripts; Windows asks for consent), **Open file
+location**, **Pin to dock**, **Copy path** and, for apps, **Uninstall…**
+(opens Windows' installed apps). Only the commands that fit the result are
+listed.
+
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `default_kinds` | list | all kinds | Kinds searched without a prefix: `"apps"`, `"settings"`, `"folders"`, `"files"`, `"calculator"`. A kind left out is still reachable with its prefix |

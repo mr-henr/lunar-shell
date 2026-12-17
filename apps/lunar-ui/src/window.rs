@@ -488,6 +488,11 @@ impl App {
             self.widgets.hide();
             self.settings.show(Some(self.dock.footprint()));
         }
+        if let Some((path, name)) = self.launcher.take_pin_request() {
+            if self.dock.pin_app(path, name.clone()) {
+                log::info!("launcher: {name} pinned to the dock");
+            }
+        }
         if let Some(cfg) = self.dock.take_saved_config() {
             self.cfg = cfg;
             self.cfg_mtime = mtime(&config::config_path());

@@ -2867,6 +2867,18 @@ impl Dock {
         })
     }
 
+    /// Pins `path` at the end of the dock, from the launcher. False when
+    /// it is already there.
+    pub fn pin_app(&mut self, path: String, name: String) -> bool {
+        let key = path.to_lowercase();
+        if self.cfg.pinned.iter().any(|p| p.path.to_lowercase() == key) {
+            return false;
+        }
+        self.cfg.pinned.push(PinnedApp { path, args: None, name: Some(name) });
+        self.save_pins();
+        true
+    }
+
     fn toggle_pin(&mut self, i: usize) {
         let it = &self.items[i];
         if it.key == POWER_KEY || it.key == TRASH_KEY {
