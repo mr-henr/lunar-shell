@@ -118,9 +118,41 @@ pub fn cache_name(path: &str, len: u64, modified_secs: u64, enc: &LightEncode) -
     format!("{h:016x}-{}x{}-{}.mp4", enc.width, enc.height, enc.fps)
 }
 
+/// The size to draw a `video` (width, height) at for a `monitor` and a
+/// `fit`, at the video's own proportions: the brush then crops (fill),
+/// leaves bars (fit) or stretches it, scaling up as needed. The player letterboxes a video into
+/// any other shape, which would defeat fill.
+pub fn video_surface(fit: crate::config::WallpaperFit, monitor: (u32, u32), video: (u32, u32)) -> (f32, f32) {
+    use crate::config::WallpaperFit::*;
+    let (mw, mh) = (monitor.0.max(1) as f32, monitor.1.max(1) as f32);
+    let (vw, vh) = (video.0.max(1) as f32, video.1.max(1) as f32);
+    let scale = match fit {
+        Fit => (mw / vw).min(mh / vh),
+        Center => 1.0,
+        Fill | Stretch => (mw / vw).max(mh / vh),
+    }
+    // Never larger than the video itself: the brush scales a small video
+    // up on the GPU, and a smaller surface holds less memory.
+    .min(1.0);
+    ((vw * scale).round(), (vh * scale).round())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn video_is_drawn_at_its_own_proportions() {
+        use crate::config::WallpaperFit;
+        // A 3:2 video on a 16:9 monitor.
+        assert_eq!(video_surface(WallpaperFit::Fill, (1920, 1080), (720, 480)), (720.0, 480.0));
+        assert_eq!(video_surface(WallpaperFit::Fit, (1920, 1080), (720, 480)), (720.0, 480.0));
+        // A 4K video on a 1080p monitor is drawn at the size that covers it.
+        assert_eq!(video_surface(WallpaperFit::Fill, (1920, 1080), (3840, 2160)), (1920.0, 1080.0));
+        assert_eq!(video_surface(WallpaperFit::Fit, (1920, 1080), (4000, 2000)), (1920.0, 960.0));
+        assert_eq!(video_surface(WallpaperFit::Center, (1920, 1080), (720, 480)), (720.0, 480.0));
+        assert_eq!(video_surface(WallpaperFit::Stretch, (1920, 1080), (1920, 1080)), (1920.0, 1080.0));
+    }
 
     #[test]
     fn big_video_is_scaled_to_cover_the_monitor() {
