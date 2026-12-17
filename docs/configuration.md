@@ -289,6 +289,14 @@ location**, **Pin to dock**, **Copy path** and, for apps, **Uninstall…**
 **Unpin from dock** instead. Only the commands that fit the result are
 listed.
 
+Classic programs are found on disk through their Start menu entry, so
+they get every command; Store apps have no file and get Open, Pin and
+Uninstall.
+
+After three minutes closed, the launcher lets go of its file index, app
+list and icons, and reads them again in the background the next time it
+opens.
+
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `default_kinds` | list | all kinds | Kinds searched without a prefix: `"apps"`, `"settings"`, `"folders"`, `"files"`, `"calculator"`. A kind left out is still reachable with its prefix |

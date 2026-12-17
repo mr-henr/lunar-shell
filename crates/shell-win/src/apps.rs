@@ -124,7 +124,26 @@ pub fn file_of(target: &str) -> Option<String> {
             CoTaskMemFree(Some(folder.0 as *const _));
             Some(format!("{}\\{rest}", base?))
         },
+        // An id that is a name ("Brave", "com.squirrel.Discord.Discord"):
+        // the Start menu shortcut behind it names the program.
+        AppFile::None if !target.contains('!') => link_target(target),
         AppFile::None => None,
     }
     .filter(|p| std::path::Path::new(p).exists())
+}
+
+/// The program a Start menu entry's shortcut points to.
+fn link_target(target: &str) -> Option<String> {
+    use windows::core::Interface;
+    use windows::Win32::Storage::EnhancedStorage::PKEY_Link_TargetParsingPath;
+    use windows::Win32::UI::Shell::IShellItem2;
+    let path = crate::wide(target);
+    unsafe {
+        let item: IShellItem = SHCreateItemFromParsingName(PCWSTR(path.as_ptr()), None).ok()?;
+        let item: IShellItem2 = item.cast().ok()?;
+        let value = item.GetString(&PKEY_Link_TargetParsingPath).ok()?;
+        let text = value.to_string().ok();
+        CoTaskMemFree(Some(value.0 as *const _));
+        text.filter(|t| !t.is_empty())
+    }
 }

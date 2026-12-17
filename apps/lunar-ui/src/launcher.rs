@@ -89,6 +89,10 @@ const PASTE_DELAY_MS: u32 = 90;
 /// Typing waits this long before searching a large file index, so a burst
 /// of keys costs one search instead of one per key.
 const TIMER_SEARCH: usize = 22;
+/// After this long closed, the file index, app list and icons are let go
+/// (they are read again, in the background, on the next opening).
+const TIMER_IDLE: usize = 23;
+const IDLE_RELEASE_MS: u32 = 3 * 60 * 1000;
 const SEARCH_DEBOUNCE_MS: u32 = 90;
 /// Indexes smaller than this are searched on every key.
 const DEBOUNCE_ABOVE: usize = 20_000;
@@ -379,6 +383,9 @@ impl Launcher {
     }
 
     fn show_with(&mut self, chip: usize) {
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), TIMER_IDLE);
+        }
         if !self.visible {
             self.previous = unsafe { GetForegroundWindow() };
         }
@@ -413,8 +420,29 @@ impl Launcher {
             let _ = KillTimer(Some(self.hwnd), TIMER_FOCUS);
             let _ = KillTimer(Some(self.hwnd), TIMER_SEARCH);
             let _ = ShowWindow(self.hwnd, SW_HIDE);
+            SetTimer(Some(self.hwnd), TIMER_IDLE, IDLE_RELEASE_MS, None);
         }
         self.release();
+    }
+
+    /// Closed for a while: gives back the memory of the file index, the
+    /// app list, the recent files and every icon.
+    fn release_idle(&mut self) {
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), TIMER_IDLE);
+        }
+        if self.visible || self.files_loading || self.apps_loading || self.recent_loading {
+            return;
+        }
+        self.files = FileIndex::default();
+        self.files_at = None;
+        self.apps = Vec::new();
+        self.apps_at = None;
+        self.recent = Vec::new();
+        self.icons = HashMap::new();
+        self.comp.graphics.trim();
+        shell_win::sysinfo::compact_heap();
+        log::info!("launcher: closed for a while, search data released");
     }
 
     /// Frees what only an open panel needs: the results and their row
@@ -1224,7 +1252,10 @@ impl Launcher {
             }
             return;
         };
-        log::info!("launcher: {command:?} from a result's menu");
+        match command {
+            RowCommand::PinToDock if pinned => log::info!("launcher: unpin from a result's menu"),
+            _ => log::info!("launcher: {command:?} from a result's menu"),
+        }
         match command {
             RowCommand::Open => self.open(i, false),
             RowCommand::OpenLocation => {
@@ -1509,6 +1540,7 @@ impl Launcher {
             }
             WM_TIMER if wparam.0 == TIMER_FOCUS => self.check_focus(),
             WM_TIMER if wparam.0 == TIMER_SEARCH => self.flush_search(),
+            WM_TIMER if wparam.0 == TIMER_IDLE => self.release_idle(),
             WM_MOUSEMOVE => self.on_mouse_move(point(lparam)),
             WM_LBUTTONDOWN => {}
             WM_LBUTTONUP => self.on_click(point(lparam)),
