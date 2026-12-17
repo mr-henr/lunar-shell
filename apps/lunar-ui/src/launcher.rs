@@ -36,9 +36,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_TAB, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetForegroundWindow, KillTimer, PostMessageW, SetTimer, SetWindowPos, ShowWindow, HWND_TOPMOST,
-    SWP_NOACTIVATE, SW_HIDE, SW_SHOW, WM_ACTIVATE, WM_ACTIVATEAPP, WM_APP, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WM_TIMER,
+    GetCursorPos, GetForegroundWindow, IsWindowVisible, KillTimer, PostMessageW, SetTimer, SetWindowPos, ShowWindow,
+    HWND_TOPMOST, SWP_NOACTIVATE, SW_HIDE, SW_SHOW, WM_ACTIVATE, WM_ACTIVATEAPP, WM_APP, WM_CHAR, WM_KEYDOWN,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WM_TIMER,
 };
 use windows::UI::Composition::{
     AnimationIterationBehavior, CompositionRoundedRectangleGeometry, CompositionSurfaceBrush, Compositor,
@@ -1050,7 +1050,13 @@ impl Launcher {
         match vk {
             k if k == VK_ESCAPE.0 => {
                 if self.query.is_empty() {
+                    // The window that was in front gets the focus back, even
+                    // when a menu shown meanwhile changed the window order.
+                    let previous = self.previous;
                     self.hide();
+                    if !previous.is_invalid() && unsafe { IsWindowVisible(previous) }.as_bool() {
+                        windows_list::force_foreground(previous);
+                    }
                 } else {
                     self.set_query(String::new());
                 }
