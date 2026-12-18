@@ -1,9 +1,9 @@
 ; Lunar Shell installer (Inno Setup 6).
 ;
 ; A per-user install: no administrator rights, no UAC prompt, files in
-; %LOCALAPPDATA%\Programs\Lunar Shell, sign-in start through the current
-; user's Run key. No services, scheduled tasks or elevation, which keeps
-; antivirus heuristics quiet and makes uninstalling complete.
+; %LOCALAPPDATA%\Programs\Lunar Shell, and sign-in start the same way the
+; settings make it (a logon task for the current user, or the Run key where
+; tasks are not allowed). No services or elevation.
 ;
 ; Build (on Windows, after `cargo build --release`):
 ;   iscc /DAppVersion=0.1.0 installer\lunar-shell.iss
@@ -70,15 +70,14 @@ Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Name: "{userprograms}\{#AppName}"; Filename: "{app}\lunar.exe"; WorkingDir: "{app}"
 Name: "{userprograms}\{#AppName} - Restore taskbar"; Filename: "{app}\lunar-ui.exe"; Parameters: "--restore-taskbar"; WorkingDir: "{app}"
 
-[Registry]
-; Same value the app's own --install-autostart writes, so either way the
-; uninstaller removes it.
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "LunarShell"; ValueData: """{app}\lunar.exe"""; Tasks: autostart; Flags: uninsdeletevalue
-
 [Run]
+; One way to start at sign-in, shared with Settings > Start with Windows.
+Filename: "{app}\lunar.exe"; Parameters: "--install-autostart"; Flags: runhidden waituntilterminated; Tasks: autostart
 Filename: "{app}\lunar.exe"; Description: "{cm:StartNow}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
+; Stop starting at sign-in, unless that start runs another copy of Lunar.
+Filename: "{app}\lunar-ui.exe"; Parameters: "--remove-autostart"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveAutostart"
 ; Ask Lunar to close (it restores the native taskbar on the way out), force
 ; it if it does not, then make sure the taskbar is back.
 Filename: "{sys}\taskkill.exe"; Parameters: "/IM lunar.exe"; Flags: runhidden waituntilterminated; RunOnceId: "StopSupervisor"
@@ -89,7 +88,7 @@ Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM lunar-ui.exe"; Flags: runhid
 Filename: "{app}\lunar-ui.exe"; Parameters: "--restore-taskbar"; Flags: runhidden waituntilterminated; RunOnceId: "RestoreTaskbar"
 
 [UninstallDelete]
-; Logs and the wallpaper cache are rebuilt freely. Settings in
-; %APPDATA%\Lunar are kept, as most apps do, so a reinstall keeps them.
+; The wallpaper cache (light copies of videos) is rebuilt freely. Settings
+; in %APPDATA%\Lunar and the logs are kept, so a reinstall keeps them and
+; a problem can still be reported after uninstalling.
 Type: filesandordirs; Name: "{localappdata}\Lunar\wallpapers"
-Type: filesandordirs; Name: "{localappdata}\Lunar\logs"

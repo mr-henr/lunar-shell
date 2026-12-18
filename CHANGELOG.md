@@ -367,6 +367,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The installer and Lunar's settings now make one sign-in start between them (a logon task, or the Run key where tasks are not allowed) instead of both; uninstalling removes it only when it starts that install, and keeps the logs.
+- The release workflow failed to build the portable zip when the Rust cache brought back an earlier run's folder.
 - Settings: the items of a top bar part take a line of their own under its name, so a long list no longer covers the name.
 - The notification count sits on the bell's corner as a badge, so the items beside it no longer move when it appears or goes.
 - Memory no longer creeps up with use: the notification center, the tray icons panel and every menu let go of their images when they close, memory is handed back once all panels are closed and every few minutes, and the log records Lunar's memory use every 5 minutes.

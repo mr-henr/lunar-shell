@@ -7,18 +7,20 @@ Download `LunarShell-Setup-<version>.exe` from the
 
 - **No administrator rights.** Lunar installs for the current user only,
   in `%LOCALAPPDATA%\Programs\Lunar Shell`, without a UAC prompt.
-- **Starting at sign-in** is an option on the installer's tasks page. It
-  uses the current user's `Run` key, the same entry that
-  `lunar.exe --install-autostart` writes. No services and no scheduled
-  tasks are created.
+- **Starting at sign-in** is an option on the installer's tasks page,
+  ticked by default. It is made the same way as Settings > Start with
+  Windows and `lunar.exe --install-autostart`: a Task Scheduler task for
+  the current user, which starts right at sign-in, or the `Run` key where
+  tasks are not allowed. Only one of the two is kept. No services.
 - **Start menu:** *Lunar Shell*, and *Lunar Shell - Restore taskbar*, which
   gives the native taskbar back if anything goes wrong.
 - **Updating:** run the new installer. A running Lunar is closed first and
   started again at the end; settings are kept.
 - **Uninstalling** (Settings > Apps): Lunar is asked to close, the native
-  taskbar is restored, and the files, start entry, logs and wallpaper cache
-  are removed. Settings in `%APPDATA%\Lunar` are kept, so a reinstall
-  finds them; delete that folder to remove them too.
+  taskbar is restored, and the files, the sign-in start (when it starts
+  this install) and the wallpaper cache are removed. Settings in
+  `%APPDATA%\Lunar` and the logs in `%LOCALAPPDATA%\Lunar\logs` are kept,
+  so a reinstall finds them; delete those folders to remove them too.
 
 A portable zip is published as well: unzip anywhere and run `lunar.exe`.
 

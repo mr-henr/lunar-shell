@@ -182,3 +182,13 @@ pub fn set(on: bool) -> bool {
     log::info!("start with Windows {}: {}", if on { "on" } else { "off" }, if ok { "done" } else { "failed" });
     ok
 }
+
+/// Stops starting Lunar at sign-in only when that start runs this copy
+/// (the uninstaller of one install leaves another install's start alone).
+/// True when nothing is left that starts this copy.
+pub fn remove_if_here() -> bool {
+    if !enabled() || !points_here() {
+        return true;
+    }
+    set(false)
+}
