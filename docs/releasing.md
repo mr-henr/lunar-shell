@@ -38,6 +38,11 @@ what ordinary desktop apps do.
    Inno Setup and publishes the installer, the portable zip and
    `SHA256SUMS.txt` as a GitHub release.
 
+To test an installer before tagging, run the Release workflow by hand
+(Actions > Release > Run workflow). It publishes nothing: the installer,
+the portable zip and `SHA256SUMS.txt`, versioned `0.0.0-dev`, go to the
+`installer-test` branch, where a test PC downloads them without signing in.
+
 To build the installer locally on Windows, install
 [Inno Setup 6](https://jrsoftware.org/isinfo.php), then:
 
