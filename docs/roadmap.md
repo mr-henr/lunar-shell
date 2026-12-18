@@ -50,5 +50,17 @@ Carried over from phase 1:
 - Done, pending validation on hardware: drag to reorder, drag to pin and
   unpin, and dropping files from Explorer to pin them
 - Done, pending validation on hardware: window previews with DWM thumbnails
-- Done, pending validation on hardware: multi-monitor support (monitor
-  choice for the shell surfaces, windows of the dock's monitor only)
+- Done and validated on hardware: multi-monitor support (monitor choice for
+  the shell surfaces, windows of the dock's monitor only, a Win+P display
+  menu while the taskbar is hidden). Lunar shows on one monitor only; the
+  others have no bar, by choice
+
+## After v1.0.0
+
+Requested after daily use, to be planned later:
+
+- Safely remove USB drives and other devices from the top bar
+- The hidden dock shows while a file is dragged to the screen edge, so the
+  file can be dropped on an app
+- "Move to the tray drawer" in the right-click menu of top bar items (the
+  clipboard item, for example), for a cleaner bar

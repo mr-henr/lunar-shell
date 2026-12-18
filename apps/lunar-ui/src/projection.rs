@@ -11,8 +11,9 @@ use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsWindowVisib
 
 /// Shows the four display modes in the middle of the screen, with a
 /// check on the one in use, and switches to the choice. The window that
-/// was in front gets the focus back when the menu closes.
-pub fn show(comp: &Rc<Composition>, lang: Lang) {
+/// was in front gets the focus back when the menu closes. True when the
+/// mode changed.
+pub fn show(comp: &Rc<Composition>, lang: Lang) -> bool {
     let pt = lang == Lang::PtBr;
     let w = |en: &'static str, p: &'static str| if pt { p } else { en };
     let now = projection::current();
@@ -41,9 +42,11 @@ pub fn show(comp: &Rc<Composition>, lang: Lang) {
     if !previous.is_invalid() && unsafe { IsWindowVisible(previous) }.as_bool() {
         shell_win::windows_list::force_foreground(previous);
     }
-    if let Some(mode) = picked {
-        if now != Some(mode) && projection::set(mode) {
+    match picked {
+        Some(mode) if now != Some(mode) && projection::set(mode) => {
             log::info!("display mode: {mode:?}");
+            true
         }
+        _ => false,
     }
 }

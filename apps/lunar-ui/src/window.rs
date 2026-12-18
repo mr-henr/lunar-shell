@@ -447,7 +447,13 @@ impl App {
                 } else if wparam.0 == shell_win::keyboard::WIN_W {
                     self.toggle_widgets();
                 } else if wparam.0 == shell_win::keyboard::WIN_P {
-                    crate::projection::show(&self.comp, resolve_lang(&self.cfg));
+                    if crate::projection::show(&self.comp, resolve_lang(&self.cfg)) {
+                        // Windows sends no display message when the new
+                        // screen has the old one's size and scale.
+                        unsafe {
+                            SetTimer(Some(self.dock.hwnd()), TIMER_DISPLAY, DISPLAY_SETTLE_MS, None);
+                        }
+                    }
                 } else if self.cfg.shell.win_key == WinKeyAction::Launcher {
                     self.start.hide();
                     self.launcher.toggle();
