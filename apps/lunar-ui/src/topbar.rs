@@ -59,6 +59,9 @@ const DRAWER_IDLE_MS: u32 = 8000;
 const TIMER_REVEAL: usize = 16;
 /// How long a changed drawer icon shows in the bar.
 const REVEAL_FOR: Duration = Duration::from_secs(6);
+/// Shows the name of the tray icon under the mouse after a short rest.
+const TIMER_TIP: usize = 17;
+const TIP_DELAY_MS: u32 = 500;
 const GLYPH_DRAWER_CLOSED: char = '\u{E76B}';
 const GLYPH_DRAWER_OPEN: char = '\u{E76C}';
 const TRAY_SETTLE_MS: u32 = 250;
@@ -239,6 +242,10 @@ pub struct TopBar {
     /// Screen span (bar pixels) of the clock with its group.
     clock_span: (f32, f32),
     tracking: bool,
+    /// Name of the tray icon under the mouse.
+    tip: crate::tip::Tip,
+    /// The tray icon the tip is for (an index into the tray icons).
+    tip_icon: Option<usize>,
     /// Files dropped on the bar, for the shelf.
     dropped: Vec<String>,
     /// Files being dragged over the bar (filled when the drag enters).
@@ -354,6 +361,8 @@ impl TopBar {
             clock_parts: Vec::new(),
             clock_span: (0.0, 0.0),
             tracking: false,
+            tip: crate::tip::Tip::default(),
+            tip_icon: None,
             dropped: Vec::new(),
             dragging: Vec::new(),
             drop_hint,
@@ -1447,26 +1456,116 @@ impl TopBar {
         }
     }
 
-    /// Opens or closes the clock group as the mouse comes and goes.
+    /// Opens or closes the clock group as the mouse comes and goes, keeps
+    /// the tray drawer open while the mouse is on it, and names the tray
+    /// icon under the mouse.
     fn on_mouse_move(&mut self, x: f32) {
+        self.on_tray_hover(x);
         if !self.cfg.clock_with_hover || self.cfg.clock_with.is_empty() {
             return;
         }
         let half = 9.0 * self.scale;
         let over = x >= self.clock_span.0 - half && x <= self.clock_span.1 + half;
-        if over && !self.tracking {
-            let mut tme = TRACKMOUSEEVENT {
-                cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
-                dwFlags: TME_LEAVE,
-                hwndTrack: self.hwnd,
-                dwHoverTime: 0,
-            };
-            unsafe {
-                let _ = TrackMouseEvent(&mut tme);
-            }
-            self.tracking = true;
+        if over {
+            self.track_leave();
         }
         self.set_clock_hover(over);
+    }
+
+    /// Asks Windows for `WM_MOUSELEAVE` when the mouse leaves the bar.
+    fn track_leave(&mut self) {
+        if self.tracking {
+            return;
+        }
+        let mut tme = TRACKMOUSEEVENT {
+            cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+            dwFlags: TME_LEAVE,
+            hwndTrack: self.hwnd,
+            dwHoverTime: 0,
+        };
+        unsafe {
+            let _ = TrackMouseEvent(&mut tme);
+        }
+        self.tracking = true;
+    }
+
+    fn on_tray_hover(&mut self, x: f32) {
+        let zone = self.zones.iter().find(|(a, b, _)| x >= *a && x <= *b).map(|&(_, _, z)| z);
+        let icon = match zone {
+            Some(Zone::Tray(i)) => Some(i),
+            _ => None,
+        };
+        if matches!(zone, Some(Zone::Tray(_) | Zone::TrayArrow)) {
+            self.track_leave();
+            if self.drawer.is_open() {
+                // In use: the drawer waits until the mouse has left.
+                unsafe {
+                    SetTimer(Some(self.hwnd), TIMER_DRAWER_IDLE, DRAWER_IDLE_MS, None);
+                }
+            }
+        }
+        if icon == self.tip_icon {
+            return;
+        }
+        self.tip.hide();
+        self.tip_icon = icon;
+        unsafe {
+            if icon.is_some() {
+                SetTimer(Some(self.hwnd), TIMER_TIP, TIP_DELAY_MS, None);
+            } else {
+                let _ = KillTimer(Some(self.hwnd), TIMER_TIP);
+            }
+        }
+    }
+
+    /// True while the mouse is on a tray icon or the drawer's arrow.
+    fn mouse_on_tray(&self) -> bool {
+        let (mut pt, mut r) = (POINT::default(), RECT::default());
+        unsafe {
+            if GetCursorPos(&mut pt).is_err() || GetWindowRect(self.hwnd, &mut r).is_err() {
+                return false;
+            }
+        }
+        if pt.y < r.top || pt.y >= r.bottom || pt.x < r.left || pt.x >= r.right {
+            return false;
+        }
+        let x = (pt.x - r.left) as f32;
+        self.zones.iter().any(|&(a, b, z)| x >= a && x <= b && matches!(z, Zone::Tray(_) | Zone::TrayArrow))
+    }
+
+    fn hide_tip(&mut self) {
+        self.tip_icon = None;
+        self.tip.hide();
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), TIMER_TIP);
+        }
+    }
+
+    /// Shows the tip of the tray icon under the mouse, under the bar.
+    fn show_tip(&mut self) {
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), TIMER_TIP);
+        }
+        let Some(i) = self.tip_icon else { return };
+        let Some(&(a, b, _)) = self.zones.iter().find(|(_, _, z)| *z == Zone::Tray(i)) else { return };
+        let Some(icon) = self.tray.icons.get(i) else { return };
+        let text: String = icon.tip.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n");
+        let text = if text.is_empty() {
+            let exe = self.tray_exes.get(&icon.hwnd).cloned().unwrap_or_default();
+            exe.rsplit(['\\', '/']).next().unwrap_or("").trim_end_matches(".exe").to_string()
+        } else {
+            text
+        };
+        if text.is_empty() {
+            return;
+        }
+        let mut r = RECT::default();
+        unsafe {
+            let _ = GetWindowRect(self.hwnd, &mut r);
+        }
+        let x = r.left + ((a + b) / 2.0).round() as i32;
+        let work = shell_win::monitors::chosen().rect;
+        self.tip.show(&self.comp, &text, x, r.bottom, work);
     }
 
     fn set_clock_hover(&mut self, over: bool) {
@@ -1778,6 +1877,9 @@ impl TopBar {
             WM_TIMER if wparam.0 == TIMER_RESERVE => self.check_reserved(),
             WM_TIMER if wparam.0 == TIMER_SLIDE => self.on_slide_tick(),
             WM_TIMER if wparam.0 == TIMER_REVEAL => self.on_reveal_tick(),
+            WM_TIMER if wparam.0 == TIMER_DRAWER_IDLE && self.mouse_on_tray() => {
+                // The mouse rests on the drawer: wait for it to leave.
+            }
             WM_TIMER if wparam.0 == TIMER_DRAWER_IDLE => {
                 if self.drawer.is_open() {
                     self.toggle_drawer();
@@ -1812,13 +1914,21 @@ impl TopBar {
             WM_MOUSELEAVE => {
                 self.tracking = false;
                 self.set_clock_hover(false);
+                self.hide_tip();
             }
-            WM_LBUTTONUP => self.on_click((lparam.0 & 0xFFFF) as u16 as i16 as f32, false),
+            WM_TIMER if wparam.0 == TIMER_TIP => self.show_tip(),
+            WM_LBUTTONUP => {
+                self.hide_tip();
+                self.on_click((lparam.0 & 0xFFFF) as u16 as i16 as f32, false);
+            }
             WM_MOUSEWHEEL => {
                 let x = (lparam.0 & 0xFFFF) as u16 as i16 as i32;
                 self.on_wheel(x, ((wparam.0 >> 16) & 0xFFFF) as u16 as i16);
             }
-            WM_RBUTTONUP => self.on_click((lparam.0 & 0xFFFF) as u16 as i16 as f32, true),
+            WM_RBUTTONUP => {
+                self.hide_tip();
+                self.on_click((lparam.0 & 0xFFFF) as u16 as i16 as f32, true);
+            }
             WM_TOPBAR_TRAY => self.on_tray_commands(),
             WM_TOPBAR_DROP => {
                 let Some(kind) = shell_win::dragdrop::DropKind::from_wparam(wparam) else { return Some(LRESULT(0)) };

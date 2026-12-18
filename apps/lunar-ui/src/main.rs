@@ -39,6 +39,7 @@ mod stack_panel;
 mod start;
 #[cfg(windows)]
 mod theme;
+mod tip;
 #[cfg(windows)]
 mod topbar;
 mod tray_panel;
