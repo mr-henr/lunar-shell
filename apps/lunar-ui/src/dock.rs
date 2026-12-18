@@ -753,6 +753,8 @@ impl Dock {
                     let mods = HOT_KEY_MODIFIERS(key.modifiers) | MOD_NOREPEAT;
                     if unsafe { RegisterHotKey(Some(self.hwnd), HOTKEY_LAUNCHER, mods, key.vk) }.is_err() {
                         log::warn!("launcher hotkey {text} is taken by Windows or another app");
+                    } else {
+                        log::info!("launcher hotkey {text} ready");
                     }
                 }
                 None => log::warn!("launcher hotkey {text:?} is not a valid shortcut"),
