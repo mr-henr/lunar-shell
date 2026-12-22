@@ -67,6 +67,45 @@ pub fn unplug_point(path: &[u32], required: bool) -> Option<usize> {
     path.iter().position(|capabilities| capabilities & CAP_REMOVABLE != 0)
 }
 
+/// What a check of a drive for open files found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DriveUse {
+    /// No file is open on it.
+    Free,
+    /// A program has something open on it.
+    Busy,
+    /// Windows does not let Lunar check (some external hard disks, without
+    /// administrator rights).
+    Unknown,
+}
+
+/// What to do next about a removal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// Ask Windows to remove the device.
+    Ask,
+    /// Check again in a moment.
+    Wait,
+    /// Tell the user it is in use.
+    Refuse,
+}
+
+/// The next step after checking a device's drives. `refused` says whether
+/// Windows already refused this removal and `last` whether this is the last
+/// check.
+///
+/// Windows can accept a second request while a file is still open, so a
+/// request is only ever repeated when every drive was seen free again.
+pub fn next_step(drives: &[DriveUse], refused: bool, last: bool) -> Step {
+    if drives.contains(&DriveUse::Busy) {
+        return if last { Step::Refuse } else { Step::Wait };
+    }
+    if refused && drives.contains(&DriveUse::Unknown) {
+        return Step::Refuse;
+    }
+    Step::Ask
+}
+
 /// A disk's name without the words Windows adds to every one.
 pub fn disk_name(name: &str) -> &str {
     let name = name.trim();
@@ -137,6 +176,20 @@ mod tests {
         assert_eq!(unplug_point(&[0x10, 0, 0], true), None);
         // Behind a dock, the stick is what unplugs, not the dock.
         assert_eq!(unplug_point(&[0x10, 0x94, 0, 0x4], true), Some(1));
+    }
+
+    #[test]
+    fn nothing_is_asked_while_a_file_is_open() {
+        use DriveUse::*;
+        for refused in [false, true] {
+            assert_eq!(next_step(&[Free, Busy], refused, false), Step::Wait);
+            assert_eq!(next_step(&[Unknown, Busy], refused, true), Step::Refuse);
+            assert_eq!(next_step(&[Free, Free], refused, true), Step::Ask);
+        }
+        // Not checkable: Windows decides, and is asked only once.
+        assert_eq!(next_step(&[Free, Unknown], false, false), Step::Ask);
+        assert_eq!(next_step(&[Free, Unknown], true, false), Step::Refuse);
+        assert_eq!(next_step(&[], false, false), Step::Ask);
     }
 
     #[test]

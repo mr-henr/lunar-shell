@@ -122,9 +122,14 @@ tested) decides what to offer: disks that Windows marks with
 `DEVPKEY_Device_SafeRemovalRequired`, by the nearest parent that unplugs
 (`CM_DEVCAP_REMOVABLE`; on a USB stick the disk has the mark and its USB
 side unplugs), and other devices with both. The one holding the system
-drive is never offered. Disks give them their names and drive letters. A pick calls
-`CM_Request_Device_EjectW`, tried again for a moment when a program holds
-the drive.
+drive is never offered. Disks give them their names and drive letters.
+
+A pick first checks that no file is open on the device's drives, by locking
+each volume for an instant, and only then calls `CM_Request_Device_EjectW`.
+The request is never simply repeated: on hardware, Windows refused one
+while a file was open and accepted the next a moment later, with the file
+still open. A drive Lunar is not allowed to lock gets a single request, and
+Windows decides.
 
 Nothing polls: `WM_DEVICECHANGE` starts one read, on a thread of its own,
 once the change settles. Results wait in `shell_win::eject` until the top

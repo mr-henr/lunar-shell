@@ -7,7 +7,7 @@
 //! message only wakes it, so nothing is lost while a menu is open.
 
 use crate::wide;
-use lunar_core::eject::{self, Device, Disk, Node};
+use lunar_core::eject::{self, Device, Disk, DriveUse, Node, Step};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -23,16 +23,20 @@ use windows::Win32::Devices::Properties::{
     DEVPKEY_Device_BusReportedDeviceDesc, DEVPKEY_Device_Capabilities, DEVPKEY_Device_DeviceDesc,
     DEVPKEY_Device_FriendlyName, DEVPKEY_Device_SafeRemovalRequired, DEVPROPTYPE,
 };
-use windows::Win32::Foundation::{DEVPROPKEY, HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{
+    DEVPROPKEY, ERROR_NOT_READY, ERROR_SHARING_VIOLATION, GENERIC_READ, GENERIC_WRITE, HWND, LPARAM, WPARAM,
+};
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, GetLogicalDrives, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
 };
-use windows::Win32::System::Ioctl::{GUID_DEVINTERFACE_DISK, IOCTL_STORAGE_GET_DEVICE_NUMBER, STORAGE_DEVICE_NUMBER};
+use windows::Win32::System::Ioctl::{
+    FSCTL_LOCK_VOLUME, GUID_DEVINTERFACE_DISK, IOCTL_STORAGE_GET_DEVICE_NUMBER, STORAGE_DEVICE_NUMBER,
+};
 use windows::Win32::System::IO::DeviceIoControl;
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 /// A drive is often busy for a moment (a thumbnail, an antivirus scan):
-/// the removal is tried this many times.
+/// it is checked this many times before the user is told.
 const TRIES: u32 = 4;
 const RETRY_AFTER: Duration = Duration::from_millis(500);
 
@@ -113,35 +117,80 @@ fn read() {
 }
 
 /// Whether the device was removed, or `None` when it is no longer there
-/// to remove.
+/// to remove. Windows is asked only after no file is open on its drives
+/// (see [`eject::next_step`]).
 fn request(device: &Device) -> Option<bool> {
-    // The list may be a moment old: never act on a handle that now names
-    // something else.
-    if !list().iter().any(|d| d.id == device.id && d.name == device.name) {
-        log::info!("eject: {} is no longer connected", device.label());
-        return None;
-    }
+    let mut refused = false;
     for attempt in 1..=TRIES {
-        let mut why = PNP_VETO_TYPE::default();
-        // With room for the name Windows shows no message of its own.
-        let mut who = [0u16; 260];
-        let result = unsafe { CM_Request_Device_EjectW(device.id, Some(&mut why), Some(&mut who), 0) };
-        if result == CR_SUCCESS && why == PNP_VETO_TYPE::default() {
-            log::info!("eject: {} can be unplugged", device.label());
-            return Some(true);
+        // The list may be a moment old: never act on a handle that now
+        // names something else, and check the drives it has now.
+        let now = list().into_iter().find(|d| d.id == device.id && d.name == device.name);
+        let Some(now) = now else {
+            log::info!("eject: {} is no longer connected", device.label());
+            return None;
+        };
+        let drives: Vec<DriveUse> = now.drives.iter().map(|&letter| drive_use(letter)).collect();
+        match eject::next_step(&drives, refused, attempt == TRIES) {
+            Step::Ask => {
+                if ask(&now) {
+                    log::info!("eject: {} can be unplugged (drives were {drives:?})", now.label());
+                    return Some(true);
+                }
+                refused = true;
+            }
+            Step::Wait => {}
+            Step::Refuse => {
+                log::info!("eject: {} is in use (drives {drives:?})", now.label());
+                return Some(false);
+            }
         }
-        log::info!(
-            "eject: {} refused (try {attempt}, code {}, reason {}, by {:?})",
-            device.label(),
-            result.0,
-            why.0,
-            text(&who)
-        );
         if attempt < TRIES {
             std::thread::sleep(RETRY_AFTER);
         }
     }
     Some(false)
+}
+
+/// Asks Windows once to remove the device.
+fn ask(device: &Device) -> bool {
+    let mut why = PNP_VETO_TYPE::default();
+    // With room for the name Windows shows no message of its own.
+    let mut who = [0u16; 260];
+    let result = unsafe { CM_Request_Device_EjectW(device.id, Some(&mut why), Some(&mut who), 0) };
+    if result == CR_SUCCESS && why == PNP_VETO_TYPE::default() {
+        return true;
+    }
+    log::info!("eject: {} refused (code {}, reason {}, by {:?})", device.label(), result.0, why.0, text(&who));
+    false
+}
+
+/// Whether a file is open on a drive. Locking a volume only works while
+/// nothing on it is open, and writes out what is pending; the lock ends as
+/// the handle closes here, before Windows is asked to remove the device.
+fn drive_use(letter: char) -> DriveUse {
+    let path = wide(&format!(r"\\.\{letter}:"));
+    let access = GENERIC_READ.0 | GENERIC_WRITE.0;
+    let share = FILE_SHARE_READ | FILE_SHARE_WRITE;
+    let none = FILE_FLAGS_AND_ATTRIBUTES(0);
+    let volume = match unsafe { CreateFileW(PCWSTR(path.as_ptr()), access, share, None, OPEN_EXISTING, none, None) } {
+        // SAFETY: just opened and owned here alone.
+        Ok(volume) => unsafe { Owned::new(volume) },
+        Err(e) if e.code() == ERROR_SHARING_VIOLATION.to_hresult() => return DriveUse::Busy,
+        Err(e) => {
+            log::info!("eject: {letter}: could not be checked: {e}");
+            return DriveUse::Unknown;
+        }
+    };
+    let mut got = 0u32;
+    match unsafe { DeviceIoControl(*volume, FSCTL_LOCK_VOLUME, None, 0, None, 0, Some(&mut got), None) } {
+        Ok(()) => DriveUse::Free,
+        // An empty card slot has nothing to lose.
+        Err(e) if e.code() == ERROR_NOT_READY.to_hresult() => DriveUse::Free,
+        Err(e) => {
+            log::info!("eject: {letter}: is in use: {e}");
+            DriveUse::Busy
+        }
+    }
 }
 
 /// The devices that need a safe removal now.
@@ -335,6 +384,12 @@ mod tests {
         let system = crate::sysinfo::system_drive().chars().next().unwrap();
         assert!(disks().iter().any(|d| d.drives.contains(&system)), "{:?}", disks());
         assert!(list().iter().all(|d| !d.drives.contains(&system)));
+    }
+
+    #[test]
+    fn a_drive_with_open_files_is_never_seen_as_free() {
+        let system = crate::sysinfo::system_drive().chars().next().unwrap();
+        assert_ne!(drive_use(system), DriveUse::Free);
     }
 
     #[test]
