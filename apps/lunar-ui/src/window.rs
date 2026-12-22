@@ -1295,6 +1295,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_DESTROY if DOCK_HWND.with(|h| h.get()) == hwnd.0 as isize => {
             log::info!("dock window destroyed; shutting down");
+            // When the app is busy (the close came from inside one of its
+            // handlers), it is shut down after the message loop instead.
             if let Some(app) = APP.with(|a| a.try_borrow_mut().ok().and_then(|mut a| a.take())) {
                 app.shutdown();
             }
@@ -1476,6 +1478,12 @@ pub fn run() -> Result<i32> {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+    }
+    // Hooks, the tray host, the AppBar and the hidden taskbar must be put
+    // back before the process ends, or Windows may fault while unloading.
+    if let Some(app) = APP.with(|a| a.try_borrow_mut().ok().and_then(|mut a| a.take())) {
+        log::info!("shutting down after the message loop");
+        app.shutdown();
     }
     Ok(EXIT_CODE.with(|c| c.get()))
 }
