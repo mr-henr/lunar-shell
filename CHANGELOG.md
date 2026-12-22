@@ -367,6 +367,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Media on the island stopped for the whole session when Lunar started before Windows' media service right after sign-in; Lunar now tries again for a few minutes.
 - The installer and Lunar's settings now make one sign-in start between them (a logon task, or the Run key where tasks are not allowed) instead of both; uninstalling removes it only when it starts that install, and keeps the logs.
 - The release workflow failed to build the portable zip when the Rust cache brought back an earlier run's folder.
 - Settings: the items of a top bar part take a line of their own under its name, so a long list no longer covers the name.
