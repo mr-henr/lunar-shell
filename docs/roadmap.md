@@ -60,7 +60,8 @@ Carried over from phase 1:
 Requested after daily use, to be planned later:
 
 - Safely remove USB drives and other devices from the top bar
-- The hidden dock shows while a file is dragged to the screen edge, so the
-  file can be dropped on an app
+- Implemented, awaiting validation on hardware: the hidden dock shows while
+  a file is dragged to the screen edge, and holding the file over an open
+  app brings its window forward to drop it there
 - "Move to the tray drawer" in the right-click menu of top bar items (the
   clipboard item, for example), for a cleaner bar
