@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Hold dragged files over an open app on the dock for half a second and its window comes forward, even when minimized, so the files can be dropped in it. Dropping files between icons still pins them.
 - Tray icons in the top bar show their app's name or status under the mouse, and the tray drawer stays open while the mouse is on it.
 - Win+P opens Lunar's own display menu (PC screen only, Duplicate, Extend, Second screen only) while the Windows taskbar is hidden, since Windows' menu does not open then.
 - User guide in English (`docs/user-guide.md`) and Portuguese (`docs/guia-do-usuario.md`).
@@ -367,6 +368,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- A hidden dock now comes back when files are dragged to the screen edge, and hides again after they leave or are dropped; before, it only answered to the mouse without files.
 - Turning Lunar off could skip its clean-up (hooks, tray host, the hidden taskbar) and crash on the way out, so the supervisor started it again; the clean-up now always runs.
 - Putting back Windows' notification banners counted apps whose setting was already gone as failures and tried them again at every start.
 - Media on the island stopped for the whole session when Lunar started before Windows' media service right after sign-in; Lunar now tries again for a few minutes.

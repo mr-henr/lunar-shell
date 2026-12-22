@@ -66,6 +66,9 @@ pub struct DockLayout {
     pub plate_length: f32,
 }
 
+/// Share of an icon's slot that takes files for the app itself.
+const CORE: f32 = 0.6;
+
 impl DockLayout {
     /// Index of the icon under `pos` (main axis), if any.
     pub fn hit(&self, pos: f32, m: &DockMetrics) -> Option<usize> {
@@ -73,6 +76,14 @@ impl DockLayout {
             let half = (m.icon * it.scale + m.spacing) / 2.0;
             pos >= it.center - half && pos < it.center + half
         })
+    }
+
+    /// Index of the icon whose middle part ([`CORE`] of its slot) is under
+    /// `pos`. Files dragged there are meant for the app; nearer to the
+    /// space between two icons, they are meant for a new pin.
+    pub fn hit_core(&self, pos: f32, m: &DockMetrics) -> Option<usize> {
+        let half = (m.icon + m.spacing) * CORE / 2.0;
+        self.items.iter().position(|it| (pos - it.center).abs() <= half * it.scale)
     }
 }
 
@@ -365,6 +376,19 @@ mod tests {
         assert_eq!(drag_outcome(3, 4, 4, false), Stay);
         assert_eq!(drag_outcome(3, 4, 0, true), Stay);
         assert_eq!(drag_outcome(0, 1, 0, false), Pin { at: 0 });
+    }
+
+    #[test]
+    fn files_go_to_an_icon_or_between_two() {
+        let m = metrics();
+        let l = compute(4, &m, window(&m, 4), None);
+        let (a, b) = (l.items[1].center, l.items[2].center);
+        assert_eq!(l.hit_core(a, &m), Some(1));
+        assert_eq!(l.hit_core(a + m.slot() * 0.25, &m), Some(1));
+        assert_eq!(l.hit_core((a + b) / 2.0, &m), None, "between two icons a pin gap opens");
+        assert_eq!(l.hit_core(b - m.slot() * 0.25, &m), Some(2));
+        assert_eq!(l.hit_core(l.plate_start - 1.0, &m), None);
+        assert_eq!(compute(0, &m, 500.0, None).hit_core(250.0, &m), None);
     }
 
     #[test]

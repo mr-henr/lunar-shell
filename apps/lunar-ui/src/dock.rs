@@ -69,6 +69,12 @@ const TIMER_AUTOHIDE: usize = 6;
 /// Checks whether a window overlaps the dock once window changes settle.
 const TIMER_COVER: usize = 7;
 const COVER_SETTLE_MS: u32 = 120;
+/// Files held over an open app bring its window forward.
+const TIMER_SPRING: usize = 8;
+const SPRING_MS: u32 = 500;
+/// Growth of the app icon that files are held over, with `highlight` set to
+/// one of the magnifying effects.
+const SPRING_SCALE: f32 = 1.2;
 /// Width of the strip at the screen edge that brings a hidden dock back.
 const REVEAL_STRIP: i32 = 2;
 const HOVER_POLL_MS: u32 = 40;
@@ -159,6 +165,9 @@ struct Incoming {
     pos: Option<f32>,
     /// Over the Recycle Bin: dropping sends the files there.
     on_trash: bool,
+    /// Key of the open app under the files: its window comes forward so they
+    /// can be dropped in it.
+    on_app: Option<String>,
 }
 
 /// The app name shown next to the icon under the cursor.
@@ -480,6 +489,8 @@ pub struct Dock {
     label_room: f32,
     press: Option<Press>,
     incoming: Option<Incoming>,
+    /// App whose window comes forward when [`TIMER_SPRING`] fires.
+    spring: Option<String>,
     /// Empty band between the content and the screen edge: the floating
     /// margin when the window must touch the edge (autohide), else 0.
     gap: f32,
@@ -596,6 +607,7 @@ impl Dock {
             label_room: 0.0,
             press: None,
             incoming: None,
+            spring: None,
             swallow_release: false,
             region_ready: Instant::now(),
             gap: 0.0,
@@ -783,6 +795,7 @@ impl Dock {
             let _ = KillTimer(Some(self.hwnd), TIMER_PREVIEW);
             let _ = KillTimer(Some(self.hwnd), TIMER_AUTOHIDE);
             let _ = KillTimer(Some(self.hwnd), TIMER_COVER);
+            let _ = KillTimer(Some(self.hwnd), TIMER_SPRING);
             let _ = UnregisterHotKey(Some(self.hwnd), HOTKEY_EMERGENCY);
             let _ = UnregisterHotKey(Some(self.hwnd), HOTKEY_LAUNCHER);
         }
@@ -1334,6 +1347,18 @@ impl Dock {
         (pos - l.items[n - 1].center).abs() <= self.metrics.slot() / 2.0
     }
 
+    /// The open app whose icon is at main-axis position `pos`, at rest.
+    fn app_at(&self, pos: f32) -> Option<usize> {
+        let l = layout::compute_aligned(self.items.len(), &self.metrics, self.axis_len, None, self.align());
+        l.hit_core(pos, &self.metrics).filter(|&i| !self.items[i].windows.is_empty())
+    }
+
+    /// The app icon that dragged files are held over.
+    fn drop_app(&self) -> Option<usize> {
+        let key = self.incoming.as_ref()?.on_app.as_ref()?;
+        self.items.iter().position(|it| it.key == *key)
+    }
+
     // --------------------------------------------------------------- render
 
     /// Where the icons sit along the dock, from the layout setting.
@@ -1437,7 +1462,7 @@ impl Dock {
             let shown = self.shown_layout();
             self.cursor.and_then(|c| shown.hit(c, &self.metrics))
         } else {
-            None
+            self.drop_app()
         };
         let lift_k = ease(tau * 1.2);
         for (i, it) in self.items.iter_mut().enumerate() {
@@ -1500,7 +1525,7 @@ impl Dock {
     /// Where dropped files would be pinned: a slot within the pinned group.
     fn incoming_slot(&self) -> Option<usize> {
         let incoming = self.incoming.as_ref()?;
-        if incoming.on_trash {
+        if incoming.on_trash || incoming.on_app.is_some() {
             return None;
         }
         let pos = incoming.pos?;
@@ -1527,7 +1552,10 @@ impl Dock {
             return (l, placed);
         }
         let l = self.current_layout();
-        let placed = l.items.clone();
+        let mut placed = l.items.clone();
+        if let Some(i) = self.drop_app().filter(|_| self.cfg.dock.highlight.magnifies()) {
+            placed[i].scale = SPRING_SCALE.min(self.metrics.max_scale);
+        }
         (l, placed)
     }
 
@@ -1757,7 +1785,8 @@ impl Dock {
     /// Shows the name of the icon under the cursor beside it, on the side
     /// away from the screen edge.
     fn render_label(&mut self, l: &DockLayout) -> Result<()> {
-        let hovered = if self.cfg.dock.labels { self.cursor.and_then(|c| l.hit(c, &self.metrics)) } else { None };
+        let hovered = self.cursor.and_then(|c| l.hit(c, &self.metrics)).or_else(|| self.drop_app());
+        let hovered = hovered.filter(|_| self.cfg.dock.labels);
         // The previews show the titles; the label would sit under them.
         let hovered = hovered.filter(|&i| self.previews_open.as_deref() != Some(self.items[i].key.as_str()));
         let hovered = hovered.filter(|_| !self.stack_open);
@@ -2048,8 +2077,11 @@ impl Dock {
         self.render();
     }
 
-    /// Files dragged from other apps: dropping them on the dock pins them
-    /// where the gap opens. Called synchronously by the drop target.
+    /// Files dragged from other apps. A hidden dock comes back for them.
+    /// Held over an open app, they bring its window forward, to be dropped
+    /// there; dropped between icons, they are pinned where the gap opens;
+    /// dropped on the Recycle Bin, they go to it. Called synchronously by the
+    /// drop target.
     pub fn on_drop_event(&mut self, kind: DropKind, event: &DropEvent) -> isize {
         let mut rc = RECT::default();
         unsafe {
@@ -2062,14 +2094,15 @@ impl Dock {
                 if paths.is_empty() {
                     return REFUSE;
                 }
-                self.incoming = Some(Incoming { paths, pos: None, on_trash: false });
+                self.incoming = Some(Incoming { paths, pos: None, on_trash: false, on_app: None });
                 self.drop_over(local)
             }
             DropKind::Over => self.drop_over(local),
             DropKind::Leave => {
                 self.incoming = None;
+                self.set_spring(None);
                 self.render();
-                self.settle();
+                self.drop_done();
                 REFUSE
             }
             DropKind::Drop => {
@@ -2079,14 +2112,28 @@ impl Dock {
                     self.trash_checked = None;
                     self.sync_items();
                     self.render();
-                    self.settle();
+                    self.drop_done();
                     return ACCEPT;
+                }
+                if self.incoming.as_ref().is_some_and(|i| i.on_app.is_some()) {
+                    // Let go before the window came forward: show it now. The
+                    // files stay where they are. The timer runs after this
+                    // call, so the source app is not kept waiting.
+                    self.incoming = None;
+                    if self.spring.is_some() {
+                        unsafe {
+                            SetTimer(Some(self.hwnd), TIMER_SPRING, 1, None);
+                        }
+                    }
+                    self.render();
+                    self.drop_done();
+                    return REFUSE;
                 }
                 let at = self.incoming_slot();
                 let incoming = self.incoming.take();
                 let (Some(at), Some(incoming)) = (at, incoming) else {
                     self.render();
-                    self.settle();
+                    self.drop_done();
                     return REFUSE;
                 };
                 // Slots count the power button; the pinned list does not.
@@ -2102,19 +2149,68 @@ impl Dock {
                     at += 1;
                 }
                 self.save_pins();
-                self.settle();
+                self.drop_done();
                 ACCEPT
             }
+        }
+    }
+
+    /// The files left or were dropped: the dock may shrink and hide again.
+    fn drop_done(&self) {
+        self.settle();
+        self.schedule_autohide();
+    }
+
+    /// Starts the wait before the window of app `key` comes forward, or
+    /// cancels it.
+    fn set_spring(&mut self, key: Option<String>) {
+        unsafe {
+            if key.is_some() {
+                SetTimer(Some(self.hwnd), TIMER_SPRING, SPRING_MS, None);
+            } else {
+                let _ = KillTimer(Some(self.hwnd), TIMER_SPRING);
+            }
+        }
+        self.spring = key;
+    }
+
+    /// Brings the app that files are held over to the front, restoring it
+    /// when minimized.
+    fn spring_open(&mut self) {
+        let Some(key) = self.spring.take() else { return };
+        let Some(it) = self.items.iter().find(|it| it.key == key) else { return };
+        let fg = windows_list::foreground();
+        if it.windows.iter().any(|w| w.hwnd == fg) {
+            return;
+        }
+        if let Some(w) = it.windows.first() {
+            log::info!("dock: files held over {}: bringing its window forward", it.name);
+            windows_list::activate(w.handle());
+            self.schedule_refresh();
         }
     }
 
     fn drop_over(&mut self, local: (i32, i32)) -> isize {
         let main = self.main_axis(local);
         let on_trash = self.over_trash(main);
+        let app = if on_trash { None } else { self.app_at(main) };
+        let on_app = app.map(|i| self.items[i].key.clone());
         let Some(incoming) = self.incoming.as_mut() else { return REFUSE };
         incoming.pos = Some(main);
         incoming.on_trash = on_trash;
+        if incoming.on_app != on_app {
+            incoming.on_app = on_app.clone();
+            self.set_spring(on_app);
+        }
         self.cursor = None;
+        // Mouse messages stop during a drag, so a hidden dock learns here
+        // that the pointer reached the screen edge.
+        if self.hide_goal {
+            self.hide_goal = false;
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), TIMER_AUTOHIDE);
+            }
+        }
         self.expanded = true;
         self.render();
         ACCEPT
@@ -2964,6 +3060,12 @@ impl Dock {
                     self.expanded = false;
                     self.update_region();
                 }
+            }
+            TIMER_SPRING => {
+                unsafe {
+                    let _ = KillTimer(Some(self.hwnd), TIMER_SPRING);
+                }
+                self.spring_open();
             }
             TIMER_COVER => {
                 unsafe {

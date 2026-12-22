@@ -93,8 +93,8 @@ turned off or Lunar quits, the normal Windows wallpaper is repainted.
 | `stretch` | bool | `false` | | The glass spans the whole screen edge, like a taskbar; the icons stay centered |
 | `layout` | string | `"lunar"` | `lunar`, `windows10`, `windows10-centered`, `windows11` | Arrangement of the icons. `lunar` is the centered dock (full width with `stretch`); the Windows ones always span the edge: `windows10` puts the Windows button and the apps at the start, `windows10-centered` the button at the start and the apps centered, `windows11` the button and the apps centered together. Combine with `mode` (floating or attached) and any `highlight` |
 | `divider` | bool | `true` | | Thin line between pinned and running-only apps |
-| `hide_when_covered` | bool | `true` | | Smart hiding: the dock stays on a clear desktop and slides away only while a window overlaps it (maximized, full screen, or a small window moved onto it); windows elsewhere on the screen never hide it. Touching the screen edge brings it back; it returns by itself when nothing overlaps. Screen space is not reserved while it is on |
-| `autohide` | bool | `false` | | Always slide the dock off screen when the pointer leaves, even on a clear desktop; touching the screen edge brings it back. Screen space is never reserved while it is on. Takes precedence over `hide_when_covered` |
+| `hide_when_covered` | bool | `true` | | Smart hiding: the dock stays on a clear desktop and slides away only while a window overlaps it (maximized, full screen, or a small window moved onto it); windows elsewhere on the screen never hide it. Touching the screen edge, also while dragging files, brings it back; it returns by itself when nothing overlaps. Screen space is not reserved while it is on |
+| `autohide` | bool | `false` | | Always slide the dock off screen when the pointer leaves, even on a clear desktop; touching the screen edge, also while dragging files, brings it back. Screen space is never reserved while it is on. Takes precedence over `hide_when_covered` |
 | `autohide_delay_ms` | integer | `700` | 0 to 5000 | Wait after the pointer leaves before hiding |
 | `this_display_only` | bool | `false` | | Show only windows on the dock's monitor. Apps whose windows are all on other monitors leave the dock; pinned apps stay without the running dot. The dock updates when a window is dragged to another monitor |
 | `power_button` | bool | `true` | A button at the start of the dock (a tile in the accent color) that opens the power options: lock, sign out, sleep, hibernate (where Windows allows them), restart and shut down |
@@ -530,7 +530,7 @@ Store; reading MKV and WebM depends on the codecs installed.
 
 One table per pinned app, in dock order. The dock edits this list itself
 when you drag icons to reorder, pin or unpin them, or drop files from
-Explorer onto it.
+Explorer between its icons.
 
 | Key | Required | Description |
 | --- | --- | --- |

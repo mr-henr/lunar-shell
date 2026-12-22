@@ -272,8 +272,13 @@ Win32 popup window (WS_EX_NOREDIRECTIONBITMAP)
   reordering the pinned apps, pinning a running app, unpinning (pulled more
   than 24 px beyond the dock) or moving a running app for the session; the
   pinned list is re-sorted to match and saved. The dock is also an OLE drop
-  target: files dragged from other apps open a gap in the pinned group and
-  are pinned there on drop.
+  target: files dragged from other apps bring a hidden dock back (its 2 px
+  edge strip receives `DragEnter`; no mouse messages arrive during a drag),
+  open a gap in the pinned group between two icons and are pinned there on
+  drop. Over the middle of an open app's icon (`DockLayout::hit_core`)
+  there is no gap: a one-shot 500 ms timer brings the app's window forward,
+  and the drag goes on into it. Dropping on the icon itself brings the
+  window forward at once and reports no effect, so the files stay put.
 - The app name under the cursor is drawn by DirectWrite into a cached
   surface and placed beside the magnified icon, away from the screen edge.
   The window is thicker by the label's room (a text line on a bottom dock,

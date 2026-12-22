@@ -40,7 +40,11 @@ e uma chave no arquivo `%APPDATA%\Lunar\config.toml`, descrita em
   traz a janela para a frente; outro clique minimiza.
 - **Fixar e desafixar:** botão direito no ícone > **Fixar na dock** ou
   **Desafixar**. Também dá para arrastar um arquivo ou atalho do
-  Explorador para a dock.
+  Explorador para o espaço entre dois ícones.
+- **Levar um arquivo até um app:** arraste-o até a dock (se ela estiver
+  escondida, vá até a borda da tela que ela aparece) e segure-o sobre o
+  ícone de um app aberto. Depois de meio segundo a janela do app vem para
+  a frente, mesmo minimizada; solte o arquivo nela.
 - **Reordenar:** arraste o ícone para o lugar novo.
 - **Miniaturas:** pare o mouse sobre um app aberto para ver as janelas
   dele; clique numa para ir até ela.
