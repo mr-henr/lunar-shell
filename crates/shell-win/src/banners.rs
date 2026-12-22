@@ -114,9 +114,13 @@ pub fn silence(extra: Option<&str>) -> usize {
     }
     let current: Vec<(String, Option<u32>)> = names.into_iter().map(|n| (n.clone(), show_banner(&n))).collect();
     let mut count = 0;
-    for (app, before) in notices::to_silence(&current, &changed) {
+    for (app, before) in notices::to_silence(&current) {
         if set_show_banner(app, Some(0)) {
-            changed.push(Changed { app: app.clone(), before: *before });
+            // An app already recorded keeps the value it had before Lunar
+            // first changed it.
+            if !notices::recorded(&changed, app) {
+                changed.push(Changed { app: app.clone(), before: *before });
+            }
             count += 1;
         }
     }

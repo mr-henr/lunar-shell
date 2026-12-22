@@ -367,6 +367,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- With "Only the island shows notifications" on, apps Lunar had silenced before whose Windows banners came back stayed unsilenced, so their notifications showed twice; they are silenced again at start.
 - Turning Lunar off could skip its clean-up (hooks, tray host, the hidden taskbar) and crash on the way out, so the supervisor started it again; the clean-up now always runs.
 - Putting back Windows' notification banners counted apps whose setting was already gone as failures and tried them again at every start.
 - Media on the island stopped for the whole session when Lunar started before Windows' media service right after sign-in; Lunar now tries again for a few minutes.
