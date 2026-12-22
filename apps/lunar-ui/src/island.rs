@@ -139,6 +139,8 @@ struct NotifyLayer {
     /// "Pair", on Windows' notifications about a Bluetooth device.
     action_back: Rounded,
     action: SpriteVisual,
+    /// Bluetooth's symbol, when such a notification comes without an icon.
+    symbol: SpriteVisual,
     /// The × that dismisses the notification without opening it.
     close_back: Rounded,
     close: SpriteVisual,
@@ -359,6 +361,7 @@ impl Island {
             body: sprite(&root)?,
             action_back: Rounded::new(c, &root)?,
             action: sprite(&root)?,
+            symbol: sprite(&root)?,
             close_back: Rounded::new(c, &root)?,
             close: sprite(&root)?,
             root,
@@ -1491,6 +1494,7 @@ impl Island {
             .map(|p| (p.width, p.height, p.bgra))
         };
         let pixels = t.icon.as_ref().map(|a| (a.size, a.size, a.bgra.clone())).or_else(fallback);
+        let symbol = pixels.is_none() && offers_pairing(&t);
         match pixels {
             Some((pw, ph, bgra)) => {
                 let brush = self.comp.graphics.image_brush(pw, ph, &bgra, icon as u32)?;
@@ -1499,6 +1503,11 @@ impl Island {
             None => n.icon.visual.SetBrush(&self.comp.compositor.CreateColorBrushWithColor(crate::theme::ink(50))?)?,
         }
         n.icon.set_rect(m, (h - icon) / 2.0, icon, icon, 10.0 * s)?;
+        n.symbol.SetIsVisible(symbol)?;
+        if symbol {
+            let (gw, gh) = self.text(&n.symbol, "\u{E702}", Style(ICON_FONT, 18.0, Weight::Regular, 235), icon)?;
+            n.symbol.SetOffset(Vector3 { x: (m + (icon - gw) / 2.0).round(), y: ((h - gh) / 2.0).round(), z: 0.0 })?;
+        }
         let x = m + icon + 12.0 * s;
         // The × sits in the top right corner, clear of the text.
         let cb = CLOSE_SIZE * s;
