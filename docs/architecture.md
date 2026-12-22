@@ -118,10 +118,11 @@ after the app icons and faded with them while it slides.
 Windows' own "Safely Remove Hardware" icon belongs to Explorer, whose icons
 Lunar leaves out, so the `eject` item does the job itself.
 `shell_win::eject` reads the device tree and `lunar_core::eject` (unit
-tested) decides what to offer: devices that unplug
-(`CM_DEVCAP_REMOVABLE`) and that Windows marks with
-`DEVPKEY_Device_SafeRemovalRequired`, never the one holding the system
-drive. Disks give them their names and drive letters. A pick calls
+tested) decides what to offer: disks that Windows marks with
+`DEVPKEY_Device_SafeRemovalRequired`, by the nearest parent that unplugs
+(`CM_DEVCAP_REMOVABLE`; on a USB stick the disk has the mark and its USB
+side unplugs), and other devices with both. The one holding the system
+drive is never offered. Disks give them their names and drive letters. A pick calls
 `CM_Request_Device_EjectW`, tried again for a moment when a program holds
 the drive.
 

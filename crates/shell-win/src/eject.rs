@@ -13,11 +13,11 @@ use std::sync::Mutex;
 use std::time::Duration;
 use windows::core::{Owned, GUID, PCWSTR};
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
-    CM_Get_DevNode_Status, CM_Get_Parent, CM_Request_Device_EjectW, SetupDiDestroyDeviceInfoList,
-    SetupDiEnumDeviceInfo, SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW, SetupDiGetDeviceInterfaceDetailW,
-    SetupDiGetDevicePropertyW, CM_DEVNODE_STATUS_FLAGS, CM_PROB, CR_SUCCESS, DIGCF_ALLCLASSES, DIGCF_DEVICEINTERFACE,
-    DIGCF_PRESENT, DN_STARTED, HDEVINFO, PNP_VETO_TYPE, SETUP_DI_GET_CLASS_DEVS_FLAGS, SP_DEVICE_INTERFACE_DATA,
-    SP_DEVICE_INTERFACE_DETAIL_DATA_W, SP_DEVINFO_DATA,
+    CM_Get_DevNode_PropertyW, CM_Get_DevNode_Status, CM_Get_Parent, CM_Request_Device_EjectW,
+    SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo, SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW,
+    SetupDiGetDeviceInterfaceDetailW, CM_DEVNODE_STATUS_FLAGS, CM_PROB, CR_SUCCESS, DIGCF_ALLCLASSES,
+    DIGCF_DEVICEINTERFACE, DIGCF_PRESENT, DN_STARTED, HDEVINFO, PNP_VETO_TYPE, SETUP_DI_GET_CLASS_DEVS_FLAGS,
+    SP_DEVICE_INTERFACE_DATA, SP_DEVICE_INTERFACE_DETAIL_DATA_W, SP_DEVINFO_DATA,
 };
 use windows::Win32::Devices::Properties::{
     DEVPKEY_Device_BusReportedDeviceDesc, DEVPKEY_Device_Capabilities, DEVPKEY_Device_DeviceDesc,
@@ -146,12 +146,8 @@ fn request(device: &Device) -> Option<bool> {
 
 /// The devices that need a safe removal now.
 fn list() -> Vec<Device> {
-    let nodes = nodes();
-    if nodes.is_empty() {
-        return Vec::new();
-    }
     let system = crate::sysinfo::system_drive().chars().next().unwrap_or('C');
-    eject::devices(&nodes, &disks(), system)
+    eject::devices(&nodes(), &disks(), system)
 }
 
 /// A list of devices from SetupAPI, freed when dropped.
@@ -161,21 +157,6 @@ impl DeviceSet {
     fn open(class: Option<*const GUID>, flags: SETUP_DI_GET_CLASS_DEVS_FLAGS) -> Option<Self> {
         unsafe { SetupDiGetClassDevsW(class, None, None, flags) }.ok().map(Self)
     }
-
-    /// A property's raw bytes, or `None` when the device lacks it.
-    fn property(&self, info: &SP_DEVINFO_DATA, key: &DEVPROPKEY) -> Option<Vec<u8>> {
-        let mut kind = DEVPROPTYPE::default();
-        let mut buf = [0u8; 512];
-        let mut size = 0u32;
-        unsafe { SetupDiGetDevicePropertyW(self.0, info, key, &mut kind, Some(&mut buf), Some(&mut size), 0) }.ok()?;
-        Some(buf[..(size as usize).min(buf.len())].to_vec())
-    }
-
-    fn text(&self, info: &SP_DEVINFO_DATA, key: &DEVPROPKEY) -> Option<String> {
-        let bytes = self.property(info, key)?;
-        let units: Vec<u16> = bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
-        Some(text(&units)).filter(|t| !t.trim().is_empty())
-    }
 }
 
 impl Drop for DeviceSet {
@@ -184,6 +165,43 @@ impl Drop for DeviceSet {
             let _ = SetupDiDestroyDeviceInfoList(self.0);
         }
     }
+}
+
+/// A device property's raw bytes, or `None` when the device lacks it.
+fn property(id: u32, key: &DEVPROPKEY) -> Option<Vec<u8>> {
+    let mut kind = DEVPROPTYPE::default();
+    let mut buf = [0u8; 512];
+    let mut size = buf.len() as u32;
+    let read = unsafe { CM_Get_DevNode_PropertyW(id, key, &mut kind, Some(buf.as_mut_ptr()), &mut size, 0) };
+    (read == CR_SUCCESS).then(|| buf[..(size as usize).min(buf.len())].to_vec())
+}
+
+fn property_text(id: u32, key: &DEVPROPKEY) -> Option<String> {
+    let units: Vec<u16> = property(id, key)?.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+    Some(text(&units)).filter(|t| !t.trim().is_empty())
+}
+
+fn capabilities(id: u32) -> u32 {
+    property(id, &DEVPKEY_Device_Capabilities)
+        .and_then(|b| b.get(..4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])))
+        .unwrap_or(0)
+}
+
+/// Whether Windows says the device needs a safe removal, when it knows.
+fn removal_required(id: u32) -> Option<bool> {
+    property(id, &DEVPKEY_Device_SafeRemovalRequired)?.first().map(|b| *b != 0)
+}
+
+/// A working device as a [`Node`], or `None` when it is stopped or has no
+/// name to show.
+fn node(id: u32) -> Option<Node> {
+    if !started(id) {
+        return None;
+    }
+    let name = [DEVPKEY_Device_FriendlyName, DEVPKEY_Device_BusReportedDeviceDesc, DEVPKEY_Device_DeviceDesc]
+        .iter()
+        .find_map(|key| property_text(id, key))?;
+    Some(Node { id, parent: parent(id).unwrap_or(0), name })
 }
 
 /// Text up to the first NUL.
@@ -212,23 +230,11 @@ fn nodes() -> Vec<Node> {
     let mut index = 0;
     while unsafe { SetupDiEnumDeviceInfo(set.0, index, &mut info) }.is_ok() {
         index += 1;
-        let capabilities = set
-            .property(&info, &DEVPKEY_Device_Capabilities)
-            .and_then(|b| b.get(..4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])))
-            .unwrap_or(0);
-        if capabilities & eject::CAP_REMOVABLE == 0 {
-            continue;
-        }
-        let required =
-            set.property(&info, &DEVPKEY_Device_SafeRemovalRequired).and_then(|b| b.first().copied()).map(|b| b != 0);
-        if !eject::needs_removal(capabilities, required) || !started(info.DevInst) {
-            continue;
-        }
-        let name = [DEVPKEY_Device_FriendlyName, DEVPKEY_Device_BusReportedDeviceDesc, DEVPKEY_Device_DeviceDesc]
-            .iter()
-            .find_map(|key| set.text(&info, key));
-        if let Some(name) = name {
-            out.push(Node { id: info.DevInst, parent: parent(info.DevInst).unwrap_or(0), name });
+        let id = info.DevInst;
+        let capabilities = capabilities(id);
+        // Few devices unplug: the rest cost one read each.
+        if capabilities & eject::CAP_REMOVABLE != 0 && eject::needs_removal(capabilities, removal_required(id)) {
+            out.extend(node(id));
         }
     }
     out
@@ -303,9 +309,19 @@ fn disks() -> Vec<Disk> {
         while let Some(up) = path.last().and_then(|&id| parent(id)) {
             path.push(up);
         }
-        let drives = letters.iter().filter(|(_, n)| Some(*n) == number).map(|(letter, _)| *letter).collect();
-        let name = set.text(&info, &DEVPKEY_Device_FriendlyName).unwrap_or_default();
-        out.push(Disk { path, name, drives });
+        let caps: Vec<u32> = path.iter().map(|&id| capabilities(id)).collect();
+        let required = removal_required(info.DevInst).unwrap_or(false);
+        let unplugs = eject::unplug_point(&caps, required).and_then(|at| node(path[at]));
+        let drives: Vec<char> = letters.iter().filter(|(_, n)| Some(*n) == number).map(|(letter, _)| *letter).collect();
+        let name = property_text(info.DevInst, &DEVPKEY_Device_FriendlyName).unwrap_or_default();
+        if required {
+            // Tells why a drive is or is not offered on the bar.
+            log::info!(
+                "eject: {name} {drives:?} needs a safe removal; unplugs at {:?} (capabilities {caps:x?})",
+                unplugs.as_ref().map(|n| &n.name)
+            );
+        }
+        out.push(Disk { path, name, drives, unplugs });
     }
     out
 }

@@ -8,7 +8,7 @@ pub const CAP_REMOVABLE: u32 = 0x4;
 /// `CM_DEVCAP_SURPRISEREMOVALOK`: it can be unplugged without a warning.
 pub const CAP_SURPRISE_OK: u32 = 0x80;
 
-/// A device in the tree that Windows wants removed safely.
+/// A device in the tree that unplugs and needs a safe removal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Node {
     /// The device's handle (`DEVINST`).
@@ -24,6 +24,9 @@ pub struct Disk {
     pub path: Vec<u32>,
     pub name: String,
     pub drives: Vec<char>,
+    /// What unplugs to take the disk away, when it needs a safe removal
+    /// (see [`unplug_point`]).
+    pub unplugs: Option<Node>,
 }
 
 /// A device the user can remove.
@@ -45,11 +48,23 @@ impl Device {
     }
 }
 
-/// Whether a device is offered for removal: it is the part that unplugs
+/// Whether a device is offered by itself: it is the part that unplugs
 /// (not something inside it) and Windows says it needs a safe removal.
+/// Disks are asked about apart, with [`unplug_point`].
 /// `required` is `DEVPKEY_Device_SafeRemovalRequired`, when it is known.
 pub fn needs_removal(capabilities: u32, required: Option<bool>) -> bool {
     capabilities & CAP_REMOVABLE != 0 && required.unwrap_or(capabilities & CAP_SURPRISE_OK == 0)
+}
+
+/// Where to unplug a disk that needs a safe removal: the nearest part that
+/// unplugs, from the disk up. `path` is the capabilities of the disk and
+/// of each parent. A USB stick is two devices: the disk needs the care but
+/// does not unplug, and its USB side unplugs but says it needs no care.
+pub fn unplug_point(path: &[u32], required: bool) -> Option<usize> {
+    if !required {
+        return None;
+    }
+    path.iter().position(|capabilities| capabilities & CAP_REMOVABLE != 0)
 }
 
 /// A disk's name without the words Windows adds to every one.
@@ -67,9 +82,14 @@ pub fn disk_name(name: &str) -> &str {
 /// never offered.
 pub fn devices(nodes: &[Node], disks: &[Disk], system: char) -> Vec<Device> {
     let system = system.to_ascii_uppercase();
-    nodes
-        .iter()
-        .filter(|n| !nodes.iter().any(|other| other.id == n.parent))
+    let mut all = nodes.to_vec();
+    for node in disks.iter().filter_map(|d| d.unplugs.as_ref()) {
+        if !all.iter().any(|n| n.id == node.id) {
+            all.push(node.clone());
+        }
+    }
+    all.iter()
+        .filter(|n| !all.iter().any(|other| other.id == n.parent))
         .filter_map(|n| {
             let inside: Vec<&Disk> = disks.iter().filter(|d| d.path.contains(&n.id)).collect();
             let mut drives: Vec<char> =
@@ -98,7 +118,25 @@ mod tests {
     }
 
     fn disk(path: &[u32], name: &str, drives: &[char]) -> Disk {
-        Disk { path: path.to_vec(), name: name.into(), drives: drives.to_vec() }
+        Disk { path: path.to_vec(), name: name.into(), drives: drives.to_vec(), unplugs: None }
+    }
+
+    #[test]
+    fn a_usb_stick_is_offered_by_the_part_that_unplugs() {
+        // Read from a Kingston DataTraveler 3.0: the disk (0x10) needs a
+        // safe removal, its USB side (0x94) unplugs and says it needs none.
+        assert!(!needs_removal(0x94, Some(false)) && !needs_removal(0x10, Some(true)));
+        assert_eq!(unplug_point(&[0x10, 0x94, 0, 0], true), Some(1));
+        let mut stick = disk(&[11, 10, 1], "Kingston DataTraveler 3.0 USB Device", &['E', 'F']);
+        stick.unplugs = Some(node(10, 1, "USB Mass Storage Device"));
+        let found = devices(&[], &[stick.clone(), stick], 'C');
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].id, 10);
+        // Internal disks need no care, or have nothing to unplug.
+        assert_eq!(unplug_point(&[0x10, 0x94], false), None);
+        assert_eq!(unplug_point(&[0x10, 0, 0], true), None);
+        // Behind a dock, the stick is what unplugs, not the dock.
+        assert_eq!(unplug_point(&[0x10, 0x94, 0, 0x4], true), Some(1));
     }
 
     #[test]
