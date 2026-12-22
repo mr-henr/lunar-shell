@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Safely remove USB drives and other devices from the top bar (`eject` item): a USB icon shows while a device that needs it is connected, a click lists each one with its drive letters, and the island says when it can be unplugged or that it is still in use. Existing settings get the item beside the tray once; take it out in Settings like any other.
+- "Send to the tray" in the right-click menu of the top bar's items (the clipboard, for example): the item waits in the tray drawer, behind the arrow, and "Show on the bar" brings it back. Also in Settings > Top bar and island > Lunar items in the drawer (`[topbar] tray_items`).
 - Tray icons in the top bar show their app's name or status under the mouse, and the tray drawer stays open while the mouse is on it.
 - Win+P opens Lunar's own display menu (PC screen only, Duplicate, Extend, Second screen only) while the Windows taskbar is hidden, since Windows' menu does not open then.
 - User guide in English (`docs/user-guide.md`) and Portuguese (`docs/guia-do-usuario.md`).

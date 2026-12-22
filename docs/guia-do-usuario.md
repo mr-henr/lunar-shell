@@ -71,6 +71,15 @@ e uma chave no arquivo `%APPDATA%\Lunar\config.toml`, descrita em
 - **Bandeja:** os ícones da bandeja ficam numa gaveta que a seta abre.
   Botão direito na seta escolhe, para cada app, Barra, Gaveta ou
   Escondido.
+- **Barra mais limpa:** clique com o botão direito num item do Lunar (a
+  área de transferência, por exemplo) e escolha **Enviar para a bandeja**
+  para guardá-lo na gaveta. Lá, botão direito e **Mostrar na barra** traz
+  o item de volta.
+- **Remover com segurança:** um ícone de USB aparece enquanto há um
+  pendrive ou outro dispositivo que precise disso. Clique nele, escolha o
+  dispositivo e espere o aviso **Pode desconectar**. Se aparecer
+  **Dispositivo em uso**, feche os arquivos e programas que o usam e
+  tente de novo.
 - **Menu da barra:** botão direito num espaço vazio da barra para
   **Iniciar cronômetro**, **Abrir a prateleira** ou **Novo lembrete**.
 

@@ -110,6 +110,25 @@ into the callback messages the app expects: button down and up, then
 `AllowSetForegroundWindow` so the app can bring its menu to the front.
 Icons of windows that no longer exist are dropped every few seconds.
 
+The drawer also holds Lunar's own items (`[topbar] tray_items`), drawn
+after the app icons and faded with them while it slides.
+
+## Safe removal of devices
+
+Windows' own "Safely Remove Hardware" icon belongs to Explorer, whose icons
+Lunar leaves out, so the `eject` item does the job itself.
+`shell_win::eject` reads the device tree and `lunar_core::eject` (unit
+tested) decides what to offer: devices that unplug
+(`CM_DEVCAP_REMOVABLE`) and that Windows marks with
+`DEVPKEY_Device_SafeRemovalRequired`, never the one holding the system
+drive. Disks give them their names and drive letters. A pick calls
+`CM_Request_Device_EjectW`, tried again for a moment when a program holds
+the drive.
+
+Nothing polls: `WM_DEVICECHANGE` starts one read, on a thread of its own,
+once the change settles. Results wait in `shell_win::eject` until the top
+bar collects them, so a change during an open menu is not lost.
+
 ## Settings window
 
 The options shown are data, not code: `lunar_core::settings::SECTIONS`

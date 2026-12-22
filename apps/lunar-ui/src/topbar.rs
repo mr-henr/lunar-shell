@@ -4,14 +4,17 @@
 //! notifications on the right).
 
 use crate::dock::Dock;
-use lunar_core::config::{self, BarItem, TopBarConfig};
+use lunar_core::config::{self, BarEdit, BarItem, TopBarConfig};
+use lunar_core::eject::Device;
 use lunar_core::i18n::Lang;
+use lunar_core::settings;
 use lunar_core::tray::{self, Tray};
 use lunar_core::tray_drawer::{self, Place, Slide};
 use shell_win::appbar::{AppBar, Edge};
+use shell_win::notifications::Toast;
 use shell_win::sysinfo::{self, CpuMeter};
 use shell_win::tray as tray_host;
-use shell_win::{icons, launch};
+use shell_win::{eject, icons, launch};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -62,6 +65,13 @@ const REVEAL_FOR: Duration = Duration::from_secs(6);
 /// Shows the name of the tray icon under the mouse after a short rest.
 const TIMER_TIP: usize = 17;
 const TIP_DELAY_MS: u32 = 500;
+/// Reads the removable devices once a change settles: a drive's letter
+/// comes a moment after the drive.
+const TIMER_DEVICES: usize = 18;
+const DEVICES_SETTLE_MS: u32 = 700;
+/// Closes a message shown under the bar.
+const TIMER_MESSAGE: usize = 19;
+const MESSAGE_MS: u32 = 6000;
 const GLYPH_DRAWER_CLOSED: char = '\u{E76B}';
 const GLYPH_DRAWER_OPEN: char = '\u{E76C}';
 const TRAY_SETTLE_MS: u32 = 250;
@@ -79,6 +89,9 @@ const GRAPH_STEP: f32 = 3.0;
 /// Height of the graphs (logical pixels).
 const GRAPH_H: f32 = 13.0;
 const CMD_CLIP: usize = 100;
+const CMD_DEVICE: usize = 200;
+const CMD_TO_TRAY: usize = 3;
+const CMD_TO_BAR: usize = 4;
 const CMD_MINIMIZE: usize = 1;
 const CMD_CLOSE: usize = 2;
 const ICON_FONT: &str = "Segoe MDL2 Assets";
@@ -93,6 +106,7 @@ const GLYPH_BELL: char = '\u{EA8F}';
 const GLYPH_QUIET: char = '\u{E708}';
 const GLYPH_WIDGETS: char = '\u{F0E2}';
 const GLYPH_TIMER: char = '\u{E916}';
+const GLYPH_USB: char = '\u{E88E}';
 const GLYPH_BRIGHTNESS: char = '\u{E706}';
 /// The brightness is read again this often (in stats ticks) while the bar
 /// shows it: WMI and DDC/CI are slow, so not every tick.
@@ -102,6 +116,9 @@ const BRIGHTNESS_EVERY: u32 = 15;
 pub const WM_TOPBAR_TRAY: u32 = WM_APP + 13;
 /// Files dragged over the bar (see `shell_win::dragdrop`).
 const WM_TOPBAR_DROP: u32 = WM_APP + 14;
+/// The removable devices were read, or a removal ended (see
+/// `shell_win::eject`).
+const WM_TOPBAR_DEVICES: u32 = WM_APP + 15;
 
 /// What the bar's own menu (a right click on its empty part) asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,6 +153,31 @@ enum Zone {
     Clock,
     QuickSettings,
     Notifications,
+    Eject,
+}
+
+impl Zone {
+    /// The item a zone belongs to, for its right-click menu. Tray icons
+    /// have their apps' menus and the arrow has the "Tray icons" panel.
+    fn item(self) -> Option<BarItem> {
+        Some(match self {
+            Zone::Weather => BarItem::Weather,
+            Zone::Clocks => BarItem::Clocks,
+            Zone::Agenda => BarItem::Agenda,
+            Zone::Clipboard => BarItem::Clipboard,
+            Zone::Focused => BarItem::Focused,
+            Zone::Widgets => BarItem::Widgets,
+            Zone::Pomodoro => BarItem::Pomodoro,
+            Zone::Stats => BarItem::Stats,
+            Zone::Disk => BarItem::Disk,
+            Zone::Brightness => BarItem::Brightness,
+            Zone::Clock => BarItem::Clock,
+            Zone::QuickSettings => BarItem::Quick,
+            Zone::Notifications => BarItem::Notifications,
+            Zone::Eject => BarItem::Eject,
+            Zone::Tray(_) | Zone::TrayArrow => return None,
+        })
+    }
 }
 
 pub struct TopBar {
@@ -256,6 +298,21 @@ pub struct TopBar {
     command: Option<BarCommand>,
     /// The island's stopwatch runs (the menu offers to stop it).
     stopwatch_on: bool,
+    eject_icon: SpriteVisual,
+    /// Connected devices that need a safe removal.
+    devices: Vec<Device>,
+    /// Devices being removed now, by id.
+    removing: Vec<u32>,
+    /// Lunar's items in the open drawer with their width, from the last
+    /// [`TopBar::prepare`] of the tray.
+    drawer_parts: Vec<(BarItem, f32)>,
+    /// Bar pixels the open drawer covers.
+    drawer_span: (f32, f32),
+    /// How a removal ended, for the island.
+    notices: Vec<Toast>,
+    next_notice: u32,
+    /// The same message under the bar, when there is no island.
+    message: crate::tip::Tip,
 }
 
 impl TopBar {
@@ -278,7 +335,7 @@ impl TopBar {
         let tray_arrow = sprite()?;
         let (stats_ram, weather_icon, weather_text) = (sprite()?, sprite()?, sprite()?);
         let (agenda_icon, agenda, clip_icon, focused) = (sprite()?, sprite()?, sprite()?, sprite()?);
-        let (clocks_icon, clocks) = (sprite()?, sprite()?);
+        let (clocks_icon, clocks, eject_icon) = (sprite()?, sprite()?, sprite()?);
         let drop_back = sprite()?;
         drop_back.SetBrush(&c.CreateColorBrushWithColor(windows::UI::Color { A: 245, R: 18, G: 18, B: 22 })?)?;
         drop_back.SetOpacity(0.0)?;
@@ -369,6 +426,14 @@ impl TopBar {
             drop_back,
             command: None,
             stopwatch_on: false,
+            eject_icon,
+            devices: Vec::new(),
+            removing: Vec::new(),
+            drawer_parts: Vec::new(),
+            drawer_span: (0.0, 0.0),
+            notices: Vec::new(),
+            next_notice: u32::MAX - 0x2000,
+            message: crate::tip::Tip::default(),
         };
         if let Err(e) = shell_win::dragdrop::register(hwnd, WM_TOPBAR_DROP) {
             log::warn!("top bar: no file drops: {e}");
@@ -382,6 +447,7 @@ impl TopBar {
         }
         bar.schedule_clock();
         bar.schedule_stats();
+        bar.refresh_devices();
         Ok(bar)
     }
 
@@ -485,13 +551,18 @@ impl TopBar {
             &self.focused,
             &self.clocks_icon,
             &self.clocks,
+            &self.eject_icon,
+            &self.brightness_icon,
+            &self.brightness_text,
         ]) {
             sprite.SetOpacity(0.0)?;
         }
         for bar in &self.graph_bars {
             bar.SetIsVisible(false)?;
+            bar.SetOpacity(1.0)?;
         }
         self.graph_used = 0;
+        self.drawer_span = (0.0, 0.0);
         self.glass.visual.SetOpacity(if self.cfg.background { 1.0 } else { 0.0 })?;
         for sprite in &self.tray_sprites {
             sprite.SetIsVisible(false)?;
@@ -608,8 +679,14 @@ impl TopBar {
                 let (bar, drawer) = self.tray_sets();
                 let (size, gap) = ((TRAY_ICON * s).round(), TRAY_GAP * s);
                 let mut w = bar.len() as f32 * (size + gap);
-                if !drawer.is_empty() {
-                    w += self.arrow_width()? + gap + drawer.len() as f32 * (size + gap) * self.drawer.amount();
+                self.drawer_parts.clear();
+                for part in self.cfg.tray_items.clone() {
+                    if let Some(pw) = self.prepare(part)? {
+                        self.drawer_parts.push((part, pw));
+                    }
+                }
+                if !drawer.is_empty() || !self.drawer_parts.is_empty() {
+                    w += self.arrow_width()? + gap + self.drawer_width(drawer.len()) * self.drawer.amount();
                 }
                 (w > 0.0).then_some(w - gap)
             }
@@ -674,6 +751,11 @@ impl TopBar {
             BarItem::Clipboard => {
                 let icon = GLYPH_CLIPBOARD.to_string();
                 Some(self.put_text(&self.clip_icon, &icon, ICON_FONT, 13.0, Weight::Regular, 225)?.0)
+            }
+            BarItem::Eject if self.devices.is_empty() => None,
+            BarItem::Eject => {
+                let icon = GLYPH_USB.to_string();
+                Some(self.put_text(&self.eject_icon, &icon, ICON_FONT, 13.0, Weight::Regular, 230)?.0)
             }
             BarItem::Focused => match self.focused_name.clone() {
                 Some(name) => Some(self.put_text(&self.focused, &name, TEXT_FONT, 12.5, Weight::SemiBold, 240)?.0),
@@ -777,6 +859,10 @@ impl TopBar {
                 show(self, &self.clip_icon, x)?;
                 Zone::Clipboard
             }
+            BarItem::Eject => {
+                show(self, &self.eject_icon, x)?;
+                Zone::Eject
+            }
             BarItem::Focused => {
                 show(self, &self.focused, x)?;
                 Zone::Focused
@@ -872,6 +958,45 @@ impl TopBar {
         Ok(self.put_text(&self.tray_arrow, &glyph.to_string(), ICON_FONT, 10.0, Weight::Regular, 200)?.0)
     }
 
+    /// Width of the open drawer: `icons` app icons, then Lunar's items,
+    /// each with the space after it.
+    fn drawer_width(&self, icons: usize) -> f32 {
+        let gap = TRAY_GAP * self.scale;
+        let size = (TRAY_ICON * self.scale).round();
+        icons as f32 * (size + gap) + self.drawer_parts.iter().map(|(_, w)| w + gap).sum::<f32>()
+    }
+
+    /// What draws `item`, to fade it with the drawer (graph bars aside).
+    fn sprites_of(&self, item: BarItem) -> Vec<&SpriteVisual> {
+        match item {
+            BarItem::Widgets => vec![&self.widgets],
+            BarItem::Pomodoro => vec![&self.pomodoro_icon, &self.pomodoro],
+            BarItem::Stats if self.cfg.stats_graph => {
+                let mut v = Vec::new();
+                if self.cfg.show_cpu {
+                    v.push(&self.stats);
+                }
+                if self.cfg.show_ram {
+                    v.push(&self.stats_ram);
+                }
+                v
+            }
+            BarItem::Stats => vec![&self.stats],
+            BarItem::Disk => vec![&self.disk],
+            BarItem::Quick => vec![&self.quick],
+            BarItem::Notifications if self.unread > 0 => vec![&self.bell, &self.bell_count],
+            BarItem::Notifications => vec![&self.bell],
+            BarItem::Brightness => vec![&self.brightness_icon, &self.brightness_text],
+            BarItem::Weather => vec![&self.weather_icon, &self.weather_text],
+            BarItem::Agenda => vec![&self.agenda_icon, &self.agenda],
+            BarItem::Clipboard => vec![&self.clip_icon],
+            BarItem::Focused => vec![&self.focused],
+            BarItem::Clocks => vec![&self.clocks_icon, &self.clocks],
+            BarItem::Eject => vec![&self.eject_icon],
+            BarItem::Clock | BarItem::Tray => Vec::new(),
+        }
+    }
+
     /// Draws the tray from `left` to the right: the drawer (as far as it is
     /// open), its arrow, then the icons always in the bar.
     fn render_tray(&mut self, left: f32) -> Result<()> {
@@ -896,10 +1021,11 @@ impl TopBar {
             sprite.SetOpacity(opacity)?;
             sprite.SetIsVisible(opacity > 0.0)
         };
-        if !drawer.is_empty() {
+        let parts = self.drawer_parts.clone();
+        if !drawer.is_empty() || !parts.is_empty() {
             // The drawer slides out from under the arrow: icons whose place
             // is still left of the opened part fade in as they come.
-            let full = drawer.len() as f32 * (size + gap);
+            let full = self.drawer_width(drawer.len());
             let shown = full * amount;
             let start = x + shown - full;
             for (n, (index, brush)) in drawer.iter().enumerate() {
@@ -911,6 +1037,25 @@ impl TopBar {
                         self.zones.push((ix - gap / 2.0, ix + size + gap / 2.0, Zone::Tray(*index)));
                     }
                 }
+            }
+            // Lunar's own items come after the icons, beside the arrow.
+            let mut ix = start + drawer.len() as f32 * (size + gap);
+            for (item, w) in parts {
+                let opacity = ((ix + w - x) / w.max(1.0)).clamp(0.0, 1.0) * amount;
+                if opacity > 0.0 {
+                    let graphs = self.graph_used;
+                    let zone = self.place_item(item, ix)?;
+                    for sprite in self.sprites_of(item).into_iter().chain(&self.graph_bars[graphs..self.graph_used]) {
+                        sprite.SetOpacity(opacity)?;
+                    }
+                    if self.drawer.is_open() {
+                        self.zones.push((ix - gap / 2.0, ix + w + gap / 2.0, zone));
+                    }
+                }
+                ix += w + gap;
+            }
+            if self.drawer.is_open() {
+                self.drawer_span = (x - gap / 2.0, x + shown);
             }
             x += shown;
             let aw = self.arrow_width()?;
@@ -1228,7 +1373,16 @@ impl TopBar {
             }
             return;
         }
+        if self.in_drawer(x) {
+            // In use: the drawer stays a while longer.
+            unsafe {
+                SetTimer(Some(self.hwnd), TIMER_DRAWER_IDLE, DRAWER_IDLE_MS, None);
+            }
+        }
         if right {
+            if let Some(item) = zone.item() {
+                self.item_menu(item);
+            }
             return;
         }
         match zone {
@@ -1250,6 +1404,114 @@ impl TopBar {
             }
             Zone::Clipboard => self.clip_menu(),
             Zone::Focused => self.focused_menu(),
+            Zone::Eject => self.eject_menu(),
+        }
+    }
+
+    /// Whether bar pixel `x` is in the open drawer.
+    fn in_drawer(&self, x: f32) -> bool {
+        self.drawer.is_open() && x >= self.drawer_span.0 && x < self.drawer_span.1
+    }
+
+    /// An item's right-click menu: into the tray drawer, or back on the bar.
+    fn item_menu(&mut self, item: BarItem) {
+        use crate::menu::{glyph, Entry};
+        if !item.joins_tray() {
+            return;
+        }
+        let kept = self.cfg.tray_items.contains(&item);
+        let entry = if kept {
+            Entry::item(CMD_TO_BAR, glyph::PIN, settings::BAR_LEAVE_TRAY.get(self.lang))
+        } else {
+            Entry::item(CMD_TO_TRAY, GLYPH_DRAWER_CLOSED, settings::BAR_TO_TRAY.get(self.lang))
+        };
+        let title = settings::bar_item_label(item).get(self.lang).to_string();
+        let edit = match self.menu_at_cursor(vec![Entry::Header { icon: None, title, note: None }, entry]) {
+            Some(CMD_TO_TRAY) => BarEdit::IntoTray,
+            Some(CMD_TO_BAR) => BarEdit::OtherSide,
+            _ => return,
+        };
+        self.cfg.edit(item, edit);
+        log::info!("top bar: {} moved ({edit:?})", item.key());
+        self.config_change = Some(self.cfg.clone());
+        self.render();
+    }
+
+    /// The devices that need a safe removal; a pick removes one.
+    fn eject_menu(&mut self) {
+        use crate::menu::Entry;
+        let title = settings::bar_item_label(BarItem::Eject).get(self.lang).to_string();
+        let mut entries = vec![Entry::Header { icon: None, title, note: None }];
+        for (i, device) in self.devices.iter().enumerate() {
+            let busy = self.removing.contains(&device.id);
+            entries.push(Entry::item(CMD_DEVICE + i, GLYPH_USB, &device.label()).disabled(busy));
+        }
+        let picked = self.menu_at_cursor(entries).and_then(|id| id.checked_sub(CMD_DEVICE));
+        if let Some(device) = picked.and_then(|i| self.devices.get(i)).cloned() {
+            self.removing.push(device.id);
+            eject::remove(self.hwnd, WM_TOPBAR_DEVICES, device);
+        }
+    }
+
+    /// Reads the removable devices, when the bar shows them.
+    fn refresh_devices(&mut self) {
+        if self.has(BarItem::Eject) {
+            eject::refresh(self.hwnd, WM_TOPBAR_DEVICES);
+        }
+    }
+
+    /// Follows devices coming and going, and tells how removals ended.
+    /// Costs next to nothing when nothing changed. `island` says whether
+    /// the island can show the message.
+    pub fn check_devices(&mut self, island: bool) {
+        if eject::take_change() {
+            unsafe {
+                SetTimer(Some(self.hwnd), TIMER_DEVICES, DEVICES_SETTLE_MS, None);
+            }
+        }
+        for outcome in eject::take_outcomes() {
+            self.removing.retain(|id| *id != outcome.device.id);
+            let (title, body) = removal_words(self.lang, outcome.removed);
+            if island {
+                self.next_notice = self.next_notice.wrapping_sub(1);
+                self.notices.push(Toast {
+                    id: self.next_notice,
+                    app_name: settings::bar_item_label(BarItem::Eject).get(self.lang).to_string(),
+                    app_id: String::new(),
+                    title: title.to_string(),
+                    body: format!("{}. {body}", outcome.device.label()),
+                    icon: None,
+                    reveal: None,
+                    created: 0,
+                });
+            } else {
+                self.show_message(&format!("{title}\n{}. {body}", outcome.device.label()));
+            }
+        }
+        if let Some(devices) = eject::take_devices() {
+            // A device gone without an answer is no longer being removed.
+            self.removing.retain(|id| devices.iter().any(|d| d.id == *id));
+            if devices != self.devices {
+                log::info!("top bar: {} device(s) to remove safely", devices.len());
+                self.devices = devices;
+                if !self.hidden {
+                    self.render();
+                }
+            }
+        }
+    }
+
+    /// Notices for the island since the last call.
+    pub fn take_notices(&mut self) -> Vec<Toast> {
+        std::mem::take(&mut self.notices)
+    }
+
+    /// Shows `text` under the right end of the bar for a few seconds.
+    fn show_message(&mut self, text: &str) {
+        let screen = shell_win::monitors::chosen().rect;
+        self.message.show(&self.comp, text, screen.right, screen.top + self.height as i32, screen);
+        unsafe {
+            SetTimer(Some(self.hwnd), TIMER_MESSAGE, MESSAGE_MS, None);
         }
     }
 
@@ -1283,7 +1545,7 @@ impl TopBar {
 
     /// Whether the bar shows the brightness item.
     fn shows_brightness(&self) -> bool {
-        [&self.cfg.left, &self.cfg.center, &self.cfg.right].iter().any(|part| part.contains(&BarItem::Brightness))
+        self.has(BarItem::Brightness)
     }
 
     /// Unread notifications and Do Not Disturb, for the bell.
@@ -1438,6 +1700,7 @@ impl TopBar {
     fn has(&self, item: BarItem) -> bool {
         [&self.cfg.left, &self.cfg.center, &self.cfg.right].iter().any(|part| part.contains(&item))
             || (self.cfg.clock_with.contains(&item) && self.has(BarItem::Clock))
+            || (self.cfg.tray_items.contains(&item) && self.has(BarItem::Tray))
     }
 
     /// Whether the items joined to the clock show now: always, or while
@@ -1495,7 +1758,7 @@ impl TopBar {
             Some(Zone::Tray(i)) => Some(i),
             _ => None,
         };
-        if matches!(zone, Some(Zone::Tray(_) | Zone::TrayArrow)) {
+        if matches!(zone, Some(Zone::Tray(_) | Zone::TrayArrow)) || self.in_drawer(x) {
             self.track_leave();
             if self.drawer.is_open() {
                 // In use: the drawer waits until the mouse has left.
@@ -1518,7 +1781,7 @@ impl TopBar {
         }
     }
 
-    /// True while the mouse is on a tray icon or the drawer's arrow.
+    /// True while the mouse is on a tray icon, the open drawer or its arrow.
     fn mouse_on_tray(&self) -> bool {
         let (mut pt, mut r) = (POINT::default(), RECT::default());
         unsafe {
@@ -1530,7 +1793,8 @@ impl TopBar {
             return false;
         }
         let x = (pt.x - r.left) as f32;
-        self.zones.iter().any(|&(a, b, z)| x >= a && x <= b && matches!(z, Zone::Tray(_) | Zone::TrayArrow))
+        self.in_drawer(x)
+            || self.zones.iter().any(|&(a, b, z)| x >= a && x <= b && matches!(z, Zone::Tray(_) | Zone::TrayArrow))
     }
 
     fn hide_tip(&mut self) {
@@ -1797,6 +2061,7 @@ impl TopBar {
         self.render();
         self.schedule_clock();
         self.schedule_stats();
+        self.refresh_devices();
     }
 
     pub fn on_display_change(&mut self) {
@@ -1917,6 +2182,20 @@ impl TopBar {
                 self.hide_tip();
             }
             WM_TIMER if wparam.0 == TIMER_TIP => self.show_tip(),
+            WM_TIMER if wparam.0 == TIMER_DEVICES => {
+                unsafe {
+                    let _ = KillTimer(Some(self.hwnd), TIMER_DEVICES);
+                }
+                self.refresh_devices();
+            }
+            WM_TIMER if wparam.0 == TIMER_MESSAGE => {
+                unsafe {
+                    let _ = KillTimer(Some(self.hwnd), TIMER_MESSAGE);
+                }
+                self.message.hide();
+            }
+            // Only wakes the host, which then calls `check_devices`.
+            WM_TOPBAR_DEVICES => {}
             WM_LBUTTONUP => {
                 self.hide_tip();
                 self.on_click((lparam.0 & 0xFFFF) as u16 as i16 as f32, false);
@@ -1954,6 +2233,16 @@ impl TopBar {
         if let Some(mut bar) = self.appbar.take() {
             bar.remove();
         }
+    }
+}
+
+/// What to tell when a removal ended: a title and what it means.
+fn removal_words(lang: Lang, removed: bool) -> (&'static str, &'static str) {
+    match (lang == Lang::PtBr, removed) {
+        (true, true) => ("Pode desconectar", "Já é seguro retirar o dispositivo."),
+        (true, false) => ("Dispositivo em uso", "Feche os arquivos e programas que o usam e tente de novo."),
+        (false, true) => ("Safe to unplug", "The device can be removed now."),
+        (false, false) => ("Device in use", "Close the files and programs using it, then try again."),
     }
 }
 

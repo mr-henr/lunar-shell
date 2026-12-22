@@ -70,6 +70,13 @@ This guide shows how to use Lunar day to day. Every option has a name in
   right after the time, always or only on hover.
 - **Tray:** tray icons live in a drawer that the arrow opens.
   Right-click the arrow to choose Bar, Drawer or Hidden for each app.
+- **Cleaner bar:** right-click one of Lunar's items (the clipboard, for
+  example) and pick **Send to the tray** to keep it in the drawer. Right-click
+  it there and pick **Show on the bar** to bring it back.
+- **Safely remove devices:** a USB icon shows while a USB drive or another
+  device that needs it is connected. Click it, pick the device and wait for
+  **Safe to unplug**. With **Device in use**, close the files and programs
+  using it and try again.
 - **Bar menu:** right-click an empty spot on the bar to **Start
   stopwatch**, **Open the shelf** or **New reminder**.
 
