@@ -367,6 +367,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Turning Lunar off could skip its clean-up (hooks, tray host, the hidden taskbar) and crash on the way out, so the supervisor started it again; the clean-up now always runs.
+- Putting back Windows' notification banners counted apps whose setting was already gone as failures and tried them again at every start.
 - Media on the island stopped for the whole session when Lunar started before Windows' media service right after sign-in; Lunar now tries again for a few minutes.
 - The installer and Lunar's settings now make one sign-in start between them (a logon task, or the Run key where tasks are not allowed) instead of both; uninstalling removes it only when it starts that install, and keeps the logs.
 - The release workflow failed to build the portable zip when the Rust cache brought back an earlier run's folder.

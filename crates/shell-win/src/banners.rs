@@ -10,7 +10,7 @@
 
 use lunar_core::notices::{self, Changed};
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::ERROR_SUCCESS;
+use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
 use windows::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyW, RegDeleteValueW, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, RegSetValueExW, HKEY,
     HKEY_CURRENT_USER, KEY_READ, REG_DWORD, RRF_RT_REG_DWORD,
@@ -76,9 +76,12 @@ fn set_show_banner(app: &str, value: Option<u32>) -> bool {
         return false;
     }
     let ok = match value {
-        Some(v) => unsafe { RegSetValueExW(key, SHOW_BANNER, None, REG_DWORD, Some(&v.to_le_bytes())) },
-        None => unsafe { RegDeleteValueW(key, SHOW_BANNER) },
-    } == ERROR_SUCCESS;
+        Some(v) => {
+            (unsafe { RegSetValueExW(key, SHOW_BANNER, None, REG_DWORD, Some(&v.to_le_bytes())) }) == ERROR_SUCCESS
+        }
+        // A value that is already gone is put back too.
+        None => matches!(unsafe { RegDeleteValueW(key, SHOW_BANNER) }, ERROR_SUCCESS | ERROR_FILE_NOT_FOUND),
+    };
     unsafe {
         let _ = RegCloseKey(key);
     }
