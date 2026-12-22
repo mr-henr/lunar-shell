@@ -47,13 +47,17 @@ pub struct Changed {
 }
 
 /// Apps among `apps` (with their current `ShowBanner` value) whose banners
-/// Lunar should turn off: every one still showing them that Lunar has not
-/// already changed. Apps whose banners the person turned off stay untouched
+/// Lunar should turn off: every one still showing them, including apps
+/// Lunar changed before whose banners came back (a record left from an
+/// older version). Apps whose banners the person turned off stay untouched
 /// and are not recorded, so turning the option off never turns them on.
-pub fn to_silence<'a>(apps: &'a [(String, Option<u32>)], changed: &[Changed]) -> Vec<&'a (String, Option<u32>)> {
-    apps.iter()
-        .filter(|(app, value)| *value != Some(0) && !changed.iter().any(|c| c.app.eq_ignore_ascii_case(app)))
-        .collect()
+pub fn to_silence(apps: &[(String, Option<u32>)]) -> Vec<&(String, Option<u32>)> {
+    apps.iter().filter(|(_, value)| *value != Some(0)).collect()
+}
+
+/// Whether `app` is already in the record (its first `before` is kept).
+pub fn recorded(changed: &[Changed], app: &str) -> bool {
+    changed.iter().any(|c| c.app.eq_ignore_ascii_case(app))
 }
 
 /// The record file: one `app<TAB>before` line per change (`-` for none).
@@ -98,11 +102,13 @@ mod tests {
     }
 
     #[test]
-    fn banners_to_silence_skip_those_already_off_or_changed() {
+    fn banners_to_silence_are_those_still_showing() {
         let apps = vec![("A".to_string(), None), ("B".to_string(), Some(0)), ("C".to_string(), Some(1))];
+        let picked: Vec<&str> = to_silence(&apps).iter().map(|(a, _)| a.as_str()).collect();
+        assert_eq!(picked, ["A", "C"]);
         let changed = vec![Changed { app: "c".into(), before: Some(1) }];
-        let picked: Vec<&str> = to_silence(&apps, &changed).iter().map(|(a, _)| a.as_str()).collect();
-        assert_eq!(picked, ["A"]);
+        assert!(recorded(&changed, "C"));
+        assert!(!recorded(&changed, "A"));
     }
 
     #[test]

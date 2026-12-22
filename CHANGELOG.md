@@ -368,7 +368,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
-- A hidden dock now comes back when files are dragged to the screen edge, and hides again after they leave or are dropped; before, it only answered to the mouse without files.
+- With "Only the island shows notifications" on, apps Lunar had silenced before whose Windows banners came back stayed unsilenced, so their notifications showed twice; they are silenced again at start.
 - Turning Lunar off could skip its clean-up (hooks, tray host, the hidden taskbar) and crash on the way out, so the supervisor started it again; the clean-up now always runs.
 - Putting back Windows' notification banners counted apps whose setting was already gone as failures and tried them again at every start.
 - Media on the island stopped for the whole session when Lunar started before Windows' media service right after sign-in; Lunar now tries again for a few minutes.
@@ -570,6 +570,7 @@ All notable changes to this project are documented here. The format follows
   position whenever the foreground window changes.
 - The native taskbar could pop up when the mouse touched the screen edge; it is
   now hidden again the moment Explorer shows it.
+- A hidden dock now comes back when files are dragged to the screen edge, and hides again after they leave or are dropped; before, it only answered to the mouse without files.
 
 ### Changed
 
