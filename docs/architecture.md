@@ -358,7 +358,11 @@ Windows key tap ─► keyboard hook ─► WM_APP+1 ─► App ─► Launcher:
 - **Sources.** Installed apps come from the shell's `AppsFolder`, which lists
   classic programs and Store apps with their AppUserModelIDs. Settings are a
   built-in list of about 40 `ms-settings:` pages with English and Portuguese
-  keywords. Files and folders come from a walk of the configured roots that
+  keywords. Windows' administration tools (Disk Management, Device Manager,
+  Services…), which `AppsFolder` mostly leaves out, are a built-in list too
+  (`lunar_core::windows_tools`): only those whose file exists on the PC are
+  kept, and never one `AppsFolder` already lists. The Lunar Start menu's
+  "All apps" shows the same tools. Files and folders come from a walk of the configured roots that
   skips hidden and system items, links, `exclude_dirs` and
   `exclude_extensions`. Both lists are built on worker threads and handed back
   with a posted message; apps refresh after 2 minutes and files after 5 when

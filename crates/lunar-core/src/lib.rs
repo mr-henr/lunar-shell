@@ -29,6 +29,7 @@ pub mod tray_drawer;
 pub mod wallpaper;
 pub mod widget_layout;
 pub mod widgets;
+pub mod windows_tools;
 pub mod winkey;
 
 /// Exit code with which the UI tells the supervisor that an installer
