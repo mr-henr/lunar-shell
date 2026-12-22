@@ -118,6 +118,12 @@ The button on the right of the top bar.
 - **Wi-Fi and Bluetooth:** click to turn on or off; the arrow opens the
   list of networks or devices. Secured networks ask for the password in
   place.
+- **Pair a Bluetooth device:** put it in pairing mode, open the Bluetooth
+  arrow and choose **Pair a device**; click it when it shows up. If a
+  code appears, check that the device shows the same one, or type it on
+  the keyboard being paired. **Remove a device** unpairs one. Older
+  devices that need a code typed on the PC are paired in Windows'
+  settings, which the same list opens.
 - **Volume and brightness:** drag the sliders; the volume arrow picks
   the output device and per-app volume.
 - **Quick tiles:** Hotspot, Airplane mode, Do not disturb, Dark mode,
@@ -126,6 +132,9 @@ The button on the right of the top bar.
 
 ## Notifications
 
+- When Windows notices a new Bluetooth device nearby, the notification on
+  the island has a **Pair** button. Lunar pairs the device it names; when
+  it cannot tell which one it is, it shows the list to choose from.
 - The bell on the bar opens the notification center, grouped by app,
   with **Clear all** and **Do not disturb**.
 - In Settings > Island, **Only the island shows notifications** turns

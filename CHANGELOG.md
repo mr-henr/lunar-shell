@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Pair Bluetooth devices without leaving Lunar: the Bluetooth list has "Pair a device", a live list of the devices in range, with the code to compare or type when the device asks for one. "Remove a device" unpairs one, and each paired device shows an icon for its kind.
+- Windows' notifications about a new Bluetooth device have a "Pair" button on the island: a click pairs the device they name, or opens the list when it is not certain which one it is.
 - Tray icons in the top bar show their app's name or status under the mouse, and the tray drawer stays open while the mouse is on it.
 - Win+P opens Lunar's own display menu (PC screen only, Duplicate, Extend, Second screen only) while the Windows taskbar is hidden, since Windows' menu does not open then.
 - User guide in English (`docs/user-guide.md`) and Portuguese (`docs/guia-do-usuario.md`).

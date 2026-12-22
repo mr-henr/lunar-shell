@@ -112,6 +112,8 @@ pub enum Side {
     Above,
     Right,
     Left,
+    /// Under `at`, centered (the island).
+    Below,
     /// Centered on `at`, for menus that belong to no button (Win+P).
     Center,
 }
@@ -168,10 +170,32 @@ fn register() -> Result<()> {
     Ok(())
 }
 
+/// What a live menu does at one of its ticks.
+pub enum Update {
+    Keep,
+    /// Shows these instead, on the menu's first page.
+    Entries(Vec<Entry>),
+    /// Closes the menu as if this command had been picked.
+    Choose(usize),
+}
+
 /// Shows `entries` next to `at` (screen pixels) on `side`, inside `work`,
 /// and returns the chosen command once the menu closes.
 pub fn show(comp: &Rc<Composition>, entries: Vec<Entry>, at: POINT, side: Side, work: RECT) -> Option<usize> {
-    let result = run(comp, entries, at, side, work);
+    show_live(comp, entries, at, side, work, &mut || Update::Keep)
+}
+
+/// Like [`show`], for a list that changes while it is open: `feed` is asked
+/// for news a few times a second, only while the menu shows.
+pub fn show_live(
+    comp: &Rc<Composition>,
+    entries: Vec<Entry>,
+    at: POINT,
+    side: Side,
+    work: RECT,
+    feed: &mut dyn FnMut() -> Update,
+) -> Option<usize> {
+    let result = run(comp, entries, at, side, work, feed);
     // The menu's window and surfaces are gone: hand their memory back.
     comp.graphics.trim();
     shell_win::sysinfo::compact_heap();
@@ -184,7 +208,14 @@ pub fn show(comp: &Rc<Composition>, entries: Vec<Entry>, at: POINT, side: Side, 
     }
 }
 
-fn run(comp: &Rc<Composition>, entries: Vec<Entry>, at: POINT, side: Side, work: RECT) -> Result<Option<usize>> {
+fn run(
+    comp: &Rc<Composition>,
+    entries: Vec<Entry>,
+    at: POINT,
+    side: Side,
+    work: RECT,
+    feed: &mut dyn FnMut() -> Update,
+) -> Result<Option<usize>> {
     register()?;
     let instance = unsafe { GetModuleHandleW(None)? };
     let ex = WINDOW_EX_STYLE(WS_EX_NOREDIRECTIONBITMAP.0 | WS_EX_TOOLWINDOW.0 | WS_EX_TOPMOST.0);
@@ -256,6 +287,17 @@ fn run(comp: &Rc<Composition>, entries: Vec<Entry>, at: POINT, side: Side, work:
             with(|s| s.on_key(msg.wParam.0 as u16));
             continue;
         }
+        if msg.message == WM_TIMER && msg.hwnd == hwnd {
+            match feed() {
+                Update::Keep => {}
+                Update::Entries(entries) => {
+                    with(|s| s.replace(entries));
+                }
+                Update::Choose(id) => {
+                    with(|s| s.done(Some(id)));
+                }
+            }
+        }
         // A press on another of Lunar's windows (the dock) closes the menu
         // and is not passed on, like a Windows menu.
         let press = matches!(msg.message, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_NCLBUTTONDOWN);
@@ -285,6 +327,25 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
 impl State {
     fn page(&self) -> &Vec<Entry> {
         self.pages.last().expect("a menu always has a page")
+    }
+
+    /// New entries for the first page; the highlight follows the pointer,
+    /// since rows may have moved under it.
+    fn replace(&mut self, entries: Vec<Entry>) {
+        self.pages[0] = entries;
+        if self.pages.len() > 1 {
+            return;
+        }
+        let by_pointer = self.pointer.is_some_and(|(x, y)| self.hit_at(x, y) == self.hover);
+        let pickable = |i: usize| self.page().get(i).is_some_and(Entry::pickable);
+        if by_pointer || self.hover.is_some_and(|(Hit::Row(i) | Hit::CloseOf(i))| !pickable(i)) {
+            self.hover = None;
+        }
+        self.render();
+        if let (true, Some((x, y))) = (by_pointer, self.pointer) {
+            let hit = self.hit_at(x, y);
+            self.set_hover(hit);
+        }
     }
 
     fn done(&mut self, choice: Option<usize>) {
@@ -471,6 +532,7 @@ impl State {
             Side::Above => (ax - w / 2, ay - h - gap),
             Side::Right => (ax + gap, ay - h / 2),
             Side::Left => (ax - w - gap, ay - h / 2),
+            Side::Below => (ax - w / 2, ay + gap),
             Side::Center => (ax - w / 2, ay - h / 2),
         };
         let wk = self.work;

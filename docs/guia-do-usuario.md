@@ -120,6 +120,13 @@ O botão na direita da barra superior.
 
 - **Wi-Fi e Bluetooth:** clique para ligar ou desligar; a seta abre a
   lista de redes ou aparelhos. Redes com senha pedem a senha ali mesmo.
+- **Emparelhar um dispositivo Bluetooth:** deixe-o em modo de
+  emparelhamento, abra a seta do Bluetooth e escolha **Emparelhar um
+  dispositivo**; clique nele quando aparecer. Se surgir um código,
+  confira se é o mesmo no aparelho, ou digite-o no teclado que está
+  sendo emparelhado. **Remover um dispositivo** desfaz o emparelhamento.
+  Aparelhos antigos, que pedem um código digitado no PC, são
+  emparelhados nas configurações do Windows, abertas pela mesma lista.
 - **Volume e brilho:** arraste as barras; a seta do volume escolhe a
   saída de som e o volume de cada app.
 - **Botões rápidos:** Hotspot, Modo avião, Não perturbe, Modo escuro,
@@ -129,6 +136,10 @@ O botão na direita da barra superior.
 
 ## Notificações
 
+- Quando o Windows percebe um dispositivo Bluetooth novo por perto, a
+  notificação na ilha tem o botão **Emparelhar**. O Lunar emparelha o
+  dispositivo citado nela; quando não dá para saber qual é, mostra a
+  lista para você escolher.
 - O sino na barra abre a central de notificações, agrupada por app, com
   **Limpar tudo** e **Não perturbe**.
 - Em Configurações > Ilha, **Só a ilha mostra notificações** desliga o

@@ -11,7 +11,7 @@ use std::time::Instant;
 /// Ticks once a second on the dock window.
 pub const TIMER_SMOKE: usize = 42;
 /// Seconds of steps before the idle measurement starts.
-const STEPS_END: u32 = 21;
+const STEPS_END: u32 = 26;
 
 /// What the smoke run asks the app to do at a tick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,6 +30,9 @@ pub enum Step {
     ShowStart,
     StartAllApps,
     HideStart,
+    /// A notification that offers to pair a device, then the search it opens.
+    NotifyPairing,
+    ShowPairing,
     StartIdle,
     Finish,
 }
@@ -71,6 +74,9 @@ impl Smoke {
             17 => Step::ShowStart,
             18 => Step::StartAllApps,
             19 => Step::HideStart,
+            // The first notice has left the island by now.
+            22 => Step::NotifyPairing,
+            24 => Step::ShowPairing,
             STEPS_END => {
                 self.idle_from = Some((Instant::now(), process_usage()));
                 Step::StartIdle

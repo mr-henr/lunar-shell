@@ -3,6 +3,8 @@
 //! Windows Runtime (a Wi-Fi scan takes a second or two): use a worker
 //! thread.
 
+pub use lunar_core::bluetooth::Device;
+use lunar_core::bluetooth::{self, Kind};
 use windows::core::HSTRING;
 use windows::Devices::Bluetooth::{BluetoothConnectionStatus, BluetoothDevice, BluetoothLEDevice};
 use windows::Devices::Enumeration::DeviceInformation;
@@ -22,15 +24,6 @@ pub struct Network {
     pub secured: bool,
     /// The PC is connected to it now.
     pub connected: bool,
-}
-
-/// A paired Bluetooth device.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Device {
-    pub name: String,
-    pub connected: bool,
-    /// Battery percent, for devices that report it.
-    pub battery: Option<u8>,
 }
 
 fn adapter() -> Option<WiFiAdapter> {
@@ -183,31 +176,31 @@ pub fn devices() -> Vec<Device> {
             .map(|list| list.into_iter().filter_map(|d| d.Id().ok()).collect())
             .unwrap_or_default()
     };
+    let device = |id: &HSTRING, name: windows::core::Result<HSTRING>, status, kind| Device {
+        name: name.map(|n| n.to_string_lossy()).unwrap_or_default(),
+        connected: status == Ok(BluetoothConnectionStatus::Connected),
+        battery: None,
+        kind,
+        ids: vec![id.to_string_lossy()],
+    };
     for id in find(BluetoothDevice::GetDeviceSelectorFromPairingState(true)) {
         if let Ok(d) = BluetoothDevice::FromIdAsync(&id).and_then(|op| op.join()) {
-            let name = d.Name().map(|n| n.to_string_lossy()).unwrap_or_default();
-            let connected = d.ConnectionStatus() == Ok(BluetoothConnectionStatus::Connected);
-            push(&mut out, name, connected);
+            let kind = d
+                .ClassOfDevice()
+                .and_then(|c| Ok(Kind::from_class(c.MajorClass()?.0, c.MinorClass()?.0)))
+                .unwrap_or_default();
+            bluetooth::add(&mut out, device(&id, d.Name(), d.ConnectionStatus(), kind));
         }
     }
     for id in find(BluetoothLEDevice::GetDeviceSelectorFromPairingState(true)) {
         if let Ok(d) = BluetoothLEDevice::FromIdAsync(&id).and_then(|op| op.join()) {
-            let name = d.Name().map(|n| n.to_string_lossy()).unwrap_or_default();
-            let connected = d.ConnectionStatus() == Ok(BluetoothConnectionStatus::Connected);
-            push(&mut out, name, connected);
+            let kind = d
+                .Appearance()
+                .and_then(|a| Ok(Kind::from_appearance(a.Category()?, a.SubCategory()?)))
+                .unwrap_or_default();
+            bluetooth::add(&mut out, device(&id, d.Name(), d.ConnectionStatus(), kind));
         }
     }
     out.sort_by(|a, b| b.connected.cmp(&a.connected).then(a.name.cmp(&b.name)));
     out
-}
-
-fn push(out: &mut Vec<Device>, name: String, connected: bool) {
-    let name = name.trim().to_string();
-    if name.is_empty() {
-        return;
-    }
-    match out.iter_mut().find(|d| d.name == name) {
-        Some(d) => d.connected |= connected,
-        None => out.push(Device { name, connected, battery: None }),
-    }
 }
