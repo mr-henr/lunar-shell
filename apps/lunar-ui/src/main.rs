@@ -28,6 +28,8 @@ mod menu;
 #[cfg(windows)]
 mod notices;
 #[cfg(windows)]
+mod pairing;
+#[cfg(windows)]
 mod previews;
 mod projection;
 #[cfg(windows)]

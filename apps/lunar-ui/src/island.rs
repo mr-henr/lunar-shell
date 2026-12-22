@@ -136,6 +136,9 @@ struct NotifyLayer {
     app: SpriteVisual,
     title: SpriteVisual,
     body: SpriteVisual,
+    /// "Pair", on Windows' notifications about a Bluetooth device.
+    action_back: Rounded,
+    action: SpriteVisual,
     /// The × that dismisses the notification without opening it.
     close_back: Rounded,
     close: SpriteVisual,
@@ -202,6 +205,8 @@ pub struct Island {
     /// Parts of the activity pill, from x to x in plate coordinates.
     activity_hits: Vec<(f32, f32, Activity)>,
     shelf_requested: bool,
+    /// Text of a clicked notification that offers to pair a device.
+    pair_request: Option<String>,
     widgets_requested: bool,
     notifications: Option<NotificationService>,
     /// Notifications waiting to be shown; the first one is on screen.
@@ -259,6 +264,11 @@ enum LyricsState {
     Loading,
     Ready(Lyrics),
     Missing,
+}
+
+/// Windows' own notification about a Bluetooth device ready to pair.
+pub fn offers_pairing(t: &Toast) -> bool {
+    lunar_core::bluetooth::is_pairing_notice(&t.app_id, &t.title, &t.body)
 }
 
 fn words(lang: Lang, en: &'static str, pt: &'static str) -> &'static str {
@@ -347,6 +357,8 @@ impl Island {
             app: sprite(&root)?,
             title: sprite(&root)?,
             body: sprite(&root)?,
+            action_back: Rounded::new(c, &root)?,
+            action: sprite(&root)?,
             close_back: Rounded::new(c, &root)?,
             close: sprite(&root)?,
             root,
@@ -378,6 +390,7 @@ impl Island {
             activity_w: 0.0,
             activity_hits: Vec::new(),
             shelf_requested: false,
+            pair_request: None,
             widgets_requested: false,
             notifications: None,
             toasts: std::collections::VecDeque::new(),
@@ -1218,7 +1231,10 @@ impl Island {
                 if let Some(path) = &t.reveal {
                     launch::show_in_folder(path);
                 } else {
-                    if !t.app_id.is_empty() {
+                    if offers_pairing(&t) {
+                        log::info!("island: pairing from a notification of {}", t.app_id);
+                        self.pair_request = Some(format!("{}\n{}", t.title, t.body));
+                    } else if !t.app_id.is_empty() {
                         launch::open(&format!("shell:AppsFolder\\{}", t.app_id), None);
                     }
                     if let Some(n) = &self.notifications {
@@ -1491,7 +1507,23 @@ impl Island {
         n.close_back.set_rect(cx, cy, cb, cb, cb / 2.0)?;
         let (gw, gh) = self.text(&n.close, "\u{E711}", Style(ICON_FONT, 9.0, Weight::Regular, 220), cb)?;
         n.close.SetOffset(Vector3 { x: (cx + (cb - gw) / 2.0).round(), y: (cy + (cb - gh) / 2.0).round(), z: 0.0 })?;
-        let max = w - x - m - cb - 8.0 * s;
+        // "Pair" under the ×; a click anywhere on the notification does it.
+        let mut side = cb;
+        let pairs = offers_pairing(&t);
+        n.action_back.visual.SetIsVisible(pairs)?;
+        n.action.SetIsVisible(pairs)?;
+        if pairs {
+            let label = words(self.lang, "Pair", "Emparelhar");
+            let (lw, lh) = self.text(&n.action, label, Style(TEXT_FONT, 11.5, Weight::SemiBold, 245), 110.0 * s)?;
+            let (bw, bh) = (lw + 20.0 * s, 24.0 * s);
+            let (bx, by) = (w - m - bw, h - bh - 9.0 * s);
+            let fill = self.comp.compositor.CreateColorBrushWithColor(crate::theme::accent(235))?;
+            n.action_back.visual.SetBrush(&fill)?;
+            n.action_back.set_rect(bx, by, bw, bh, bh / 2.0)?;
+            n.action.SetOffset(Vector3 { x: (bx + 10.0 * s).round(), y: (by + (bh - lh) / 2.0).round(), z: 0.0 })?;
+            side = bw;
+        }
+        let max = w - x - m - side - 8.0 * s;
         let (_, ah) = self.text(&n.app, &t.app_name, Style(TEXT_FONT, 11.0, Weight::Regular, 150), max)?;
         let (_, th) = self.text(&n.title, &t.title, Style(TEXT_FONT, 13.0, Weight::SemiBold, 245), max)?;
         let body = t.body.replace('\n', "  ·  ");
@@ -1637,6 +1669,12 @@ impl Island {
             self.reminder = reminder;
             self.activity_changed();
         }
+    }
+
+    /// A click on a notification about a Bluetooth device asked to pair it:
+    /// the notification's text, which names the device.
+    pub fn take_pair_request(&mut self) -> Option<String> {
+        self.pair_request.take()
     }
 
     /// The pill's shelf part was clicked: the host opens the shelf.
