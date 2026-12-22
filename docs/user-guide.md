@@ -98,6 +98,10 @@ The pill in the center of the bar.
 - **Open:** tap the **Windows** key, type and press **Enter**.
 - **Filter:** **Tab** cycles All, Apps, Settings, Folders and Files. The
   prefixes `a:` `s:` `p:` `f:` do the same.
+- **Windows tools:** Disk Management, Device Manager, Services, Event
+  Viewer, Registry Editor and others are found by name in English or
+  Portuguese, or by file name (`diskmgmt.msc`). They are also in "All
+  apps" of Lunar's Start menu.
 - **Calculator:** type a sum (`12*(3+4)`); **Enter** copies the result.
 - **Show in folder:** **Shift + Enter** on a file or folder.
 - **Result menu:** right-click a result (or press the Menu key) for

@@ -1,6 +1,8 @@
 //! Installed apps, as listed by the shell's "All apps" folder
 //! (`shell:AppsFolder`). Covers classic programs and Store apps alike.
 
+use lunar_core::i18n::Lang;
+use lunar_core::windows_tools::WindowsTool;
 use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, COINIT_MULTITHREADED};
 use windows::Win32::UI::Shell::{
@@ -75,6 +77,14 @@ pub fn enumerate() -> Vec<InstalledApp> {
     out
 }
 
+/// Windows' administration tools that `installed` does not list (see
+/// [`lunar_core::windows_tools`]).
+pub fn windows_tools(lang: Lang, installed: &[InstalledApp]) -> Vec<WindowsTool> {
+    let dir = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    let known: Vec<(&str, &str)> = installed.iter().map(|a| (a.name.as_str(), a.target.as_str())).collect();
+    lunar_core::windows_tools::windows_tools(lang, &dir, &known, |p| std::path::Path::new(p).exists())
+}
+
 /// The "File description" of an executable (e.g. "Google Chrome" for
 /// `chrome.exe`), in the first language its version resource lists.
 pub fn exe_description(path: &str) -> Option<String> {
@@ -145,5 +155,21 @@ fn link_target(target: &str) -> Option<String> {
         let text = value.to_string().ok();
         CoTaskMemFree(Some(value.0 as *const _));
         text.filter(|t| !t.is_empty())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn this_windows_lists_its_tools_once() {
+        let installed = enumerate();
+        let tools = windows_tools(Lang::En, &installed);
+        assert!(tools.iter().any(|t| t.target.to_ascii_lowercase().ends_with(r"\system32\diskmgmt.msc")));
+        for t in &tools {
+            assert!(std::path::Path::new(&t.target).exists(), "{} is not on this PC", t.target);
+            assert!(!installed.iter().any(|a| a.name.eq_ignore_ascii_case(&t.name)), "{} is listed twice", t.name);
+        }
     }
 }

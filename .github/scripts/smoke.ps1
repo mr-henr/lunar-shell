@@ -124,8 +124,8 @@ function Invoke-Scenario([string]$name) {
                         Start-Sleep -Milliseconds 800
                         Save-Screen "$name-$($wanted[$step])"
                         if ($step -eq 'ShowLauncher') {
-                            # The launcher has focus: type a query and show the results.
-                            [System.Windows.Forms.SendKeys]::SendWait('note')
+                            # The launcher has focus: type a query that finds apps and Windows tools.
+                            [System.Windows.Forms.SendKeys]::SendWait('disk')
                             Start-Sleep -Milliseconds 900
                             Save-Screen "$name-2b-launcher-query"
                         }
