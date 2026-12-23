@@ -16,10 +16,8 @@ import ctypes
 import http.server
 import json
 import os
-import shutil
 import sqlite3
 import subprocess
-import tempfile
 import threading
 import time
 import traceback
@@ -33,9 +31,9 @@ PORT = 8765
 SITE = f"http://localhost:{PORT}"
 PROGRAMS = [Path(os.environ[v]) for v in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA")]
 BROWSERS = {
-    "Chrome": ("Google/Chrome/Application/chrome.exe", r"SOFTWARE\Policies\Google\Chrome"),
-    "Edge": ("Microsoft/Edge/Application/msedge.exe", r"SOFTWARE\Policies\Microsoft\Edge"),
-    "Brave": ("BraveSoftware/Brave-Browser/Application/brave.exe", r"SOFTWARE\Policies\BraveSoftware\Brave"),
+    "Chrome": ("Google/Chrome/Application/chrome.exe", r"SOFTWARE\Policies\Google\Chrome", "chrome"),
+    "Edge": ("Microsoft/Edge/Application/msedge.exe", r"SOFTWARE\Policies\Microsoft\Edge", "msedge"),
+    "Brave": ("BraveSoftware/Brave-Browser/Application/brave.exe", r"SOFTWARE\Policies\BraveSoftware\Brave", "brave"),
 }
 PAGE = """<!doctype html><title>Chat</title><script>
 setTimeout(() => {
@@ -108,29 +106,27 @@ def allow_access():
                 print(f"notification access stays as it is: {e}")
 
 
-def shortcuts():
-    """What Start menu shortcuts say about notifications, for the log."""
-    script = r"""
-$s = New-Object -ComObject Shell.Application
-foreach ($d in "$env:APPDATA", "$env:ProgramData") {
-  Get-ChildItem "$d\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter *.lnk | ForEach-Object {
-    $i = $s.NameSpace($_.DirectoryName).ParseName($_.Name)
-    $c = $i.ExtendedProperty('System.AppUserModel.ToastActivatorCLSID')
-    $id = $i.ExtendedProperty('System.AppUserModel.ID')
-    if ($c -or $id) { "$($_.FullName) | $id | $c" }
-  }
-}
-reg query HKLM\Software\Classes\CLSID /s /f notification_helper /d
-reg query HKLM\Software\Classes\AppUserModelId /s
-"""
-    run = subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, text=True, timeout=90)
-    print("shortcuts:\n" + run.stdout, run.stderr, flush=True)
+def no_questions():
+    """Windows' question about the location covers the whole screen."""
+    for attempt in range(4):
+        h = sc.u32.GetForegroundWindow()
+        if "location" not in foreground():
+            return
+        if attempt < 2:
+            sc.key("esc")
+        else:
+            pid = wintypes.DWORD()
+            sc.u32.GetWindowThreadProcessId(h, ctypes.byref(pid))
+            out = subprocess.run(["taskkill", "/f", "/pid", str(pid.value)], capture_output=True, text=True)
+            print("closed the location question:", out.stdout, out.stderr, flush=True)
+        time.sleep(1.5)
 
 
 def click(name, text):
     """The mouse on the island; without access to notifications, the same
     code without the island."""
     sc.dismiss_dialogs()
+    no_questions()
     if ISLAND:
         return click_island(name)
     found = [r for r in kept() if text in str(r[3])]
@@ -146,7 +142,7 @@ def click_island(name):
 
 
 def browser(name):
-    path, policy = BROWSERS[name]
+    path, policy, app_id = BROWSERS[name]
     exe = next((p / path for p in PROGRAMS if (p / path).exists()), None)
     if not exe:
         return "não instalado aqui"
@@ -154,17 +150,16 @@ def browser(name):
         winreg.SetValueEx(k, "DefaultNotificationsSetting", 0, winreg.REG_DWORD, 1)
     subprocess.run(["taskkill", "/f", "/im", exe.name], capture_output=True)
     SEEN.clear()
-    profile = tempfile.mkdtemp()
-    # The last address is the tab in front.
-    subprocess.Popen(
-        [exe, f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check", SITE, "about:blank"]
-    )
+    # In the browser's own profile: a click goes to the browser as installed,
+    # not to one started with another data folder. The last address is the
+    # tab in front.
+    subprocess.Popen([exe, "--no-first-run", "--no-default-browser-check", SITE, "about:blank"])
     try:
         mark = sc.LogMark()
         sc.expect(sc.wait(lambda: "/shown" in SEEN, 40), f"the page sent no notification ({SEEN})")
         time.sleep(3.5)
         before = titles("Chrome_WidgetWin_1")
-        if not any("Mensagem de teste" in str(r[3]) for r in kept()):
+        if not any(r[1].lower().startswith(app_id) and "Mensagem de teste" in str(r[3]) for r in kept()):
             return "este navegador não passou a notificação ao Windows nesta máquina; não testado"
         print(name, "notifications kept:", json.dumps(kept(), ensure_ascii=False)[:3000], flush=True)
         click(name, "Mensagem de teste")
@@ -183,7 +178,6 @@ def browser(name):
     finally:
         subprocess.run(["taskkill", "/f", "/im", exe.name], capture_output=True)
         time.sleep(1)
-        shutil.rmtree(profile, ignore_errors=True)
 
 
 def address():
@@ -249,7 +243,6 @@ def main():
     allow_access()
     sc.start_app(args.exe)
     results = {}
-    shortcuts()
     try:
         ISLAND = bool(sc.wait(lambda: "notification access granted" in sc.log_text(), 15))
         print("clicks on the island:", ISLAND, flush=True)
