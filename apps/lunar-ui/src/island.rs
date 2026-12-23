@@ -250,6 +250,8 @@ pub struct Island {
     volume_flash: bool,
     battery: Option<Battery>,
     battery_flash: bool,
+    /// Title of the battery card after a change of power mode.
+    power_mode: Option<String>,
     /// When the light began to move to the other side of the moon.
     battery_sweep: Option<Instant>,
     hidden_for_fullscreen: bool,
@@ -442,6 +444,7 @@ impl Island {
             volume_flash: false,
             battery: None,
             battery_flash: false,
+            power_mode: None,
             battery_sweep: None,
             hidden_for_fullscreen: false,
             scale: 1.0,
@@ -1213,6 +1216,7 @@ impl Island {
         match change.filter(|_| self.cfg.show_battery) {
             Some(change) => {
                 let turned = matches!(change, battery::Change::Plugged | battery::Change::Unplugged);
+                self.power_mode = None;
                 self.show_battery(turned);
             }
             // The card follows the figures while it is open.
@@ -1222,10 +1226,10 @@ impl Island {
     }
 
     /// Opens the battery card, with the light moving to the other side of
-    /// the moon when `sweep` is set. False on a PC without a battery.
-    pub fn show_battery(&mut self, sweep: bool) -> bool {
+    /// the moon when `sweep` is set.
+    fn show_battery(&mut self, sweep: bool) {
         if self.battery.is_none() {
-            return false;
+            return;
         }
         self.battery_sweep = (sweep && crate::theme::animations()).then(Instant::now);
         self.render_battery();
@@ -1237,7 +1241,12 @@ impl Island {
             }
         }
         self.apply_mode(false);
-        true
+    }
+
+    /// Tells that the PC changed to the power mode called `name`.
+    pub fn show_power_mode(&mut self, name: String) {
+        self.power_mode = Some(name);
+        self.show_battery(false);
     }
 
     fn on_battery_timeout(&mut self) {
@@ -1295,7 +1304,8 @@ impl Island {
     fn render_battery_text(&self) -> Result<()> {
         let Some(b) = self.battery else { return Ok(()) };
         let s = self.scale;
-        let (title, detail) = b.lines(self.lang);
+        let (state, detail) = b.lines(self.lang);
+        let title = self.power_mode.as_deref().unwrap_or(state);
         let x = ((12.0 + BATTERY_MOON + 12.0) * s).round();
         let max = BATTERY_W * s - x - 14.0 * s;
         let l = &self.battery_layer;

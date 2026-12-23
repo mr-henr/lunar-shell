@@ -63,6 +63,8 @@ $wanted = [ordered]@{
     'ShowPairing'  = '6e-pairing-search'
     'PlugIn'       = '6f-battery-charging'
     'BatteryLow'   = '6g-battery-low'
+    'ShowPower'    = '6h-power-menu'
+    'PowerPicked'  = '6i-power-mode'
     'StartIdle'    = '7-idle'
 }
 

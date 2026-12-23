@@ -412,6 +412,20 @@ compositor key-frame animations, so a playing track costs no CPU in Lunar.
   tested. The moon in the bar is a still picture; only the island animates,
   for about 1.5 s after the charger goes in or out, and not at all when
   Windows' animations are off.
+- **Power modes** (`lunar_core::power_mode`, `shell_win::power_mode`). The
+  menu of the bar's moon offers four modes. Each one is a *route* in Windows:
+  a power plan (`PowerSetActiveScheme`) or, when the PC does not list that
+  plan, a position of the power slider over Balanced. Modern Standby laptops
+  allow only Balanced, so there the four modes are Best performance, Better
+  performance, no overlay and Better battery. Where Windows has the High
+  performance and Power saver plans, those are used and Performance is Best
+  performance over Balanced. Lunar never creates or deletes plans. The
+  slider's functions (`PowerSetActiveOverlayScheme`,
+  `PowerGetEffectiveOverlayScheme`) are not in the SDK: they are looked up at
+  run time, and modes that need them are left out when missing. After a
+  change the state is read back, and the user is told if Windows did not
+  take it. CI sets every mode on a real Windows, with all plans and with
+  Balanced alone.
 
 ## Control center
 

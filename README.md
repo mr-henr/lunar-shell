@@ -56,7 +56,8 @@ see the [roadmap](docs/roadmap.md).
 | Lunar Start menu (optional, on the Windows key and the dock button), Orbit, Phases or Bismuth look, with its own glass color: collections you create, name, color, arrange by dragging and compact, a profile picture, all apps by letter, recent files, the moon of the day, lock and power | Implemented |
 | Launcher on the Windows key: apps, Windows tools (Disk Management, Device Manager, Services…), settings, folders, files, recent files, calculator, web search, type filters and exclusions; optional extra hotkey | Implemented |
 | Dynamic island: now playing from any app, media controls, volume | Implemented |
-| Laptop battery as a moon in the top bar: the lit part is the charge, waxing while plugged in and waning on battery, with plug, unplug, full and low moments in the island | Implemented, not yet tested on a laptop |
+| Laptop battery as a moon in the top bar: the lit part is the charge, waxing while plugged in and waning on battery, with plug, unplug, full and low moments in the island | Implemented |
+| Power modes in the battery's menu: High performance, Performance, Balanced and Power saver, also on laptops where Windows lists only the Balanced plan | Implemented, not yet tested on a laptop |
 | Island activities: file shelf (drop files on the bar, drag them out later), stopwatch, next reminder | Implemented |
 | Media card: progress bar with seeking, synced lyrics (LRCLIB), video thumbnails, double-click to pin | Implemented |
 | Integrated with Windows: light or dark mode, accent, transparency, animation effects and high contrast followed live | Implemented |

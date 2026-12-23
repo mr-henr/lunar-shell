@@ -75,7 +75,12 @@ This guide shows how to use Lunar day to day. Every option has a name in
 - **Battery (laptops):** a moon whose lit part is the charge. Plugged in,
   it is lit from the right and has a small satellite; on battery it is
   lit from the left; at 20% or less it turns red. Click it for the time
-  left.
+  left and the **power modes**: High performance, Performance, Balanced and
+  Power saver, with a check mark on the one in use. Picking one switches
+  Windows at once, and the island confirms it. On laptops where Windows
+  only has the Balanced plan, the modes are the positions of Windows' own
+  power slider. Windows remembers that slider separately for plugged in and
+  on battery, so the mode can change when the charger goes in or out.
 - **Tray:** tray icons live in a drawer that the arrow opens.
   Right-click the arrow to choose Bar, Drawer or Hidden for each app.
 - **Cleaner bar:** right-click one of Lunar's items (the clipboard, for
