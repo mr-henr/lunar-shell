@@ -296,10 +296,7 @@ pub const SECTIONS: &[Section] = &[
             number("dock.magnification", w("Magnification", "Ampliação"), 1.0, 3.0, 0.1)
                 .show(Show::Times)
                 .needs(&[("dock.highlight", "magnify")])
-                .about(w(
-                    "How much icons grow under the mouse with the Magnify effect.",
-                    "Quanto os ícones crescem sob o mouse com o efeito Ampliar.",
-                )),
+                .about(w("How much icons grow under the mouse.", "Quanto os ícones crescem sob o mouse.")),
             choice(
                 "dock.indicator",
                 w("Running apps", "Apps abertos"),
@@ -317,10 +314,12 @@ pub const SECTIONS: &[Section] = &[
                     "Some sob janelas; volta ao levar o mouse à borda.",
                 )),
             toggle("dock.autohide", w("Always hide automatically", "Sempre esconder automaticamente")),
-            toggle("dock.reserve_space", w("Reserve screen space", "Reservar espaço na tela")).about(w(
-                "Maximized windows stop above the dock instead of under it.",
-                "Janelas maximizadas param acima da dock, sem ficar por baixo.",
-            )),
+            toggle("dock.reserve_space", w("Reserve screen space", "Reservar espaço na tela"))
+                .needs(&[("dock.autohide", "false"), ("dock.hide_when_covered", "false")])
+                .about(w(
+                    "Maximized windows stop above the dock instead of under it.",
+                    "Janelas maximizadas param acima da dock, sem ficar por baixo.",
+                )),
             heading(w("What it shows", "O que ela mostra")),
             toggle("dock.power_button", w("Windows button with power options", "Botão Windows com opções de energia")),
             toggle("dock.trash", w("Recycle Bin at the end", "Lixeira no fim")),

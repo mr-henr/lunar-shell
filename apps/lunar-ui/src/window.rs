@@ -122,6 +122,16 @@ fn resolve_lang(cfg: &Config) -> Lang {
     cfg.shell.language.resolve(&sysinfo::locale_name())
 }
 
+/// The date in Lunar's language: as Windows writes it when both speak the
+/// same one, so that other languages and regional formats stay as they are.
+pub fn local_date(picture: &str, lang: Lang) -> String {
+    use lunar_core::i18n::LanguageSetting;
+    if LanguageSetting::Auto.resolve(&sysinfo::locale_name()) == lang {
+        return sysinfo::date_picture(picture);
+    }
+    sysinfo::date_with(picture, if lang == Lang::PtBr { "pt-BR" } else { "en-US" })
+}
+
 fn create_window(class: PCWSTR, title: PCWSTR, ex: WINDOW_EX_STYLE) -> Result<HWND> {
     let instance = unsafe { GetModuleHandleW(None)? };
     unsafe { CreateWindowExW(ex, class, title, WS_POPUP, 0, 0, 1, 1, None, None, Some(instance.into()), None) }
@@ -669,7 +679,7 @@ impl App {
         }
         let mut live = self.widgets.dock_live();
         live.clock = Some((
-            shell_win::sysinfo::date_picture("d MMM"),
+            local_date("d MMM", resolve_lang(&self.cfg)),
             shell_win::sysinfo::time_picture(self.cfg.topbar.time_picture()),
         ));
         self.dock.set_live(live);

@@ -642,7 +642,8 @@ def autohide():
     return "some sozinha e volta com o mouse na borda"
 
 
-@check("dock.reserve_space")
+# Only for a dock that stays: one that hides has nothing to reserve.
+@check("dock.reserve_space", dock__hide_when_covered=False)
 def reserve():
     got = {}
     for on in (True, False):
@@ -676,6 +677,8 @@ for part in ("left", "center", "right", "clock_with"):
         pictures = [look(name, "antes", bar())]
         press(name, "add")
         time.sleep(0.6)
+        # The first line is the menu's title, which the arrows stop at too.
+        key("down")
         key("down")
         key("enter")
         added = wait(lambda: len(value_of(config(), name) or []) and value_of(config(), name), 3)
@@ -695,10 +698,8 @@ for part in ("left", "center", "right", "clock_with"):
 
     CHECKS["topbar." + part] = (order, {})
 
-CLOCK = {"topbar__clock_with": ["focused"]}
 
-
-@check("topbar.clock_with_hover", topbar__right=["clock"], topbar__clock_with=["weather", "clipboard", "agenda"])
+@check("topbar.clock_with_hover", topbar__left=[], topbar__right=["clock"], topbar__clock_with=["weather", "clipboard", "agenda"])
 def clock_hover():
     differ("topbar.clock_with_hover", [True, False], bar, 0.0002)
     choose("topbar.clock_with_hover", True)
@@ -713,10 +714,10 @@ def clock_hover():
     return "os itens só aparecem com o mouse no relógio"
 
 
-visual("topbar.clock_hours", ["12", "24"], bar, 0.0001)
+visual("topbar.clock_hours", ["12", "24"], bar, 0.0001, topbar__left=[])
 
 
-@check("topbar.show_seconds")
+@check("topbar.show_seconds", topbar__left=[])
 def seconds():
     differ("topbar.show_seconds", [True, False], bar, 0.00005)
     choose("topbar.show_seconds", True)
@@ -728,14 +729,25 @@ def seconds():
 
 
 for part in ("clock_weekday", "clock_day", "clock_month", "clock_year", "clock_long_names"):
-    visual("topbar." + part, [True, False, True], bar, 0.00005)
+    visual("topbar." + part, [True, False, True], bar, 0.00005, topbar__left=[])
 visual("topbar.show_cpu", [True, False, True], bar, 0.0001, topbar__left=["stats"])
 visual("topbar.show_ram", [True, False, True], bar, 0.0001, topbar__left=["stats"])
 visual("topbar.stats_graph", [True, False, True], bar, 0.0001, topbar__left=["stats"])
 
 
+def old_tray():
+    """Whether Explorer still keeps its tray in a toolbar, as Windows 10 does."""
+    tray = u32.FindWindowW("Shell_TrayWnd", None)
+    while tray and not u32.FindWindowExW(tray, None, "TrayNotifyWnd", None):
+        tray = u32.FindWindowExW(None, tray, "Shell_TrayWnd", None)
+    pager = u32.FindWindowExW(u32.FindWindowExW(tray, None, "TrayNotifyWnd", None), None, "SysPager", None) if tray else 0
+    return bool(pager and u32.FindWindowExW(pager, None, "ToolbarWindow32", None))
+
+
 def with_tray(f, changing=False):
     def run():
+        if not old_tray():
+            raise NotHere("a bandeja deste Windows não é a do Windows 10")
         p = tray_app(changing)
         try:
             return f()
@@ -746,13 +758,16 @@ def with_tray(f, changing=False):
     return run
 
 
+# Nothing else on the bar, so that only the tray can change it.
+TRAY = {"topbar__left": [], "topbar__center": [], "topbar__right": ["tray"], "topbar__clock_with": []}
+
 CHECKS["topbar.tray_icons"] = (
     with_tray(lambda: differ("topbar.tray_icons", [False, True], bar, 0.00005)),
-    {"topbar__right": ["tray", "clock"]},
+    TRAY,
 )
 CHECKS["topbar.tray_drawer"] = (
     with_tray(lambda: differ("topbar.tray_drawer", [False, True, False], bar, 0.00005)),
-    {"topbar__right": ["tray", "clock"], "topbar__tray_icons": True},
+    {**TRAY, "topbar__tray_icons": True},
 )
 
 
@@ -778,7 +793,7 @@ def reveal():
 
 CHECKS["topbar.tray_reveal"] = (
     with_tray(reveal, True),
-    {"topbar__right": ["tray"], "topbar__left": [], "topbar__tray_icons": True, "topbar__tray_drawer": True},
+    {**TRAY, "topbar__tray_icons": True, "topbar__tray_drawer": True},
 )
 
 # Island
@@ -787,7 +802,6 @@ def island():
     return grab((w // 2 - 300, 0, w // 2 + 300, 130))
 
 
-@check("island.enabled")
 def island_on():
     got = []
     for on in (False, True):
@@ -842,6 +856,8 @@ def with_player(f):
     return run
 
 
+# With nothing going on the island stays away, so a song plays.
+CHECKS["island.enabled"] = (with_player(island_on), {})
 CHECKS["island.show_media"] = (with_player(lambda: differ("island.show_media", [True, False, True], island, 0.002)), {})
 
 

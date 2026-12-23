@@ -616,7 +616,7 @@ impl TopBar {
             BarItem::Clock => {
                 let time = sysinfo::time_picture(self.cfg.time_picture());
                 let clock = match self.cfg.date_picture() {
-                    Some(date) => format!("{}   {time}", sysinfo::date_picture(&date)),
+                    Some(date) => format!("{}   {time}", crate::window::local_date(&date, self.lang)),
                     None => time,
                 };
                 let mut w = self.put_text(&self.clock, &clock, TEXT_FONT, 12.5, Weight::SemiBold, 240)?.0;
@@ -1017,7 +1017,13 @@ impl TopBar {
     }
 
     pub fn set_lang(&mut self, lang: Lang) {
+        if self.lang == lang {
+            return;
+        }
         self.lang = lang;
+        if !self.hidden {
+            self.render();
+        }
     }
 
     /// Shows drawer icons that changed in the bar for a moment.

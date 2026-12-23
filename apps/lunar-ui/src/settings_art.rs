@@ -93,12 +93,14 @@ pub fn draw(c: &mut Canvas, key: &str, value: &str, area: Area, s: f32) -> Resul
             // A full-width taskbar: the Windows button, then the apps.
             let eleven = layout == "windows11";
             put(0.0, 46.0, 100.0, 14.0, if eleven { 6.0 } else { 0.0 }, GLASS)?;
-            let start = if layout == "windows10" { 4.0 } else { 31.0 };
+            // Only Windows 11 keeps its button beside centered apps.
+            let start = if eleven { 31.0 } else { 4.0 };
+            let apps = if layout == "windows10-centered" { 37.0 } else { start + 10.5 };
             for (dx, dy) in [(0.0, 0.0), (3.5, 0.0), (0.0, 3.5), (3.5, 3.5)] {
                 put(start + dx, 49.6 + dy, 3.0, 3.0, 0.0, if eleven { accent } else { LIGHT })?;
             }
             for (i, app) in APPS.iter().enumerate() {
-                put(start + 10.5 + i as f32 * 9.5, 49.6, 6.5, 6.5, if eleven { 2.0 } else { 0.0 }, *app)?;
+                put(apps + i as f32 * 9.5, 49.6, 6.5, 6.5, if eleven { 2.0 } else { 0.0 }, *app)?;
             }
         }
         ("dock.icon_style", style) => {
@@ -224,8 +226,9 @@ pub fn swatch(c: &mut Canvas, key: &str, value: &str, (x, y, side, _): Area) -> 
 }
 
 /// A glass color lightened as light behind it would, so near-black tints
-/// can be told apart.
+/// can be told apart. Strong colors keep close to what they are.
 fn lift(r: u8, g: u8, b: u8) -> Color {
-    let up = |v: u8| (f32::from(v) * 2.1).min(255.0) as u8;
+    let by = (130.0 / f32::from(r.max(g).max(b).max(1))).clamp(1.0, 2.1);
+    let up = |v: u8| (f32::from(v) * by) as u8;
     argb(255, up(r), up(g), up(b))
 }
