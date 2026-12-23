@@ -407,7 +407,8 @@ compositor key-frame animations, so a playing track costs no CPU in Lunar.
   default one.
 - **Brightness** (`shell_win::brightness::watch`). A thread waits on WMI's
   `WmiMonitorBrightnessEvent`, so nothing polls. Changes made while Windows
-  dims or wakes the screen (`GUID_CONSOLE_DISPLAY_STATE`) are not shown.
+  dims or wakes the screen (`GUID_CONSOLE_DISPLAY_STATE`), or by Lunar's own
+  slider, are not shown.
 - **Windows' own indicator** (`shell_win::flyout`). On Windows 10 one Explorer
   window (`NativeHWNDHost` with a `DirectUIHWND` child) shows the volume, the
   brightness and airplane mode. Explorer creates it on the first key and then
