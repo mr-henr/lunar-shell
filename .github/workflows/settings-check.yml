@@ -63,6 +63,7 @@ jobs:
           Copy-Item "$env:LOCALAPPDATA\Lunar\logs" settings-check/logs -Recurse -ErrorAction SilentlyContinue
           if (Test-Path settings-check/results.md) { Get-Content settings-check/results.md | Tee-Object -Append $env:GITHUB_STEP_SUMMARY }
           Get-Content "$env:LOCALAPPDATA\Lunar\logs\ui.log" -Tail 200 -ErrorAction SilentlyContinue
+          Get-Content "$env:LOCALAPPDATA\Lunar\logs\screensaver.log" -ErrorAction SilentlyContinue
           foreach ($f in Get-ChildItem settings-check -Filter *.jpg | Sort-Object Name) {
             $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($f.FullName))
             Write-Host "SHOT-BEGIN $($f.BaseName)"

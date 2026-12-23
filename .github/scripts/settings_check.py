@@ -1440,6 +1440,73 @@ def cpu_seconds(p):
     return (t.kernel + t.user) / 1e7
 
 
+def handles():
+    """Handles are pointers: ctypes would cut them."""
+    for f in (u32.CreateDesktopW, u32.OpenInputDesktop, u32.GetThreadDesktop):
+        f.restype = ctypes.c_void_p
+    for f in (u32.SwitchDesktop, u32.SetThreadDesktop, u32.CloseDesktop):
+        f.argtypes = [ctypes.c_void_p]
+    u32.GetUserObjectInformationW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p]
+
+
+def desktop_name(desk):
+    buf = ctypes.create_unicode_buffer(100)
+    u32.GetUserObjectInformationW(desk, 2, buf, 200, None)
+    return buf.value
+
+
+def on_desktop(desk, work):
+    """Runs `work` on a thread of its own that lives on `desk`."""
+    got = []
+
+    def run():
+        ok = u32.SetThreadDesktop(desk)
+        try:
+            got.append(work() if ok else Failed(f"no access to the desktop {desktop_name(desk)}"))
+        except Exception as e:  # noqa: BLE001 - raised again below
+            got.append(e)
+
+    t = threading.Thread(target=run)
+    t.start()
+    t.join(40)
+    expect(got, "nothing came back from the other desktop")
+    if isinstance(got[0], Exception):
+        raise got[0]
+    return got[0]
+
+
+def opened_by_windows():
+    """Windows opens the screen saver as it does after the idle time, on the
+    desktop it chooses."""
+    handles()
+    park()
+    u32.PostMessageW(window("Shell_TrayWnd") or window("Progman"), 0x0112, 0xF140, 0)
+    time.sleep(5)
+    desk = u32.OpenInputDesktop(0, False, 0x10000000)
+    expect(desk, "the desktop in front is not the user's")
+
+    def work():
+        expect(wait(lambda: visible(SAVER), 8), f"no screen saver on the desktop {desktop_name(desk)}")
+        time.sleep(1)
+        look("screensaver.enabled", "aberto pelo Windows", grab())
+        # A bumped desk is not someone coming back.
+        u32.mouse_event(0x0001, 2, 0, 0, 0)
+        time.sleep(1)
+        expect(visible(SAVER), "it closed with a nudge of the mouse")
+        u32.mouse_event(0x0001, 200, 200, 0, 0)
+        expect(wait(lambda: not window(SAVER), 5), "it did not close with the mouse")
+
+    try:
+        on_desktop(desk, work)
+    finally:
+        script = "Get-CimInstance Win32_Process -Filter \"Name='lunar-ui.exe'\" | ? { $_.CommandLine -match ' /s' } | % { Stop-Process -Id $_.ProcessId -Force }"
+        subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True)
+        name = desktop_name(desk)
+        time.sleep(2)
+        u32.CloseDesktop(desk)
+    return name
+
+
 @check("screensaver.enabled", screensaver__lock=False)
 def saver_on():
     before = windows_saver()
@@ -1448,22 +1515,10 @@ def saver_on():
     time.sleep(1)
     set_now = windows_saver()
     expect(set_now[1:] == ["1", "0", "300"], f"Windows has {set_now}")
-    # Windows opens it the way it does after the idle time.
-    park()
-    u32.PostMessageW(window("Shell_TrayWnd") or window("Progman"), 0x0112, 0xF140, 0)
-    opened = wait(lambda: visible(SAVER), 10)
-    if opened:
-        time.sleep(1.5)
-        look("screensaver.enabled", "aberto pelo Windows", grab())
-        # A bumped desk is not someone coming back.
-        u32.mouse_event(0x0001, 3, 0, 0, 0)
-        time.sleep(1)
-        expect(visible(SAVER), "it closed with a nudge of the mouse")
-        leave_saver(lambda: move(400, 400))
+    opened = opened_by_windows()
     choose("screensaver.enabled", False)
     expect(wait(lambda: windows_saver() == before, 8), f"{before} became {windows_saver()}")
-    how = "abriu pelo Windows e fechou com o mouse" if opened else "o Windows da nuvem não abre descansos"
-    return f"registrado no Windows e devolvido ao desligar; {how}"
+    return f"registrado no Windows e devolvido ao desligar; aberto pelo Windows na área {opened} e fechado com o mouse"
 
 
 @check("screensaver.style", **SAVER_ON)
@@ -1520,22 +1575,18 @@ def on_another_desktop():
     """The screen saver on a desktop apart, where Windows runs the ones that
     lock the PC: what it draws there."""
     name = "LunarCheck"
-    u32.CreateDesktopW.restype = u32.GetThreadDesktop.restype = ctypes.c_void_p
-    for f in (u32.SwitchDesktop, u32.SetThreadDesktop, u32.CloseDesktop, u32.GetThreadDesktop):
-        f.argtypes = [ctypes.c_void_p]
-    u32.GetThreadDesktop.argtypes = [wintypes.DWORD]
+    handles()
     home = u32.GetThreadDesktop(ctypes.windll.kernel32.GetCurrentThreadId())
     desk = u32.CreateDesktopW(name, None, None, 0, 0x10000000, None)
     expect(desk, "no other desktop could be made")
-    got = []
 
     def look_there():
-        u32.SetThreadDesktop(desk)
-        time.sleep(4)
-        got.append(bool(window(SAVER)))
-        got.append(grab())
+        expect(wait(lambda: visible(SAVER), 8), "it did not open on the other desktop")
+        time.sleep(1.5)
+        pic = grab()
         u32.PostMessageW(window(SAVER), 0x0100, 0x1B, 0)
         time.sleep(1.5)
+        return pic
 
     class Startup(ctypes.Structure):
         _fields_ = [("cb", wintypes.DWORD), ("r", ctypes.c_wchar_p), ("desktop", ctypes.c_wchar_p)]
@@ -1550,14 +1601,10 @@ def on_another_desktop():
             None, line, None, None, False, 0, None, None, ctypes.byref(start), ctypes.byref(info)
         )
         expect(ok, "the process did not start there")
-        t = threading.Thread(target=look_there)
-        t.start()
-        t.join(20)
+        return on_desktop(desk, look_there)
     finally:
         u32.SwitchDesktop(home)
         u32.CloseDesktop(desk)
-    expect(got and got[0], "it did not open on the other desktop")
-    return got[1]
 
 
 @check("screensaver.lock", screensaver__enabled=True)
