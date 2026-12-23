@@ -43,6 +43,7 @@ jobs:
         if: always()
         shell: pwsh
         run: |
+          Copy-Item "$env:LOCALAPPDATA\Lunar\logs" settings-check/logs -Recurse -ErrorAction SilentlyContinue
           if (Test-Path settings-check/results.md) { Get-Content settings-check/results.md | Tee-Object -Append $env:GITHUB_STEP_SUMMARY }
           Get-Content "$env:LOCALAPPDATA\Lunar\logs\ui.log" -Tail 200 -ErrorAction SilentlyContinue
           foreach ($f in Get-ChildItem settings-check -Filter *.jpg | Sort-Object Name) {
@@ -58,4 +59,3 @@ jobs:
           path: |
             settings-check
             !settings-check/edge
-            ~\AppData\Local\Lunar\logs

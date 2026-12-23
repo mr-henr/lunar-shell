@@ -231,6 +231,18 @@ def prepare(**more):
     time.sleep(1.2)
 
 
+def no_location_prompt():
+    """Windows asks about the location in a dialog over everything."""
+    path = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\location"
+    for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        for sub in (path, path + r"\NonPackaged"):
+            try:
+                with winreg.CreateKey(root, sub) as k:
+                    winreg.SetValueEx(k, "Value", 0, winreg.REG_SZ, "Deny")
+            except OSError as e:
+                print(f"location stays as it is: {e}")
+
+
 def start_app(exe):
     global PROC
     PROC = subprocess.Popen([str(exe), "--check", "7000"])
@@ -661,7 +673,6 @@ visual("topbar.background", [False, True], bar, 0.02)
 for part in ("left", "center", "right", "clock_with"):
 
     def order(name="topbar." + part):
-        first = len(value_of(config(), name) or [])
         pictures = [look(name, "antes", bar())]
         press(name, "add")
         time.sleep(0.6)
@@ -1493,6 +1504,7 @@ def learn_layout():
     time.sleep(0.8)
     grab(bounds(h)).save(OUT / "section-search.jpg", quality=88)
     found = {h[0] for h in read_map()[1]}
+    expect(i > 5, f"only {i} sections opened")
     expect("topbar.show_seconds" in found, f"searching found {found}")
     key("esc")
 
@@ -1530,6 +1542,8 @@ def main():
     CONFIG.write_text(tomli_w.dumps({"shell": {"language": "pt-BR"}}), "utf-8")
     ctypes.windll.shell32.ShellExecuteW(None, "open", "powershell", "-c (New-Object -ComObject Shell.Application).MinimizeAll()", None, 0)
     time.sleep(3)
+    no_location_prompt()
+    WIDGETS.write_text('[place]\nname = "São Paulo"\nlatitude = -23.55\nlongitude = -46.63\n', "utf-8")
     exe = Path(args.exe).resolve()
     start_app(exe)
     learn_layout()
