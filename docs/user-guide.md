@@ -236,6 +236,7 @@ The button on the right of the top bar.
 | Win + V | Clipboard history |
 | Win + R | Run a program, folder, document or website; Ctrl + Shift + Enter as administrator |
 | Win + X | Quick menu: Windows' tools, a terminal and the power options |
+| Right click on the desktop | Lunar's desktop menu: icon size and order, refresh, paste, new, settings. "More options" opens Windows' own |
 | Win + W | Widgets |
 | Win + P | Display mode |
 | Win + Esc | Turn Lunar on or off |

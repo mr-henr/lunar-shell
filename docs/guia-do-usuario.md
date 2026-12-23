@@ -245,6 +245,7 @@ O botão na direita da barra superior.
 | Win + V | Histórico da área de transferência |
 | Win + R | Executar um programa, pasta, documento ou site; Ctrl + Shift + Enter como administrador |
 | Win + X | Menu rápido: ferramentas do Windows, terminal e opções de energia |
+| Clique direito na área de trabalho | Menu do Lunar: tamanho e ordem dos ícones, atualizar, colar, novo, configurações. "Mais opções" abre o do Windows |
 | Win + W | Widgets |
 | Win + P | Modo das telas |
 | Win + Esc | Liga ou desliga o Lunar |

@@ -556,6 +556,8 @@ pub struct ShellConfig {
     /// Dragging a window to an edge and Win+arrows use Lunar's snapping
     /// instead of Windows' one.
     pub snap: bool,
+    /// A right click on the desktop opens Lunar's menu instead of Windows'.
+    pub desktop_menu: bool,
     /// Interface language: "auto", "en" or "pt-BR".
     pub language: LanguageSetting,
     /// Monitor for the dock, top bar and island: 0 is the primary one,
@@ -583,6 +585,7 @@ impl Default for ShellConfig {
             win_r: true,
             win_x: true,
             snap: true,
+            desktop_menu: true,
             language: LanguageSetting::Auto,
             display: 0,
             respect_do_not_disturb: true,

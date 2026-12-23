@@ -31,7 +31,7 @@ enum Command {
 const DESKTOP: &str = "shell:::{3080F90D-D7AD-11D9-BD98-0000947B0257}";
 
 /// Windows Terminal where it is installed, PowerShell otherwise.
-fn terminal() -> (&'static str, String) {
+pub fn terminal() -> (&'static str, String) {
     let alias =
         std::env::var_os("LOCALAPPDATA").map(|d| std::path::Path::new(&d).join(r"Microsoft\WindowsApps\wt.exe"));
     // The alias is a link of its own kind: only its own data can be read.

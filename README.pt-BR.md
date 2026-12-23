@@ -59,6 +59,7 @@ implementadas; veja o [roadmap](docs/roadmap.md).
 | Visão de tarefas no Win + Tab: janelas abertas e áreas de trabalho virtuais (ir, criar, fechar) | Implementado, a validar em hardware |
 | Encaixe de janelas arrastando até a borda ou com Win + setas, oferecendo as outras janelas para a parte vazia | Implementado, a validar em hardware |
 | Executar no Win + R (argumentos, pastas, endereços, como administrador, comandos já usados) e menu rápido no Win + X | Implementado, a validar em hardware |
+| Menu da área de trabalho: tamanho e ordem dos ícones, atualizar, colar, novos itens, configurações; o do Windows a um clique | Implementado, a validar em hardware |
 | Ilha dinâmica: o que está tocando em qualquer app, controles de mídia, volume e brilho (no lugar do indicador original do Windows 10) | Pronto |
 | Bateria do notebook como uma lua na barra superior: a parte iluminada é a carga, crescente na tomada e minguante na bateria, com avisos na ilha ao ligar ou tirar o carregador, com carga cheia e baixa | Pronto |
 | Modos de energia no menu da bateria: Alto desempenho, Performance, Equilibrado e Economia de energia, também em notebooks em que o Windows só tem o plano Equilibrado | Implementado, ainda sem teste em notebook |

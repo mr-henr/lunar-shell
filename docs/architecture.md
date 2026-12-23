@@ -512,6 +512,16 @@ which finds programs by name as Windows' own box does.
 `apps/lunar-ui/src/quick_menu.rs` is the Win+X menu: a table of links shown
 with `menu::show`. Both keys come from the keyboard hook like Win+V.
 
+## Desktop menu
+
+`shell_win::mouse_hook` is the only low-level mouse hook, on its own thread,
+shared by the converter's Ctrl+drag and the desktop's right clicks.
+`desktop_click` takes a right click on the desktop before Explorer sees it.
+The UI thread then asks accessibility what is under the pointer; on an icon
+the click is sent again, marked as Lunar's, and Explorer answers it. The menu
+(`apps/lunar-ui/src/desktop_menu.rs`) works through Explorer's own view of
+the desktop, `IFolderView2` (`shell_win::desktop_view`).
+
 ## Launcher
 
 ```text

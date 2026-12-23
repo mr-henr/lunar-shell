@@ -1831,6 +1831,73 @@ def snapping():
     return "arrastar até a borda e Win + setas encaixam; o Lunar oferece as outras janelas; desligado, fica o do Windows"
 
 
+@check("shell.desktop_menu")
+def desktop_menu():
+    left, top, right, _ = work_area()
+    empty = (right - 120, top + 200)
+    menu, native = lunar("Menu"), "#32768"
+
+    def right_click(at):
+        """Which menu a right click opens there."""
+        move(*at)
+        time.sleep(0.3)
+        u32.mouse_event(0x08, 0, 0, 0, 0)
+        u32.mouse_event(0x10, 0, 0, 0, 0)
+        wait(lambda: visible(menu) or visible(native), 4)
+        time.sleep(0.8)
+        return "Lunar" if visible(menu) else "Windows" if visible(native) else "none"
+
+    def choose_row(downs, inner):
+        """Opens a page of the menu and picks one of its rows (after "back")."""
+        for _ in range(downs):
+            key("down")
+        key("enter")
+        time.sleep(0.4)
+        for _ in range(inner + 1):
+            key("down")
+
+    copy_text("lunar")
+    desktop = Path(os.environ["USERPROFILE"]) / "Desktop"
+    before = set(desktop.iterdir())
+    choose("shell.desktop_menu", True)
+    got = {"empty": right_click(empty)}
+    look("shell.desktop_menu", "Lunar", whole())
+    # View, Sort by, Refresh and, with no files copied, New.
+    choose_row(4, 1)
+    look("shell.desktop_menu", "New", whole())
+    key("enter")
+    made = wait(lambda: set(desktop.iterdir()) - before, 5)
+    time.sleep(2)
+    look("shell.desktop_menu", "new folder", whole())
+    key("esc")
+    for path in made or ():
+        path.rmdir()
+    right_click(empty)
+    choose_row(1, 1)
+    look("shell.desktop_menu", "View", whole())
+    key("enter")
+    time.sleep(2)
+    look("shell.desktop_menu", "large icons", whole())
+    right_click(empty)
+    choose_row(1, 2)
+    key("enter")
+    time.sleep(1)
+    got["twice"] = right_click(empty) and right_click((empty[0] - 60, empty[1] + 90))
+    key("esc")
+    got["icon"] = right_click((left + 38, top + 40))
+    look("shell.desktop_menu", "on an icon", whole())
+    key("esc")
+    choose("shell.desktop_menu", False)
+    got["off"] = right_click(empty)
+    look("shell.desktop_menu", "Windows", whole())
+    key("esc")
+    settings_open()
+    choose("shell.desktop_menu", True)
+    expect(got == {"empty": "Lunar", "twice": "Lunar", "icon": "Windows", "off": "Windows"}, f"menus opened: {got}")
+    expect(made, "New > Folder made no folder")
+    return "o clique direito na área de trabalho abre o menu do Lunar; num ícone, e desligado, o do Windows"
+
+
 @check("shell.win_r")
 def win_r():
     panel = lunar("Launcher")

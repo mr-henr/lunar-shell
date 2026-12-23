@@ -4,7 +4,7 @@
 //! the switcher offers the other windows for the part still empty.
 
 use lunar_core::snap::{self, Area, Arrow, Step, Zone};
-use shell_win::monitors::{self, Monitor};
+use shell_win::monitors;
 use shell_win::snap as win;
 use shell_win::windows_list;
 use std::collections::HashMap;
@@ -89,13 +89,6 @@ fn pointer() -> (i32, i32) {
     (p.x, p.y)
 }
 
-fn monitor_at((x, y): (i32, i32)) -> Option<Monitor> {
-    monitors::list().into_iter().find(|m| {
-        let r = m.rect;
-        (r.left..r.right).contains(&x) && (r.top..r.bottom).contains(&y)
-    })
-}
-
 impl Snap {
     pub fn new(hwnd: HWND, comp: &Rc<Composition>, on: bool) -> Result<Self> {
         ui_kit::backdrop::enable(hwnd);
@@ -174,7 +167,7 @@ impl Snap {
     /// The same for the outline of a window that has not moved yet.
     fn outline_moved(drag: &Drag, now: (i32, i32)) -> bool {
         let Some((x, y)) = drag.outline_from else { return false };
-        let border = (BORDER * monitor_at((x, y)).map_or(1.0, |m| m.scale())) as i32;
+        let border = (BORDER * monitors::at(x, y).map_or(1.0, |m| m.scale())) as i32;
         let s = drag.start;
         let inside = x >= s.left + border && x < s.right - border && y >= s.top + border && y < s.bottom - border;
         (inside || drag.maximized) && ((now.0 - x).abs() > border || (now.1 - y).abs() > border)
@@ -185,7 +178,7 @@ impl Snap {
         if !(Self::moved(drag) || Self::outline_moved(drag, at)) {
             return None;
         }
-        let monitor = monitor_at(at)?;
+        let monitor = monitors::at(at.0, at.1)?;
         let zone = snap::under_pointer(at, area(monitor.work), (EDGE * monitor.scale()) as i32)?;
         win::can_snap(handle_of(drag.window), zone == Zone::Full).then_some((zone, area(monitor.work)))
     }
@@ -276,7 +269,9 @@ impl Snap {
         }
         let shown = win::visible_bounds(hwnd);
         let list = monitors::list();
-        let Some(monitor) = monitor_at(shown.center()).or_else(|| list.first().copied()) else { return };
+        let Some(monitor) = monitors::at(shown.center().0, shown.center().1).or_else(|| list.first().copied()) else {
+            return;
+        };
         let work = area(monitor.work);
         let zone = self.zone_of(hwnd, work);
         let before = win::normal_bounds(hwnd);

@@ -684,6 +684,10 @@ pub const SECTIONS: &[Section] = &[
                 .about(w("Off, Win + R opens Windows' own.", "Desligado, o Win + R abre o do Windows.")),
             toggle("shell.win_x", w("Lunar quick menu (Win + X)", "Menu rápido do Lunar (Win + X)"))
                 .about(w("Off, Win + X opens Windows' own.", "Desligado, o Win + X abre o do Windows.")),
+            toggle("shell.desktop_menu", w("Lunar desktop menu", "Menu da área de trabalho do Lunar")).about(w(
+                "A right click on the desktop. Windows' own stays one click away.",
+                "Clique direito na área de trabalho. O do Windows fica a um clique.",
+            )),
             integer("shell.display", w("Monitor", "Monitor"), 0.0, 6.0, 1.0).show(Show::Monitor).about(w(
                 "Which monitor shows the dock and the top bar.",
                 "Em qual monitor ficam a dock e a barra superior.",
@@ -931,6 +935,7 @@ mod tests {
         "shell.snap",
         "shell.win_r",
         "shell.win_x",
+        "shell.desktop_menu",
         "shell.display",
         "theme.follow_windows",
         "theme.solid",

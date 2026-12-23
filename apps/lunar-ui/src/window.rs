@@ -61,6 +61,9 @@ const CLASS_NOTICES: PCWSTR = w!("LunarShell.Notices");
 const CLASS_TRAY_PANEL: PCWSTR = w!("LunarShell.TrayIcons");
 const CLASS_STACK: PCWSTR = w!("LunarShell.Stack");
 const CLASS_SWITCHER: PCWSTR = w!("LunarShell.Switcher");
+/// A right click on the desktop; `wparam` counts the tries while a menu closes.
+const WM_DESKTOP_MENU: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 91;
+const MENU_RETRIES: usize = 20;
 const CLASS_SNAP: PCWSTR = w!("LunarShell.Snap");
 
 thread_local! {
@@ -508,6 +511,19 @@ impl App {
                     self.launcher.toggle();
                 } else if self.cfg.shell.win_key == WinKeyAction::Menu {
                     self.toggle_start();
+                }
+            }
+            WM_DESKTOP_MENU => {
+                let at = windows::Win32::Foundation::POINT {
+                    x: i32::from((lparam.0 & 0xFFFF) as u16 as i16),
+                    y: i32::from(((lparam.0 >> 16) & 0xFFFF) as u16 as i16),
+                };
+                let owner = d.hwnd();
+                self.start.hide();
+                self.widgets.hide();
+                self.launcher.hide();
+                if crate::desktop_menu::show(&self.comp, owner, at, resolve_lang(&self.cfg)) {
+                    self.settings.show(Some(self.dock.footprint()));
                 }
             }
             WM_APPBAR => d.on_appbar_notify(wparam.0 as u32, lparam),
@@ -1313,6 +1329,7 @@ impl App {
             self.wallpaper = start_wallpaper();
         }
         self.snap.set_enabled(cfg.shell.snap);
+        watch_desktop_clicks(cfg.shell.desktop_menu);
         self.launcher.apply_config(cfg.launcher.clone(), cfg.clipboard.clone(), lang);
         self.start.apply_config(cfg.start.clone(), lang);
         self.controls.set_lang(lang);
@@ -1386,6 +1403,7 @@ impl App {
         unsafe {
             let _ = DestroyWindow(self.switcher.hwnd());
         }
+        watch_desktop_clicks(false);
         self.snap.shutdown();
         unsafe {
             let _ = DestroyWindow(self.snap.hwnd());
@@ -1412,6 +1430,15 @@ impl App {
             let _ = DestroyWindow(self.start.hwnd());
         }
         self.dock.shutdown();
+    }
+}
+
+/// Takes right clicks on the desktop, or leaves them to Windows.
+fn watch_desktop_clicks(on: bool) {
+    if on {
+        shell_win::desktop_click::start(HWND(DOCK_HWND.with(|h| h.get()) as *mut _), WM_DESKTOP_MENU);
+    } else {
+        shell_win::desktop_click::stop();
     }
 }
 
@@ -1474,8 +1501,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     }
     // While the app is busy in a modal loop (a menu opened from the dock)
     // messages land here undelivered; the frame clock re-sends a lost tick.
-    if let Some(Some(result)) = with_app(|app| app.dispatch(hwnd, msg, wparam, lparam)) {
-        return result;
+    match with_app(|app| app.dispatch(hwnd, msg, wparam, lparam)) {
+        Some(Some(result)) => return result,
+        // The click closed a menu that is still going away: ask again.
+        None if msg == WM_DESKTOP_MENU && wparam.0 < MENU_RETRIES => {
+            let (target, tries) = (hwnd.0 as isize, wparam.0 + 1);
+            std::thread::spawn(move || unsafe {
+                std::thread::sleep(std::time::Duration::from_millis(30));
+                let _ = PostMessageW(Some(HWND(target as *mut _)), WM_DESKTOP_MENU, WPARAM(tries), lparam);
+            });
+            return LRESULT(0);
+        }
+        _ => {}
     }
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
 }
@@ -1602,6 +1639,8 @@ pub fn run() -> Result<i32> {
     let snap = Snap::new(snap_hwnd, &comp, cfg.shell.snap)?;
     // Inside a menu the app is busy and would miss the key.
     shell_win::keyboard::set_ready(|| APP.with(|a| a.try_borrow_mut().is_ok()));
+
+    watch_desktop_clicks(cfg.shell.desktop_menu);
 
     let app = App {
         comp,

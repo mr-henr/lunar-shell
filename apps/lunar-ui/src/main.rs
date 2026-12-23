@@ -18,6 +18,8 @@ mod canvas;
 #[cfg(windows)]
 mod control;
 #[cfg(windows)]
+mod desktop_menu;
+#[cfg(windows)]
 mod diagnostics;
 #[cfg(windows)]
 mod dock;
