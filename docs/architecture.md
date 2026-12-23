@@ -441,10 +441,13 @@ compositor key-frame animations, so a playing track costs no CPU in Lunar.
   menu of the bar's moon offers four modes. Each one is a *route* in Windows:
   a power plan (`PowerSetActiveScheme`) or, when the PC does not list that
   plan, a position of the power slider over Balanced. Modern Standby laptops
-  allow only Balanced, so there the four modes are Best performance, Better
-  performance, no overlay and Better battery. Where Windows has the High
+  allow only Balanced and plans copied from it, so there High performance,
+  Balanced and Power saver are Best performance, no overlay and Better
+  battery. Better performance is empty on many of them, so Performance is a
+  plan of Lunar's own: a copy of Balanced, made on the first pick, whose
+  processor energy preference is halfway to Best performance. Where Windows has the High
   performance and Power saver plans, those are used and Performance is Best
-  performance over Balanced. Lunar never creates or deletes plans. The
+  performance over Balanced. No other plan is created, changed or deleted. The
   slider's functions (`PowerSetActiveOverlayScheme`,
   `PowerGetEffectiveOverlayScheme`) are not in the SDK: they are looked up at
   run time, and modes that need them are left out when missing. Windows keeps

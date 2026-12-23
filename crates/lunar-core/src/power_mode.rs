@@ -6,7 +6,9 @@
 //! mode* of the slider in its own battery menu. Many laptops list only the
 //! Balanced plan, and those with Modern Standby cannot have another, so a
 //! mode whose plan is missing uses the matching power mode over Balanced.
-//! No plan is ever created, changed or deleted.
+//! Between Balanced and High performance many of them have nothing, so
+//! Performance is then a plan of Lunar's own, a copy of Balanced made the
+//! first time it is picked. No other plan is created, changed or deleted.
 
 use crate::i18n::Lang;
 
@@ -14,6 +16,23 @@ use crate::i18n::Lang;
 pub const PLAN_HIGH: u128 = 0x8c5e7fda_e8bf_4a96_9a85_a6e23a8c635c;
 pub const PLAN_BALANCED: u128 = 0x381b4222_f694_41f0_9685_ff5bb260df2e;
 pub const PLAN_SAVER: u128 = 0xa1841308_3541_4fab_bc81_f71556f20b4a;
+
+/// Lunar's Performance plan.
+pub const PLAN_LUNAR: u128 = 0x4c554e41_5250_4552_8a11_9d3c5e0b7f21;
+pub const PLAN_LUNAR_NAME: &str = "Performance (Lunar)";
+
+/// Windows' own plans and Lunar's: none of them is listed by name.
+const KNOWN: [u128; 3] = [PLAN_HIGH, PLAN_SAVER, PLAN_LUNAR];
+
+/// How much the processor prefers saving energy (0 to 100, lower is faster)
+/// in Lunar's plan: halfway from `balanced` to `best`, the value of Windows'
+/// Best performance, or an eighth below Balanced where that is no faster.
+pub fn preference(balanced: u32, best: Option<u32>) -> u32 {
+    match best {
+        Some(best) if best + 1 < balanced => (balanced + best) / 2,
+        _ => balanced - balanced / 8,
+    }
+}
 
 /// The positions of Windows' power mode slider.
 pub const SLIDER_BEST: u128 = 0xded574b5_45a0_4f42_8737_46345c09c238;
@@ -127,14 +146,15 @@ impl Power {
 
     /// The plan the slider works over: Balanced, or the PC maker's plan
     /// where Balanced was taken away.
-    fn base(&self) -> Option<u128> {
+    pub fn base(&self) -> Option<u128> {
         if self.has(PLAN_BALANCED) {
             return Some(PLAN_BALANCED);
         }
-        self.plans.iter().map(|p| p.id).find(|id| ![PLAN_HIGH, PLAN_SAVER].contains(id))
+        self.plans.iter().map(|p| p.id).find(|id| !KNOWN.contains(id))
     }
 
     /// How to get `mode` on this PC; `None` when Windows cannot do it here.
+    /// Lunar's plan may be asked for before it exists.
     pub fn route(&self, mode: Mode) -> Option<Route> {
         let plan = |id: u128| self.has(id).then_some(Route { plan: id, slider: None });
         let over_base = |position: u128| {
@@ -144,8 +164,10 @@ impl Power {
         match mode {
             Mode::High => plan(PLAN_HIGH).or_else(|| over_base(SLIDER_BEST)),
             // One step below High performance, whichever that is here.
-            Mode::Performance if self.has(PLAN_HIGH) => over_base(SLIDER_BEST),
-            Mode::Performance => over_base(SLIDER_BETTER),
+            Mode::Performance if self.has(PLAN_HIGH) && self.slider.is_some() => over_base(SLIDER_BEST),
+            Mode::Performance => {
+                self.base().map(|_| Route { plan: PLAN_LUNAR, slider: self.slider.map(|_| SLIDER_NONE) })
+            }
             Mode::Balanced => Some(Route { plan: self.base()?, slider: self.slider.map(|_| SLIDER_NONE) }),
             Mode::Saver => plan(PLAN_SAVER).or_else(|| over_base(SLIDER_SAVER)),
         }
@@ -156,10 +178,11 @@ impl Power {
         match self.active {
             PLAN_HIGH => Some(Mode::High),
             PLAN_SAVER => Some(Mode::Saver),
-            id if Some(id) == self.base() => Some(match self.slider {
+            id if id == PLAN_LUNAR || Some(id) == self.base() => Some(match self.slider {
                 Some(SLIDER_BEST) if !self.has(PLAN_HIGH) => Mode::High,
                 Some(SLIDER_BEST | SLIDER_BETTER) => Mode::Performance,
                 Some(SLIDER_SAVER) => Mode::Saver,
+                _ if id == PLAN_LUNAR => Mode::Performance,
                 _ => Mode::Balanced,
             }),
             _ => None,
@@ -174,7 +197,7 @@ impl Power {
     /// Plans that are none of the four modes, such as a PC maker's.
     pub fn others(&self) -> Vec<&Plan> {
         let base = self.base();
-        self.plans.iter().filter(|p| ![PLAN_HIGH, PLAN_SAVER].contains(&p.id) && Some(p.id) != base).collect()
+        self.plans.iter().filter(|p| !KNOWN.contains(&p.id) && Some(p.id) != base).collect()
     }
 }
 
@@ -191,6 +214,10 @@ mod tests {
     /// The state after Windows applies `mode`.
     fn after(mut p: Power, mode: Mode) -> Power {
         let route = p.route(mode).unwrap();
+        if !p.has(route.plan) {
+            assert_eq!(route.plan, PLAN_LUNAR);
+            p.plans.push(Plan { id: PLAN_LUNAR, name: PLAN_LUNAR_NAME.into() });
+        }
         p.active = route.plan;
         p.slider = route.slider.or(p.slider);
         p
@@ -208,11 +235,32 @@ mod tests {
     }
 
     #[test]
-    fn a_pc_with_only_balanced_uses_the_slider() {
+    fn a_pc_with_only_balanced_has_all_four() {
         let p = power(&[PLAN_BALANCED], PLAN_BALANCED, Some(SLIDER_NONE));
         assert_eq!(p.modes(), Mode::ALL);
-        let sliders = Mode::ALL.map(|m| p.route(m).unwrap().slider.unwrap());
-        assert_eq!(sliders, [SLIDER_BEST, SLIDER_BETTER, SLIDER_NONE, SLIDER_SAVER]);
+        let routes = Mode::ALL.map(|m| p.route(m).unwrap()).map(|r| (r.plan, r.slider.unwrap()));
+        let expected = [
+            (PLAN_BALANCED, SLIDER_BEST),
+            (PLAN_LUNAR, SLIDER_NONE),
+            (PLAN_BALANCED, SLIDER_NONE),
+            (PLAN_BALANCED, SLIDER_SAVER),
+        ];
+        assert_eq!(routes, expected);
+    }
+
+    #[test]
+    fn lunars_plan_is_a_step_between_balanced_and_best() {
+        // Read on an HP 250 G8, plugged in and on battery.
+        assert_eq!(preference(33, Some(25)), 29);
+        assert_eq!(preference(50, Some(33)), 41);
+        assert_eq!(preference(50, None), 44);
+        assert_eq!(preference(33, Some(33)), 29);
+        assert_eq!(preference(0, Some(0)), 0);
+        // It is not offered as one more plan, nor taken for Balanced.
+        let p = power(&[PLAN_LUNAR, PLAN_BALANCED], PLAN_LUNAR, Some(SLIDER_NONE));
+        assert_eq!(p.mode(), Some(Mode::Performance));
+        assert!(p.others().is_empty());
+        assert_eq!(power(&[PLAN_LUNAR, MAKER], MAKER, None).mode(), Some(Mode::Balanced));
     }
 
     #[test]
@@ -235,11 +283,12 @@ mod tests {
     }
 
     #[test]
-    fn without_the_slider_only_real_plans_are_offered() {
+    fn without_the_slider_only_plans_are_used() {
         let p = power(&CLASSIC, PLAN_BALANCED, None);
-        assert_eq!(p.modes(), [Mode::High, Mode::Balanced, Mode::Saver]);
+        assert_eq!(p.modes(), Mode::ALL);
+        assert_eq!(p.route(Mode::Performance), Some(Route { plan: PLAN_LUNAR, slider: None }));
         assert_eq!(p.route(Mode::Balanced), Some(Route { plan: PLAN_BALANCED, slider: None }));
-        assert_eq!(power(&[PLAN_BALANCED], PLAN_BALANCED, None).modes(), [Mode::Balanced]);
+        assert_eq!(power(&[PLAN_BALANCED], PLAN_BALANCED, None).modes(), [Mode::Performance, Mode::Balanced]);
         assert!(Power::default().modes().is_empty());
     }
 
