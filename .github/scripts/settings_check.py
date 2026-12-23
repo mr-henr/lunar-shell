@@ -20,6 +20,7 @@ import sys
 import time
 import tomllib
 import traceback
+import uuid
 import winreg
 from ctypes import wintypes
 from pathlib import Path
@@ -974,37 +975,60 @@ def windows_indicator():
     return None, False
 
 
+def show_windows_indicator():
+    """Asks Explorer to show its volume indicator, as a volume key does on a
+    PC with a sound device (the runners have none)."""
+
+    def guid(text):
+        return (ctypes.c_byte * 16).from_buffer_copy(uuid.UUID(text).bytes_le)
+
+    def call(this, index, *args):
+        table = ctypes.cast(this, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+        kinds = [ctypes.c_void_p] + [type(a) if isinstance(a, ctypes._SimpleCData) else ctypes.c_void_p for a in args]
+        return ctypes.WINFUNCTYPE(ctypes.c_long, *kinds)(table[index])(this, *args)
+
+    ole = ctypes.OleDLL("ole32")
+    ole.CoInitialize(None)
+    shell, flyouts = ctypes.c_void_p(), ctypes.c_void_p()
+    immersive_shell = guid("c2f03a33-21f5-47fa-b4bb-156362a2f239")
+    service_provider = guid("6d5140c1-7436-11ce-8034-00aa006009fa")
+    flyout_display = guid("41f9d2fb-7834-4ab6-8b1b-73e74064b465")
+    ole.CoCreateInstance(immersive_shell, None, 4, service_provider, ctypes.byref(shell))
+    ref = ctypes.byref
+    got = call(shell, 3, ref(flyout_display), ref(flyout_display), ref(flyouts))  # QueryService
+    if got == 0:
+        got = call(flyouts, 3, ctypes.c_int(0), ctypes.c_uint(0))  # The volume.
+        call(flyouts, 2)
+    call(shell, 2)
+    expect(got == 0, f"Explorer did not take the request: {got & 0xFFFFFFFF:#x}")
+
+
 @check("island.show_volume")
 def levels():
-    def press(label):
-        """Presses the volume keys: how much the island changed, and in how
-        many looks Windows' indicator was on the screen."""
+    if sys.getwindowsversion().build >= 22620:
+        for v in (False, True):
+            choose("island.show_volume", v)
+        raise NotHere("o indicador original só é escondido no Windows 10")
+
+    def seen(label):
+        """In how many of 20 looks Windows' indicator was on the screen."""
+        show_windows_indicator()
+        count = 0
+        for i in range(20):
+            count += windows_indicator()[1]
+            if i == 5:
+                look("island.show_volume", label, grab((0, 0, 500, 300)))
+            time.sleep(0.1)
         time.sleep(4)
-        before = island()
-        most, best, seen = 0.0, before, 0
-        for code in (0xAE, 0xAF):  # Volume down, volume up.
-            u32.keybd_event(code, 0, 0, 0)
-            u32.keybd_event(code, 0, 2, 0)
-            for _ in range(8):
-                if windows_indicator()[1]:
-                    seen += 1
-                    if seen == 3:
-                        look("island.show_volume", f"{label}-windows", grab((0, 0, 700, 320)))
-                now = island()
-                if (share := changed(before, now)) > most:
-                    most, best = share, now
-                time.sleep(0.1)
-        look("island.show_volume", label, best)
-        return round(most, 4), seen
+        return count
 
     got = {}
     for on in (False, True, False, True):
         choose("island.show_volume", on)
-        got.setdefault(on, []).append(press(str(on)))
-    if windows_indicator()[0] is None:
-        raise NotHere(f"este Windows não criou o indicador do Windows 10: {got}")
-    expect(all(seen > 0 for _, seen in got[False]), f"Windows' indicator shows with the option off: {got}")
-    expect(all(seen == 0 for _, seen in got[True]), f"Windows' indicator stays hidden with it on: {got}")
+        time.sleep(1)
+        got.setdefault(on, []).append(seen(str(on)))
+    expect(all(got[False]), f"Windows' indicator shows with the option off: {got}")
+    expect(not any(got[True]), f"Windows' indicator stays hidden with it on: {got}")
     return f"o indicador do Windows some com a opção ligada e volta sem ela: {got}"
 
 
