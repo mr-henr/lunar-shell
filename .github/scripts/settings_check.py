@@ -2072,6 +2072,8 @@ def main():
                 detail, status = f"{type(e).__name__}: {e}", "failed"
             if status != "failed":
                 break
+            if attempt == 1:
+                print(f"{name}: first attempt: {detail}", flush=True)
         sheet(name)
         RESULTS[name] = {"status": status, "detail": detail, "attempts": attempt}
         print(f"{status:7} {name:34} {detail} [{time.time() - began:.0f} s]", flush=True)
