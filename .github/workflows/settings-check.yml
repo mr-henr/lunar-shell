@@ -30,8 +30,9 @@ jobs:
           - { part: look, only: "theme.,start." }
           - { part: dock, only: "dock." }
           - { part: bar, only: "topbar.,island." }
-          # The Windows 10 desktop, whose tray Lunar reads.
-          - { part: tray, only: "topbar.tray", os: windows-2022 }
+          # The Windows 10 desktop, whose tray Lunar reads and whose volume
+          # indicator it hides.
+          - { part: tray, only: "topbar.tray,island.show_volume", os: windows-2022 }
           - { part: rest, only: "shell.,launcher.,clipboard.,wallpaper.,widgets.,converter." }
     steps:
       - uses: actions/checkout@v4

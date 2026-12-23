@@ -2,16 +2,17 @@
 //! (`WmiMonitorBrightness`); external monitors through DDC/CI. Calls are
 //! slow (tens of milliseconds): use a worker thread with COM initialized.
 
-use windows::core::{w, BSTR};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use windows::core::{w, Interface, BSTR};
 use windows::Win32::Devices::Display::{
     DestroyPhysicalMonitors, GetMonitorBrightness, GetNumberOfPhysicalMonitorsFromHMONITOR,
     GetPhysicalMonitorsFromHMONITOR, SetMonitorBrightness, PHYSICAL_MONITOR,
 };
-use windows::Win32::Foundation::{LPARAM, RECT};
+use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR};
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoSetProxyBlanket, CLSCTX_INPROC_SERVER, EOAC_NONE, RPC_C_AUTHN_LEVEL_CALL,
-    RPC_C_IMP_LEVEL_IMPERSONATE,
+    CoCreateInstance, CoInitializeEx, CoSetProxyBlanket, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, EOAC_NONE,
+    RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE,
 };
 use windows::Win32::System::Rpc::{RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE};
 use windows::Win32::System::Variant::{VARIANT, VT_BSTR, VT_I2, VT_I4, VT_INT, VT_UI1, VT_UI4, VT_UINT};
@@ -19,6 +20,7 @@ use windows::Win32::System::Wmi::{
     IEnumWbemClassObject, IWbemClassObject, IWbemLocator, IWbemServices, WbemLocator, WBEM_FLAG_FORWARD_ONLY,
     WBEM_FLAG_RETURN_IMMEDIATELY, WBEM_GENERIC_FLAG_TYPE, WBEM_INFINITE,
 };
+use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 use windows_core::BOOL;
 
 /// Current brightness in percent, from the laptop panel or the first
@@ -43,12 +45,18 @@ fn wmi() -> Option<IWbemServices> {
         locator.ConnectServer(&BSTR::from("ROOT\\WMI"), &BSTR::new(), &BSTR::new(), &BSTR::new(), 0, &BSTR::new(), None)
     }
     .ok()?;
-    // Without this the proxy only identifies the caller, and WMI refuses to
-    // read the panel's brightness for a process that never called
-    // CoInitializeSecurity (as Lunar does not).
+    secure(&svc)?;
+    Some(svc)
+}
+
+/// Lets WMI act for the caller. Without this the proxy only identifies it,
+/// and WMI refuses to read the panel's brightness for a process that never
+/// called CoInitializeSecurity (as Lunar does not).
+fn secure(proxy: &impl Interface) -> Option<()> {
+    let proxy: windows::core::IUnknown = proxy.cast().ok()?;
     unsafe {
         CoSetProxyBlanket(
-            &svc,
+            &proxy,
             RPC_C_AUTHN_WINNT,
             RPC_C_AUTHZ_NONE,
             None,
@@ -58,8 +66,7 @@ fn wmi() -> Option<IWbemServices> {
             EOAC_NONE,
         )
     }
-    .ok()?;
-    Some(svc)
+    .ok()
 }
 
 fn first(svc: &IWbemServices, query: &str) -> Option<IWbemClassObject> {
@@ -112,6 +119,72 @@ fn wmi_set(percent: u32) -> bool {
         Some(())
     })()
     .is_some()
+}
+
+/// The window [`watch`] posts to; 0 for none.
+static WATCHER: AtomicIsize = AtomicIsize::new(0);
+static WATCHING: AtomicBool = AtomicBool::new(false);
+
+/// Posts `msg` to `hwnd` whenever the laptop panel's brightness changes, by
+/// its keys or by any app: `wparam` is the new level in percent. PCs without
+/// such a panel post nothing.
+///
+/// WMI pushes the changes to a thread that sleeps in between. It stays for
+/// the life of the process; [`stop_watching`] only silences it.
+pub fn watch(hwnd: HWND, msg: u32) {
+    WATCHER.store(hwnd.0 as isize, Ordering::Relaxed);
+    if WATCHING.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    std::thread::spawn(move || {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        if wmi_get().is_none() {
+            return;
+        }
+        // The WMI service can restart: subscribe again, a few times.
+        for _ in 0..WATCH_ATTEMPTS {
+            if follow(msg).is_none() {
+                log::warn!("brightness: could not follow its changes");
+            }
+            std::thread::sleep(WATCH_RETRY);
+        }
+    });
+}
+
+/// Stops the messages of [`watch`].
+pub fn stop_watching() {
+    WATCHER.store(0, Ordering::Relaxed);
+}
+
+const WATCH_ATTEMPTS: u32 = 5;
+const WATCH_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Passes changes on until the subscription ends; `None` if it never began.
+fn follow(msg: u32) -> Option<()> {
+    let svc = wmi()?;
+    let flags = WBEM_GENERIC_FLAG_TYPE(WBEM_FLAG_FORWARD_ONLY.0 | WBEM_FLAG_RETURN_IMMEDIATELY.0);
+    let query = BSTR::from("SELECT * FROM WmiMonitorBrightnessEvent");
+    let events = unsafe { svc.ExecNotificationQuery(&BSTR::from("WQL"), &query, flags, None) }.ok()?;
+    secure(&events)?;
+    log::info!("brightness: following its changes");
+    loop {
+        let mut out = [None];
+        let mut n = 0;
+        let _ = unsafe { events.Next(WBEM_INFINITE, &mut out, &mut n) };
+        let Some(event) = out[0].take() else { return Some(()) };
+        let mut value = VARIANT::default();
+        if unsafe { event.Get(w!("Brightness"), 0, &mut value, None, None) }.is_err() {
+            continue;
+        }
+        let hwnd = WATCHER.load(Ordering::Relaxed);
+        if let Some(percent) = variant_u32(&value).filter(|_| hwnd != 0) {
+            unsafe {
+                let _ = PostMessageW(Some(HWND(hwnd as *mut _)), msg, WPARAM(percent as usize), LPARAM(0));
+            }
+        }
+    }
 }
 
 fn variant_u32(v: &VARIANT) -> Option<u32> {

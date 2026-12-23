@@ -266,7 +266,7 @@ activities come back afterwards.
 | `enabled` | bool | `true` | | Show the island |
 | `show_media` | bool | `true` | | Follow the current media session |
 | `media_place` | string | `"both"` | `bar`, `widgets`, `both` | Where what is playing shows: the island on the top bar, the widgets panel's Music widget, or both. While editing the panel, Music widgets always show so they can be moved or removed |
-| `show_volume` | bool | `true` | | Show the volume level when it changes |
+| `show_volume` | bool | `true` | | Show the volume and a laptop screen's brightness when they change, also over full-screen apps. While on, Windows 10's own indicator stays hidden; it comes back when this is off or Lunar exits. From Windows 11 22H2 on, Windows' indicator still shows |
 | `show_battery` | bool | `true` | | Show the battery for 4 seconds when the charger goes in or out, at 100%, and at 20% and 10%. A click on it opens Windows' power settings |
 | `tint` | string | `"#000000"` | `#RRGGBB` | Plate color |
 | `tint_opacity` | number | `0.86` | 0 to 1 | Plate opacity over the blur |

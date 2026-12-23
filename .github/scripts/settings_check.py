@@ -20,6 +20,7 @@ import sys
 import time
 import tomllib
 import traceback
+import uuid
 import winreg
 from ctypes import wintypes
 from pathlib import Path
@@ -703,7 +704,7 @@ def topbar():
 
 
 visual("topbar.background", [False, True], bar, 0.02)
-for part in ("left", "center", "right", "clock_with"):
+for part in ("left", "center", "right", "clock_with", "tray_items"):
 
     def order(name="topbar." + part):
         pictures = [look(name, "antes", bar())]
@@ -919,6 +920,7 @@ def lyrics():
 
 
 CHECKS["island.lyrics"] = (with_player(lyrics), {})
+needs_pc("island.show_battery", "precisa de um notebook com bateria", [False, True])
 
 
 def toast():
@@ -959,6 +961,87 @@ def notifications():
         got[on] = toast_seen("island.show_notifications", str(on))
     expect(got[True] > 0.01 and got[False] < 0.005, f"island changes with a notification: {got}")
     return "a notificação de outro app aparece na ilha só com a opção ligada"
+
+
+def windows_indicator():
+    """Windows 10's own volume and brightness indicator: (window, on screen)."""
+    u32.FindWindowExW.restype = wintypes.HWND
+    u32.FindWindowExW.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
+    host = None
+    while host := u32.FindWindowExW(None, host, "NativeHWNDHost", None):
+        if u32.FindWindowExW(host, None, "DirectUIHWND", None):
+            h = wintypes.HWND(host)
+            return host, bool(u32.IsWindowVisible(h)) and not u32.IsIconic(h)
+    return None, False
+
+
+def show_windows_indicator():
+    """Asks Explorer to show its volume indicator, as a volume key does on a
+    PC with a sound device (the runners have none)."""
+
+    def guid(text):
+        return (ctypes.c_byte * 16).from_buffer_copy(uuid.UUID(text).bytes_le)
+
+    def call(this, index, *args):
+        table = ctypes.cast(this, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+        kinds = [ctypes.c_void_p] + [type(a) if isinstance(a, ctypes._SimpleCData) else ctypes.c_void_p for a in args]
+        return ctypes.WINFUNCTYPE(ctypes.c_long, *kinds)(table[index])(this, *args)
+
+    ole = ctypes.OleDLL("ole32")
+    ole.CoInitialize(None)
+    shell, flyouts = ctypes.c_void_p(), ctypes.c_void_p()
+    immersive_shell = guid("c2f03a33-21f5-47fa-b4bb-156362a2f239")
+    service_provider = guid("6d5140c1-7436-11ce-8034-00aa006009fa")
+    flyout_display = guid("41f9d2fb-7834-4ab6-8b1b-73e74064b465")
+    ole.CoCreateInstance(immersive_shell, None, 4, service_provider, ctypes.byref(shell))
+    ref, got = ctypes.byref, -1
+    asked = call(shell, 3, ref(flyout_display), ref(flyout_display), ref(flyouts))  # QueryService
+    if asked == 0:
+        for kind in range(4):  # The volume first; without sound it is refused.
+            got = call(flyouts, 3, ctypes.c_int(kind), ctypes.c_uint(0))
+            if got == 0:
+                break
+        call(flyouts, 2)
+    call(shell, 2)
+    if got == 0:
+        return f"flyout {kind}"
+    # Refused: show the window with the call Explorer itself uses.
+    host, _ = windows_indicator()
+    expect(host, f"no indicator window ({asked & 0xFFFFFFFF:#x}, {got & 0xFFFFFFFF:#x})")
+    u32.ShowWindow(wintypes.HWND(host), 8)
+    return f"ShowWindow ({asked & 0xFFFFFFFF:#x}, {got & 0xFFFFFFFF:#x})"
+
+
+@check("island.show_volume")
+def levels():
+    if sys.getwindowsversion().build >= 22620:
+        for v in (False, True):
+            choose("island.show_volume", v)
+        raise NotHere("o indicador original só é escondido no Windows 10")
+
+    def seen(label):
+        """In how many of 20 looks Windows' indicator was on the screen."""
+        how.add(show_windows_indicator())
+        count = 0
+        for i in range(20):
+            count += windows_indicator()[1]
+            if i == 5:
+                look("island.show_volume", label, grab((0, 0, 500, 300)))
+            time.sleep(0.1)
+        time.sleep(4)
+        host, on_screen = windows_indicator()
+        if on_screen:  # Shown by this check: Explorer will not hide it.
+            u32.ShowWindow(wintypes.HWND(host), 0)
+        return count
+
+    how, got = set(), {}
+    for on in (False, True, False, True):
+        choose("island.show_volume", on)
+        time.sleep(1)
+        got.setdefault(on, []).append(seen(str(on)))
+    expect(all(got[False]), f"Windows' indicator shows with the option off: {got}, {how}")
+    expect(not any(got[True]), f"Windows' indicator stays hidden with it on: {got}, {how}")
+    return f"o indicador do Windows some com a opção ligada e volta sem ela: {got}, {how}"
 
 
 @check("island.replace_banners")

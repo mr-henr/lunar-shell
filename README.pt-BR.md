@@ -55,7 +55,7 @@ implementadas; veja o [roadmap](docs/roadmap.md).
 | Relógio do seu jeito: dia da semana, dia, mês, ano, por extenso ou abreviado, 12 ou 24 horas, segundos ou um formato próprio; o que está tocando na barra superior, nos widgets ou nos dois | Implementado |
 | Menu Iniciar do Lunar (opcional, na tecla Windows e no botão da dock), visual Órbita, Fases ou Bismuth, com cor de vidro própria: coleções que você cria, nomeia, colore, organiza arrastando e compacta, foto de perfil, todos os apps por letra, arquivos recentes, a lua do dia, bloquear e energia | Implementado |
 | Launcher na tecla Windows: apps, ferramentas do Windows (Gerenciamento de Disco, Gerenciador de Dispositivos, Serviços…), configurações, pastas, arquivos, arquivos recentes, calculadora, pesquisa na web, filtros por tipo e exclusões; atalho extra opcional | Pronto |
-| Ilha dinâmica: o que está tocando em qualquer app, controles de mídia, volume | Pronto |
+| Ilha dinâmica: o que está tocando em qualquer app, controles de mídia, volume e brilho (no lugar do indicador original do Windows 10) | Pronto |
 | Bateria do notebook como uma lua na barra superior: a parte iluminada é a carga, crescente na tomada e minguante na bateria, com avisos na ilha ao ligar ou tirar o carregador, com carga cheia e baixa | Pronto |
 | Modos de energia no menu da bateria: Alto desempenho, Performance, Equilibrado e Economia de energia, também em notebooks em que o Windows só tem o plano Equilibrado | Implementado, ainda sem teste em notebook |
 | Atividades na ilha: prateleira de arquivos (solte arquivos na barra e arraste-os depois), cronômetro, próximo lembrete | Pronto |
