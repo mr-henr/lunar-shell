@@ -22,6 +22,7 @@ pub mod lyrics;
 pub mod moon;
 pub mod notices;
 pub mod plate;
+pub mod programs;
 pub mod reminders;
 pub mod settings;
 pub mod shelf;
