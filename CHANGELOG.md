@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- With the clock in the center of the top bar, the island goes around it: the clock no longer moves when music plays. A ring shows how much has played, the song's name shows for 4 seconds when it changes, the volume, brightness and battery use the same ring for a moment, and the media card and notifications open below the bar. Settings > Island keeps the name always in sight (`[island] names_always`) or goes back to the clock beside the island (`around_clock = false`).
 - The sun beside the brightness slider in the control center is eclipsed as the screen dims: whole at 100%, a crescent on the way down and a ring of light at 0.
 - The widgets open in a wide panel in the middle of the screen, below the top bar, with the tabs Today, Agenda, Focus, My PC and Media (`[widgets] central`). The clock is highlighted while it is open. The narrow panel at the side stays available in Settings > Widgets and converter, and in the panel's edit mode.
 - The first time, the widgets panel asks what you want to see (your day, work and study, the PC, music and photos) and sets up the tabs. A panel you had already arranged can stay as it is, or be kept in a tab of its own.

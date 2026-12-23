@@ -6,6 +6,7 @@ pub mod battery;
 pub mod bluetooth;
 pub mod calc;
 pub mod clipboard;
+pub mod clock_pill;
 pub mod config;
 pub mod convert;
 pub mod desktops;

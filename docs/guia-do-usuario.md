@@ -115,6 +115,12 @@ A pílula no centro da barra.
   o volume. O alfinete no canto mantém o cartão aberto, e outro
   clique solta. Letras sem sincronização acompanham a música de forma
   aproximada: role a roda sobre elas para ajustar.
+- **Ao redor do relógio:** com o relógio no centro da barra, a ilha dá a
+  volta nele e o relógio não sai do lugar. O anel mostra quanto da música
+  já tocou, e o nome aparece por 4 segundos quando a música troca. Passe
+  o mouse em um dos lados para o cartão, que abre embaixo da barra. Em
+  Configurações > Ilha, deixe o nome sempre à vista ou volte ao relógio
+  ao lado da ilha.
 - **Volume e brilho:** as teclas mostram o nível na ilha, também sobre
   apps em tela cheia. No Windows 10, substituem o indicador original.
 - **Notificações:** chegam na ilha. O **×** no canto dispensa sem abrir

@@ -452,6 +452,19 @@ pub const SECTIONS: &[Section] = &[
                     "Shows the lyrics of the song playing, when LRCLIB has them.",
                     "Mostra a letra da música tocando, quando o LRCLIB tem.",
                 )),
+            heading(w("Clock in the middle of the bar", "Relógio no meio da barra")),
+            toggle("island.around_clock", w("Island around the clock", "Ilha ao redor do relógio"))
+                .needs(&[("island.enabled", "true")])
+                .about(w(
+                    "The clock stays centered and a ring shows how much has played.",
+                    "O relógio fica no centro e um anel mostra quanto já tocou.",
+                )),
+            toggle("island.names_always", w("Song name always in sight", "Nome da música sempre à vista"))
+                .needs(&[("island.enabled", "true"), ("island.show_media", "true"), ("island.around_clock", "true")])
+                .about(w(
+                    "Off: it shows for a moment when the song changes.",
+                    "Desligado: aparece por um instante ao trocar de música.",
+                )),
             heading(w("Levels", "Níveis")),
             toggle("island.show_volume", w("Volume and brightness", "Volume e brilho"))
                 .needs(&[("island.enabled", "true")])
@@ -991,6 +1004,8 @@ mod tests {
         "island.enabled",
         "island.show_media",
         "island.media_place",
+        "island.around_clock",
+        "island.names_always",
         "island.lyrics",
         "island.show_notifications",
         "island.replace_banners",
