@@ -66,19 +66,27 @@ jobs:
           if-no-files-found: error
 
   smoke:
-    name: Smoke test on a Windows desktop
+    name: Smoke test on a Windows desktop (${{ matrix.part }})
     runs-on: windows-latest
     needs: windows
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: layouts, scenarios: "dark-en,light-pt,left-pt" }
+          - { part: looks, scenarios: "bismuth-pt,luar-pt,eclipse-pt" }
+          - { part: island, scenarios: "explorer-late,island-classic,island-luar,island-eclipse" }
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release -p lunar-ui
+      - uses: actions/download-artifact@v4
+        with:
+          name: lunar-shell-windows-x64
+          path: target/release
       - name: Run lunar-ui --smoke, capture the screen and check it
         shell: pwsh
-        run: ./.github/scripts/smoke.ps1 -Exe target/release/lunar-ui.exe -Seconds 45
+        run: ./.github/scripts/smoke.ps1 -Exe target/release/lunar-ui.exe -Seconds 45 -Scenarios ('${{ matrix.scenarios }}' -split ',')
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: smoke-logs
+          name: smoke-logs-${{ matrix.part }}
           path: ~\AppData\Local\Lunar\logs

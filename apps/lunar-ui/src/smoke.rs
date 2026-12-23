@@ -13,9 +13,11 @@ use std::time::Instant;
 pub const TIMER_SMOKE: usize = 42;
 /// Seconds of steps before the idle measurement starts.
 const STEPS_END: u32 = 47;
-/// With `--music` the island plays too, before the idle measurement.
-const MUSIC: u32 = 46;
-const MUSIC_END: u32 = 72;
+/// The same with `--music`, a run of its own for the island around a clock
+/// in the middle of the bar.
+const MUSIC_END: u32 = 38;
+const MUSIC_PLUG_IN: u32 = 24;
+const MUSIC_BATTERY_LOW: u32 = 29;
 /// The charger goes in, then out with little charge left (after the
 /// pairing steps have closed).
 const PLUG_IN: u32 = 28;
@@ -79,8 +81,8 @@ pub struct Smoke {
     peak_private: u64,
     /// Follow the commands of the settings check instead of the schedule.
     check: bool,
-    /// Seconds of steps before the idle measurement starts.
-    steps_end: u32,
+    /// Play music instead of the usual steps.
+    music: bool,
 }
 
 impl Smoke {
@@ -91,9 +93,9 @@ impl Smoke {
         let check = args.iter().any(|a| a == "--check");
         let i = args.iter().position(|a| a == "--smoke" || a == "--check")?;
         let seconds = args.get(i + 1).and_then(|s| s.parse().ok()).unwrap_or(45u32);
-        let steps_end = if args.iter().any(|a| a == "--music") { MUSIC_END } else { STEPS_END };
-        let seconds = seconds.max(steps_end + 10);
-        Some(Self { seconds, tick: 0, started: Instant::now(), idle_from: None, peak_private: 0, check, steps_end })
+        let music = args.iter().any(|a| a == "--music");
+        let seconds = seconds.max(if music { MUSIC_END } else { STEPS_END } + 10);
+        Some(Self { seconds, tick: 0, started: Instant::now(), idle_from: None, peak_private: 0, check, music })
     }
 
     /// Advances one second and says what to do now.
@@ -103,6 +105,35 @@ impl Smoke {
         if self.check {
             return if self.tick >= self.seconds { Step::Finish } else { command() };
         }
+        let step = if self.music { self.music_step() } else { self.usual_step() };
+        if step == Step::StartIdle {
+            self.idle_from = Some((Instant::now(), process_usage()));
+        }
+        step
+    }
+
+    fn music_step(&self) -> Step {
+        match self.tick {
+            2 => Step::MusicNames,
+            // The names have closed by now.
+            8 => Step::MusicPlaying,
+            10 => Step::MusicVolume,
+            13 => Step::MusicCard,
+            15 => Step::MusicNotice,
+            21 => Step::MusicPaused,
+            22 => Step::MusicLive,
+            MUSIC_PLUG_IN => Step::PlugIn,
+            MUSIC_BATTERY_LOW => Step::BatteryLow,
+            34 => Step::MusicStop,
+            35 => Step::StopwatchOn,
+            37 => Step::StopwatchOff,
+            MUSIC_END => Step::StartIdle,
+            t if t >= self.seconds => Step::Finish,
+            _ => Step::Nothing,
+        }
+    }
+
+    fn usual_step(&self) -> Step {
         match self.tick {
             // The launcher stays open longer: the CI script types a query.
             2 => Step::ShowLauncher,
@@ -125,33 +156,17 @@ impl Smoke {
             BATTERY_LOW => Step::BatteryLow,
             SHOW_POWER => Step::ShowPower,
             POWER_PICKED => Step::PowerPicked,
-            t if t == self.steps_end => {
-                self.idle_from = Some((Instant::now(), process_usage()));
-                Step::StartIdle
-            }
+            STEPS_END => Step::StartIdle,
             t if t >= self.seconds => Step::Finish,
-            t if t >= MUSIC && t < self.steps_end => match t - MUSIC {
-                0 => Step::MusicNames,
-                // The names have closed by now.
-                6 => Step::MusicPlaying,
-                8 => Step::MusicVolume,
-                11 => Step::MusicCard,
-                13 => Step::MusicNotice,
-                19 => Step::MusicPaused,
-                20 => Step::MusicLive,
-                22 => Step::MusicStop,
-                23 => Step::StopwatchOn,
-                25 => Step::StopwatchOff,
-                _ => Step::Nothing,
-            },
             _ => Step::Nothing,
         }
     }
 
     /// The battery the run pretends to have.
     pub fn battery(&self) -> Battery {
-        let plugged = (PLUG_IN..BATTERY_LOW).contains(&self.tick);
-        let percent = if self.tick < BATTERY_LOW { 68 } else { 12 };
+        let (plug_in, low) = if self.music { (MUSIC_PLUG_IN, MUSIC_BATTERY_LOW) } else { (PLUG_IN, BATTERY_LOW) };
+        let plugged = (plug_in..low).contains(&self.tick);
+        let percent = if self.tick < low { 68 } else { 12 };
         Battery { percent, plugged, charging: plugged, minutes_left: (!plugged).then_some(u32::from(percent) * 3) }
     }
 

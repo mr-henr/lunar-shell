@@ -11,7 +11,7 @@
 //!                               (`.github/scripts/settings_check.py`)
 //!   lunar-ui --smoke <seconds>  starts, exercises every surface, measures
 //!                               itself and exits (used by CI on Windows);
-//!                               with --music the island plays too
+//!                               with --music the island plays a song instead
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(windows)]

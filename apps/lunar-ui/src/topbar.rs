@@ -110,7 +110,7 @@ const ICON_SIZE: f32 = 13.0;
 /// Space between the network and volume icons, which are one item.
 const QUICK_GAP: f32 = 10.0;
 /// Height of the capitals and digits of [`TEXT_FONT`], per font size.
-const CAP_HEIGHT: f32 = 0.7;
+pub const CAP_HEIGHT: f32 = 0.7;
 const GLYPH_WIFI: char = '\u{E701}';
 const GLYPH_ETHERNET: char = '\u{E839}';
 const GLYPH_GLOBE: char = '\u{E774}';

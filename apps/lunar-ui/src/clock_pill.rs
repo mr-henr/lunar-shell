@@ -6,6 +6,7 @@
 //! shows; the bar hosts the visual and reports the mouse over the wings.
 
 use crate::satellite::Satellite;
+use crate::topbar::CAP_HEIGHT;
 use lunar_core::battery::{self, Battery, Picture};
 use lunar_core::clock_pill::{ring_start, wing};
 use lunar_core::config::ThemeLook;
@@ -242,14 +243,18 @@ impl ClockPill {
         self.hits.iter().find(|(a, b, _)| x >= *a && x <= *b).map(|hit| hit.2)
     }
 
+    /// Draws `text` and returns its width, and the height to center it by.
     fn text(&self, sprite: &SpriteVisual, text: &str, font: &str, size: f32, alpha: u8, max: f32) -> Result<Vector2> {
         let weight = if font == TEXT_FONT { Weight::SemiBold } else { Weight::Regular };
         let style = TextStyle { font, size, weight, color: crate::theme::ink(alpha), max_width: max.max(1.0) };
         let img = self.comp.graphics.text(text, &style)?;
         sprite.SetBrush(&img.brush)?;
-        let size = Vector2 { x: img.width, y: img.height };
-        sprite.SetSize(size)?;
-        Ok(size)
+        sprite.SetSize(Vector2 { x: img.width, y: img.height })?;
+        // Twice the height of the middle line: the capitals and digits, as
+        // in the bar, so letters below the line do not lift the text.
+        let middle =
+            if font == TEXT_FONT { img.baseline - CAP_HEIGHT * size / 2.0 } else { (img.ink.0 + img.ink.1) / 2.0 };
+        Ok(Vector2 { x: img.width, y: 2.0 * middle })
     }
 
     /// Shows `content` around the clock at `spot`. The pill is `h` pixels

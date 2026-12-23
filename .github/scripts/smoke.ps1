@@ -9,7 +9,8 @@
 param(
     [string]$Exe = 'target/release/lunar-ui.exe',
     [int]$Seconds = 45,
-    [string[]]$Scenarios = @('dark-en', 'light-pt', 'left-pt', 'bismuth-pt', 'luar-pt', 'eclipse-pt', 'explorer-late')
+    [string[]]$Scenarios = @('dark-en', 'light-pt', 'left-pt', 'bismuth-pt', 'luar-pt', 'eclipse-pt', 'explorer-late',
+        'island-classic', 'island-luar', 'island-eclipse')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -39,7 +40,7 @@ foreach ($hive in 'HKCU:', 'HKLM:') {
 
 # What each scenario changes: Windows app mode and Lunar's config.toml.
 $setup = @{
-    'dark-en'  = @{ Light = 0; Config = "[shell]`nlanguage = `"en`"`n[topbar]`ncenter = [`"clock`"]`nright = [`"battery`", `"quick`", `"notifications`"]`n"; Music = $true }
+    'dark-en'  = @{ Light = 0; Config = "[shell]`nlanguage = `"en`"`n" }
     'light-pt' = @{ Light = 1; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nfollow_windows = true`n[dock]`nlayout = `"windows10-centered`"`nmode = `"attached`"`nhighlight = `"windows`"`n[wallpaper]`nenabled = true`nstyle = `"aurora`"`n" }
     # Lunar started before Explorer, as at sign-in: the top bar must still
     # reserve its space and the Windows taskbar must end up hidden.
@@ -47,8 +48,13 @@ $setup = @{
     'bismuth-pt' = @{ Light = 0; Config = "[shell]`nlanguage = `"pt-BR`"`n[start]`nstyle = `"bismuth`"`ntint = `"#7A121A`"`ntint_opacity = 0.6`n[dock]`nindicator = `"line`"`nhighlight = `"none`"`n" }
     # The lunar looks, each with its own wallpaper.
     # Windows Server has animations off: this one turns them on, as on most PCs.
-    'luar-pt'  = @{ Light = 1; Animate = $true; Music = $true; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nlook = `"luar`"`n[topbar]`ncenter = [`"clock`"]`nright = [`"battery`", `"quick`", `"notifications`"]`n[start]`nstyle = `"phases`"`n[wallpaper]`nenabled = true`nstyle = `"moon`"`n" }
-    'eclipse-pt' = @{ Light = 0; Music = $true; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nlook = `"eclipse`"`naccent = `"#FF6B4A`"`n[topbar]`ncenter = [`"clock`"]`nright = [`"battery`", `"quick`", `"notifications`"]`n[start]`nstyle = `"phases`"`n[wallpaper]`nenabled = true`nstyle = `"eclipse`"`n" }
+    'luar-pt'  = @{ Light = 1; Animate = $true; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nlook = `"luar`"`n[start]`nstyle = `"phases`"`n[wallpaper]`nenabled = true`nstyle = `"moon`"`n" }
+    'eclipse-pt' = @{ Light = 0; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nlook = `"eclipse`"`naccent = `"#FF6B4A`"`n[start]`nstyle = `"phases`"`n[wallpaper]`nenabled = true`nstyle = `"eclipse`"`n" }
+    # The clock in the middle of the bar, with the island around it: a song,
+    # the volume, notices, the charger and a stopwatch, in each look.
+    'island-classic' = @{ Light = 0; Music = $true; Config = "[shell]`nlanguage = `"en`"`n[topbar]`ncenter = [`"clock`"]`nright = [`"battery`", `"quick`", `"notifications`"]`n" }
+    'island-luar' = @{ Light = 0; Music = $true; Animate = $true; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nlook = `"luar`"`n[topbar]`ncenter = [`"clock`"]`nright = [`"battery`", `"quick`", `"notifications`"]`n[wallpaper]`nenabled = true`nstyle = `"moon`"`n" }
+    'island-eclipse' = @{ Light = 0; Music = $true; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nlook = `"eclipse`"`n[topbar]`ncenter = [`"clock`"]`nright = [`"battery`", `"quick`", `"notifications`"]`n[wallpaper]`nenabled = true`nstyle = `"eclipse`"`n" }
     'left-pt'  = @{ Light = 0; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nfollow_windows = true`n[start]`nstyle = `"phases`"`n[dock]`nposition = `"left`"`n[topbar]`nleft = [`"clock`", `"disk`"]`nright = [`"stats`", `"clipboard`", `"brightness`", `"tray`", `"quick`", `"notifications`"]`n" }
 }
 
@@ -67,7 +73,6 @@ $wanted = [ordered]@{
     'BatteryLow'   = '6g-battery-low'
     'ShowPower'    = '6h-power-menu'
     'PowerPicked'  = '6i-power-mode'
-    # With the clock in the middle, the island goes around it.
     'MusicNames'   = '8a-music-names'
     'MusicPlaying' = '8b-music'
     'MusicVolume'  = '8c-music-volume'
@@ -177,7 +182,7 @@ function Invoke-Scenario([string]$name) {
                             # The satellite goes around while charging.
                             Start-Sleep -Milliseconds 1900
                             Save-Screen "$name-6f2-battery-orbit"
-                            if ($s.Animate -and -not (Test-Changed "$name-6f-battery-charging" "$name-6f2-battery-orbit")) {
+                            if ($s.Animate -and -not $s.Music -and -not (Test-Changed "$name-6f-battery-charging" "$name-6f2-battery-orbit")) {
                                 $p.Kill(); throw "$name`: the satellite stands still while charging"
                             }
                         }
