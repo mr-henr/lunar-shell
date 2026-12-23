@@ -940,7 +940,7 @@ def untimed_lyrics():
     folder.mkdir(parents=True, exist_ok=True)
     verses = [f"Verso {i} da letra de teste" + (", comprido o bastante para ocupar duas linhas" if i % 4 == 0 else "")
               + ("\n" if i % 6 == 0 else "") for i in range(1, 31)]
-    (folder / f"{h:016x}.lrc").write_text("#lunar:plain\n" + "\n".join(verses), "utf-8")
+    (folder / f"{h:016x}.lrc").write_text("#lunar:plain\n" + "\n".join(verses), "utf-8", newline="\n")
 
 
 def reading():
@@ -949,7 +949,8 @@ def reading():
     mid = w // 2
 
     def card(label):
-        return look("island.lyrics", label, grab((mid - 200, 0, mid + 200, 360)))
+        # A sheet of captures for each look.
+        return look(f"island.lyrics-{label.split()[0]}", label, grab((mid - 200, 0, mid + 200, 360)))
 
     for theme in ("classic", "luar", "eclipse"):
         prepare(theme__look=theme)
@@ -1829,7 +1830,8 @@ def main():
                 detail, status = f"{type(e).__name__}: {e}", "failed"
             if status != "failed":
                 break
-        sheet(name)
+        for shots in [n for n in SHOTS if n == name or n.startswith(name + "-")]:
+            sheet(shots)
         RESULTS[name] = {"status": status, "detail": detail, "attempts": attempt}
         print(f"{status:7} {name:34} {detail} [{time.time() - began:.0f} s]", flush=True)
         (OUT / "results.json").write_text(json.dumps(RESULTS, indent=1, ensure_ascii=False), "utf-8")
