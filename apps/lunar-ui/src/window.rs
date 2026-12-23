@@ -47,7 +47,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 /// Not exported by the `windows` crate under this feature set.
 const WM_MOUSELEAVE: u32 = 0x02A3;
 
-const CLASS_DOCK: PCWSTR = w!("LunarShell.Dock");
+pub const CLASS_DOCK: PCWSTR = w!("LunarShell.Dock");
 const CLASS_TOPBAR: PCWSTR = w!("LunarShell.TopBar");
 const CLASS_SETTINGS: PCWSTR = w!("LunarShell.Settings");
 const CLASS_LAUNCHER: PCWSTR = w!("LunarShell.Launcher");
@@ -63,6 +63,8 @@ const CLASS_STACK: PCWSTR = w!("LunarShell.Stack");
 const CLASS_SWITCHER: PCWSTR = w!("LunarShell.Switcher");
 /// A right click on the desktop; `wparam` counts the tries while a menu closes.
 const WM_DESKTOP_MENU: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 91;
+/// Windows' screen saver dialog asked for the options (`lunar-ui /c`).
+pub const WM_SAVER_SETTINGS: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 92;
 const MENU_RETRIES: usize = 20;
 const CLASS_SNAP: PCWSTR = w!("LunarShell.Snap");
 
@@ -525,6 +527,10 @@ impl App {
                 if crate::desktop_menu::show(&self.comp, owner, at, resolve_lang(&self.cfg)) {
                     self.settings.show(Some(self.dock.footprint()));
                 }
+            }
+            WM_SAVER_SETTINGS => {
+                self.settings.show(Some(self.dock.footprint()));
+                self.settings.open_at("screensaver.enabled");
             }
             WM_APPBAR => d.on_appbar_notify(wparam.0 as u32, lparam),
             // Battery saver on or off changes whether Windows blurs behind
@@ -1411,6 +1417,7 @@ impl App {
         }
         self.widgets.apply_config(cfg.widgets.clone(), lang);
         self.settings.set_config(cfg.clone(), lang);
+        crate::screens::follow(&cfg, Some(&self.cfg));
         self.cfg = cfg;
         if moved {
             self.on_display_change();
@@ -1749,6 +1756,7 @@ pub fn run() -> Result<i32> {
     APP.with(|a| *a.borrow_mut() = Some(app));
     with_app(|app| {
         app.dock.show();
+        crate::screens::follow(&app.cfg, None);
         app.check_battery();
         if app.smoke.is_some() {
             log::info!("smoke run started");

@@ -45,6 +45,9 @@ pub enum Control {
     Order,
     /// A title over the rows that follow (no setting).
     Heading,
+    /// A button that does something at once (no setting). The row's key says
+    /// what.
+    Action(Words),
     /// A drawing of the top bar as the parts place its items (no setting).
     BarPreview,
 }
@@ -52,7 +55,7 @@ pub enum Control {
 impl Control {
     /// Whether the row reads and writes a setting.
     pub fn has_value(&self) -> bool {
-        !matches!(self, Control::Heading | Control::BarPreview)
+        !matches!(self, Control::Heading | Control::BarPreview | Control::Action(_))
     }
 }
 
@@ -152,9 +155,16 @@ const fn preview(label: Words) -> Row {
     Row { key: "", label, control: Control::BarPreview, hint: None, show: Show::Plain, needs: &[] }
 }
 
+const fn action(key: &'static str, label: Words, button: Words) -> Row {
+    Row { key, label, control: Control::Action(button), hint: None, show: Show::Plain, needs: &[] }
+}
+
 const fn choice(key: &'static str, label: Words, options: &'static [(&'static str, Words)]) -> Row {
     Row { key, label, control: Control::Choice(options), hint: None, show: Show::Plain, needs: &[] }
 }
+
+/// The key of the button that shows the screen saver at once.
+pub const TRY_SCREENSAVER: &str = "screensaver.try";
 
 /// Every section of the settings app, in order. Options that take free
 /// text (paths, colors, lists) stay in `config.toml`, opened from the app.
@@ -590,6 +600,63 @@ pub const SECTIONS: &[Section] = &[
                     "Plays a lighter copy of 4K or very large videos.",
                     "Toca uma cópia mais leve de vídeos 4K ou muito pesados.",
                 )),
+        ],
+    },
+    Section {
+        title: w("Screen saver and lock", "Descanso e bloqueio"),
+        icon: '\u{E708}',
+        intro: w("What the screen shows while you are away.", "O que a tela mostra enquanto você está longe."),
+        rows: &[
+            heading(w("Screen saver", "Descanso de tela")),
+            toggle("screensaver.enabled", w("Lunar screen saver", "Descanso de tela do Lunar")).about(w(
+                "Takes the place of Windows' own. Runs only while it shows.",
+                "Entra no lugar do descanso do Windows. Só roda enquanto aparece.",
+            )),
+            choice(
+                "screensaver.style",
+                w("Scene", "Cena"),
+                &[
+                    ("eclipse", w("Live eclipse", "Eclipse ao vivo")),
+                    ("orbit", w("Orbit", "Órbita")),
+                    ("horizon", w("Horizon", "Horizonte")),
+                ],
+            )
+            .show(Show::Gallery)
+            .needs(&[("screensaver.enabled", "true")]),
+            action(TRY_SCREENSAVER, w("See it now", "Ver agora"), w("Try", "Testar"))
+                .about(w("Move the mouse or press a key to leave.", "Mexa o mouse ou aperte uma tecla para sair.")),
+            integer("screensaver.minutes", w("Minutes until it shows", "Minutos até aparecer"), 1.0, 60.0, 1.0)
+                .needs(&[("screensaver.enabled", "true")])
+                .about(w(
+                    "Needs a display that stays on longer than this in Windows.",
+                    "A tela precisa demorar mais que isso para desligar no Windows.",
+                )),
+            toggle("screensaver.lock", w("Ask for the PIN when coming back", "Pedir o PIN na volta"))
+                .needs(&[("screensaver.enabled", "true")])
+                .about(w("Windows locks the PC as usual.", "O Windows bloqueia o PC como sempre.")),
+            toggle("screensaver.on_battery", w("Show the scene on battery", "Mostrar a cena na bateria"))
+                .needs(&[("screensaver.enabled", "true")])
+                .about(w("When off, the screen is only black.", "Desligado, a tela só fica preta.")),
+            heading(w("Lock screen", "Tela de bloqueio")),
+            choice(
+                "lockscreen.picture",
+                w("Picture", "Imagem"),
+                &[
+                    ("windows", w("Windows' own", "A do Windows")),
+                    ("match", w("Match the style", "Combinar com o estilo")),
+                    ("ring", w("Ring of fire", "Anel de fogo")),
+                    ("blood", w("Red moon", "Lua vermelha")),
+                    ("crescent", w("Earthshine", "Luz cinérea")),
+                    ("earth", w("Earthrise", "Nascer da Terra")),
+                    ("aurora", w("Aurora", "Aurora")),
+                    ("tide", w("High tide", "Maré alta")),
+                ],
+            )
+            .show(Show::Gallery)
+            .about(w(
+                "The clock and the PIN over it stay Windows' own.",
+                "O relógio e o PIN por cima continuam os do Windows.",
+            )),
         ],
     },
     Section {
@@ -1029,6 +1096,13 @@ mod tests {
         "wallpaper.pause_on_battery_saver",
         "wallpaper.pause_on_battery",
         "wallpaper.optimize",
+        "screensaver.enabled",
+        "screensaver.style",
+        "screensaver.try",
+        "screensaver.minutes",
+        "screensaver.lock",
+        "screensaver.on_battery",
+        "lockscreen.picture",
         "widgets.enabled",
         "widgets.win_w",
         "widgets.central",
@@ -1110,7 +1184,7 @@ mod tests {
                     Control::Number { integer, .. } => {
                         assert!(if integer { v.is_integer() } else { v.is_float() }, "{} number type", row.key)
                     }
-                    Control::Heading | Control::BarPreview => {}
+                    Control::Heading | Control::BarPreview | Control::Action(_) => {}
                     Control::Choice(options) => {
                         let s = v.as_str().unwrap_or_else(|| panic!("{} is not text", row.key));
                         assert!(options.iter().any(|(o, _)| *o == s), "{}: default {s} not offered", row.key);

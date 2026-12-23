@@ -45,6 +45,10 @@ mod quick_menu;
 mod radial;
 #[cfg(windows)]
 mod satellite;
+#[cfg(windows)]
+mod screens;
+#[cfg(windows)]
+mod screensaver;
 mod settings;
 mod settings_art;
 #[cfg(windows)]
@@ -94,9 +98,20 @@ fn main() {
         lunar_core::logging::init(&lunar_core::config::log_dir(), "wallpaper");
         std::process::exit(wallpaper_host::run(&args[1..]));
     }
+    if let Some(request) = lunar_core::screensaver::request(&args) {
+        // Windows opens Lunar's screen saver, in a process of its own.
+        lunar_core::logging::init(&lunar_core::config::log_dir(), "screensaver");
+        std::process::exit(screensaver::run(request, &args));
+    }
     lunar_core::logging::init(&lunar_core::config::log_dir(), "ui");
     if std::env::args().any(|a| a == "--restore-taskbar") {
         give_back();
+        return;
+    }
+    if std::env::args().any(|a| a == "--restore-screens") {
+        // Uninstalling: the screen saver and the lock screen from before.
+        shell_win::screensaver::restore();
+        shell_win::lock_screen::restore();
         return;
     }
     if std::env::args().any(|a| a == "--install-autostart") {

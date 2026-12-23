@@ -18,6 +18,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 import tomllib
 import traceback
@@ -1383,6 +1384,239 @@ def clipboard_persist():
         got[on] = CLIPBOARD.exists() and f"lunar guardado {on}" in CLIPBOARD.read_text("utf-8", "replace")
     expect(got == {False: False, True: True}, f"the copied text is in the saved history: {got}")
     return "o histórico só vai para o disco com a opção ligada"
+
+
+# Screen saver and lock screen
+SAVER = lunar("ScreenSaver")
+SAVER_ON = {"screensaver__enabled": True, "screensaver__lock": False}
+
+
+def windows_saver():
+    """The screen saver in Windows' settings: program, active, secure, seconds."""
+    got = []
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Control Panel\Desktop") as k:
+        for name in ("SCRNSAVE.EXE", "ScreenSaveActive", "ScreenSaverIsSecure", "ScreenSaveTimeOut"):
+            try:
+                got.append(winreg.QueryValueEx(k, name)[0])
+            except FileNotFoundError:
+                got.append(None)
+    return got
+
+
+def lunar_saver():
+    return "lunar-ui.exe" in (windows_saver()[0] or "").lower()
+
+
+def leave_saver(how=lambda: key("esc")):
+    how()
+    expect(wait(lambda: not window(SAVER), 4), "the screen saver did not close")
+    time.sleep(0.6)
+
+
+def saver_at(seconds, watch=None):
+    """The screen `seconds` into the scene."""
+    p = subprocess.Popen([PROC.args[0], "/s", "--at", str(seconds)])
+    try:
+        expect(wait(lambda: visible(SAVER), 10), "the screen saver did not show")
+        time.sleep(1.5)
+        pic = grab()
+        if watch:
+            watch(p)
+        leave_saver()
+        expect(wait(lambda: p.poll() is not None, 4), "its process did not end")
+        return pic
+    finally:
+        p.kill()
+
+
+class Times(ctypes.Structure):
+    _fields_ = [(n, ctypes.c_ulonglong) for n in ("created", "exited", "kernel", "user")]
+
+
+def cpu_seconds(p):
+    t = Times()
+    at = [ctypes.byref(t, getattr(Times, n).offset) for n, _ in Times._fields_]
+    ctypes.windll.kernel32.GetProcessTimes(ctypes.c_void_p(int(p._handle)), *at)
+    return (t.kernel + t.user) / 1e7
+
+
+@check("screensaver.enabled", screensaver__lock=False)
+def saver_on():
+    before = windows_saver()
+    choose("screensaver.enabled", True)
+    expect(wait(lunar_saver, 8), f"Windows has {windows_saver()}")
+    time.sleep(1)
+    set_now = windows_saver()
+    expect(set_now[1:] == ["1", "0", "300"], f"Windows has {set_now}")
+    # Windows opens it the way it does after the idle time.
+    park()
+    u32.PostMessageW(window("Shell_TrayWnd") or window("Progman"), 0x0112, 0xF140, 0)
+    opened = wait(lambda: visible(SAVER), 10)
+    if opened:
+        time.sleep(1.5)
+        look("screensaver.enabled", "aberto pelo Windows", grab())
+        # A bumped desk is not someone coming back.
+        u32.mouse_event(0x0001, 3, 0, 0, 0)
+        time.sleep(1)
+        expect(visible(SAVER), "it closed with a nudge of the mouse")
+        leave_saver(lambda: move(400, 400))
+    choose("screensaver.enabled", False)
+    expect(wait(lambda: windows_saver() == before, 8), f"{before} became {windows_saver()}")
+    how = "abriu pelo Windows e fechou com o mouse" if opened else "o Windows da nuvem não abre descansos"
+    return f"registrado no Windows e devolvido ao desligar; {how}"
+
+
+@check("screensaver.style", **SAVER_ON)
+def saver_style():
+    found = []
+
+    def measure(p):
+        a = cpu_seconds(p)
+        time.sleep(8)
+        used = (cpu_seconds(p) - a) / 8 * 100
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", f"(Get-Process -Id {p.pid}).PrivateMemorySize64"],
+            capture_output=True, text=True,
+        ).stdout.strip()
+        found.append(f"{used:.2f}% de um núcleo, {int(out or 0) / 2**20:.0f} MB")
+
+    moments = {"horizon": (1, 170, 300), "orbit": (1, 2), "eclipse": (1, 40, 64, 137, 214, 330)}
+    pictures = {}
+    for style, seconds in moments.items():
+        choose("screensaver.style", style)
+        for at in seconds:
+            pictures[style, at] = saver_at(at, measure if at == seconds[0] else None)
+            look("screensaver.style-" + style, f"{style} {at} s", pictures[style, at])
+        found[-1] = f"{style}: {found[-1]}"
+        seen = [pictures[style, at] for at in seconds]
+        for a, b in zip(seen, seen[1:]):
+            expect(changed(a, b) > 0.0005, f"{style} does not move")
+    for a, b in (("horizon", "orbit"), ("orbit", "eclipse")):
+        expect(changed(pictures[a, 1], pictures[b, 1]) > 0.02, f"{a} and {b} look the same")
+    bright = [sum(pictures["eclipse", at].convert("L").histogram()[i] for i in range(40, 256)) for at in (1, 137)]
+    expect(all(bright), f"the eclipse is black: {bright}")
+    return "; ".join(found)
+
+
+@check("screensaver.try", **SAVER_ON)
+def saver_try():
+    press("screensaver.try", "action")
+    expect(wait(lambda: visible(SAVER), 8), "the button did not open the screen saver")
+    time.sleep(1.5)
+    look("screensaver.try", "aberto pelo botão", grab())
+    leave_saver()
+    return "o botão abre o descanso e uma tecla fecha"
+
+
+@check("screensaver.minutes", **SAVER_ON)
+def saver_minutes():
+    said = number("screensaver.minutes", measure=lambda: time.sleep(1.5) or int(windows_saver()[3]))()
+    now = value_of(config(), "screensaver.minutes") * 60
+    expect(int(windows_saver()[3]) == now, f"Windows waits {windows_saver()[3]} s, not {now}")
+    return said
+
+
+def on_another_desktop():
+    """The screen saver on a desktop apart, where Windows runs the ones that
+    lock the PC: what it draws there."""
+    name = "LunarCheck"
+    u32.CreateDesktopW.restype = u32.GetThreadDesktop.restype = ctypes.c_void_p
+    for f in (u32.SwitchDesktop, u32.SetThreadDesktop, u32.CloseDesktop, u32.GetThreadDesktop):
+        f.argtypes = [ctypes.c_void_p]
+    u32.GetThreadDesktop.argtypes = [wintypes.DWORD]
+    home = u32.GetThreadDesktop(ctypes.windll.kernel32.GetCurrentThreadId())
+    desk = u32.CreateDesktopW(name, None, None, 0, 0x10000000, None)
+    expect(desk, "no other desktop could be made")
+    got = []
+
+    def look_there():
+        u32.SetThreadDesktop(desk)
+        time.sleep(4)
+        got.append(bool(window(SAVER)))
+        got.append(grab())
+        u32.PostMessageW(window(SAVER), 0x0100, 0x1B, 0)
+        time.sleep(1.5)
+
+    class Startup(ctypes.Structure):
+        _fields_ = [("cb", wintypes.DWORD), ("r", ctypes.c_wchar_p), ("desktop", ctypes.c_wchar_p)]
+        _fields_ += [("rest", ctypes.c_byte * (104 - 24))]
+
+    start = Startup(cb=104, desktop="WinSta0\\" + name)
+    info = (ctypes.c_byte * 24)()
+    line = ctypes.create_unicode_buffer(f'"{PROC.args[0]}" /s --at 137')
+    u32.SwitchDesktop(desk)
+    try:
+        ok = ctypes.windll.kernel32.CreateProcessW(
+            None, line, None, None, False, 0, None, None, ctypes.byref(start), ctypes.byref(info)
+        )
+        expect(ok, "the process did not start there")
+        t = threading.Thread(target=look_there)
+        t.start()
+        t.join(20)
+    finally:
+        u32.SwitchDesktop(home)
+        u32.CloseDesktop(desk)
+    expect(got and got[0], "it did not open on the other desktop")
+    return got[1]
+
+
+@check("screensaver.lock", screensaver__enabled=True)
+def saver_lock():
+    for on, secure in ((False, "0"), (True, "1")):
+        choose("screensaver.lock", on)
+        expect(wait(lambda: windows_saver()[2] == secure, 8), f"with {on} Windows has {windows_saver()}")
+    # The runner has no password to come back with, so the lock itself is
+    # left out; what the screen saver draws on a desktop apart is not.
+    choose("screensaver.style", "horizon")
+    choose("screensaver.style", "eclipse")
+    apart = look("screensaver.lock", "em outra área de trabalho", on_another_desktop())
+    lit = sum(apart.convert("L").histogram()[40:]) / (apart.size[0] * apart.size[1])
+    expect(lit > 0.1, f"it draws nothing on the other desktop ({lit:.2%} lit)")
+    return "o Windows passa a pedir a senha; o descanso desenha também na área separada"
+
+
+needs_pc("screensaver.on_battery", "precisa de um notebook na bateria", [True, False])
+
+
+def lock_picture():
+    """The lock screen's picture as Windows gives it: where from, and a hash."""
+    script = r"""
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$null = [Windows.System.UserProfile.LockScreen,Windows.System.UserProfile,ContentType=WindowsRuntime]
+$s = [Windows.System.UserProfile.LockScreen]::GetImageStream()
+$n = [System.IO.WindowsRuntimeStreamExtensions]::AsStreamForRead($s)
+"$([Windows.System.UserProfile.LockScreen]::OriginalImageFile)|$((Get-FileHash -InputStream $n -Algorithm MD5).Hash)"
+"""
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, text=True)
+    return r.stdout.strip() or r.stderr.strip()[:300]
+
+
+@check("lockscreen.picture")
+def lock_screen():
+    seen = {"windows": lock_picture()}
+    print("lock screen before:", seen["windows"], flush=True)
+    for name in ("ring", "blood", "crescent", "earth", "aurora", "tide", "match"):
+        mark = LogMark()
+        choose("lockscreen.picture", name)
+        shown = {"match": "tide"}.get(name, name)
+        if name != "match":
+            expect(mark.saw(f"now shows {shown}", 20), "Windows did not take " + name)
+        time.sleep(1)
+        seen[name] = lock_picture()
+        print(f"lock screen with {name}:", seen[name], flush=True)
+    hashes = [v.split("|")[-1] for k, v in seen.items() if k != "match"]
+    expect(len(set(hashes)) == len(hashes), f"some pictures are the same: {seen}")
+    mark = LogMark()
+    choose("theme.look", "eclipse")
+    expect(mark.saw("now shows ring", 20), "the picture did not follow the style")
+    mark = LogMark()
+    choose("lockscreen.picture", "windows")
+    expect(mark.saw("from before is back", 20), "the picture from before did not come back")
+    time.sleep(1)
+    after = lock_picture()
+    print("lock screen after:", after, flush=True)
+    expect(after.split("|")[-1] == seen["windows"].split("|")[-1], f"{seen['windows']} became {after}")
+    return "o Windows recebeu as seis imagens, combinou com o estilo e devolveu a original"
 
 
 # Wallpaper

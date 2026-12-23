@@ -236,6 +236,70 @@ pub enum WallpaperStyle {
     Eclipse,
 }
 
+/// The scene of the screen saver.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ScreensaverStyle {
+    /// The moon slowly crosses the sun, with the corona at totality.
+    #[default]
+    Eclipse,
+    /// A clock with a small moon going around it once a minute.
+    Orbit,
+    /// The Earth rising over the moon's horizon.
+    Horizon,
+}
+
+/// Lunar's screen saver. Windows opens it when nobody uses the PC; it runs
+/// only while it shows.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScreensaverConfig {
+    /// Use Lunar's screen saver instead of Windows' own.
+    pub enabled: bool,
+    pub style: ScreensaverStyle,
+    /// Minutes without mouse or keyboard before it shows (1 to 60).
+    pub minutes: u32,
+    /// Ask for the PIN or password when coming back (Windows locks the PC).
+    pub lock: bool,
+    /// Draw the scene on battery too; otherwise the screen is only black.
+    pub on_battery: bool,
+}
+
+impl Default for ScreensaverConfig {
+    fn default() -> Self {
+        Self { enabled: false, style: ScreensaverStyle::Eclipse, minutes: 5, lock: true, on_battery: false }
+    }
+}
+
+/// The picture on Windows' lock screen.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LockPicture {
+    /// Whatever Windows shows; Lunar changes nothing.
+    #[default]
+    Windows,
+    /// The one that goes with the visual style.
+    Match,
+    /// A ring of fire around the moon.
+    Ring,
+    /// The red moon of a lunar eclipse.
+    Blood,
+    /// A thin crescent, the rest lit by the Earth.
+    Crescent,
+    /// The Earth rising over the moon.
+    Earth,
+    /// Northern lights under the moon.
+    Aurora,
+    /// The full moon over the sea.
+    Tide,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LockScreenConfig {
+    pub picture: LockPicture,
+}
+
 /// Live video wallpaper behind the desktop icons.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -1536,6 +1600,8 @@ pub struct Config {
     pub shell: ShellConfig,
     pub theme: ThemeConfig,
     pub wallpaper: WallpaperConfig,
+    pub screensaver: ScreensaverConfig,
+    pub lockscreen: LockScreenConfig,
     pub dock: DockConfig,
     pub topbar: TopBarConfig,
     pub island: IslandConfig,
@@ -1630,6 +1696,8 @@ impl Default for Config {
             shell: ShellConfig::default(),
             theme: ThemeConfig::default(),
             wallpaper: WallpaperConfig::default(),
+            screensaver: ScreensaverConfig::default(),
+            lockscreen: LockScreenConfig::default(),
             dock: DockConfig::default(),
             topbar: TopBarConfig::default(),
             island: IslandConfig::default(),
@@ -1758,6 +1826,7 @@ impl Config {
     pub fn sanitize(&mut self) {
         self.wallpaper.speed =
             if self.wallpaper.speed.is_finite() { self.wallpaper.speed.clamp(0.25, 4.0) } else { 1.0 };
+        self.screensaver.minutes = self.screensaver.minutes.clamp(1, 60);
         self.theme.glass = if self.theme.glass.is_finite() { self.theme.glass.clamp(0.2, 2.0) } else { 1.0 };
         self.start.sanitize();
         self.controls.sanitize();

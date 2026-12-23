@@ -38,6 +38,7 @@ windows = { workspace = true, features = [
     "Storage_FileProperties",
     "Storage_Search",
     "Storage_Streams",
+    "System_UserProfile",
     "UI",
     "UI_Notifications",
     "UI_ViewManagement",

@@ -92,6 +92,8 @@ enum Hit {
     Chip(At, usize),
     /// The add button of the top bar part in a row.
     Add(At),
+    /// The button of a row that does something at once.
+    Action(At),
     OpenFile,
     Diagnostics,
 }
@@ -374,6 +376,7 @@ impl SettingsWindow {
                 Hit::Reset(at) => (at, "reset", String::new()),
                 Hit::Chip(at, k) => (at, "chip", k.to_string()),
                 Hit::Add(at) => (at, "add", String::new()),
+                Hit::Action(at) => (at, "action", String::new()),
                 _ => continue,
             };
             let (x, y) = (ox + x, oy + y - self.scroll);
@@ -659,6 +662,16 @@ impl SettingsWindow {
         options <= 3
     }
 
+    /// How many pictures of `n` options go on a line: large ones that would
+    /// get too small take more lines.
+    fn per_line(show: Show, n: usize) -> usize {
+        if show == Show::Gallery && n > 5 {
+            4
+        } else {
+            n
+        }
+    }
+
     /// The size of each option's picture when `n` share a line `w` wide.
     fn tile_size(&self, show: Show, n: usize, w: f32) -> (f32, f32) {
         let s = self.scale;
@@ -684,8 +697,10 @@ impl SettingsWindow {
                 label + 6.0 * s + (plus.1 + 1) as f32 * CHIP_LINE * s + 6.0 * s
             }
             (Control::Choice(options), show @ (Show::Pictures | Show::Gallery)) => {
-                let (_, th) = self.tile_size(show, options.len(), w);
-                let tiles = th + TILE_NAME_H * s;
+                let line = Self::per_line(show, options.len());
+                let (_, th) = self.tile_size(show, line, w);
+                let lines = options.len().div_ceil(line) as f32;
+                let tiles = lines * (th + TILE_NAME_H * s) + (lines - 1.0) * TILE_GAP * s;
                 if show == Show::Pictures && Self::beside_label(options.len()) {
                     tiles + 24.0 * s
                 } else {
@@ -742,7 +757,7 @@ impl SettingsWindow {
         };
         // Changed from the default: an arrow puts it back.
         let mut undo = None;
-        if value.as_ref() != defaults.and_then(|v| settings::lookup(v, row.key)) {
+        if row.control.has_value() && value.as_ref() != defaults.and_then(|v| settings::lookup(v, row.key)) {
             let b = 22.0 * s;
             let r = (x0 + lw + 6.0 * s, ly + (lh - b) / 2.0, b, b);
             let (gw, gh) = self.measure_in(ICONS, GLYPH_UNDO, 10.5, false, 130)?;
@@ -773,6 +788,16 @@ impl SettingsWindow {
                 }
             }
             Control::Order => self.order(at, row.key, under)?,
+            Control::Action(name) => {
+                let name = name.get(self.lang);
+                let (tw, _) = self.measure(name, 13.0, true, 235)?;
+                let bh = 30.0 * s;
+                let bw = tw + 32.0 * s;
+                let button = (x1 - bw, y + (h - bh) / 2.0, bw, bh);
+                self.rect(button, 9.0 * s, crate::theme::ink(28))?;
+                self.text_mid(name, 13.0, true, 235, button)?;
+                self.page_hits.push((button, Hit::Action(at)));
+            }
             Control::Number { .. } => {
                 let Some(value) = value else { return Ok(()) };
                 self.number(at, row, &value, (x1, y, h))?;
@@ -797,13 +822,16 @@ impl SettingsWindow {
         under: f32,
     ) -> Result<()> {
         let s = self.scale;
-        let (tw, th) = self.tile_size(row.show, options.len(), w);
+        let line = Self::per_line(row.show, options.len());
+        let (tw, th) = self.tile_size(row.show, line, w);
         let gap = TILE_GAP * s;
-        let total = options.len() as f32 * (tw + gap) - gap;
-        let (mut x, top) = if below { (x0, under) } else { (x0 + w - total, y + (h - th - TILE_NAME_H * s) / 2.0) };
+        let total = line as f32 * (tw + gap) - gap;
+        let (left, first) = if below { (x0, under) } else { (x0 + w - total, y + (h - th - TILE_NAME_H * s) / 2.0) };
         let radius = if row.show == Show::Gallery { 9.0 } else { 7.0 } * s;
         for (k, (value, words)) in options.iter().enumerate() {
             let picked = value.eq_ignore_ascii_case(current);
+            let x = left + (k % line) as f32 * (tw + gap);
+            let top = first + (k / line) as f32 * (th + TILE_NAME_H * s + gap);
             let pic = (x, top, tw, th);
             let edge = 3.0 * s;
             if picked {
@@ -823,7 +851,6 @@ impl SettingsWindow {
             self.text_mid(name, size, picked, if picked { 250 } else { 190 }, line)?;
             let hit = (x - edge, top - edge, tw + 2.0 * edge, th + TILE_NAME_H * s + edge);
             self.page_hits.push((hit, Hit::Choice(at, k)));
-            x += tw + gap;
         }
         Ok(())
     }
@@ -1339,6 +1366,13 @@ impl SettingsWindow {
         self.slide(x);
     }
 
+    /// Shows the section of the setting `key`.
+    pub fn open_at(&mut self, key: &str) {
+        if let Some(i) = SECTIONS.iter().position(|s| s.rows.iter().any(|r| r.key == key)) {
+            self.open_section(i);
+        }
+    }
+
     /// Shows section `i` from its top.
     fn open_section(&mut self, i: usize) {
         self.section = i;
@@ -1381,6 +1415,11 @@ impl SettingsWindow {
             }
             Hit::Chip(at, k) => self.edit_chip(row_of(at).key, k),
             Hit::Add(at) => self.add_chip(row_of(at).key),
+            Hit::Action(at) => {
+                if row_of(at).key == settings::TRY_SCREENSAVER {
+                    crate::screens::show_saver();
+                }
+            }
             // Dragged, not clicked: see `on_press`.
             Hit::Slide(_) => {}
             Hit::Reset(at) => {
