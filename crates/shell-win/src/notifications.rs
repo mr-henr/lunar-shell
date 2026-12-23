@@ -9,10 +9,9 @@
 //! so the service polls the notification list while access is granted; a
 //! poll is a cheap in-process call.
 
-use crate::activation;
+use crate::activation::{self, Origin};
 use crate::media::{decode, Artwork};
 use lunar_core::badges::AppCount;
-use lunar_core::notices::Launch;
 use std::collections::{HashSet, VecDeque};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
@@ -20,14 +19,14 @@ use windows::core::{h, Interface};
 use windows::Foundation::Size;
 use windows::Storage::Streams::IRandomAccessStreamReference;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 use windows::UI::Notifications::Management::{UserNotificationListener, UserNotificationListenerAccessStatus};
 use windows::UI::Notifications::{NotificationKinds, UserNotification};
 
 const POLL: Duration = Duration::from_millis(1500);
 const ICON_PX: u32 = 64;
-const LAUNCHES_KEPT: usize = 32;
+const ORIGINS_KEPT: usize = 32;
 const REMOVE_AFTER_CLICK: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +73,7 @@ pub enum Command {
     Open {
         id: u32,
         app_id: String,
+        title: String,
     },
     List,
     ClearAll,
@@ -107,7 +107,7 @@ impl NotificationService {
     /// Goes where the notification leads (the tab, the conversation, the
     /// page), as a click on Windows' own banner does, and removes it.
     pub fn open(&self, toast: &Toast) {
-        let _ = self.tx.send(Command::Open { id: toast.id, app_id: toast.app_id.clone() });
+        let _ = self.tx.send(Command::Open { id: toast.id, app_id: toast.app_id.clone(), title: toast.title.clone() });
     }
 
     /// Asks for every notification in the action center ([`Event::All`]).
@@ -164,7 +164,7 @@ fn run(rx: Receiver<Command>, hwnd: isize, msg: u32, started: i64) {
     let mut counts: Vec<AppCount> = Vec::new();
     // Where the latest arrivals lead: Windows can take a notification back
     // while the island still shows it.
-    let mut launches: VecDeque<(u32, Launch)> = VecDeque::new();
+    let mut origins: VecDeque<(u32, Origin)> = VecDeque::new();
     loop {
         let current = list(&listener);
         let now = count(&current);
@@ -177,10 +177,10 @@ fn run(rx: Receiver<Command>, hwnd: isize, msg: u32, started: i64) {
             Ok(Command::Dismiss(id)) => {
                 let _ = listener.RemoveNotification(id);
             }
-            Ok(Command::Open { id, app_id }) => {
-                let launch = activation::launch_of(id, &app_id)
-                    .or_else(|| launches.iter().find(|(known, _)| *known == id).map(|(_, l)| l.clone()));
-                open(id, app_id, launch);
+            Ok(Command::Open { id, app_id, title }) => {
+                let origin = activation::origin_of(id, &app_id, &title)
+                    .or_else(|| origins.iter().find(|(known, _)| *known == id).map(|(_, o)| o.clone()));
+                open(id, app_id, origin);
             }
             Ok(Command::List) => {
                 let mut all: Vec<Toast> =
@@ -217,10 +217,10 @@ fn run(rx: Receiver<Command>, hwnd: isize, msg: u32, started: i64) {
             let Ok(id) = n.Id() else { continue };
             if !known.contains(&id) {
                 if let Some(toast) = read(n, id, true) {
-                    if let Some(launch) = activation::launch_of(id, &toast.app_id) {
-                        launches.push_back((id, launch));
-                        if launches.len() > LAUNCHES_KEPT {
-                            launches.pop_front();
+                    if let Some(origin) = activation::origin_of(id, &toast.app_id, &toast.title) {
+                        origins.push_back((id, origin));
+                        if origins.len() > ORIGINS_KEPT {
+                            origins.pop_front();
                         }
                     }
                     post(hwnd, msg, Event::Arrived(toast));
@@ -237,12 +237,12 @@ fn run(rx: Receiver<Command>, hwnd: isize, msg: u32, started: i64) {
 
 /// Answers a click on a thread of its own, since the app may take a while to
 /// reply, and then removes the notification.
-fn open(id: u32, app_id: String, launch: Option<Launch>) {
+fn open(id: u32, app_id: String, origin: Option<Origin>) {
     let spawned = std::thread::Builder::new().name("lunar-notification-click".into()).spawn(move || {
         unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         }
-        activation::open(&app_id, launch.as_ref());
+        activation::open(&app_id, origin.as_ref());
         // Browsers take a notification that is gone for one that was closed
         // and forget its click, so it goes only once the app had time.
         std::thread::sleep(REMOVE_AFTER_CLICK);

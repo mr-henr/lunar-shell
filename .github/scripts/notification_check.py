@@ -32,7 +32,7 @@ SITE = f"http://localhost:{PORT}"
 PROGRAMS = [Path(os.environ[v]) for v in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA")]
 BROWSERS = {
     "Chrome": ("Google/Chrome/Application/chrome.exe", r"SOFTWARE\Policies\Google\Chrome", "chrome"),
-    "Edge": ("Microsoft/Edge/Application/msedge.exe", r"SOFTWARE\Policies\Microsoft\Edge", "msedge"),
+    "Edge": ("Microsoft/Edge/Application/msedge.exe", r"SOFTWARE\Policies\Microsoft\Edge", "edge"),
     "Brave": ("BraveSoftware/Brave-Browser/Application/brave.exe", r"SOFTWARE\Policies\BraveSoftware\Brave", "brave"),
 }
 PAGE = """<!doctype html><title>Chat</title><script>
@@ -159,12 +159,14 @@ def browser(name):
         sc.expect(sc.wait(lambda: "/shown" in SEEN, 40), f"the page sent no notification ({SEEN})")
         time.sleep(3.5)
         before = titles("Chrome_WidgetWin_1")
-        if not any(r[1].lower().startswith(app_id) and "Mensagem de teste" in str(r[3]) for r in kept()):
-            return "este navegador não passou a notificação ao Windows nesta máquina; não testado"
         print(name, "notifications kept:", json.dumps(kept(), ensure_ascii=False)[:3000], flush=True)
+        if not any(app_id in r[1].lower() and "Mensagem de teste" in str(r[3]) for r in kept()):
+            return "este navegador não passou a notificação ao Windows nesta máquina; não testado"
         click(name, "Mensagem de teste")
         answered = sc.wait(lambda: "/clicked" in SEEN, 12)
-        time.sleep(1.5)
+        # Windows 11's own banner can hold the front for a moment.
+        sc.wait(lambda: "Conversa aberta" in foreground(), 10)
+        time.sleep(0.5)
         sc.grab().save(sc.OUT / f"{name}-2-depois.jpg", quality=80)
         after, front = titles("Chrome_WidgetWin_1"), foreground()
         print(name, "windows:", before, "->", after, "| front:", front, "| page:", SEEN, flush=True)
@@ -198,6 +200,7 @@ $app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell
     print("address front:", foreground(), mark.new(), flush=True)
     subprocess.run(["taskkill", "/f", "/im", "SystemSettings.exe"], capture_output=True)
     sc.expect(came, "the page did not open")
+    sc.expect("through its address" in mark.new(), "the page opened some other way")
     return "abriu a página das Configurações que a notificação indica"
 
 

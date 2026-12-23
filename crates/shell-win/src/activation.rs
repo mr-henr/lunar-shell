@@ -26,35 +26,66 @@ use windows::Win32::UI::Notifications::INotificationActivationCallback;
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreFromParsingName, GPS_DEFAULT};
 use windows::Win32::UI::Shell::{ApplicationActivationManager, IApplicationActivationManager, AO_NONE};
 
+/// Where a notification leads, and the name it was sent under. That name can
+/// differ from the app's own: Edge sends as `MSEdge` and is installed as a
+/// package.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Origin {
+    pub sender: String,
+    pub launch: Launch,
+}
+
 /// Where the notification `id` of `app_id` leads, while Windows keeps it.
-pub fn launch_of(id: u32, app_id: &str) -> Option<Launch> {
-    let xml = payload(id, app_id)?;
-    launch_in(&xml).inspect_err(|e| log::info!("notification: its content cannot be read: {e}")).ok()
+/// One sent under another name must carry the same `title`.
+pub fn origin_of(id: u32, app_id: &str, title: &str) -> Option<Origin> {
+    let (sender, xml) = kept(id)?;
+    let content =
+        Content::read(&xml).inspect_err(|e| log::info!("notification: its content cannot be read: {e}")).ok()?;
+    if !sender.eq_ignore_ascii_case(app_id) && !content.texts.iter().any(|t| t == title) {
+        log::info!("notification: {id} is kept for {sender}, not {app_id}");
+        return None;
+    }
+    Some(Origin { sender, launch: content.launch })
 }
 
-fn launch_in(xml: &str) -> windows::core::Result<Launch> {
-    let doc = XmlDocument::new()?;
-    doc.LoadXml(&HSTRING::from(xml))?;
-    let toast = doc.DocumentElement()?;
-    let args = toast.GetAttribute(h!("launch"))?.to_string_lossy();
-    let kind = toast.GetAttribute(h!("activationType"))?.to_string_lossy();
-    Ok(Launch::new(&args, &kind))
+struct Content {
+    launch: Launch,
+    texts: Vec<String>,
 }
 
-/// Answers a click on a notification of `app_id`. Needs COM, and blocks
-/// until the app replies: call it from a worker thread. Returns how it was
-/// answered.
-pub fn open(app_id: &str, launch: Option<&Launch>) -> Route {
+impl Content {
+    fn read(xml: &str) -> windows::core::Result<Self> {
+        let doc = XmlDocument::new()?;
+        doc.LoadXml(&HSTRING::from(xml))?;
+        let toast = doc.DocumentElement()?;
+        let args = toast.GetAttribute(h!("launch"))?.to_string_lossy();
+        let kind = toast.GetAttribute(h!("activationType"))?.to_string_lossy();
+        let texts = toast.GetElementsByTagName(h!("text"))?;
+        let texts = texts.into_iter().filter_map(|t| t.InnerText().ok()).map(|t| t.to_string_lossy()).collect();
+        Ok(Self { launch: Launch::new(&args, &kind), texts })
+    }
+}
+
+/// Answers a click on a notification of `app_id`. Needs a single-threaded
+/// COM apartment (Windows refuses to open some addresses from others) and
+/// blocks until the app replies: call it from a worker thread. Returns how it
+/// was answered.
+pub fn open(app_id: &str, origin: Option<&Origin>) -> Route {
     if app_id.is_empty() {
         return Route::Window;
     }
-    let app = App::read(app_id);
+    let launch = origin.map(|o| &o.launch);
+    let sender = origin.map_or(app_id, |o| o.sender.as_str());
+    let mut app = App::read(sender);
+    if app.callback.is_none() && !sender.eq_ignore_ascii_case(app_id) {
+        app = App::read(app_id);
+    }
     let route = route(launch, app.callback.is_some(), app.store);
     // The text itself can name people and conversations: it stays out of
     // the log.
     let (how, done) = match &route {
         Route::Address(address) => ("its address", crate::launch::open(address, None)),
-        Route::Callback(args) => ("its callback", app.callback.is_some_and(|c| logged(call_back(c, app_id, args)))),
+        Route::Callback(args) => ("its callback", app.callback.is_some_and(|c| logged(call_back(c, sender, args)))),
         Route::StoreApp(args) => ("its start text", logged(start_store_app(app_id, args))),
         Route::Window => ("its window", false),
     };
@@ -139,7 +170,9 @@ impl App {
     fn read(app_id: &str) -> Self {
         if let Some((family, name)) = app_id.split_once('!') {
             if let Some(app) = manifest_of(family).and_then(|xml| Self::in_manifest(&xml, name).ok()) {
-                return app;
+                if app.store || app.callback.is_some() {
+                    return app;
+                }
             }
         }
         Self { callback: registered_callback(app_id).or_else(|| shortcut_callback(app_id)), store: false }
@@ -283,13 +316,6 @@ extern "system" {
         tail: *mut *const c_char,
     ) -> c_int;
     fn sqlite3_bind_int64(statement: *mut c_void, index: c_int, value: i64) -> c_int;
-    fn sqlite3_bind_text(
-        statement: *mut c_void,
-        index: c_int,
-        text: *const c_char,
-        len: c_int,
-        destructor: isize,
-    ) -> c_int;
     fn sqlite3_step(statement: *mut c_void) -> c_int;
     fn sqlite3_column_blob(statement: *mut c_void, column: c_int) -> *const c_void;
     fn sqlite3_column_bytes(statement: *mut c_void, column: c_int) -> c_int;
@@ -299,8 +325,6 @@ extern "system" {
 const SQLITE_OK: c_int = 0;
 const SQLITE_ROW: c_int = 100;
 const SQLITE_OPEN_READONLY: c_int = 1;
-/// Tells SQLite to copy the text it is given.
-const SQLITE_TRANSIENT: isize = -1;
 
 struct Database(*mut c_void);
 
@@ -320,10 +344,11 @@ impl Drop for Statement {
     }
 }
 
-/// The XML of a notification, from Windows' notification database.
-fn payload(id: u32, app_id: &str) -> Option<String> {
+/// The sender and the XML of a notification, from Windows' notification
+/// database.
+fn kept(id: u32) -> Option<(String, String)> {
     let file = format!("{}\\Microsoft\\Windows\\Notifications\\wpndatabase.db", std::env::var("LOCALAPPDATA").ok()?);
-    let (file, app_id) = (CString::new(file).ok()?, CString::new(app_id).ok()?);
+    let file = CString::new(file).ok()?;
     // SAFETY: every string outlives its call, handles are closed by their
     // guards (the statement first), and the row's bytes are copied before
     // the next step.
@@ -336,8 +361,8 @@ fn payload(id: u32, app_id: &str) -> Option<String> {
             return None;
         }
         sqlite3_busy_timeout(db.0, 500);
-        let sql = c"SELECT n.Payload FROM Notification n JOIN NotificationHandler h ON h.RecordId = n.HandlerId \
-            WHERE n.Id = ?1 AND h.PrimaryId = ?2 COLLATE NOCASE";
+        let sql = c"SELECT h.PrimaryId, n.Payload FROM Notification n JOIN NotificationHandler h ON h.RecordId = n.HandlerId \
+            WHERE n.Id = ?1";
         let mut statement = std::ptr::null_mut();
         let prepared = sqlite3_prepare_v2(db.0, sql.as_ptr(), -1, &mut statement, std::ptr::null_mut());
         let statement = Statement(statement);
@@ -346,17 +371,18 @@ fn payload(id: u32, app_id: &str) -> Option<String> {
             return None;
         }
         sqlite3_bind_int64(statement.0, 1, i64::from(id));
-        sqlite3_bind_text(statement.0, 2, app_id.as_ptr(), -1, SQLITE_TRANSIENT);
         if sqlite3_step(statement.0) != SQLITE_ROW {
             return None;
         }
-        let blob = sqlite3_column_blob(statement.0, 0) as *const u8;
-        let len = sqlite3_column_bytes(statement.0, 0);
-        if blob.is_null() || len <= 0 {
-            return None;
-        }
-        let bytes = std::slice::from_raw_parts(blob, len as usize);
-        Some(String::from_utf8_lossy(bytes).trim_end_matches('\0').to_string())
+        let text = |column| {
+            let blob = sqlite3_column_blob(statement.0, column) as *const u8;
+            let len = sqlite3_column_bytes(statement.0, column);
+            (!blob.is_null() && len > 0).then(|| {
+                let bytes = std::slice::from_raw_parts(blob, len as usize);
+                String::from_utf8_lossy(bytes).trim_end_matches('\0').to_string()
+            })
+        };
+        Some((text(0)?, text(1)?))
     }
 }
 
@@ -366,10 +392,12 @@ mod tests {
 
     #[test]
     fn reads_where_a_notification_leads() {
-        let launch = launch_in(r#"<toast launch="a=1&amp;b=2" activationType="protocol"><visual/></toast>"#).unwrap();
-        assert_eq!(launch, Launch::new("a=1&b=2", "protocol"));
-        assert_eq!(launch_in("<toast><visual/></toast>").unwrap(), Launch::new("", ""));
-        assert!(launch_in("not xml").is_err());
+        let xml = r#"<toast launch="a=1&amp;b=2" activationType="protocol"><visual><text>Ana</text></visual></toast>"#;
+        let content = Content::read(xml).unwrap();
+        assert_eq!(content.launch, Launch::new("a=1&b=2", "protocol"));
+        assert_eq!(content.texts, ["Ana"]);
+        assert_eq!(Content::read("<toast><visual/></toast>").unwrap().launch, Launch::new("", ""));
+        assert!(Content::read("not xml").is_err());
     }
 
     #[test]

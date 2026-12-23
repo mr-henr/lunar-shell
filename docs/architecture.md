@@ -135,7 +135,9 @@ does on a click:
    own database (`%LOCALAPPDATA%\Microsoft\Windows\Notifications\wpndatabase.db`),
    read-only, with the SQLite that ships in Windows (`winsqlite3.dll`). The
    service also remembers the latest arrivals in memory, for when Windows
-   takes one back while the island shows it. The text is never logged.
+   takes one back while the island shows it. A sender's name can differ from
+   its app's id (Edge sends as `MSEdge` from a package); then the title must
+   match too. The text is never logged.
 2. It finds the app's callback (`INotificationActivationCallback`): in the
    package's manifest, under `Software\Classes\AppUserModelId\<app>`, or in
    the Start menu shortcut (`System.AppUserModel.ToastActivatorCLSID`).
