@@ -117,19 +117,8 @@ impl AltTab {
             return pass;
         }
         self.swallow(vk);
-        let action = match vk {
-            VK_TAB if held.shift => Some(Action::Previous),
-            VK_TAB => Some(Action::Next),
-            VK_LEFT => Some(Action::Left),
-            VK_RIGHT => Some(Action::Right),
-            VK_UP => Some(Action::Up),
-            VK_DOWN => Some(Action::Down),
-            VK_RETURN | VK_SPACE => Some(Action::Commit),
-            VK_ESCAPE => Some(Action::Cancel),
-            VK_DELETE => Some(Action::Close),
-            // Nothing else reaches the app behind the switcher.
-            _ => None,
-        };
+        // Nothing else reaches the app behind the switcher.
+        let action = action_of(vk, held.shift);
         if matches!(action, Some(Action::Commit | Action::Cancel)) {
             self.active = false;
         }
@@ -146,6 +135,22 @@ impl AltTab {
             self.swallowed.push(vk);
         }
     }
+}
+
+/// What a key does in an open switcher.
+pub fn action_of(vk: u16, shift: bool) -> Option<Action> {
+    Some(match vk {
+        VK_TAB if shift => Action::Previous,
+        VK_TAB => Action::Next,
+        VK_LEFT => Action::Left,
+        VK_RIGHT => Action::Right,
+        VK_UP => Action::Up,
+        VK_DOWN => Action::Down,
+        VK_RETURN | VK_SPACE => Action::Commit,
+        VK_ESCAPE => Action::Cancel,
+        VK_DELETE => Action::Close,
+        _ => return None,
+    })
 }
 
 /// Windows in the order they were last used: `recent` first (newest first),

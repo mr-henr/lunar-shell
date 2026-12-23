@@ -547,6 +547,8 @@ pub struct ShellConfig {
     pub win_key: WinKeyAction,
     /// Alt+Tab opens Lunar's window switcher instead of Windows' one.
     pub alt_tab: bool,
+    /// Win+Tab opens Lunar's task view instead of Windows' one.
+    pub win_tab: bool,
     /// Win+R opens Lunar's run box instead of Windows' one.
     pub win_r: bool,
     /// Win+X opens Lunar's quick menu instead of Windows' one.
@@ -574,6 +576,7 @@ impl Default for ShellConfig {
             hide_taskbar: true,
             win_key: WinKeyAction::Launcher,
             alt_tab: true,
+            win_tab: true,
             win_r: true,
             win_x: true,
             language: LanguageSetting::Auto,

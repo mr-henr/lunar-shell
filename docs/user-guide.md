@@ -231,6 +231,7 @@ The button on the right of the top bar.
 | --- | --- |
 | Windows | Search (or Lunar's Start menu) |
 | Alt + Tab | Switch windows: Shift or the arrows to move, Delete closes one, Esc stays |
+| Win + Tab | All windows and virtual desktops: arrows and Enter, or click; Delete closes |
 | Win + V | Clipboard history |
 | Win + R | Run a program, folder, document or website; Ctrl + Shift + Enter as administrator |
 | Win + X | Quick menu: Windows' tools, a terminal and the power options |

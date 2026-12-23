@@ -674,6 +674,8 @@ pub const SECTIONS: &[Section] = &[
                 w("Lunar window switcher (Alt + Tab)", "Alternador de janelas do Lunar (Alt + Tab)"),
             )
             .about(w("Off, Alt + Tab opens Windows' own.", "Desligado, o Alt + Tab abre o do Windows.")),
+            toggle("shell.win_tab", w("Lunar task view (Win + Tab)", "Visão de tarefas do Lunar (Win + Tab)"))
+                .about(w("Off, Win + Tab opens Windows' own.", "Desligado, o Win + Tab abre a do Windows.")),
             toggle("shell.win_r", w("Lunar run box (Win + R)", "Executar do Lunar (Win + R)"))
                 .about(w("Off, Win + R opens Windows' own.", "Desligado, o Win + R abre o do Windows.")),
             toggle("shell.win_x", w("Lunar quick menu (Win + X)", "Menu rápido do Lunar (Win + X)"))
@@ -921,6 +923,7 @@ mod tests {
         "shell.game_mode",
         "shell.win_key",
         "shell.alt_tab",
+        "shell.win_tab",
         "shell.win_r",
         "shell.win_x",
         "shell.display",

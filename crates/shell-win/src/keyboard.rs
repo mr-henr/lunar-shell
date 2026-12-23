@@ -20,8 +20,8 @@ use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_CONTROL,
-    VK_ESCAPE, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
+    VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_LEFT, VK_LWIN, VK_MENU, VK_RIGHT, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, PostMessageW, SetWindowsHookExW, UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT, LLKHF_ALTDOWN,
@@ -45,6 +45,7 @@ static TAKE_W: AtomicBool = AtomicBool::new(false);
 static TAKE_P: AtomicBool = AtomicBool::new(false);
 static TAKE_R: AtomicBool = AtomicBool::new(false);
 static TAKE_X: AtomicBool = AtomicBool::new(false);
+static TAKE_WIN_TAB: AtomicBool = AtomicBool::new(false);
 static TAKE_ALT_TAB: AtomicBool = AtomicBool::new(false);
 /// A Ctrl+Esc was taken: its Esc release is taken too.
 static CTRL_ESC: AtomicBool = AtomicBool::new(false);
@@ -56,7 +57,7 @@ thread_local! {
     static READY: Cell<fn() -> bool> = const { Cell::new(|| true) };
 }
 
-pub use lunar_core::winkey::{Capture, WIN_P, WIN_R, WIN_TAP, WIN_V, WIN_W, WIN_X};
+pub use lunar_core::winkey::{Capture, WIN_P, WIN_R, WIN_TAB, WIN_TAP, WIN_V, WIN_W, WIN_X};
 
 fn notify(kind: usize) {
     let target = HWND(TARGET.load(Ordering::Relaxed) as *mut _);
@@ -135,6 +136,7 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
                 win_p: TAKE_P.load(Ordering::Relaxed),
                 win_r: TAKE_R.load(Ordering::Relaxed),
                 win_x: TAKE_X.load(Ordering::Relaxed),
+                win_tab: TAKE_WIN_TAB.load(Ordering::Relaxed),
                 alt_tab: TAKE_ALT_TAB.load(Ordering::Relaxed),
             };
             let decision = STATE.with(|s| s.borrow_mut().on_key(vk, down, up, capture));
@@ -164,6 +166,7 @@ pub fn install(target: HWND, message: u32, capture: Capture) -> windows::core::R
     TAKE_P.store(capture.win_p, Ordering::Relaxed);
     TAKE_R.store(capture.win_r, Ordering::Relaxed);
     TAKE_X.store(capture.win_x, Ordering::Relaxed);
+    TAKE_WIN_TAB.store(capture.win_tab, Ordering::Relaxed);
     TAKE_ALT_TAB.store(capture.alt_tab, Ordering::Relaxed);
     if HOOK.load(Ordering::Relaxed) != 0 {
         return Ok(());
@@ -195,21 +198,29 @@ pub fn uninstall() {
 }
 
 /// Presses `Win + key` (for example `A` for Quick Settings, `N` for the
-/// notification center). The keys are tagged as Lunar's, so the hook does
-/// not take them.
+/// notification center).
 pub fn send_win_combo(key: u16) {
-    let k = |vk: u16, up: bool| INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 {
-            ki: KEYBDINPUT {
-                wVk: VIRTUAL_KEY(vk),
-                dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() },
-                dwExtraInfo: LUNAR_INPUT_TAG,
-                ..Default::default()
+    send_keys(&[VK_LWIN, VIRTUAL_KEY(key)]);
+}
+
+/// Presses `keys` in order and releases them in reverse. They are tagged as
+/// Lunar's, so the hook does not take them.
+pub fn send_keys(keys: &[VIRTUAL_KEY]) {
+    let input = |vk: VIRTUAL_KEY, up: bool| {
+        let mut flags = if up { KEYEVENTF_KEYUP } else { Default::default() };
+        if matches!(vk, VK_LEFT | VK_RIGHT) {
+            // The arrows, not the number pad's.
+            flags |= KEYEVENTF_EXTENDEDKEY;
+        }
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT { wVk: vk, dwFlags: flags, dwExtraInfo: LUNAR_INPUT_TAG, ..Default::default() },
             },
-        },
+        }
     };
-    let inputs = [k(VK_LWIN.0, false), k(key, false), k(key, true), k(VK_LWIN.0, true)];
+    let inputs: Vec<INPUT> =
+        keys.iter().map(|k| input(*k, false)).chain(keys.iter().rev().map(|k| input(*k, true))).collect();
     unsafe {
         SendInput(&inputs, size_of::<INPUT>() as i32);
     }

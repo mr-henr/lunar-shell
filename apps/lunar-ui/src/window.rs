@@ -465,6 +465,12 @@ impl App {
                     self.launcher.toggle_clipboard();
                 } else if wparam.0 == shell_win::keyboard::WIN_W {
                     self.toggle_widgets();
+                } else if wparam.0 == shell_win::keyboard::WIN_TAB {
+                    self.previews.hide();
+                    self.start.hide();
+                    self.widgets.hide();
+                    self.launcher.hide();
+                    self.switcher.toggle_view(resolve_lang(&self.cfg));
                 } else if wparam.0 == shell_win::keyboard::WIN_R {
                     self.start.hide();
                     self.widgets.hide();
