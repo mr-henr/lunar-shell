@@ -612,6 +612,7 @@ impl App {
                 (open_widgets, ask_notifications) = (false, true);
             }
             bar.set_widgets_button(self.cfg.widgets.enabled);
+            bar.set_panel_open(self.widgets.is_open());
             bar.set_pomodoro(self.widgets.topbar_label());
             // Weather and agenda change slowly: looked at once a second.
             if self.bar_fed.elapsed() >= std::time::Duration::from_secs(1) {
@@ -1075,6 +1076,7 @@ impl App {
             Step::ShowControls => self.controls.show(),
             Step::HideControls => self.controls.hide(),
             Step::ShowWidgets => self.widgets.show(),
+            Step::SetUpWidgets => self.widgets.answer_first_run(),
             Step::HideWidgets => self.widgets.hide(),
             Step::ShowStart => self.toggle_start(),
             Step::StartAllApps => self.start.show_all_apps(),

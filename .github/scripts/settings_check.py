@@ -117,7 +117,7 @@ def click(x, y):
 
 
 def key(*names):
-    codes = [VK[n] for n in names]
+    codes = [VK.get(n) or ord(n.upper()) for n in names]
     for c in codes:
         u32.keybd_event(c, 0, 0, 0)
         time.sleep(0.04)
@@ -1377,6 +1377,67 @@ def win_w():
     return shown, pic
 
 
+# What the widgets hold during the check: the first question is answered,
+# some widgets have something to show and others are still empty.
+MY_WIDGETS = {
+    "place": {"name": "São Paulo", "latitude": -23.55, "longitude": -46.63},
+    "tasks": [
+        {"id": 1, "text": "Enviar relatório", "done": False, "starred": True},
+        {"id": 2, "text": "Pagar internet", "done": False},
+        {"id": 3, "text": "Comprar cabo HDMI", "done": True},
+    ],
+    "notes": [{"id": 4, "text": "Ideias\n- Rever a barra\n- Testar os widgets"}],
+    "cards": [
+        {"id": 5, "text": "Capturas", "column": "todo"},
+        {"id": 6, "text": "Manual", "column": "doing"},
+        {"id": 7, "text": "Atalhos", "column": "done"},
+    ],
+    "layout": {"welcomed": True},
+}
+
+
+@check("widgets.central", theme__look="eclipse", theme__accent="#FF6B4A")
+def central():
+    widths, name = {}, lunar("Widgets")
+    for on in (False, True):
+        choose("widgets.central", on)
+        _, pic = win_w()
+        expect(pic, "Win+W did not open the widgets")
+        look("widgets.central", str(on), pic)
+        widths[on] = pic.size[0]
+    expect(widths[True] > 1.7 * widths[False], f"the panel is not wide: {widths}")
+    # Every tab, edit mode and the gallery, as a person opens them.
+    key("win", "w")
+    expect(wait(lambda: visible(name), 2.5), "the panel did not open again")
+    time.sleep(2)
+    seen = []
+    for tab in "12345":
+        key("ctrl", tab)
+        park()
+        time.sleep(1.2)
+        seen.append(look("widgets.central", f"aba {tab}", grab(bounds(window(name)))))
+    look("widgets.central", "tela", whole())
+    expect(all(changed(a, b) > 0.01 for a, b in zip(seen, seen[1:])), "two tabs look the same")
+    key("ctrl", "e")
+    time.sleep(1)
+    look("widgets.central", "editar", grab(bounds(window(name))))
+    key("ctrl", "e")
+    time.sleep(0.6)
+    x, y, right, _ = bounds(window(name))
+    s = scale()
+    click(right - 120 * s, y + 36 * s)
+    time.sleep(1)
+    gallery = look("widgets.central", "galeria", grab(bounds(window(name))))
+    for letter in "bateria":
+        key(letter)
+    time.sleep(1)
+    found = look("widgets.central", "busca", grab(bounds(window(name))))
+    expect(changed(gallery, found) > 0.01, "the gallery's search changed nothing")
+    command("widgets-hide", 0.6)
+    settings_open()
+    return "painel largo com cinco abas; desligado, painel estreito na lateral"
+
+
 for part in ("enabled", "win_w"):
 
     def widgets(name="widgets." + part):
@@ -1722,7 +1783,7 @@ def main():
     ctypes.windll.shell32.ShellExecuteW(None, "open", "powershell", "-c (New-Object -ComObject Shell.Application).MinimizeAll()", None, 0)
     time.sleep(3)
     no_location_prompt()
-    WIDGETS.write_text('[place]\nname = "São Paulo"\nlatitude = -23.55\nlongitude = -46.63\n', "utf-8")
+    WIDGETS.write_text(tomli_w.dumps(MY_WIDGETS), "utf-8")
     exe = Path(args.exe).resolve()
     start_app(exe)
     dismiss_dialogs()

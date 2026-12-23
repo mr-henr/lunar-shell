@@ -20,6 +20,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use ui_kit::glass::{Glass, GlassStyle};
+use ui_kit::rounded::Rounded;
 use ui_kit::surface::{TextStyle, Weight};
 use ui_kit::{argb, Composition, Vector2, Vector3, WindowRoot};
 use windows::core::Result;
@@ -215,6 +216,9 @@ pub struct TopBar {
     /// Ticks until the brightness is read again; 0 asks now.
     brightness_due: u32,
     clock: SpriteVisual,
+    /// Behind the clock while the panel it opens shows.
+    clock_plate: Rounded,
+    panel_open: bool,
     quick: SpriteVisual,
     volume: SpriteVisual,
     bell: SpriteVisual,
@@ -341,6 +345,8 @@ impl TopBar {
         let glass = Glass::new(c, &Self::style(&cfg), &c.CreateImplicitAnimationCollection()?)?;
         let children = win.root.Children()?;
         children.InsertAtTop(&glass.visual)?;
+        let clock_plate = Rounded::new(c, &win.root)?;
+        clock_plate.visual.SetIsVisible(false)?;
         let sprite = || -> Result<SpriteVisual> {
             let v = c.CreateSpriteVisual()?;
             children.InsertAtTop(&v)?;
@@ -379,6 +385,8 @@ impl TopBar {
             brightness_steps: 0,
             brightness_due: 0,
             clock,
+            clock_plate,
+            panel_open: false,
             quick,
             volume,
             bell,
@@ -568,6 +576,7 @@ impl TopBar {
         let gap = 18.0 * s;
         self.zones.clear();
         self.glass.set_bounds(0.0, 0.0, self.width, self.height)?;
+        self.clock_plate.visual.SetIsVisible(false)?;
         for sprite in [&self.widgets, &self.pomodoro, &self.pomodoro_icon, &self.stats, &self.disk].into_iter().chain([
             &self.clock,
             &self.battery_icon,
@@ -855,6 +864,13 @@ impl TopBar {
                 let gap = CLOCK_GROUP_GAP * s;
                 let parts = self.clock_parts.clone();
                 self.clock_span = (x, x + w);
+                if self.panel_open {
+                    let (px, py) = (10.0 * s, 3.0 * s);
+                    let h = self.height - 2.0 * py;
+                    self.clock_plate.set_fill(&self.comp.compositor, crate::theme::row(48))?;
+                    self.clock_plate.set_rect(x - px, py, cw + 2.0 * px, h, h / 2.0)?;
+                    self.clock_plate.visual.SetIsVisible(true)?;
+                }
                 // The joined items keep their own clicks; the clock's zone
                 // covers the time only.
                 let mut px = x + cw + gap;
@@ -1620,7 +1636,14 @@ impl TopBar {
         std::mem::take(&mut self.notifications_requested)
     }
 
-    /// True once after the widgets button (or the pomodoro) was clicked.
+    /// Marks the clock while the widgets panel is open.
+    pub fn set_panel_open(&mut self, open: bool) {
+        if open != self.panel_open {
+            self.panel_open = open;
+            self.render();
+        }
+    }
+
     /// The island's width while it shows what is playing (`None` when it
     /// is hidden), so the center items can sit beside it.
     pub fn set_island_width(&mut self, width: Option<f32>) {
@@ -1633,6 +1656,8 @@ impl TopBar {
         }
     }
 
+    /// True once after the clock, the widgets button or the pomodoro was
+    /// clicked.
     pub fn take_widgets_request(&mut self) -> bool {
         std::mem::take(&mut self.widgets_requested)
     }

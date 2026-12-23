@@ -1,7 +1,9 @@
 //! How the widgets are arranged: pages of slots on a two-column grid. A
 //! slot holds one widget, or several stacked in the same place (one shows
-//! at a time). Platform independent; the panel draws it and edits it.
+//! at a time). The central panel lays the same slots out on a wider grid,
+//! one page per tab. Platform independent; the panel draws it and edits it.
 
+use crate::i18n::Lang;
 use serde::{Deserialize, Serialize};
 
 /// Every widget Lunar has.
@@ -80,6 +82,20 @@ impl WidgetKind {
         let i = sizes.iter().position(|s| *s == size).unwrap_or(0);
         sizes[(i + 1) % sizes.len()]
     }
+
+    /// Columns it takes on the central panel until the user picks others.
+    pub fn default_span(self) -> usize {
+        match self {
+            WidgetKind::Clocks | WidgetKind::Board | WidgetKind::Clipboard => 3,
+            WidgetKind::Media => 2,
+            _ => 1,
+        }
+    }
+
+    /// Stands two rows tall on the central panel, beside shorter widgets.
+    pub fn tall(self) -> bool {
+        self == WidgetKind::Calendar
+    }
 }
 
 /// Small is half the panel's width; medium and large take the whole width,
@@ -116,15 +132,18 @@ pub struct Slot {
     /// Drawn without its title, for a cleaner look.
     #[serde(default)]
     pub compact: bool,
+    /// Columns taken on the central panel; 0 leaves it to the widget.
+    #[serde(default)]
+    pub span: usize,
 }
 
 impl Slot {
     pub fn new(kind: WidgetKind) -> Self {
-        Slot { widgets: vec![kind], shown: 0, size: kind.default_size(), compact: false }
+        Slot { widgets: vec![kind], shown: 0, size: kind.default_size(), compact: false, span: 0 }
     }
 
     fn sized(kind: WidgetKind, size: WidgetSize) -> Self {
-        Slot { widgets: vec![kind], shown: 0, size: kind.fit(size), compact: false }
+        Slot { widgets: vec![kind], shown: 0, size: kind.fit(size), compact: false, span: 0 }
     }
 
     /// The widget that shows.
@@ -137,6 +156,12 @@ impl Slot {
         self.current().fit(self.size)
     }
 
+    /// Columns taken on a central panel `cols` wide.
+    pub fn drawn_span(&self, cols: usize) -> usize {
+        let span = if self.span == 0 { self.current().default_span() } else { self.span };
+        span.clamp(1, cols.max(1))
+    }
+
     /// Shows the next (`step` 1) or previous (-1) widget of a stack.
     pub fn cycle(&mut self, step: i32) {
         let n = self.widgets.len() as i32;
@@ -146,14 +171,64 @@ impl Slot {
     }
 }
 
+/// The tabs the panel comes with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PageKind {
+    Today,
+    Agenda,
+    Focus,
+    Pc,
+    Media,
+}
+
+impl PageKind {
+    pub const ALL: [PageKind; 5] = [PageKind::Today, PageKind::Agenda, PageKind::Focus, PageKind::Pc, PageKind::Media];
+
+    /// The widgets it starts with, in order.
+    pub fn widgets(self) -> &'static [WidgetKind] {
+        use WidgetKind::*;
+        match self {
+            PageKind::Today => &[Calendar, Weather, Agenda, Tasks, Focus],
+            PageKind::Agenda => &[Calendar, Agenda, Reminders, Clocks],
+            PageKind::Focus => &[Focus, Tasks, Note, Board],
+            PageKind::Pc => &[System, Devices, Shortcuts, Clipboard],
+            PageKind::Media => &[Media, Photos],
+        }
+    }
+}
+
 /// A named set of widgets ("Today", "Work").
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Page {
+    /// Empty while a ready-made tab keeps its own name, which follows the
+    /// language.
     pub name: String,
+    /// Which ready-made tab it is, for its icon and name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<PageKind>,
     pub slots: Vec<Slot>,
 }
 
 impl Page {
+    pub fn ready_made(kind: PageKind) -> Self {
+        let slots = kind.widgets().iter().map(|w| Slot::new(*w)).collect();
+        Page { name: String::new(), kind: Some(kind), slots }
+    }
+
+    /// The name to show.
+    pub fn title(&self, lang: Lang) -> &str {
+        match self.kind {
+            Some(kind) if self.name.is_empty() => kind.name(lang),
+            _ => &self.name,
+        }
+    }
+
+    /// The icon to show, from Segoe MDL2 Assets.
+    pub fn glyph(&self) -> char {
+        self.kind.map_or('\u{E8A9}', PageKind::glyph)
+    }
+
     pub fn contains(&self, kind: WidgetKind) -> bool {
         self.slots.iter().any(|s| s.widgets.contains(&kind))
     }
@@ -180,6 +255,10 @@ pub struct Layout {
     /// False until a profile was picked or the layout edited: the panel
     /// offers the ready-made profiles meanwhile.
     pub chosen: bool,
+    /// True once the central panel's first question ("what do you want to
+    /// see here?") was answered or skipped.
+    #[serde(default)]
+    pub welcomed: bool,
 }
 
 impl Default for Layout {
@@ -216,7 +295,19 @@ impl Layout {
                 Slot::sized(Clipboard, Medium),
             ],
         };
-        Layout { pages: vec![Page { name: name.to_string(), slots }], current: 0, chosen: false }
+        Layout {
+            pages: vec![Page { name: name.to_string(), kind: None, slots }],
+            current: 0,
+            chosen: false,
+            welcomed: false,
+        }
+    }
+
+    /// The ready-made tabs `kinds`, or all of them when none is asked for.
+    pub fn tabbed(kinds: &[PageKind]) -> Self {
+        let kinds = if kinds.is_empty() { &PageKind::ALL } else { kinds };
+        let pages = PageKind::ALL.into_iter().filter(|k| kinds.contains(k)).map(Page::ready_made).collect();
+        Layout { pages, current: 0, chosen: false, welcomed: false }
     }
 
     /// Keeps the layout usable after loading an edited file.
@@ -250,7 +341,7 @@ impl Layout {
 
     /// Adds a page and shows it.
     pub fn add_page(&mut self, name: &str) {
-        self.pages.push(Page { name: name.to_string(), slots: Vec::new() });
+        self.pages.push(Page { name: name.to_string(), kind: None, slots: Vec::new() });
         self.current = self.pages.len() - 1;
         self.chosen = true;
     }
@@ -322,6 +413,14 @@ impl Layout {
         }
     }
 
+    /// Next width for slot `i` on a central panel `cols` wide.
+    pub fn widen(&mut self, i: usize, cols: usize) {
+        if let Some(slot) = self.page_mut().slots.get_mut(i) {
+            slot.span = slot.drawn_span(cols) % cols.max(1) + 1;
+            self.chosen = true;
+        }
+    }
+
     /// Puts slot `i + 1` into slot `i`'s stack.
     pub fn stack_with_next(&mut self, i: usize) {
         let slots = &mut self.page_mut().slots;
@@ -381,9 +480,169 @@ pub fn rows(sizes: &[WidgetSize]) -> Vec<Row> {
     out
 }
 
+/// Something to place on the central panel's grid: the columns it takes,
+/// and whether it stands two rows tall.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Item {
+    pub span: usize,
+    pub tall: bool,
+}
+
+/// Where an [`Item`] landed on the grid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cell {
+    pub col: usize,
+    pub row: usize,
+    pub span: usize,
+    pub rows: usize,
+}
+
+/// Places items on a grid `cols` wide, each in the first gap it fits, from
+/// the top left. A tall item with nothing under its neighbours takes a
+/// single row.
+pub fn grid(items: &[Item], cols: usize) -> Vec<Cell> {
+    let cols = cols.max(1);
+    let mut taken: Vec<Vec<bool>> = Vec::new();
+    let mut cells: Vec<Cell> = Vec::with_capacity(items.len());
+    for item in items {
+        let span = item.span.clamp(1, cols);
+        let rows = if item.tall { 2 } else { 1 };
+        let mut row = 0;
+        let col = loop {
+            while taken.len() < row + rows {
+                taken.push(vec![false; cols]);
+            }
+            let free = |c: usize| (row..row + rows).all(|r| taken[r][c..c + span].iter().all(|t| !t));
+            if let Some(c) = (0..=cols - span).find(|c| free(*c)) {
+                break c;
+            }
+            row += 1;
+        };
+        for line in &mut taken[row..row + rows] {
+            line[col..col + span].fill(true);
+        }
+        cells.push(Cell { col, row, span, rows });
+    }
+    // Rows where nothing starts only stretch the tall items above them.
+    let used = cells.iter().map(|c| c.row + 1).max().unwrap_or(0);
+    for cell in &mut cells {
+        cell.rows = cell.rows.min(used - cell.row);
+    }
+    cells
+}
+
+/// Widens cell `i` over the free columns beside it.
+pub fn widen_cell(cells: &mut [Cell], i: usize, cols: usize) {
+    let me = cells[i];
+    let blocked = |col: usize| {
+        cells.iter().enumerate().any(|(k, c)| {
+            k != i && (c.col..c.col + c.span).contains(&col) && c.row < me.row + me.rows && me.row < c.row + c.rows
+        })
+    };
+    let mut from = me.col;
+    let mut to = me.col + me.span;
+    while from > 0 && !blocked(from - 1) {
+        from -= 1;
+    }
+    while to < cols && !blocked(to) {
+        to += 1;
+    }
+    cells[i].col = from;
+    cells[i].span = to - from;
+}
+
+/// The height of each row, from each cell's own height: a tall cell only
+/// stretches its last row when the rows it covers are too short.
+pub fn row_heights(cells: &[Cell], heights: &[f32], gap: f32) -> Vec<f32> {
+    let rows = cells.iter().map(|c| c.row + c.rows).max().unwrap_or(0);
+    let mut out = vec![0.0f32; rows];
+    for (cell, h) in cells.iter().zip(heights).filter(|(c, _)| c.rows == 1) {
+        out[cell.row] = out[cell.row].max(*h);
+    }
+    for (cell, h) in cells.iter().zip(heights).filter(|(c, _)| c.rows > 1) {
+        let last = cell.row + cell.rows - 1;
+        let have: f32 = out[cell.row..=last].iter().sum::<f32>() + gap * (cell.rows - 1) as f32;
+        out[last] += (h - have).max(0.0);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn cells(kinds: &[WidgetKind]) -> Vec<Cell> {
+        let items: Vec<Item> =
+            kinds.iter().map(|k| Item { span: Slot::new(*k).drawn_span(3), tall: k.tall() }).collect();
+        grid(&items, 3)
+    }
+
+    #[test]
+    fn the_ready_made_tabs_fill_the_grid() {
+        let at = |c: Cell| (c.col, c.row, c.span, c.rows);
+        let today: Vec<_> = cells(PageKind::Today.widgets()).into_iter().map(at).collect();
+        assert_eq!(today, vec![(0, 0, 1, 2), (1, 0, 1, 1), (2, 0, 1, 1), (1, 1, 1, 1), (2, 1, 1, 1)]);
+        let agenda: Vec<_> = cells(PageKind::Agenda.widgets()).into_iter().map(at).collect();
+        // The clocks take the whole width, below the calendar's two rows.
+        assert_eq!(agenda, vec![(0, 0, 1, 2), (1, 0, 1, 1), (2, 0, 1, 1), (0, 2, 3, 1)]);
+        let media: Vec<_> = cells(PageKind::Media.widgets()).into_iter().map(at).collect();
+        assert_eq!(media, vec![(0, 0, 2, 1), (2, 0, 1, 1)]);
+    }
+
+    #[test]
+    fn a_cell_grows_into_the_room_beside_it() {
+        // A calendar and one more item: it takes the rest of the row.
+        let mut c = grid(&[Item { span: 1, tall: true }, Item { span: 1, tall: false }], 3);
+        assert_eq!(c[0].rows, 1);
+        widen_cell(&mut c, 1, 3);
+        assert_eq!((c[1].col, c[1].span), (1, 2));
+        let mut alone = grid(&[Item { span: 2, tall: false }], 3);
+        widen_cell(&mut alone, 0, 3);
+        assert_eq!((alone[0].col, alone[0].span), (0, 3));
+    }
+
+    #[test]
+    fn rows_are_as_tall_as_what_they_hold() {
+        let c = cells(PageKind::Today.widgets());
+        // The calendar needs more than its neighbours: the last row grows.
+        assert_eq!(row_heights(&c, &[300.0, 100.0, 90.0, 120.0, 110.0], 10.0), vec![100.0, 190.0]);
+        // Or less: the rows keep their own heights.
+        assert_eq!(row_heights(&c, &[200.0, 100.0, 90.0, 120.0, 110.0], 10.0), vec![100.0, 120.0]);
+        assert!(row_heights(&[], &[], 10.0).is_empty());
+    }
+
+    #[test]
+    fn tabs_follow_what_was_asked_for() {
+        let l = Layout::tabbed(&[PageKind::Media, PageKind::Focus]);
+        assert_eq!(l.pages.iter().map(|p| p.kind.unwrap()).collect::<Vec<_>>(), vec![PageKind::Focus, PageKind::Media]);
+        assert_eq!(l.page().title(Lang::PtBr), "Foco");
+        assert_eq!(Layout::tabbed(&[]).pages.len(), 5);
+        let mut l = Layout::tabbed(&[]);
+        l.page_mut().name = "Casa".into();
+        assert_eq!(l.page().title(Lang::En), "Casa");
+        let back: Layout = toml::from_str(&toml::to_string(&l).unwrap()).unwrap();
+        assert_eq!(back, l);
+    }
+
+    #[test]
+    fn a_layout_from_before_the_tabs_is_kept() {
+        let old = "current = 0\nchosen = true\n[[pages]]\nname = \"Casa\"\n\
+                   [[pages.slots]]\nwidgets = [\"tasks\"]\nshown = 0\nsize = \"large\"\ncompact = true\n";
+        let l: Layout = toml::from_str(old).unwrap();
+        assert!(l.chosen && !l.welcomed);
+        assert_eq!((l.page().title(Lang::En), l.page().kind), ("Casa", None));
+        assert_eq!((l.page().slots[0].span, l.page().slots[0].compact), (0, true));
+    }
+
+    #[test]
+    fn widths_go_around() {
+        let mut l = Layout::tabbed(&[PageKind::Focus]);
+        l.widen(0, 3);
+        assert_eq!(l.page().slots[0].drawn_span(3), 2);
+        l.widen(3, 3);
+        assert_eq!(l.page().slots[3].drawn_span(3), 1);
+        assert_eq!(l.page().slots[0].drawn_span(1), 1);
+    }
 
     #[test]
     fn a_widget_is_brought_forward_or_added() {
@@ -447,11 +706,11 @@ mod tests {
 
     #[test]
     fn a_broken_layout_is_repaired() {
-        let mut l = Layout { pages: vec![], current: 5, chosen: true };
+        let mut l = Layout { pages: vec![], current: 5, chosen: true, welcomed: false };
         l.sanitize();
         assert_eq!(l.pages.len(), 1);
         let mut l = Layout::default();
-        l.page_mut().slots.push(Slot { widgets: vec![], shown: 0, size: Small, compact: false });
+        l.page_mut().slots.push(Slot { widgets: vec![], shown: 0, size: Small, compact: false, span: 0 });
         l.page_mut().slots[0].shown = 9;
         l.current = 3;
         l.sanitize();

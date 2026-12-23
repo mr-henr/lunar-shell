@@ -31,6 +31,7 @@ pub mod theme;
 pub mod tray;
 pub mod tray_drawer;
 pub mod wallpaper;
+pub mod widget_catalog;
 pub mod widget_layout;
 pub mod widgets;
 pub mod windows_tools;
