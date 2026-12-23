@@ -383,6 +383,17 @@ the compositor and the content layers inside the plate cross-fade, so the
 rounded clip masks content during the morph. The equalizer bars are
 compositor key-frame animations, so a playing track costs no CPU in Lunar.
 
+With the clock in the middle of the bar the pill goes around it instead
+(`clock_pill`). That pill is drawn in the top bar's window, under the clock,
+so the clock keeps its place and its own clicks and no second window has to
+line up with it. The island owns the visual and decides what it shows; the
+bar hosts it, reports where the clock is and how much room there is, and
+passes on the mouse over the sides (`App::join_clock`). The island's window
+then only opens cards, below the bar. The ring is the stroke of a rounded
+rectangle trimmed to the share played: one property set a second while music
+plays, and no timer otherwise. Its sizes are pure functions in
+`lunar_core::clock_pill`.
+
 - **Media** (`shell_win::media`). A background thread owns the
   `GlobalSystemMediaTransportControlsSessionManager`, subscribes to session,
   property and playback events, coalesces bursts, decodes the artwork with

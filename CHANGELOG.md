@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- With the clock in the center of the top bar, the island goes around it: the clock no longer moves when music plays. A ring shows how much has played, the song's name shows for 4 seconds when it changes, the volume, brightness and battery use the same ring for a moment, and the media card and notifications open below the bar. Settings > Island keeps the name always in sight (`[island] names_always`) or goes back to the clock beside the island (`around_clock = false`).
 - The island shows the screen brightness when its keys change it on a laptop, and shows the volume and the brightness over full-screen apps too. Settings > Top bar and island > "Volume and brightness" turns both off (`[island] show_volume`).
 - Windows' administration tools in the launcher and in the Start menu's "All apps": Disk Management, Device Manager, Services, Event Viewer, Registry Editor, Programs and Features and about 30 more, found by name in English or Portuguese, by synonyms or by file name (`diskmgmt.msc`).
 - Hold dragged files over an open app on the dock for half a second and its window comes forward, even when minimized, so the files can be dropped in it. Dropping files between icons still pins them.

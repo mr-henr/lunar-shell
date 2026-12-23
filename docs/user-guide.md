@@ -105,6 +105,12 @@ The pill in the center of the bar.
   players). Hover for the card with artwork, progress, synced lyrics and
   controls. Scroll over it to change the volume. Double-click pins the
   card open.
+- **Around the clock:** with the clock in the center of the bar, the island
+  goes around it and the clock never moves. The ring shows how much of the
+  song has played, and the name shows for 4 seconds when the song changes.
+  Hover either side for the card, which opens below the bar. In
+  Settings > Island, keep the name always in sight or go back to the clock
+  beside the island.
 - **Volume and brightness:** their keys show the level in the island, also
   over full-screen apps. On Windows 10 they replace Windows' own indicator.
 - **Notifications:** arrive in the island. The **×** in the corner

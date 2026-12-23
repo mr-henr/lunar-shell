@@ -903,6 +903,56 @@ def media_place():
 
 CHECKS["island.media_place"] = (with_player(media_place), {})
 
+# The clock in the middle of the bar, for the island to go around.
+CLOCK_MID = {"topbar__left": [], "topbar__center": ["clock"], "topbar__right": ["quick", "notifications"]}
+
+
+def around_clock():
+    w, _ = screen_size()
+
+    def middle():
+        """The clock alone, without the pill's ends or what is beside it."""
+        return grab((w // 2 - 50, 8, w // 2 + 50, 24))
+
+    differ("island.around_clock", [False, True], island, 0.002)
+    time.sleep(5)  # The names have closed.
+    base = middle()
+    # The clock stays where it is without music, so its middle looks the same
+    # with the card open. The card opens from a wing, below the bar.
+    before = island()
+    move(w // 2, 14)
+    time.sleep(1.5)
+    clock = look("island.around_clock", "mouse no relógio", island())
+    expect(changed(before, clock) < 0.01, "the card opened with the mouse on the clock")
+    span = next(
+        (x for x in range(w // 2 + 60, w // 2 + 260, 6) if opened(x, before)),
+        None,
+    )
+    expect(span, "no card with the mouse on the wing beside the clock")
+    look("island.around_clock", "mouse na lateral", grab((w // 2 - 320, 0, w // 2 + 320, 330)))
+    expect(changed(base, middle()) < 0.1, "the open card covers the clock")
+    park()
+    return "o relógio fica no centro, a ilha dá a volta nele e o cartão abre embaixo, só pelas laterais"
+
+
+def opened(x, before):
+    move(x, 14)
+    time.sleep(0.9)
+    return changed(before, island()) > 0.05
+
+
+CHECKS["island.around_clock"] = (with_player(around_clock), CLOCK_MID)
+
+
+def names_always():
+    choose("island.names_always", False)
+    time.sleep(5)
+    differ("island.names_always", [True, False], island, 0.002)
+    return "o nome fica à vista só com a opção ligada"
+
+
+CHECKS["island.names_always"] = (with_player(names_always), {**CLOCK_MID, "island__around_clock": True})
+
 
 def lyrics():
     for on in (True, False):

@@ -698,6 +698,7 @@ impl App {
         if let Some(bar) = self.topbar.as_mut() {
             bar.set_island_width(island_width);
         }
+        self.join_clock();
         if let Some(island) = self.island.as_mut() {
             if island.media_revision() != self.media_seen {
                 self.media_seen = island.media_revision();
@@ -991,6 +992,25 @@ impl App {
         );
     }
 
+    /// The island goes around a clock in the middle of the bar: the bar says
+    /// where the clock is and hosts the island's pill under it.
+    fn join_clock(&mut self) {
+        let clock = self.topbar.as_ref().and_then(|b| b.clock_spot());
+        let events = self.topbar.as_mut().map(|b| b.take_wing_events()).unwrap_or_default();
+        if let Some(island) = self.island.as_mut() {
+            island.set_clock(clock);
+            for event in events {
+                island.on_wing(event);
+            }
+        }
+        if let Some(bar) = self.topbar.as_mut() {
+            match self.island.as_ref().map(|i| i.pill()) {
+                Some((pill, span)) => bar.set_pill(Some(pill), span),
+                None => bar.set_pill(None, None),
+            }
+        }
+    }
+
     /// The island's activities: files dropped on the bar, the stopwatch
     /// and bar commands, the shelf and the next reminder.
     fn feed_island(&mut self) {
@@ -1130,6 +1150,42 @@ impl App {
                     island.show_power_mode(name.into());
                 }
             }
+            Step::MusicNames | Step::MusicPaused | Step::MusicLive => {
+                if let Some(island) = self.island.as_mut() {
+                    island.smoke_media(Some(crate::smoke::Smoke::song(step)));
+                }
+            }
+            Step::MusicVolume => {
+                if let Some(island) = self.island.as_mut() {
+                    island.smoke_volume(64);
+                }
+            }
+            Step::MusicCard | Step::MusicNotice => {
+                if let Some(island) = self.island.as_mut() {
+                    island.smoke_card(step == Step::MusicCard);
+                    if step == Step::MusicNotice {
+                        island.notify_local(shell_win::notifications::Toast {
+                            id: u32::MAX - 3,
+                            app_name: "Lunar".into(),
+                            app_id: String::new(),
+                            title: "Lunar".into(),
+                            body: "Notice while music plays".into(),
+                            icon: None,
+                            reveal: None,
+                            created: 0,
+                        });
+                    }
+                }
+            }
+            Step::MusicStop | Step::StopwatchOn | Step::StopwatchOff => {
+                if let Some(island) = self.island.as_mut() {
+                    match step {
+                        Step::MusicStop => island.smoke_media(None),
+                        Step::StopwatchOn => island.start_stopwatch(),
+                        _ => island.reset_stopwatch(),
+                    }
+                }
+            }
             Step::Finish => {
                 if let Some(smoke) = &self.smoke {
                     smoke.report();
@@ -1139,7 +1195,7 @@ impl App {
                 }
                 request_exit(self.dock.hwnd(), 0, "smoke run finished");
             }
-            Step::Nothing | Step::StartIdle => {}
+            Step::Nothing | Step::MusicPlaying | Step::StartIdle => {}
         }
     }
 

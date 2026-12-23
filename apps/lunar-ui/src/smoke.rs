@@ -13,6 +13,9 @@ use std::time::Instant;
 pub const TIMER_SMOKE: usize = 42;
 /// Seconds of steps before the idle measurement starts.
 const STEPS_END: u32 = 47;
+/// With `--music` the island plays too, before the idle measurement.
+const MUSIC: u32 = 46;
+const MUSIC_END: u32 = 72;
 /// The charger goes in, then out with little charge left (after the
 /// pairing steps have closed).
 const PLUG_IN: u32 = 28;
@@ -47,6 +50,18 @@ pub enum Step {
     BatteryLow,
     ShowPower,
     PowerPicked,
+    /// A song begins, plays, pauses and gives way to a radio (`--music`).
+    MusicNames,
+    MusicPlaying,
+    MusicVolume,
+    MusicCard,
+    MusicNotice,
+    MusicPaused,
+    MusicLive,
+    MusicStop,
+    /// No music: the stopwatch has the island, then nothing.
+    StopwatchOn,
+    StopwatchOff,
     StartIdle,
     Finish,
 }
@@ -64,6 +79,8 @@ pub struct Smoke {
     peak_private: u64,
     /// Follow the commands of the settings check instead of the schedule.
     check: bool,
+    /// Seconds of steps before the idle measurement starts.
+    steps_end: u32,
 }
 
 impl Smoke {
@@ -73,8 +90,10 @@ impl Smoke {
         let args: Vec<String> = std::env::args().collect();
         let check = args.iter().any(|a| a == "--check");
         let i = args.iter().position(|a| a == "--smoke" || a == "--check")?;
-        let seconds = args.get(i + 1).and_then(|s| s.parse().ok()).unwrap_or(45u32).max(STEPS_END + 10);
-        Some(Self { seconds, tick: 0, started: Instant::now(), idle_from: None, peak_private: 0, check })
+        let seconds = args.get(i + 1).and_then(|s| s.parse().ok()).unwrap_or(45u32);
+        let steps_end = if args.iter().any(|a| a == "--music") { MUSIC_END } else { STEPS_END };
+        let seconds = seconds.max(steps_end + 10);
+        Some(Self { seconds, tick: 0, started: Instant::now(), idle_from: None, peak_private: 0, check, steps_end })
     }
 
     /// Advances one second and says what to do now.
@@ -106,11 +125,25 @@ impl Smoke {
             BATTERY_LOW => Step::BatteryLow,
             SHOW_POWER => Step::ShowPower,
             POWER_PICKED => Step::PowerPicked,
-            STEPS_END => {
+            t if t == self.steps_end => {
                 self.idle_from = Some((Instant::now(), process_usage()));
                 Step::StartIdle
             }
             t if t >= self.seconds => Step::Finish,
+            t if t >= MUSIC && t < self.steps_end => match t - MUSIC {
+                0 => Step::MusicNames,
+                // The names have closed by now.
+                6 => Step::MusicPlaying,
+                8 => Step::MusicVolume,
+                11 => Step::MusicCard,
+                13 => Step::MusicNotice,
+                19 => Step::MusicPaused,
+                20 => Step::MusicLive,
+                22 => Step::MusicStop,
+                23 => Step::StopwatchOn,
+                25 => Step::StopwatchOff,
+                _ => Step::Nothing,
+            },
             _ => Step::Nothing,
         }
     }
@@ -120,6 +153,31 @@ impl Smoke {
         let plugged = (PLUG_IN..BATTERY_LOW).contains(&self.tick);
         let percent = if self.tick < BATTERY_LOW { 68 } else { 12 };
         Battery { percent, plugged, charging: plugged, minutes_left: (!plugged).then_some(u32::from(percent) * 3) }
+    }
+
+    /// The song the run pretends to play: a minute into it, paused, or a
+    /// radio that gives no length.
+    pub fn song(step: Step) -> shell_win::media::MediaInfo {
+        const SIDE: u32 = 64;
+        let art = (0..SIDE * SIDE).flat_map(|i| {
+            let (x, y) = ((i % SIDE * 4) as u8, (i / SIDE * 4) as u8);
+            [90, y / 2, 255 - x / 2, 255]
+        });
+        let live = step == Step::MusicLive;
+        shell_win::media::MediaInfo {
+            title: if live { "Radio Lunar" } else { "Bohemian Rhapsody" }.into(),
+            artist: if live { "" } else { "Queen" }.into(),
+            app_id: "Lunar".into(),
+            playing: step != Step::MusicPaused,
+            can_play_pause: true,
+            can_previous: !live,
+            can_next: !live,
+            artwork: Some(shell_win::media::Artwork { size: SIDE, height: SIDE, bgra: art.collect(), key: 1 }),
+            position_ms: 124_000,
+            duration_ms: if live { 0 } else { 355_000 },
+            read_at: Some(Instant::now()),
+            ..Default::default()
+        }
     }
 
     /// Writes the measurements to `smoke.txt` and the log; returns the text.

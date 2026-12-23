@@ -64,7 +64,9 @@ measurements in its summary and uploads the logs. The job runs
 scenario, among them dark mode in English, the Luar and Eclipse looks, light mode in Portuguese (*Integrated with Windows*
 on) and the dock on the left. Each run captures the screen at start, with
 each surface open (the launcher also with a typed query), with a notice in
-the island and when idle; the
+the island and when idle. Runs started with `--music` have the clock in the
+middle of the bar and also pretend to play a song, change the volume and time
+something, to capture the island around the clock. The
 JPEGs go into `logs\shots` in the artifact and are printed to the job log
 as base64 between `SHOT-BEGIN` and `SHOT-END`, so the look on a real
 Windows desktop can be checked from the log alone. It proves Lunar starts

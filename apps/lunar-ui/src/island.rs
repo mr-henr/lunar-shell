@@ -5,9 +5,15 @@
 //! The pill is one glass plate whose size and position are animated by the
 //! compositor; each content layer lives inside it, so the rounded clip masks
 //! the content while it morphs.
+//!
+//! With the clock in the middle of the top bar the pill goes around it
+//! instead (see `clock_pill`), and this window only opens the cards, below
+//! the bar.
 
+use crate::clock_pill::{ClockPill, Content, Part, Spot, WingEvent};
 use crate::satellite::Satellite;
 use lunar_core::battery::{self, Battery, Picture};
+use lunar_core::clock_pill;
 use lunar_core::config::{self, IslandConfig};
 use lunar_core::i18n::Lang;
 use lunar_core::lyrics::{self, Lyrics, Query};
@@ -22,7 +28,7 @@ use ui_kit::glass::{Glass, GlassStyle};
 use ui_kit::rounded::Rounded;
 use ui_kit::surface::{TextStyle, Weight};
 use ui_kit::{anim, argb, Composition, Vector2, Vector3, WindowRoot};
-use windows::core::{h, Result};
+use windows::core::{h, Interface, Result};
 use windows::Foundation::TimeSpan;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{CreateRectRgn, CreateRoundRectRgn, SetWindowRgn};
@@ -65,6 +71,14 @@ const TIMER_STOPWATCH: usize = 36;
 const TIMER_BATTERY: usize = 37;
 /// Moves the moon's light after the charger went in or out.
 const TIMER_SWEEP: usize = 38;
+/// Moves the ring around the clock while music plays.
+const TIMER_RING: usize = 39;
+/// Closes the wings that show the song's name.
+const TIMER_NAMES: usize = 40;
+const RING_MS: u32 = 1000;
+const NAMES_SHOW_MS: u32 = 4000;
+/// Space between the top bar and a card that opens below it.
+const CARD_GAP: f32 = 6.0;
 const BATTERY_SHOW_MS: u32 = 4200;
 const SWEEP_FRAME_MS: u32 = 30;
 /// The light starts to move once the plate has opened.
@@ -75,7 +89,7 @@ const PROGRESS_MS: u32 = 150;
 const LYRICS_MEMORY: usize = 32;
 const POLL_MS: u32 = 50;
 const EXPAND_DELAY_MS: u32 = 140;
-const MORPH_MS: u32 = 300;
+pub const MORPH_MS: u32 = 300;
 const VOLUME_SHOW_MS: u32 = 1600;
 const COLLAPSE_AFTER_MS: u128 = 300;
 
@@ -301,6 +315,14 @@ pub struct Island {
     /// Progress bar track in plate coordinates (x, y, width, height).
     bar: (f32, f32, f32, f32),
     progress_running: bool,
+    /// The pill around the clock, drawn in the top bar's window.
+    pill: ClockPill,
+    /// Where the bar has the clock, when it is in the middle.
+    clock: Option<Spot>,
+    around: Around,
+    /// The wings are open with the song's name.
+    names_open: bool,
+    ring_running: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -309,6 +331,37 @@ enum LyricsState {
     Loading,
     Ready(Lyrics),
     Missing,
+}
+
+/// What the wings around the clock show (see [`Content`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Around {
+    Nothing,
+    Media,
+    Level,
+    Battery,
+    Activity,
+}
+
+/// Equalizer bars dance while `on` (animated by the compositor).
+pub fn dance(c: &Compositor, bars: &[SpriteVisual], on: bool) -> Result<()> {
+    for (i, bar) in bars.iter().enumerate() {
+        bar.StopAnimation(h!("Scale"))?;
+        if on && crate::theme::animations() {
+            let a = c.CreateVector3KeyFrameAnimation()?;
+            let lo = Vector3 { x: 1.0, y: 0.3, z: 1.0 };
+            let hi = Vector3 { x: 1.0, y: 1.0, z: 1.0 };
+            a.InsertKeyFrame(0.0, lo)?;
+            a.InsertKeyFrame(0.5, hi)?;
+            a.InsertKeyFrame(1.0, lo)?;
+            a.SetDuration(TimeSpan { duration: [4_600_000, 6_100_000, 5_300_000][i % 3] })?;
+            a.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+            bar.StartAnimation(h!("Scale"), &a)?;
+        } else {
+            bar.SetScale(Vector3 { x: 1.0, y: 0.3, z: 1.0 })?;
+        }
+    }
+    Ok(())
 }
 
 /// Windows' own notification about a Bluetooth device ready to pair.
@@ -426,6 +479,7 @@ impl Island {
         }
         let activity_layer = ActivityLayer { root, parts };
 
+        let pill = ClockPill::new(&comp, Self::pill_glass(c, &cfg)?)?;
         let mut island = Self {
             hwnd,
             comp: comp.clone(),
@@ -490,6 +544,11 @@ impl Island {
             second_drawn: None,
             bar: (0.0, 0.0, 0.0, 0.0),
             progress_running: false,
+            pill,
+            clock: None,
+            around: Around::Nothing,
+            names_open: false,
+            ring_running: false,
         };
         island.show_lyrics = island.cfg.lyrics;
         island.start_services();
@@ -498,10 +557,19 @@ impl Island {
     }
 
     fn make_glass(c: &Compositor, cfg: &IslandConfig) -> Result<Glass> {
+        Ok(Self::plate(c, cfg, 0.12)?.lead())
+    }
+
+    /// The plate around the clock: its ring takes the place of the edge.
+    fn pill_glass(c: &Compositor, cfg: &IslandConfig) -> Result<Glass> {
+        Self::plate(c, cfg, 0.0)
+    }
+
+    fn plate(c: &Compositor, cfg: &IslandConfig, edge_light: f32) -> Result<Glass> {
         let (_, r, g, b) = config::parse_color(&cfg.tint);
         let style =
-            GlassStyle { corner_radius: 16.0, tint: argb((cfg.tint_opacity * 255.0) as u8, r, g, b), edge_light: 0.12 };
-        Ok(Glass::new(c, &style, &anim::implicit(c, MORPH_MS, &["Offset"], &["Size"])?)?.lead())
+            GlassStyle { corner_radius: 16.0, tint: argb((cfg.tint_opacity * 255.0) as u8, r, g, b), edge_light };
+        Glass::new(c, &style, &anim::implicit(c, MORPH_MS, &["Offset"], &["Size"])?)
     }
 
     /// Whether Windows' own banners are turned off for the island.
@@ -592,7 +660,7 @@ impl Island {
         let s = self.scale;
         let mon = crate::dock::Dock::monitor_rect();
         let w = (self.cfg.expanded_width * s).ceil() as i32 + 2;
-        let h = ((self.top() + EXPANDED_H + LYRICS_H) * s).ceil() as i32 + 2;
+        let h = ((self.top().max(self.bar_height + CARD_GAP) + EXPANDED_H + LYRICS_H) * s).ceil() as i32 + 2;
         let x = mon.left + (mon.right - mon.left - w) / 2;
         self.win_w = w as f32;
         unsafe {
@@ -604,9 +672,11 @@ impl Island {
         self.apply_mode(true);
     }
 
-    /// Gap between the screen top and the pill, in logical pixels.
+    /// Gap between the screen top and the plate, in logical pixels.
     fn top(&self) -> f32 {
-        if self.bar_height > 0.0 {
+        if self.wraps() {
+            self.bar_height + CARD_GAP
+        } else if self.bar_height > 0.0 {
             3.0
         } else {
             6.0
@@ -635,8 +705,11 @@ impl Island {
             Mode::Expanded
         } else if !self.toasts.is_empty() {
             Mode::Notification
-        } else if self.battery_flash {
+        } else if self.battery_flash && (!self.wraps() || self.power_mode.is_some()) {
             Mode::Battery
+        } else if self.wraps() {
+            // The rest shows around the clock.
+            Mode::Hidden
         } else if self.volume_flash {
             Mode::Volume
         } else if has_media {
@@ -656,6 +729,11 @@ impl Island {
     fn plate_size(&self, mode: Mode) -> (f32, f32) {
         let s = self.scale;
         match mode {
+            // Cards grow out of the pill above them.
+            Mode::Hidden if self.wraps() => {
+                let (from, to) = self.pill.span().unwrap_or_default();
+                ((to - from).max(self.compact_height() * s), self.compact_height() * s)
+            }
             Mode::Hidden => (self.compact_height() * s, self.compact_height() * s),
             Mode::Compact => (self.compact_w, self.compact_height() * s),
             Mode::Volume => (VOLUME_W * s, self.compact_height() * s),
@@ -682,6 +760,7 @@ impl Island {
     }
 
     fn apply_mode(&mut self, force: bool) {
+        self.sync_pill();
         let mode = self.target_mode();
         if mode == self.mode && !force {
             return;
@@ -1159,26 +1238,8 @@ impl Island {
         }
     }
 
-    /// Equalizer bars dance while music plays (animated by the compositor).
     fn set_bars_playing(&self, playing: bool) -> Result<()> {
-        let c = &self.comp.compositor;
-        for (i, bar) in self.compact.bars.iter().enumerate() {
-            bar.StopAnimation(h!("Scale"))?;
-            if playing && crate::theme::animations() {
-                let a = c.CreateVector3KeyFrameAnimation()?;
-                let lo = Vector3 { x: 1.0, y: 0.3, z: 1.0 };
-                let hi = Vector3 { x: 1.0, y: 1.0, z: 1.0 };
-                a.InsertKeyFrame(0.0, lo)?;
-                a.InsertKeyFrame(0.5, hi)?;
-                a.InsertKeyFrame(1.0, lo)?;
-                a.SetDuration(TimeSpan { duration: [4_600_000, 6_100_000, 5_300_000][i] })?;
-                a.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
-                bar.StartAnimation(h!("Scale"), &a)?;
-            } else {
-                bar.SetScale(Vector3 { x: 1.0, y: 0.3, z: 1.0 })?;
-            }
-        }
-        Ok(())
+        dance(&self.comp.compositor, &self.compact.bars, playing)
     }
 
     fn volume_glyph(&self) -> char {
@@ -1220,6 +1281,9 @@ impl Island {
     fn render_volume(&mut self) {
         if let Err(e) = self.try_render_volume() {
             log::warn!("island volume: {e}");
+        }
+        if self.around == Around::Level {
+            self.sync_pill();
         }
     }
 
@@ -1281,6 +1345,7 @@ impl Island {
             }
             // The card follows the figures while it is open.
             None if self.mode == Mode::Battery => self.render_battery(),
+            None if self.around == Around::Battery => self.sync_pill(),
             None => {}
         }
     }
@@ -1312,7 +1377,8 @@ impl Island {
     fn on_battery_timeout(&mut self) {
         // Behind a notification or the media card a low charge waits for its
         // turn, and an open card stays while the pointer is on it.
-        let waiting = self.mode != Mode::Battery && self.battery.is_some_and(|b| b.is_low());
+        let shows = self.mode == Mode::Battery || self.around == Around::Battery;
+        let waiting = !shows && self.battery.is_some_and(|b| b.is_low());
         if waiting || (self.mode == Mode::Battery && self.cursor_inside()) {
             return;
         }
@@ -1413,8 +1479,39 @@ impl Island {
         }
     }
 
+    /// The mouse is on the pill around the clock or, with a card open, in
+    /// the gap between them.
+    fn cursor_on_pill(&self) -> bool {
+        let Some((from, to)) = self.pill.span().filter(|_| self.wraps()) else { return false };
+        let mut pt = POINT::default();
+        let mut rc = RECT::default();
+        unsafe {
+            let _ = GetCursorPos(&mut pt);
+            let _ = GetWindowRect(self.hwnd, &mut rc);
+        }
+        let x = (pt.x - crate::dock::Dock::monitor_rect().left) as f32;
+        let y = (pt.y - rc.top) as f32;
+        let bar = self.bar_height * self.scale;
+        if y < 0.0 || y > self.plate.1 {
+            return false;
+        }
+        let under = (pt.x - rc.left) as f32;
+        let over_card = self.mode != Mode::Hidden && under >= self.plate.0 && under <= self.plate.0 + self.plate.2;
+        (x >= from && x <= to) || (y >= bar && over_card)
+    }
+
+    /// The mouse is on a wing of the pill, off the clock itself.
+    fn cursor_on_wing(&self) -> bool {
+        let mut pt = POINT::default();
+        unsafe {
+            let _ = GetCursorPos(&mut pt);
+        }
+        let x = (pt.x - crate::dock::Dock::monitor_rect().left) as f32;
+        self.cursor_on_pill() && self.clock.is_some_and(|c| x < c.x || x > c.x + c.width)
+    }
+
     fn poll(&mut self) {
-        if self.cursor_inside() {
+        if self.cursor_inside() || self.cursor_on_pill() {
             self.outside_since = None;
             return;
         }
@@ -1447,7 +1544,7 @@ impl Island {
 
     fn on_click(&mut self, x: f32, y: f32) {
         if self.mode == Mode::Activity {
-            self.activity_click(x, false);
+            self.activity_click(self.activity_at(x), false);
             return;
         }
         if self.mode == Mode::Battery {
@@ -1500,18 +1597,8 @@ impl Island {
             .flatten()
             .copied();
         // A double-click outside the buttons pins the card open (or unpins it).
-        if hit.is_none() && self.media.is_some() {
-            let limit = unsafe { GetDoubleClickTime() } as u128;
-            let near = |(t, cx, cy): (Instant, f32, f32)| {
-                t.elapsed().as_millis() <= limit
-                    && (cx - x).abs() < 8.0 * self.scale
-                    && (cy - y).abs() < 8.0 * self.scale
-            };
-            if self.last_click.take().is_some_and(near) {
-                self.set_pinned(!self.pinned);
-                return;
-            }
-            self.last_click = Some((Instant::now(), x, y));
+        if hit.is_none() && self.media.is_some() && self.pinned_by_click(x, y) {
+            return;
         }
         if self.mode != Mode::Expanded {
             if self.media.is_some() {
@@ -1553,6 +1640,20 @@ impl Island {
                 }
             }
         }
+    }
+
+    /// Pins the card, or unpins it, when this click makes a double-click.
+    fn pinned_by_click(&mut self, x: f32, y: f32) -> bool {
+        let limit = unsafe { GetDoubleClickTime() } as u128;
+        let near = |(t, cx, cy): (Instant, f32, f32)| {
+            t.elapsed().as_millis() <= limit && (cx - x).abs() < 8.0 * self.scale && (cy - y).abs() < 8.0 * self.scale
+        };
+        if self.last_click.take().is_some_and(near) {
+            self.set_pinned(!self.pinned);
+            return true;
+        }
+        self.last_click = Some((Instant::now(), x, y));
+        false
     }
 
     /// Brings the playing app to the front, restoring it if minimized.
@@ -1835,6 +1936,8 @@ impl Island {
     /// while its card is open, so the bar does not move with it).
     pub fn media_width(&self) -> Option<f32> {
         match self.mode {
+            // The clock keeps the center.
+            _ if self.wraps() => None,
             Mode::Compact | Mode::Expanded => Some(self.compact_w),
             Mode::Activity => Some(self.activity_w),
             _ => None,
@@ -1847,13 +1950,11 @@ impl Island {
         self.epoch.elapsed().as_millis() as u64
     }
 
-    /// Lays out the activity pill: the stopwatch, a reminder coming up and
-    /// the files on the shelf, each an icon and a short text.
-    fn render_activity(&mut self) -> Result<()> {
-        let s = self.scale;
-        let h = self.compact_height() * s;
+    /// What goes on besides music: the stopwatch, a reminder coming up and
+    /// the files on the shelf, each with an icon, a short text and its alpha.
+    fn activities(&self) -> Vec<(Activity, char, String, u8)> {
         let lang = self.lang;
-        let mut parts: Vec<(Activity, char, String, u8)> = Vec::new();
+        let mut parts = Vec::new();
         if self.stopwatch.is_on() {
             let running = self.stopwatch.running();
             let text = lunar_core::stopwatch::format(self.stopwatch.elapsed_ms(self.now_ms()));
@@ -1872,6 +1973,14 @@ impl Island {
             };
             parts.push((Activity::Shelf, '\u{E8B7}', text, 240));
         }
+        parts
+    }
+
+    /// Lays out the activity pill.
+    fn render_activity(&mut self) -> Result<()> {
+        let s = self.scale;
+        let h = self.compact_height() * s;
+        let parts = self.activities();
         let pad = 14.0 * s;
         let gap = 16.0 * s;
         let mut x = pad;
@@ -1985,6 +2094,9 @@ impl Island {
         unsafe {
             let _ = GetWindowRect(self.hwnd, &mut r);
         }
+        if self.wraps() && self.mode == Mode::Hidden {
+            return ((r.left + r.right) / 2, r.top + (self.bar_height * self.scale) as i32);
+        }
         let (x, y, w, h) = self.plate;
         (r.left + (x + w / 2.0) as i32, r.top + (y + h) as i32)
     }
@@ -1994,8 +2106,8 @@ impl Island {
         self.activity_hits.iter().find(|(a, b, _)| px >= *a && px <= *b).map(|h| h.2)
     }
 
-    fn activity_click(&mut self, x: f32, right: bool) {
-        let Some(what) = self.activity_at(x) else { return };
+    fn activity_click(&mut self, what: Option<Activity>, right: bool) {
+        let Some(what) = what else { return };
         match (what, right) {
             (Activity::Stopwatch, false) => {
                 let now = self.now_ms();
@@ -2039,6 +2151,178 @@ impl Island {
         self.activity_changed();
     }
 
+    // --------------------------------------------------- around the clock
+
+    /// The island goes around the clock: the clock is in the middle of the
+    /// bar and no full-screen app hides it.
+    fn wraps(&self) -> bool {
+        self.cfg.enabled && self.cfg.around_clock && self.clock.is_some() && !self.hidden_for_fullscreen
+    }
+
+    /// Where the bar has the clock; `None` when it is not in the middle.
+    pub fn set_clock(&mut self, clock: Option<Spot>) {
+        if clock == self.clock {
+            return;
+        }
+        let before = self.wraps();
+        self.clock = clock;
+        if before == self.wraps() {
+            self.sync_pill();
+        } else {
+            log::info!("island: {} the clock", if self.wraps() { "around" } else { "beside" });
+            self.layout_window();
+        }
+    }
+
+    /// The pill for the bar to show under its clock, and where it is.
+    pub fn pill(&self) -> (&ContainerVisual, Option<(f32, f32)>) {
+        (self.pill.visual(), self.pill.span())
+    }
+
+    /// The mouse over the wings, reported by the bar.
+    pub fn on_wing(&mut self, event: WingEvent) {
+        if !self.wraps() {
+            return;
+        }
+        match event {
+            WingEvent::Wheel(delta) => self.on_wheel(delta),
+            WingEvent::Hover => {
+                self.start_polling();
+                if self.around == Around::Media && !self.want_expanded {
+                    unsafe {
+                        SetTimer(Some(self.hwnd), TIMER_EXPAND, EXPAND_DELAY_MS, None);
+                    }
+                }
+            }
+            WingEvent::Click(x, right) => match self.around {
+                Around::Activity => {
+                    let what = self.pill.part_at(x).and_then(|i| self.activities().get(i).map(|a| a.0));
+                    self.activity_click(what, right);
+                }
+                Around::Battery if !right => {
+                    launch::open("ms-settings:powersleep", None);
+                    self.battery_flash = false;
+                    self.apply_mode(false);
+                }
+                Around::Media | Around::Level if !right && self.media.is_some() => {
+                    if self.pinned_by_click(x, 0.0) {
+                        return;
+                    }
+                    self.want_expanded = true;
+                    self.start_polling();
+                    self.apply_mode(false);
+                }
+                _ => {}
+            },
+        }
+    }
+
+    fn what_goes_around(&self) -> Around {
+        if !self.wraps() {
+            Around::Nothing
+        } else if self.battery_flash && self.power_mode.is_none() && self.battery.is_some() {
+            Around::Battery
+        } else if self.volume_flash {
+            Around::Level
+        } else if self.media.is_some() && self.cfg.media_place.in_bar() {
+            Around::Media
+        } else if self.has_activity() {
+            Around::Activity
+        } else {
+            Around::Nothing
+        }
+    }
+
+    /// Draws the pill around the clock as things are now.
+    fn sync_pill(&mut self) {
+        self.around = self.what_goes_around();
+        if let Err(e) = self.try_sync_pill() {
+            log::warn!("island around the clock: {e}");
+        }
+        let moving = self.media.as_ref().is_some_and(|m| m.playing && m.duration_ms > 0);
+        let run = self.around == Around::Media && moving;
+        if run != self.ring_running {
+            self.ring_running = run;
+            unsafe {
+                if run {
+                    SetTimer(Some(self.hwnd), TIMER_RING, RING_MS, None);
+                } else {
+                    let _ = KillTimer(Some(self.hwnd), TIMER_RING);
+                }
+            }
+        }
+    }
+
+    fn try_sync_pill(&mut self) -> Result<()> {
+        let Some(spot) = self.clock else {
+            let nowhere = Spot { x: 0.0, width: 0.0, room: 0.0 };
+            return self.pill.show(nowhere, 0.0, 0.0, self.scale, &Content::Empty);
+        };
+        let parts: Vec<Part>;
+        let content = match (self.around, &self.media) {
+            (Around::Media, Some(m)) => Content::Media {
+                title: &m.title,
+                artist: &m.artist,
+                art: match &self.art_brush {
+                    Some(brush) => Some(brush.cast()?),
+                    None => None,
+                },
+                playing: m.playing,
+                named: self.names_open || self.cfg.names_always,
+                played: clock_pill::played(m.position_now(), m.duration_ms),
+            },
+            (Around::Level, _) => {
+                let volume = if self.muted { 0 } else { (self.level * 100.0).round() as u32 };
+                let glyph = if self.brightness.is_some() { GLYPH_BRIGHTNESS } else { self.volume_glyph() };
+                Content::Level { glyph, percent: self.brightness.unwrap_or(volume) }
+            }
+            (Around::Battery, _) => self.battery.map_or(Content::Empty, Content::Battery),
+            (Around::Activity, _) => {
+                parts =
+                    self.activities().into_iter().map(|(_, glyph, text, alpha)| Part { glyph, text, alpha }).collect();
+                Content::Parts(&parts)
+            }
+            _ => Content::Empty,
+        };
+        // Whole pixels, so the ring's thin line stays sharp.
+        let y = (3.0 * self.scale).round();
+        let h = (self.bar_height * self.scale).round() - 2.0 * y;
+        self.pill.show(spot, y, h, self.scale, &content)
+    }
+
+    /// Plays the self-test's music, or ends it: the CI machines have no
+    /// player.
+    pub fn smoke_media(&mut self, media: Option<MediaInfo>) {
+        self.on_media(media);
+    }
+
+    /// Shows `percent` as if the volume had just changed (no sound device).
+    pub fn smoke_volume(&mut self, percent: u32) {
+        self.on_volume(percent as f32 / 100.0, false);
+    }
+
+    /// Opens or closes the media card as the mouse over the island does.
+    pub fn smoke_card(&mut self, open: bool) {
+        self.want_expanded = open;
+        self.apply_mode(false);
+    }
+
+    /// Another song: its name shows for a moment beside the clock.
+    fn show_names(&mut self) {
+        self.names_open = true;
+        unsafe {
+            SetTimer(Some(self.hwnd), TIMER_NAMES, NAMES_SHOW_MS, None);
+        }
+    }
+
+    /// Moves the ring to where the song is now.
+    fn on_ring_tick(&self) {
+        let Some(m) = self.media.as_ref().filter(|_| self.around == Around::Media) else { return };
+        if let Err(e) = self.pill.set_played(clock_pill::played(m.position_now(), m.duration_ms), false) {
+            log::debug!("island ring: {e}");
+        }
+    }
+
     pub fn media(&self) -> Option<&MediaInfo> {
         self.media.as_ref()
     }
@@ -2069,8 +2353,13 @@ impl Island {
             if strip(old) == strip(new) {
                 self.media = media;
                 self.update_progress();
+                self.on_ring_tick();
                 return;
             }
+        }
+        let song = |m: &MediaInfo| (m.title.clone(), m.artist.clone());
+        if media.is_some() && media.as_ref().map(song) != self.media.as_ref().map(song) {
+            self.show_names();
         }
         self.media = media;
         if self.media.is_none() {
@@ -2091,7 +2380,8 @@ impl Island {
     pub fn set_hidden(&mut self, hidden: bool) {
         if hidden != self.hidden_for_fullscreen {
             self.hidden_for_fullscreen = hidden;
-            self.apply_mode(false);
+            // Forced: over a full-screen app the plate has another place.
+            self.apply_mode(self.clock.is_some());
         }
     }
 
@@ -2123,6 +2413,12 @@ impl Island {
             }
             Err(e) => log::error!("island glass: {e}"),
         }
+        // A new one, in the colors of now; the bar takes it in its turn.
+        let c = &self.comp.compositor;
+        match Self::pill_glass(c, &self.cfg).and_then(|glass| ClockPill::new(&self.comp, glass)) {
+            Ok(pill) => self.pill = pill,
+            Err(e) => log::error!("island around the clock: {e}"),
+        }
         if restart_volume {
             self.volume = None;
         }
@@ -2149,7 +2445,7 @@ impl Island {
             }
             WM_RBUTTONUP if self.mode == Mode::Activity => {
                 let x = (lparam.0 & 0xFFFF) as u16 as i16 as f32;
-                self.activity_click(x, true);
+                self.activity_click(self.activity_at(x), true);
             }
             WM_RBUTTONUP if self.mode == Mode::Notification => {
                 // Right click: dismiss without opening.
@@ -2183,13 +2479,24 @@ impl Island {
                         if let Err(e) = self.render_activity() {
                             log::warn!("island activity: {e}");
                         }
+                    } else if self.around == Around::Activity {
+                        self.sync_pill();
                     }
+                }
+                TIMER_RING => self.on_ring_tick(),
+                TIMER_NAMES => {
+                    unsafe {
+                        let _ = KillTimer(Some(self.hwnd), TIMER_NAMES);
+                    }
+                    self.names_open = false;
+                    self.sync_pill();
                 }
                 TIMER_EXPAND => {
                     unsafe {
                         let _ = KillTimer(Some(self.hwnd), TIMER_EXPAND);
                     }
-                    if self.cursor_inside() && self.media.is_some() {
+                    let over = if self.wraps() { self.cursor_on_wing() } else { self.cursor_inside() };
+                    if over && self.media.is_some() {
                         self.want_expanded = true;
                         self.apply_mode(false);
                     }
@@ -2236,6 +2543,8 @@ impl Island {
                 TIMER_NOTIFY,
                 TIMER_PROGRESS,
                 TIMER_STOPWATCH,
+                TIMER_RING,
+                TIMER_NAMES,
             ] {
                 let _ = KillTimer(Some(self.hwnd), t);
             }

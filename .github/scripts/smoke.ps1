@@ -39,7 +39,7 @@ foreach ($hive in 'HKCU:', 'HKLM:') {
 
 # What each scenario changes: Windows app mode and Lunar's config.toml.
 $setup = @{
-    'dark-en'  = @{ Light = 0; Config = "[shell]`nlanguage = `"en`"`n" }
+    'dark-en'  = @{ Light = 0; Config = "[shell]`nlanguage = `"en`"`n[topbar]`ncenter = [`"clock`"]`nright = [`"battery`", `"quick`", `"notifications`"]`n"; Music = $true }
     'light-pt' = @{ Light = 1; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nfollow_windows = true`n[dock]`nlayout = `"windows10-centered`"`nmode = `"attached`"`nhighlight = `"windows`"`n[wallpaper]`nenabled = true`nstyle = `"aurora`"`n" }
     # Lunar started before Explorer, as at sign-in: the top bar must still
     # reserve its space and the Windows taskbar must end up hidden.
@@ -47,8 +47,8 @@ $setup = @{
     'bismuth-pt' = @{ Light = 0; Config = "[shell]`nlanguage = `"pt-BR`"`n[start]`nstyle = `"bismuth`"`ntint = `"#7A121A`"`ntint_opacity = 0.6`n[dock]`nindicator = `"line`"`nhighlight = `"none`"`n" }
     # The lunar looks, each with its own wallpaper.
     # Windows Server has animations off: this one turns them on, as on most PCs.
-    'luar-pt'  = @{ Light = 1; Animate = $true; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nlook = `"luar`"`n[start]`nstyle = `"phases`"`n[wallpaper]`nenabled = true`nstyle = `"moon`"`n" }
-    'eclipse-pt' = @{ Light = 0; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nlook = `"eclipse`"`naccent = `"#FF6B4A`"`n[start]`nstyle = `"phases`"`n[wallpaper]`nenabled = true`nstyle = `"eclipse`"`n" }
+    'luar-pt'  = @{ Light = 1; Animate = $true; Music = $true; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nlook = `"luar`"`n[topbar]`ncenter = [`"clock`"]`nright = [`"battery`", `"quick`", `"notifications`"]`n[start]`nstyle = `"phases`"`n[wallpaper]`nenabled = true`nstyle = `"moon`"`n" }
+    'eclipse-pt' = @{ Light = 0; Music = $true; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nlook = `"eclipse`"`naccent = `"#FF6B4A`"`n[topbar]`ncenter = [`"clock`"]`nright = [`"battery`", `"quick`", `"notifications`"]`n[start]`nstyle = `"phases`"`n[wallpaper]`nenabled = true`nstyle = `"eclipse`"`n" }
     'left-pt'  = @{ Light = 0; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nfollow_windows = true`n[start]`nstyle = `"phases`"`n[dock]`nposition = `"left`"`n[topbar]`nleft = [`"clock`", `"disk`"]`nright = [`"stats`", `"clipboard`", `"brightness`", `"tray`", `"quick`", `"notifications`"]`n" }
 }
 
@@ -67,6 +67,15 @@ $wanted = [ordered]@{
     'BatteryLow'   = '6g-battery-low'
     'ShowPower'    = '6h-power-menu'
     'PowerPicked'  = '6i-power-mode'
+    # With the clock in the middle, the island goes around it.
+    'MusicNames'   = '8a-music-names'
+    'MusicPlaying' = '8b-music'
+    'MusicVolume'  = '8c-music-volume'
+    'MusicCard'    = '8d-music-card'
+    'MusicNotice'  = '8e-music-notice'
+    'MusicPaused'  = '8f-music-paused'
+    'MusicLive'    = '8g-music-live'
+    'StopwatchOn'  = '8h-stopwatch'
     'StartIdle'    = '7-idle'
 }
 
@@ -127,7 +136,8 @@ function Invoke-Scenario([string]$name) {
         Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
         Start-Sleep -Seconds 2
     }
-    $p = Start-Process $Exe -ArgumentList '--smoke', "$Seconds" -PassThru
+    $arguments = @('--smoke', "$Seconds") + @(if ($s.Music) { '--music' })
+    $p = Start-Process $Exe -ArgumentList $arguments -PassThru
     $null = $p.Handle
     Start-Sleep -Seconds 1
     Save-Screen "$name-1-start"

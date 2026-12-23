@@ -3,9 +3,11 @@
 //! the pomodoro and system stats on the left; tray, date and time, quick settings and
 //! notifications on the right).
 
+use crate::clock_pill::{Spot, WingEvent};
 use crate::dock::Dock;
 use crate::satellite::Satellite;
 use lunar_core::battery::{self, Battery, Picture};
+use lunar_core::clock_pill;
 use lunar_core::config::{self, BarEdit, BarItem, TopBarConfig};
 use lunar_core::eject::Device;
 use lunar_core::i18n::Lang;
@@ -35,7 +37,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     KillTimer, PostMessageW, SetTimer, SetWindowPos, ShowWindow, HICON, HWND_TOPMOST, SWP_NOACTIVATE, SW_HIDE,
     SW_SHOWNOACTIVATE, WM_APP, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP, WM_TIMER,
 };
-use windows::UI::Composition::{CompositionSurfaceBrush, SpriteVisual};
+use windows::UI::Composition::{CompositionSurfaceBrush, ContainerVisual, SpriteVisual};
 
 /// AppBar notifications for the top bar.
 pub const WM_TOPBAR_APPBAR: u32 = WM_APP + 3;
@@ -259,6 +261,12 @@ pub struct TopBar {
     tray: Tray,
     /// Width in pixels of the island while it shows what is playing.
     island_width: Option<f32>,
+    /// The clock in the middle, when it is there, for the island.
+    clock_spot: Option<Spot>,
+    /// The island's pill, shown under the clock, and where it is.
+    pill: Option<ContainerVisual>,
+    pill_span: Option<(f32, f32)>,
+    wing_events: Vec<WingEvent>,
     tray_sprites: Vec<SpriteVisual>,
     /// Icon images by 32-bit icon handle; `None` when it could not be read.
     tray_images: HashMap<u32, Option<CompositionSurfaceBrush>>,
@@ -417,6 +425,10 @@ impl TopBar {
             widgets_requested: false,
             tray: Tray::default(),
             island_width: None,
+            clock_spot: None,
+            pill: None,
+            pill_span: None,
+            wing_events: Vec::new(),
             tray_sprites: Vec::new(),
             tray_images: HashMap::new(),
             tray_copies: HashMap::new(),
@@ -631,12 +643,15 @@ impl TopBar {
                 sizes.push((item, w));
             }
         }
+        let mut middle = None;
         if !sizes.is_empty() {
+            let has_clock = sizes.iter().any(|(item, _)| *item == BarItem::Clock);
             let total = sizes.iter().map(|(_, w)| w).sum::<f32>() + gap * (sizes.len() - 1) as f32;
             let mut cx = match self.island_width {
                 Some(iw) => (self.width - iw) / 2.0 - ISLAND_GAP * s - total,
                 None => (self.width - total) / 2.0,
             };
+            middle = has_clock.then_some(total);
             for (item, w) in sizes {
                 self.put_item(item, cx, w, None, None)?;
                 cx += w + gap;
@@ -650,6 +665,14 @@ impl TopBar {
                 right -= w + gap;
             }
         }
+        // In steps, so that the island does not move with every digit.
+        let step = 8.0 * s;
+        self.clock_spot = middle.map(|total| {
+            let width = clock_pill::steady(self.clock_spot.map_or(0.0, |c| c.width), total, step);
+            let from = ((self.width - width) / 2.0).round();
+            let room = clock_pill::room(from, from + width, x, right).min(self.width / 4.0);
+            Spot { x: from, width, room: (room / step).floor() * step }
+        });
         Ok(())
     }
 
@@ -1450,7 +1473,9 @@ impl TopBar {
 
     fn on_click(&mut self, x: f32, right: bool) {
         let Some(&(_, _, zone)) = self.zones.iter().find(|(a, b, _)| x >= *a && x <= *b) else {
-            if right {
+            if self.on_pill(x) {
+                self.wing_events.push(WingEvent::Click(x, right));
+            } else if right {
                 self.bar_menu();
             }
             return;
@@ -1734,6 +1759,48 @@ impl TopBar {
         }
     }
 
+    /// Where the clock is when it sits in the middle of the bar.
+    pub fn clock_spot(&self) -> Option<Spot> {
+        self.clock_spot
+    }
+
+    /// Shows the island's `pill` under the clock, or takes it out; `span`
+    /// is where it is now.
+    pub fn set_pill(&mut self, pill: Option<&ContainerVisual>, span: Option<(f32, f32)>) {
+        self.pill_span = span;
+        if pill == self.pill.as_ref() {
+            return;
+        }
+        let changed = self._win.root.Children().and_then(|children| {
+            if let Some(old) = self.pill.take() {
+                children.Remove(&old)?;
+            }
+            match pill {
+                Some(new) => children.InsertAbove(new, &self.glass.visual),
+                None => Ok(()),
+            }
+        });
+        match changed {
+            Ok(()) => self.pill = pill.cloned(),
+            Err(e) => log::warn!("top bar: the island around the clock: {e}"),
+        }
+    }
+
+    /// `x` is on the island's pill (the clock's own zones come first).
+    fn on_pill(&self, x: f32) -> bool {
+        self.pill_span.is_some_and(|(from, to)| x >= from && x <= to)
+    }
+
+    /// `x` is on a wing of the pill: on it, and on no item of the bar.
+    fn on_wing(&self, x: f32) -> bool {
+        self.on_pill(x) && !self.zones.iter().any(|(a, b, _)| x >= *a && x <= *b)
+    }
+
+    /// The mouse over the island's wings since the last call.
+    pub fn take_wing_events(&mut self) -> Vec<WingEvent> {
+        std::mem::take(&mut self.wing_events)
+    }
+
     pub fn take_widgets_request(&mut self) -> bool {
         std::mem::take(&mut self.widgets_requested)
     }
@@ -1808,6 +1875,10 @@ impl TopBar {
             let _ = ScreenToClient(self.hwnd, &mut pt);
         }
         let x = pt.x as f32;
+        if self.on_pill(x) && delta != 0 {
+            self.wing_events.push(WingEvent::Wheel(delta));
+            return;
+        }
         let over = self.zones.iter().any(|(a, b, z)| *z == Zone::Brightness && x >= *a && x <= *b);
         if over && delta != 0 {
             // One step per notch; a fine-grained wheel still gives one.
@@ -1936,6 +2007,9 @@ impl TopBar {
     /// icon under the mouse.
     fn on_mouse_move(&mut self, x: f32) {
         self.on_tray_hover(x);
+        if self.on_wing(x) {
+            self.wing_events.push(WingEvent::Hover);
+        }
         if !self.cfg.clock_with_hover || self.cfg.clock_with.is_empty() {
             return;
         }
@@ -2437,6 +2511,7 @@ impl TopBar {
     }
 
     pub fn shutdown(&mut self) {
+        self.set_pill(None, None);
         shell_win::dragdrop::revoke(self.hwnd);
         tray_host::stop();
         unsafe {
