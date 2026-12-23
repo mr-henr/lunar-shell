@@ -935,7 +935,7 @@ def around_clock():
     move(w // 2, 14)
     time.sleep(1.5)
     clock = look("island.around_clock", "mouse no relógio", island())
-    expect(changed(before, clock) < 0.01, "the card opened with the mouse on the clock")
+    expect(changed(below_tip(before), below_tip(clock)) < 0.01, "the card opened with the mouse on the clock")
     span = next(
         (x for x in range(w // 2 + 60, w // 2 + 260, 6) if opened(x, before)),
         None,
@@ -947,10 +947,16 @@ def around_clock():
     return "o relógio fica no centro, a ilha dá a volta nele e o cartão abre embaixo, só pelas laterais"
 
 
+def below_tip(shot):
+    """The part of `island()` that the card reaches and a tip (the full date,
+    under the clock) does not."""
+    return shot.crop((0, 75, shot.width, shot.height))
+
+
 def opened(x, before):
     move(x, 14)
     time.sleep(0.9)
-    return changed(before, island()) > 0.05
+    return changed(below_tip(before), below_tip(island())) > 0.05
 
 
 CHECKS["island.around_clock"] = (with_player(around_clock), CLOCK_MID)
