@@ -6,7 +6,7 @@
 
 Dock estilo macOS · barra superior personalizável · ilha dinâmica · launcher instantâneo
 
-[English](README.md) · [Manual do usuário (PDF)](docs/manual/Lunar-Shell-Manual-do-Usuario.pdf) · [Arquitetura](docs/architecture.md) · [Roadmap](docs/roadmap.md) · [Configuração](docs/configuration.md) · [Como contribuir](CONTRIBUTING.md)
+[English](README.md) · [Arquitetura](docs/architecture.md) · [Roadmap](docs/roadmap.md) · [Guia do usuário](docs/guia-do-usuario.md) · [Manual do usuário (PDF)](docs/manual/Lunar-Shell-Manual-do-Usuario.pdf) · [Configuração](docs/configuration.md) · [Como contribuir](CONTRIBUTING.md)
 
 ![status](https://img.shields.io/badge/status-pre--alpha-orange)
 ![plataforma](https://img.shields.io/badge/plataforma-Windows%2010%20%7C%2011-blue)
@@ -158,12 +158,13 @@ crates/
   lunar-core/     configuração, layout, busca, calculadora, idiomas, log (independe de plataforma, com testes)
   shell-win/      integração com o shell do Windows: barra, AppBar, janelas, hooks, ícones, apps, sistema
   ui-kit/         kit de UI sobre a Visual Layer: vidro, texto, superfícies, animação
-docs/             arquitetura, roadmap, configuração, guia de desenvolvimento, manual do usuário
+docs/             arquitetura, roadmap, guia do usuário, manual do usuário, configuração, guia de desenvolvimento
 ```
 
 ## Documentação
 
 - [Manual do usuário](docs/manual/Lunar-Shell-Manual-do-Usuario.pdf) (PDF): como instalar, usar e personalizar cada parte do Lunar, com capturas de tela e exemplos; os arquivos-fonte estão em [docs/manual](docs/manual/README.md)
+- [Guia do usuário](docs/guia-do-usuario.md): como usar cada recurso no dia a dia
 - [Arquitetura](docs/architecture.md), [Roadmap](docs/roadmap.md), [Configuração](docs/configuration.md) e [Desenvolvimento](docs/development.md) (em inglês)
 - [Como contribuir](CONTRIBUTING.md), [Política de segurança](SECURITY.md) e [Changelog](CHANGELOG.md)
 

@@ -38,6 +38,7 @@ static MESSAGE: AtomicU32 = AtomicU32::new(0);
 static TAKE_TAP: AtomicBool = AtomicBool::new(false);
 static TAKE_V: AtomicBool = AtomicBool::new(false);
 static TAKE_W: AtomicBool = AtomicBool::new(false);
+static TAKE_P: AtomicBool = AtomicBool::new(false);
 /// A Ctrl+Esc was taken: its Esc release is taken too.
 static CTRL_ESC: AtomicBool = AtomicBool::new(false);
 
@@ -46,7 +47,7 @@ thread_local! {
     static STATE: RefCell<WinKey> = RefCell::new(WinKey::default());
 }
 
-pub use lunar_core::winkey::{Capture, WIN_TAP, WIN_V, WIN_W};
+pub use lunar_core::winkey::{Capture, WIN_P, WIN_TAP, WIN_V, WIN_W};
 
 fn notify(kind: usize) {
     let target = HWND(TARGET.load(Ordering::Relaxed) as *mut _);
@@ -102,6 +103,7 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
                 win_tap: TAKE_TAP.load(Ordering::Relaxed),
                 win_v: TAKE_V.load(Ordering::Relaxed),
                 win_w: TAKE_W.load(Ordering::Relaxed),
+                win_p: TAKE_P.load(Ordering::Relaxed),
             };
             let decision = STATE.with(|s| s.borrow_mut().on_key(vk, down, up, capture));
             if decision.mask {
@@ -127,6 +129,7 @@ pub fn install(target: HWND, message: u32, capture: Capture) -> windows::core::R
     TAKE_TAP.store(capture.win_tap, Ordering::Relaxed);
     TAKE_V.store(capture.win_v, Ordering::Relaxed);
     TAKE_W.store(capture.win_w, Ordering::Relaxed);
+    TAKE_P.store(capture.win_p, Ordering::Relaxed);
     if HOOK.load(Ordering::Relaxed) != 0 {
         return Ok(());
     }

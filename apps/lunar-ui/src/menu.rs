@@ -112,6 +112,8 @@ pub enum Side {
     Above,
     Right,
     Left,
+    /// Centered on `at`, for menus that belong to no button (Win+P).
+    Center,
 }
 
 /// What a press on a row does.
@@ -469,6 +471,7 @@ impl State {
             Side::Above => (ax - w / 2, ay - h - gap),
             Side::Right => (ax + gap, ay - h / 2),
             Side::Left => (ax - w - gap, ay - h / 2),
+            Side::Center => (ax - w / 2, ay - h / 2),
         };
         let wk = self.work;
         x = x.clamp(wk.left + gap, (wk.right - w - gap).max(wk.left));

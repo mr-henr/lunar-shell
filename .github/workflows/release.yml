@@ -46,6 +46,8 @@ jobs:
         run: |
           $v = "${{ steps.version.outputs.value }}"
           $dir = "target\portable\lunar-shell"
+          # The Rust cache can bring back an earlier run's folder.
+          Remove-Item -Recurse -Force target\portable -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Force $dir | Out-Null
           Copy-Item target\release\lunar.exe, target\release\lunar-ui.exe, README.md, README.pt-BR.md, LICENSE $dir
           Copy-Item -Recurse packaging, scripts $dir
@@ -69,3 +71,21 @@ jobs:
           $tag = "${{ github.ref_name }}"
           $pre = if ($tag -like "*-*") { "--prerelease" } else { "" }
           gh release create $tag target/installer/* --title "Lunar Shell $tag" --notes-file CHANGELOG.md $pre
+
+      # A manual run (no tag) publishes nothing: its installer goes to the
+      # installer-test branch, where a test PC can download it without a
+      # GitHub sign-in.
+      - name: Installer for testing
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "installer-test"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Copy-Item target\installer\* $dir
+          Set-Location $dir
+          "Installer built by a manual run of the Release workflow from commit $env:GITHUB_SHA, for testing. Not a release." | Set-Content README.md
+          git init -q
+          git checkout -q --orphan installer-test
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "Test installer from $env:GITHUB_SHA"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" installer-test

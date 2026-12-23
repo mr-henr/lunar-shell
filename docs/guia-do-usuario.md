@@ -1,0 +1,207 @@
+# Guia do usuário do Lunar Shell
+
+[English](user-guide.md) · [README](../README.pt-BR.md) · [Configuração](configuration.md)
+
+Este guia mostra como usar o Lunar no dia a dia. Cada opção tem um nome
+em **Configurações** (clique com o botão direito na dock > **Configurações**)
+e uma chave no arquivo `%APPDATA%\Lunar\config.toml`, descrita em
+[configuration.md](configuration.md). As mudanças valem na hora.
+
+## Sumário
+
+1. [Primeiros passos](#primeiros-passos)
+2. [Dock](#dock)
+3. [Barra superior](#barra-superior)
+4. [Ilha dinâmica](#ilha-dinâmica)
+5. [Busca (launcher) e menu Iniciar](#busca-launcher-e-menu-iniciar)
+6. [Central de controle](#central-de-controle)
+7. [Notificações](#notificações)
+8. [Widgets](#widgets)
+9. [Área de transferência e conversor](#área-de-transferência-e-conversor)
+10. [Aparência e papel de parede](#aparência-e-papel-de-parede)
+11. [Vários monitores](#vários-monitores)
+12. [Atalhos de teclado](#atalhos-de-teclado)
+13. [Problemas e segurança](#problemas-e-segurança)
+
+## Primeiros passos
+
+- **Instalar:** rode o instalador da página de releases. Ele instala só
+  para o seu usuário, sem pedir administrador. Marque **Iniciar com o
+  Windows** se quiser o Lunar ao entrar.
+- **Ligar e desligar:** **Win + Esc** liga ou desliga o Lunar. Ao
+  desligar, a barra de tarefas do Windows volta.
+- **Consumo:** o Lunar fica parado quando você não mexe nele, perto de
+  0% de CPU e uns 25 MB de memória. O log registra a memória a cada 5
+  minutos em `%LOCALAPPDATA%\Lunar\logs`.
+
+## Dock
+
+- **Abrir e alternar apps:** clique no ícone. Com o app aberto, o clique
+  traz a janela para a frente; outro clique minimiza.
+- **Fixar e desafixar:** botão direito no ícone > **Fixar na dock** ou
+  **Desafixar**. Também dá para arrastar um arquivo ou atalho do
+  Explorador para a dock.
+- **Reordenar:** arraste o ícone para o lugar novo.
+- **Miniaturas:** pare o mouse sobre um app aberto para ver as janelas
+  dele; clique numa para ir até ela.
+- **Pastas na dock:** fixe uma pasta (Downloads, por exemplo) e clique
+  nela para ver os itens em grade, por data ou por nome.
+- **Grupos de apps:** botão direito num app > **Adicionar ao grupo**. O
+  grupo mostra quatro ícones e abre como uma pequena dock.
+- **Lixeira:** fica no fim da dock. Solte arquivos nela para apagar;
+  botão direito para esvaziar.
+- **Widgets na dock:** clima, foco e relógio podem virar ícones vivos
+  (botão direito na dock > **Adicionar**).
+- **Contador de notificações:** o número vermelho no ícone mostra
+  quantas notificações o app tem.
+- **Aparência:** em Configurações > Dock você escolhe posição (embaixo,
+  esquerda, direita), tamanho, efeito ao passar o mouse (Ampliar, Sutil,
+  Erguer, Brilho, Windows), indicador de app aberto, cores dos ícones
+  (do app, tons do destaque ou cinza) e se a dock se esconde sozinha.
+
+## Barra superior
+
+- **Itens:** relógio, data, CPU e memória, disco, clima, agenda,
+  relógios mundiais, brilho, Wi-Fi, som, notificações, bandeja e mais.
+  Em Configurações > Barra superior e ilha, monte a barra em três
+  partes (esquerda, centro e direita) e use o menu de cada item para
+  mover, tirar ou **Juntar ao relógio**.
+- **Junto ao relógio:** clima, próximo evento e relógios mundiais podem
+  aparecer logo depois da hora, sempre ou só com o mouse em cima.
+- **Bandeja:** os ícones da bandeja ficam numa gaveta que a seta abre.
+  Botão direito na seta escolhe, para cada app, Barra, Gaveta ou
+  Escondido.
+- **Menu da barra:** botão direito num espaço vazio da barra para
+  **Iniciar cronômetro**, **Abrir a prateleira** ou **Novo lembrete**.
+
+## Ilha dinâmica
+
+A pílula no centro da barra.
+
+- **Mídia:** mostra o que toca em qualquer app (Spotify, navegador,
+  players). Passe o mouse para o cartão com capa, progresso, letras
+  sincronizadas e controles. Role a roda do mouse sobre ela para mudar
+  o volume. Duplo clique fixa o cartão aberto.
+- **Notificações:** chegam na ilha. O **×** no canto dispensa sem abrir
+  o app.
+- **Prateleira de arquivos:** arraste arquivos do Explorador para a
+  barra superior; eles ficam guardados (até 50). Clique no ícone da
+  prateleira na ilha para abrir a grade: clique para abrir, arraste
+  para uma pasta, e-mail ou chat, ou use o botão direito para **Mostrar
+  na pasta**, **Copiar** e **Tirar da prateleira**. Os arquivos
+  continuam onde estavam; a prateleira guarda só o caminho.
+- **Cronômetro:** inicie pelo menu da barra. Um clique pausa e continua;
+  botão direito para recomeçar ou parar.
+- **Próximo lembrete:** um lembrete com hora marcada aparece 15 minutos
+  antes, com os minutos que faltam.
+
+## Busca (launcher) e menu Iniciar
+
+- **Abrir:** toque a tecla **Windows**, digite e aperte **Enter**.
+- **Filtrar:** **Tab** alterna entre Tudo, Apps, Configurações, Pastas e
+  Arquivos. Prefixos `a:` `s:` `p:` `f:` fazem o mesmo.
+- **Calculadora:** digite uma conta (`12*(3+4)`); **Enter** copia o
+  resultado.
+- **Mostrar na pasta:** **Shift + Enter** num arquivo ou pasta.
+- **Menu do resultado:** botão direito num resultado (ou a tecla de
+  menu) para **Abrir**, **Executar como administrador**, **Abrir local
+  do arquivo**, **Fixar** ou **Desafixar da dock**, **Copiar caminho** e
+  **Desinstalar…**. Só aparece o que faz sentido para cada resultado.
+- **Fechar:** **Esc** limpa o texto e, de novo, fecha a busca; a janela
+  que estava na frente recebe o foco de volta.
+- **Menu Iniciar do Lunar:** em Configurações você pode trocar a tecla
+  Windows para abrir o menu Iniciar do Lunar, com coleções de apps.
+- **Memória:** três minutos depois de fechada, a busca devolve o índice
+  de arquivos e os ícones, e carrega tudo de novo na próxima vez.
+
+## Central de controle
+
+O botão na direita da barra superior.
+
+- **Wi-Fi e Bluetooth:** clique para ligar ou desligar; a seta abre a
+  lista de redes ou aparelhos. Redes com senha pedem a senha ali mesmo.
+- **Volume e brilho:** arraste as barras; a seta do volume escolhe a
+  saída de som e o volume de cada app.
+- **Botões rápidos:** Hotspot, Modo avião, Não perturbe, Modo escuro,
+  Manter ativo e Capturar tela. **Botão direito no painel** escolhe
+  quais aparecem; sobre um botão, também move para a esquerda ou para a
+  direita.
+
+## Notificações
+
+- O sino na barra abre a central de notificações, agrupada por app, com
+  **Limpar tudo** e **Não perturbe**.
+- Em Configurações > Ilha, **Só a ilha mostra notificações** desliga o
+  balão do Windows no canto, para a notificação não aparecer duas
+  vezes. O Lunar desfaz isso ao desligar a opção ou ao sair.
+
+## Widgets
+
+- **Abrir:** **Win + W**, o botão de widgets na barra, ou um clique no
+  relógio.
+- **Disponíveis:** clima com previsão, calendário, agenda (calendário
+  pelo endereço iCal secreto), tarefas, nota, quadro kanban, foco
+  (Pomodoro), lembretes, relógios mundiais, sistema, atalhos, música,
+  fotos, aparelhos Bluetooth e área de transferência.
+- **Editar:** o botão de edição permite arrastar, remover, mudar o
+  tamanho (pequeno, médio, grande), empilhar e criar páginas.
+  Botão direito num widget abre as opções dele.
+- **Lembretes:** digite numa linha, como `Dentista amanhã 15h` ou
+  `Viagem 20/12`.
+
+## Área de transferência e conversor
+
+- **Histórico:** **Win + V** abre o histórico do Lunar. **Enter** cola o
+  item onde você estava digitando; **Shift + Enter** só copia.
+- **Conversor:** segure **Ctrl** e arraste um arquivo; um círculo de
+  formatos aparece em volta do cursor. Solte numa fatia e a cópia
+  convertida é criada ao lado do original (imagens, PDF, áudio, vídeo e
+  ZIP), sem instalar nada.
+
+## Aparência e papel de parede
+
+- **Cor de destaque:** a do Windows, uma das prontas ou **Do papel de
+  parede**, que segue a cor principal da sua imagem de fundo.
+- **Vidro:** cor e intensidade do vidro de todas as superfícies, ou
+  **Integrado ao Windows**, que segue o modo claro ou escuro, a cor e a
+  transparência do sistema.
+- **Papel de parede animado:** vídeo em loop ou os estilos Aurora e
+  Gradiente. O vídeo pausa quando janelas cobrem a área de trabalho, na
+  bateria e em jogos em tela cheia, e o Lunar faz uma cópia leve dele.
+
+## Vários monitores
+
+- **Win + P** abre o menu de telas: Somente tela do PC, Duplicar,
+  Estender ou Somente segunda tela.
+- Em Configurações, escolha o monitor da dock, da barra e da ilha, e se
+  a dock mostra só as janelas daquele monitor. No arquivo, `0` é o
+  monitor principal e `1`, `2`, ... contam os monitores da esquerda para
+  a direita: com o principal à esquerda, o segundo monitor é o `2`.
+- O Lunar aparece em um monitor só. A barra do Windows continua
+  escondida nos outros, então no modo Estender eles ficam sem barra.
+
+## Atalhos de teclado
+
+| Atalho | O que faz |
+| --- | --- |
+| Windows | Busca (ou menu Iniciar do Lunar) |
+| Win + V | Histórico da área de transferência |
+| Win + W | Widgets |
+| Win + P | Modo das telas |
+| Win + Esc | Liga ou desliga o Lunar |
+| Ctrl + Alt + Shift + Esc | Saída de emergência: restaura a barra do Windows e fecha |
+| Ctrl + arrastar arquivo | Conversor de arquivos |
+
+Os outros atalhos Win + tecla continuam com o Windows.
+
+## Problemas e segurança
+
+- **Algo estranho na tela:** **Ctrl + Alt + Shift + Esc** fecha o Lunar e
+  devolve a barra do Windows.
+- **Lunar fechado e barra sumida:** rode `lunar-ui.exe --restore-taskbar`.
+- **Relatar um problema:** em Configurações, **Relatório de
+  diagnóstico…** salva um arquivo de texto na Área de Trabalho com a
+  versão do Windows, os monitores, as configurações e o fim dos logs.
+- **Privacidade:** o Lunar não envia dados. Ele acessa a internet só
+  para o clima (Open-Meteo), as letras (LRCLIB) e a agenda que você
+  configurar.

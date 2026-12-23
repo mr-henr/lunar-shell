@@ -6,7 +6,7 @@
 
 macOS-style dock · customizable top bar · dynamic island · instant launcher
 
-[Português (Brasil)](README.pt-BR.md) · [User manual (PDF, pt-BR)](docs/manual/Lunar-Shell-Manual-do-Usuario.pdf) · [Architecture](docs/architecture.md) · [Roadmap](docs/roadmap.md) · [Configuration](docs/configuration.md) · [Contributing](CONTRIBUTING.md)
+[Português (Brasil)](README.pt-BR.md) · [Architecture](docs/architecture.md) · [Roadmap](docs/roadmap.md) · [User guide](docs/user-guide.md) · [User manual (PDF, pt-BR)](docs/manual/Lunar-Shell-Manual-do-Usuario.pdf) · [Configuration](docs/configuration.md) · [Contributing](CONTRIBUTING.md)
 
 ![status](https://img.shields.io/badge/status-pre--alpha-orange)
 ![platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-blue)
@@ -181,7 +181,7 @@ crates/
   lunar-core/     settings, layout math, search, calculator, i18n, logging (platform independent, tested)
   shell-win/      Windows shell plumbing: taskbar, AppBar, windows, hooks, icons, apps, system info
   ui-kit/         UI toolkit on the Windows Visual Layer: glass, text, surfaces, animation
-docs/             architecture, roadmap, configuration, development guides, user manual
+docs/             architecture, roadmap, user guide, user manual, configuration, development guides
 ```
 
 ## Documentation
@@ -189,6 +189,7 @@ docs/             architecture, roadmap, configuration, development guides, user
 - [User manual](docs/manual/Lunar-Shell-Manual-do-Usuario.pdf) (PDF, Brazilian Portuguese): installing, using and customizing every part of Lunar, with screenshots and examples; sources in [docs/manual](docs/manual/README.md)
 - [Architecture](docs/architecture.md): processes, crates and rendering
 - [Roadmap](docs/roadmap.md): phases and exit criteria
+- [User guide](docs/user-guide.md): how to use every feature day to day
 - [Configuration](docs/configuration.md): every setting
 - [Development](docs/development.md): building, testing, debugging, releasing
 - [Contributing](CONTRIBUTING.md) and [Security policy](SECURITY.md)

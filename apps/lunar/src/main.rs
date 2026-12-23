@@ -285,36 +285,13 @@ mod run {
     }
 }
 
+/// Sign-in start lives in `lunar-ui` (Task Scheduler and the `Run` key,
+/// shared with the settings): the supervisor hands the flag over to it.
 #[cfg(windows)]
 mod autostart {
-    use windows::core::{w, PCWSTR};
-    use windows::Win32::System::Registry::{
-        RegCloseKey, RegCreateKeyW, RegDeleteValueW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, REG_SZ,
-    };
-
-    const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-
-    fn with_run_key(f: impl FnOnce(HKEY) -> bool) -> bool {
-        let mut key = HKEY::default();
-        if unsafe { RegCreateKeyW(HKEY_CURRENT_USER, RUN_KEY, &mut key) }.is_err() {
-            return false;
-        }
-        let ok = f(key);
-        unsafe {
-            let _ = RegCloseKey(key);
-        }
-        ok
-    }
-
-    pub fn install() -> bool {
-        let exe = std::env::current_exe().unwrap_or_default();
-        let value: Vec<u16> = format!("\"{}\"", exe.display()).encode_utf16().chain([0]).collect();
-        let bytes = unsafe { std::slice::from_raw_parts(value.as_ptr() as *const u8, value.len() * 2) };
-        with_run_key(|k| unsafe { RegSetValueExW(k, w!("LunarShell"), None, REG_SZ, Some(bytes)) }.is_ok())
-    }
-
-    pub fn remove() -> bool {
-        with_run_key(|k| unsafe { RegDeleteValueW(k, w!("LunarShell")) }.is_ok())
+    pub fn delegate(flag: &str) -> bool {
+        let ui = std::env::current_exe().unwrap_or_default().with_file_name("lunar-ui.exe");
+        std::process::Command::new(ui).arg(flag).status().map(|s| s.success()).unwrap_or(false)
     }
 }
 
@@ -338,12 +315,12 @@ fn main() {
     #[cfg(windows)]
     {
         if args.iter().any(|a| a == "--install-autostart") {
-            let ok = autostart::install();
+            let ok = autostart::delegate("--install-autostart");
             log::info!("install autostart: {ok}");
             std::process::exit(if ok { 0 } else { 1 });
         }
         if args.iter().any(|a| a == "--remove-autostart") {
-            let ok = autostart::remove();
+            let ok = autostart::delegate("--remove-autostart");
             log::info!("remove autostart: {ok}");
             std::process::exit(if ok { 0 } else { 1 });
         }

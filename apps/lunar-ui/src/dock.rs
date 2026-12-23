@@ -753,6 +753,8 @@ impl Dock {
                     let mods = HOT_KEY_MODIFIERS(key.modifiers) | MOD_NOREPEAT;
                     if unsafe { RegisterHotKey(Some(self.hwnd), HOTKEY_LAUNCHER, mods, key.vk) }.is_err() {
                         log::warn!("launcher hotkey {text} is taken by Windows or another app");
+                    } else {
+                        log::info!("launcher hotkey {text} ready");
                     }
                 }
                 None => log::warn!("launcher hotkey {text:?} is not a valid shortcut"),
@@ -763,6 +765,7 @@ impl Dock {
             win_tap: self.cfg.shell.win_key != WinKeyAction::Start,
             win_v: self.cfg.clipboard.enabled && self.cfg.clipboard.win_v,
             win_w: self.cfg.widgets.enabled && self.cfg.widgets.win_w,
+            win_p: self.cfg.shell.hide_taskbar,
         };
         if capture != keyboard::Capture::default() {
             keyboard::install(self.hwnd, WM_WINKEY, capture)?;
@@ -3055,6 +3058,23 @@ impl Dock {
         if self.cfg.dock.this_display_only {
             self.schedule_refresh();
         }
+    }
+
+    /// Logs where the dock sits and at what scale, after a monitor change.
+    pub fn log_place(&self) {
+        let mut r = RECT::default();
+        unsafe {
+            let _ = GetWindowRect(self.hwnd, &mut r);
+        }
+        log::info!(
+            "dock: {},{},{},{} at {}% on monitor {}%",
+            r.left,
+            r.top,
+            r.right,
+            r.bottom,
+            (self.dpi_scale() * 100.0).round(),
+            monitors::chosen().dpi * 100 / 96
+        );
     }
 
     /// A window was moved or resized by the user.

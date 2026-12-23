@@ -229,6 +229,11 @@ const THEME_RECHECK_MS: u32 = 600;
 /// Gives memory back once the surfaces have settled after a settings change.
 const TIMER_TRIM: usize = 42;
 const TRIM_AFTER_MS: u32 = 3000;
+/// Lays everything out again once a change of monitors (Win+P, a
+/// monitor plugged in or out) has settled: Windows moves windows and
+/// changes scales over a second or so after the first message.
+const TIMER_DISPLAY: usize = 43;
+const DISPLAY_SETTLE_MS: u32 = 1500;
 /// Dock watch ticks (2 s each) between memory log lines: 5 minutes.
 const MEMORY_LOG_TICKS: u32 = 150;
 
@@ -407,6 +412,14 @@ impl App {
                 self.comp.graphics.trim();
                 shell_win::sysinfo::compact_heap();
             }
+            WM_TIMER if wparam.0 == TIMER_DISPLAY => {
+                unsafe {
+                    let _ = KillTimer(Some(d.hwnd()), TIMER_DISPLAY);
+                }
+                log::info!("displays: {}", shell_win::monitors::describe());
+                self.on_display_change();
+                self.dock.log_place();
+            }
             WM_TIMER if wparam.0 == TIMER_THEME => {
                 unsafe {
                     let _ = KillTimer(Some(d.hwnd()), TIMER_THEME);
@@ -433,6 +446,14 @@ impl App {
                     self.launcher.toggle_clipboard();
                 } else if wparam.0 == shell_win::keyboard::WIN_W {
                     self.toggle_widgets();
+                } else if wparam.0 == shell_win::keyboard::WIN_P {
+                    if crate::projection::show(&self.comp, resolve_lang(&self.cfg)) {
+                        // Windows sends no display message when the new
+                        // screen has the old one's size and scale.
+                        unsafe {
+                            SetTimer(Some(self.dock.hwnd()), TIMER_DISPLAY, DISPLAY_SETTLE_MS, None);
+                        }
+                    }
                 } else if self.cfg.shell.win_key == WinKeyAction::Launcher {
                     self.start.hide();
                     self.launcher.toggle();
@@ -455,6 +476,11 @@ impl App {
                     crate::theme::refresh();
                     unsafe {
                         SetTimer(Some(d.hwnd()), TIMER_THEME, THEME_RECHECK_MS, None);
+                    }
+                }
+                if msg == WM_DISPLAYCHANGE {
+                    unsafe {
+                        SetTimer(Some(d.hwnd()), TIMER_DISPLAY, DISPLAY_SETTLE_MS, None);
                     }
                 }
                 d.on_display_change();
@@ -1269,6 +1295,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_DESTROY if DOCK_HWND.with(|h| h.get()) == hwnd.0 as isize => {
             log::info!("dock window destroyed; shutting down");
+            // When the app is busy (the close came from inside one of its
+            // handlers), it is shut down after the message loop instead.
             if let Some(app) = APP.with(|a| a.try_borrow_mut().ok().and_then(|mut a| a.take())) {
                 app.shutdown();
             }
@@ -1450,6 +1478,12 @@ pub fn run() -> Result<i32> {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+    }
+    // Hooks, the tray host, the AppBar and the hidden taskbar must be put
+    // back before the process ends, or Windows may fault while unloading.
+    if let Some(app) = APP.with(|a| a.try_borrow_mut().ok().and_then(|mut a| a.take())) {
+        log::info!("shutting down after the message loop");
+        app.shutdown();
     }
     Ok(EXIT_CODE.with(|c| c.get()))
 }

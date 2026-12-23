@@ -152,11 +152,33 @@ impl Watched {
     }
 }
 
+/// Windows' media service, once it is up. Right after sign-in it may not
+/// be registered yet ("Class not registered"): try again for a few
+/// minutes, at growing intervals. `None` when Lunar quits meanwhile.
+fn manager_when_ready(rx: &Receiver<Command>) -> windows::core::Result<Option<Manager>> {
+    let mut wait = Duration::from_secs(2);
+    let give_up = std::time::Instant::now() + Duration::from_secs(300);
+    loop {
+        match Manager::RequestAsync().and_then(|op| op.join()) {
+            Ok(manager) => return Ok(Some(manager)),
+            Err(e) if std::time::Instant::now() < give_up => {
+                log::info!("media service not ready ({e}); trying again in {} s", wait.as_secs());
+                match rx.recv_timeout(wait) {
+                    Ok(Command::Quit) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Ok(None),
+                    _ => {}
+                }
+                wait = (wait * 2).min(Duration::from_secs(30));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
 fn run(rx: Receiver<Command>, tx: Sender<Command>, hwnd: isize, msg: u32) -> windows::core::Result<()> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     }
-    let manager = Manager::RequestAsync()?.join()?;
+    let Some(manager) = manager_when_ready(&rx)? else { return Ok(()) };
     let refresh = tx.clone();
     let session_token = manager.CurrentSessionChanged(&TypedEventHandler::new(move |_, _| {
         let _ = refresh.send(Command::Refresh);

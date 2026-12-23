@@ -9,6 +9,9 @@ All notable changes to this project are documented here. The format follows
 ### Added
 
 - User manual in Brazilian Portuguese (`docs/manual/Lunar-Shell-Manual-do-Usuario.pdf`): installing, every surface and setting, customization recipes, keyboard shortcuts and troubleshooting, with screenshots and diagrams. Its HTML sources and `build.py` rebuild it with headless Chrome.
+- Tray icons in the top bar show their app's name or status under the mouse, and the tray drawer stays open while the mouse is on it.
+- Win+P opens Lunar's own display menu (PC screen only, Duplicate, Extend, Second screen only) while the Windows taskbar is hidden, since Windows' menu does not open then.
+- User guide in English (`docs/user-guide.md`) and Portuguese (`docs/guia-do-usuario.md`).
 - Right-click menu on launcher results: open, run as administrator, open file location, pin to dock, copy path and uninstall, with only the commands that fit each result. The menu key opens it for the selected result.
 - Accent from the wallpaper (`[theme] accent = "wallpaper"`): the main lively color of the desktop picture, updated when the picture changes.
 - Tinted dock icons (`[dock] icon_style`): every app icon in shades of the accent or in grey.
@@ -365,6 +368,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- With "Only the island shows notifications" on, apps Lunar had silenced before whose Windows banners came back stayed unsilenced, so their notifications showed twice; they are silenced again at start.
+- Turning Lunar off could skip its clean-up (hooks, tray host, the hidden taskbar) and crash on the way out, so the supervisor started it again; the clean-up now always runs.
+- Putting back Windows' notification banners counted apps whose setting was already gone as failures and tried them again at every start.
+- Media on the island stopped for the whole session when Lunar started before Windows' media service right after sign-in; Lunar now tries again for a few minutes.
+- The installer and Lunar's settings now make one sign-in start between them (a logon task, or the Run key where tasks are not allowed) instead of both; uninstalling removes it only when it starts that install, and keeps the logs.
+- The release workflow failed to build the portable zip when the Rust cache brought back an earlier run's folder.
 - Settings: the items of a top bar part take a line of their own under its name, so a long list no longer covers the name.
 - The notification count sits on the bell's corner as a badge, so the items beside it no longer move when it appears or goes.
 - Memory no longer creeps up with use: the notification center, the tray icons panel and every menu let go of their images when they close, memory is handed back once all panels are closed and every few minutes, and the log records Lunar's memory use every 5 minutes.

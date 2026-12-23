@@ -76,6 +76,8 @@ pub struct Wallpaper {
     resume_at: Option<windows::Foundation::TimeSpan>,
     /// The (width, height, style, speed, accent) the animation was built for.
     built: Option<BuildKey>,
+    /// The video size the surface was last fitted to.
+    fitted: Option<(u32, u32)>,
 }
 
 impl Wallpaper {
@@ -108,6 +110,7 @@ impl Wallpaper {
             released: false,
             resume_at: None,
             built: None,
+            fitted: None,
         };
         w.load()?;
         w.attach();
@@ -228,7 +231,26 @@ impl Wallpaper {
         log::info!("wallpaper: attached behind the desktop icons ({}x{})", w, h);
     }
 
+    /// Sizes the video's surface to the video's own proportions once the
+    /// player knows them (see `lunar_core::wallpaper::video_surface`).
+    fn fit_surface(&mut self) {
+        let Some(player) = self.player.clone() else { return };
+        let Ok(session) = player.PlaybackSession() else { return };
+        let video = (session.NaturalVideoWidth().unwrap_or(0), session.NaturalVideoHeight().unwrap_or(0));
+        if video.0 == 0 || video.1 == 0 || self.fitted == Some(video) {
+            return;
+        }
+        let mon = monitors::chosen().rect;
+        let monitor = ((mon.right - mon.left) as u32, (mon.bottom - mon.top) as u32);
+        let (w, h) = lunar_core::wallpaper::video_surface(self.cfg.fit, monitor, video);
+        if player.SetSurfaceSize(Size { Width: w, Height: h }).is_ok() {
+            self.fitted = Some(video);
+            log::info!("wallpaper: video {}x{} drawn at {w}x{h}", video.0, video.1);
+        }
+    }
+
     fn bind_surface(&mut self, w: i32, h: i32) -> Result<()> {
+        self.fitted = None;
         let Some(player) = self.player.clone() else { return Ok(()) };
         player.SetSurfaceSize(Size { Width: w as f32, Height: h as f32 })?;
         if self.surface.is_none() {
@@ -319,6 +341,9 @@ impl Wallpaper {
     /// Plays or pauses for what can be seen, and re-attaches after an
     /// Explorer restart.
     fn check(&mut self) {
+        if self.playing {
+            self.fit_surface();
+        }
         let lost = match self.parent {
             Some(p) => unsafe { !IsWindow(Some(p)).as_bool() || GetParent(self.hwnd).ok() != Some(p) },
             None => true,
@@ -469,6 +494,7 @@ impl Wallpaper {
                 }
                 return true;
             }
+            self.fit_surface();
             let _ = self.visual.SetIsVisible(self.cfg.style == WallpaperStyle::Video);
             return true;
         }

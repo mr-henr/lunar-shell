@@ -4,6 +4,9 @@
 //! Usage:
 //!   lunar-ui                   start the shell surfaces
 //!   lunar-ui --restore-taskbar gives the native taskbar back and exits
+//!   lunar-ui --install-autostart start Lunar at sign-in (logon task, or
+//!                               the Run key where tasks are not allowed)
+//!   lunar-ui --remove-autostart stop that, when it starts this copy
 //!   lunar-ui --smoke <seconds>  starts, exercises every surface, measures
 //!                               itself and exits (used by CI on Windows)
 #![cfg_attr(windows, windows_subsystem = "windows")]
@@ -26,6 +29,7 @@ mod menu;
 mod notices;
 #[cfg(windows)]
 mod previews;
+mod projection;
 #[cfg(windows)]
 mod radial;
 #[cfg(windows)]
@@ -38,6 +42,7 @@ mod stack_panel;
 mod start;
 #[cfg(windows)]
 mod theme;
+mod tip;
 #[cfg(windows)]
 mod topbar;
 mod tray_panel;
@@ -67,6 +72,12 @@ fn main() {
     if std::env::args().any(|a| a == "--restore-taskbar") {
         shell_win::taskbar::restore();
         return;
+    }
+    if std::env::args().any(|a| a == "--install-autostart") {
+        std::process::exit(if shell_win::startup::set(true) { 0 } else { 1 });
+    }
+    if std::env::args().any(|a| a == "--remove-autostart") {
+        std::process::exit(if shell_win::startup::remove_if_here() { 0 } else { 1 });
     }
     log::info!("Lunar UI {} starting", env!("CARGO_PKG_VERSION"));
     std::panic::set_hook(Box::new(|info| {
