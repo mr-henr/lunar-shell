@@ -44,7 +44,7 @@ see the [roadmap](docs/roadmap.md).
 | Dock size, floating or attached, pill/rounded/square shape, full-width bar, auto-hide | Implemented |
 | Pinned apps, running apps, window cycling, running indicators, app names on hover, live window previews | Implemented |
 | Multiple monitors: pick the monitor for the dock, top bar and island; optionally show only that monitor's windows | Implemented |
-| Drag to reorder, pin and unpin on the dock; drop programs or files from Explorer to pin them | Implemented |
+| Drag to reorder, pin and unpin on the dock; drop programs or files from Explorer between icons to pin them, or hold files over an open app to bring its window forward (a hidden dock comes back for them) | Implemented |
 | Hide native taskbar, reserve screen space, survive Explorer restarts | Implemented |
 | Stay above windows, hide during full-screen apps | Implemented |
 | Windows key capture (Start, nothing, or Lunar launcher) | Implemented |

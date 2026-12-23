@@ -39,8 +39,12 @@ This guide shows how to use Lunar day to day. Every option has a name in
 - **Open and switch apps:** click the icon. If the app is open, a click
   brings its window forward; another click minimizes it.
 - **Pin and unpin:** right-click the icon > **Pin to dock** or
-  **Unpin**. You can also drag a file or shortcut from Explorer onto the
-  dock.
+  **Unpin**. You can also drag a file or shortcut from Explorer to the
+  space between two icons.
+- **Take a file to an app:** drag it to the dock (if the dock is hidden,
+  go to the screen edge and it appears) and hold it over an open app's
+  icon. After half a second the app's window comes forward, even if it
+  was minimized; drop the file in it.
 - **Reorder:** drag an icon to its new place.
 - **Previews:** hover an open app to see its windows; click one to go
   to it.

@@ -44,7 +44,7 @@ implementadas; veja o [roadmap](docs/roadmap.md).
 | Tamanho da dock, flutuante ou colada na borda, formato pílula/arredondado/quadrado, barra na largura toda, ocultar automaticamente | Pronto |
 | Apps fixados, apps abertos, alternância de janelas, indicadores, nome do app ao passar o mouse, miniaturas das janelas | Pronto |
 | Vários monitores: escolha o monitor da dock, da barra e da ilha; opcionalmente mostre só as janelas daquele monitor | Pronto |
-| Arrastar para reordenar, fixar e desafixar na dock; soltar programas ou arquivos do Explorer para fixá-los | Pronto |
+| Arrastar para reordenar, fixar e desafixar na dock; soltar programas ou arquivos do Explorer entre os ícones para fixá-los, ou segurar arquivos sobre um app aberto para trazer a janela dele (a dock escondida reaparece para isso) | Pronto |
 | Esconder a barra nativa, reservar espaço na tela, sobreviver ao reinício do Explorer | Pronto |
 | Ficar acima das janelas e se esconder em apps de tela cheia | Pronto |
 | Captura da tecla Windows (Iniciar, nada ou launcher do Lunar) | Pronto |
