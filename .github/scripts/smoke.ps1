@@ -18,6 +18,7 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -Namespace Native -Name User32 -MemberDefinition @'
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern System.IntPtr FindWindow(string cls, string title);
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr hwnd);
+[DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint action, uint param, System.IntPtr value, uint flags);
 '@
 
 $logs = Join-Path $env:LOCALAPPDATA 'Lunar\logs'
@@ -45,7 +46,8 @@ $setup = @{
     'explorer-late' = @{ Light = 0; Config = "[shell]`nlanguage = `"en`"`n"; ExplorerLate = $true }
     'bismuth-pt' = @{ Light = 0; Config = "[shell]`nlanguage = `"pt-BR`"`n[start]`nstyle = `"bismuth`"`ntint = `"#7A121A`"`ntint_opacity = 0.6`n[dock]`nindicator = `"line`"`nhighlight = `"none`"`n" }
     # The lunar looks, each with its own wallpaper.
-    'luar-pt'  = @{ Light = 1; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nlook = `"luar`"`n[start]`nstyle = `"phases`"`n[wallpaper]`nenabled = true`nstyle = `"moon`"`n" }
+    # Windows Server has animations off: this one turns them on, as on most PCs.
+    'luar-pt'  = @{ Light = 1; Animate = $true; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nlook = `"luar`"`n[start]`nstyle = `"phases`"`n[wallpaper]`nenabled = true`nstyle = `"moon`"`n" }
     'eclipse-pt' = @{ Light = 0; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nlook = `"eclipse`"`naccent = `"#FF6B4A`"`n[start]`nstyle = `"phases`"`n[wallpaper]`nenabled = true`nstyle = `"eclipse`"`n" }
     'left-pt'  = @{ Light = 0; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nfollow_windows = true`n[start]`nstyle = `"phases`"`n[dock]`nposition = `"left`"`n[topbar]`nleft = [`"clock`", `"disk`"]`nright = [`"stats`", `"clipboard`", `"brightness`", `"tray`", `"quick`", `"notifications`"]`n" }
 }
@@ -82,6 +84,23 @@ function Save-Screen([string]$name) {
     Write-Host "captured $name ($($b.Width)x$($b.Height))"
 }
 
+# Whether the moon in the island's card differs between two captures.
+function Test-Changed([string]$before, [string]$after) {
+    $a = New-Object System.Drawing.Bitmap (Join-Path $shots "$before.jpg")
+    $b = New-Object System.Drawing.Bitmap (Join-Path $shots "$after.jpg")
+    $changed = 0
+    $left = [int]($a.Width / 2) - 125
+    foreach ($x in $left..($left + 60)) {
+        foreach ($y in 4..66) {
+            $p, $q = $a.GetPixel($x, $y), $b.GetPixel($x, $y)
+            if ([Math]::Abs($p.R - $q.R) + [Math]::Abs($p.G - $q.G) + [Math]::Abs($p.B - $q.B) -gt 120) { $changed++ }
+        }
+    }
+    $a.Dispose(); $b.Dispose()
+    Write-Host "$before -> $after`: $changed pixels of the moon changed"
+    $changed -ge 10
+}
+
 function Invoke-Scenario([string]$name) {
     Write-Host "=== scenario $name ==="
     $s = $setup[$name]
@@ -92,6 +111,9 @@ function Invoke-Scenario([string]$name) {
     Set-Content -Path (Join-Path $cfgDir 'config.toml') -Value $s.Config -Encoding utf8NoBOM
     Remove-Item -ErrorAction SilentlyContinue (Join-Path $logs 'smoke.txt')
     $skip = if (Test-Path $log) { (Get-Content $log).Count } else { 0 }
+
+    # SPI_SETCLIENTAREAANIMATION: "Animate controls and elements inside windows".
+    if (-not [Native.User32]::SystemParametersInfo(0x1043, 0, [IntPtr][int][bool]$s.Animate, 0)) { throw "$name`: animations not set" }
 
     # A clean desktop: the runner's console would cover the dock.
     (New-Object -ComObject Shell.Application).MinimizeAll()
@@ -144,6 +166,9 @@ function Invoke-Scenario([string]$name) {
                             # The satellite goes around while charging.
                             Start-Sleep -Milliseconds 1900
                             Save-Screen "$name-6f2-battery-orbit"
+                            if ($s.Animate -and -not (Test-Changed "$name-6f-battery-charging" "$name-6f2-battery-orbit")) {
+                                $p.Kill(); throw "$name`: the satellite stands still while charging"
+                            }
                         }
                         if ($step -eq 'ShowLauncher') {
                             # The launcher has focus: type a query that finds apps and Windows tools.
