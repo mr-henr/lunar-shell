@@ -15,6 +15,7 @@ use crate::notices::NoticePanel;
 use crate::previews::Previews;
 use crate::radial::Radial;
 use crate::settings::SettingsWindow;
+use crate::snap::Snap;
 use crate::start::StartMenu;
 use crate::switcher::Switcher;
 use crate::topbar::TopBar;
@@ -60,6 +61,7 @@ const CLASS_NOTICES: PCWSTR = w!("LunarShell.Notices");
 const CLASS_TRAY_PANEL: PCWSTR = w!("LunarShell.TrayIcons");
 const CLASS_STACK: PCWSTR = w!("LunarShell.Stack");
 const CLASS_SWITCHER: PCWSTR = w!("LunarShell.Switcher");
+const CLASS_SNAP: PCWSTR = w!("LunarShell.Snap");
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
@@ -266,6 +268,7 @@ struct App {
     widgets: Widgets,
     previews: Previews,
     switcher: Switcher,
+    snap: Snap,
     /// The notification center under the bell.
     notices: NoticePanel,
     /// Where each tray icon goes, from the drawer arrow's right click.
@@ -367,6 +370,8 @@ impl App {
             self.previews.handle(msg, wparam, lparam)
         } else if hwnd == self.switcher.hwnd() {
             self.switcher.handle(msg, wparam, lparam)
+        } else if hwnd == self.snap.hwnd() {
+            self.snap.handle(msg, wparam, lparam)
         } else if hwnd == self.widgets.hwnd() {
             if display {
                 self.widgets.on_display_change();
@@ -465,6 +470,12 @@ impl App {
                     self.launcher.toggle_clipboard();
                 } else if wparam.0 == shell_win::keyboard::WIN_W {
                     self.toggle_widgets();
+                } else if shell_win::keyboard::WIN_ARROWS.contains(&wparam.0) {
+                    use lunar_core::snap::Arrow;
+                    // Offering windows for the empty part took the focus.
+                    self.switcher.cancel();
+                    let arrows = [Arrow::Left, Arrow::Up, Arrow::Right, Arrow::Down];
+                    self.snap.on_arrow(arrows[wparam.0 - shell_win::keyboard::WIN_ARROWS.start]);
                 } else if wparam.0 == shell_win::keyboard::WIN_TAB {
                     self.previews.hide();
                     self.start.hide();
@@ -533,6 +544,14 @@ impl App {
     /// hiding the top bar with the dock while a full-screen app runs.
     fn after_message(&mut self) {
         self.switcher.note_front();
+        if let Some((window, zone, work)) = self.switcher.take_choice() {
+            let window = HWND(window as *mut _);
+            let before = shell_win::snap::normal_bounds(window);
+            self.snap.place(window, zone, work, before);
+        }
+        if let Some(fill) = self.snap.take_fill() {
+            self.switcher.offer(fill, resolve_lang(&self.cfg));
+        }
         self.dock.set_own_cover(self.settings.open_rect());
         if self.dock.take_reload_request() | self.settings.take_changed() | crate::theme::take_changed() {
             self.reload();
@@ -1293,6 +1312,7 @@ impl App {
         } else if !running {
             self.wallpaper = start_wallpaper();
         }
+        self.snap.set_enabled(cfg.shell.snap);
         self.launcher.apply_config(cfg.launcher.clone(), cfg.clipboard.clone(), lang);
         self.start.apply_config(cfg.start.clone(), lang);
         self.controls.set_lang(lang);
@@ -1365,6 +1385,10 @@ impl App {
         self.switcher.close();
         unsafe {
             let _ = DestroyWindow(self.switcher.hwnd());
+        }
+        self.snap.shutdown();
+        unsafe {
+            let _ = DestroyWindow(self.snap.hwnd());
         }
         self.widgets.shutdown();
         unsafe {
@@ -1510,6 +1534,7 @@ pub fn run() -> Result<i32> {
         CLASS_TRAY_PANEL,
         CLASS_STACK,
         CLASS_SWITCHER,
+        CLASS_SNAP,
         CLASS_SETTINGS,
     ] {
         register_class(class)?;
@@ -1571,6 +1596,10 @@ pub fn run() -> Result<i32> {
     let previews = Previews::new(previews_hwnd, comp.clone())?;
     let switcher_hwnd = create_window(CLASS_SWITCHER, w!("Lunar Window Switcher"), surface_style())?;
     let switcher = Switcher::new(switcher_hwnd, comp.clone())?;
+    // Not topmost: it shows right behind the window being dragged.
+    let snap_ex = WINDOW_EX_STYLE(WS_EX_NOREDIRECTIONBITMAP.0 | WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0);
+    let snap_hwnd = create_window(CLASS_SNAP, w!("Lunar Snap Preview"), snap_ex)?;
+    let snap = Snap::new(snap_hwnd, &comp, cfg.shell.snap)?;
     // Inside a menu the app is busy and would miss the key.
     shell_win::keyboard::set_ready(|| APP.with(|a| a.try_borrow_mut().is_ok()));
 
@@ -1590,6 +1619,7 @@ pub fn run() -> Result<i32> {
         widgets,
         previews,
         switcher,
+        snap,
         notices,
         tray_panel,
         stack,

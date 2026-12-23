@@ -22,6 +22,9 @@ pub const WIN_R: usize = 4;
 pub const WIN_X: usize = 5;
 /// What to report: Win+Tab was pressed.
 pub const WIN_TAB: usize = 6;
+/// What to report: Win and an arrow, in the order of their key codes (left,
+/// up, right, down).
+pub const WIN_ARROWS: std::ops::Range<usize> = 7..11;
 
 /// What the hook takes over from Windows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -40,6 +43,9 @@ pub struct Capture {
     pub win_x: bool,
     /// Win+Tab (instead of Windows' task view).
     pub win_tab: bool,
+    /// Win+arrows (instead of Windows' snapping). The hook leaves them alone
+    /// with Ctrl (virtual desktops) or Shift (monitors) down.
+    pub win_arrows: bool,
     /// Alt+Tab (instead of Windows' switcher; see [`crate::switcher`]).
     pub alt_tab: bool,
 }
@@ -94,6 +100,7 @@ impl WinKey {
                 k if k == u16::from(b'R') && capture.win_r => Some(WIN_R),
                 k if k == u16::from(b'X') && capture.win_x => Some(WIN_X),
                 crate::switcher::VK_TAB if capture.win_tab => Some(WIN_TAB),
+                0x25..=0x28 if capture.win_arrows => Some(WIN_ARROWS.start + usize::from(vk - 0x25)),
                 _ => None,
             };
             return match kind {
@@ -139,6 +146,7 @@ mod tests {
         win_r: true,
         win_x: true,
         win_tab: true,
+        win_arrows: true,
         alt_tab: false,
     };
     const V: u16 = b'V' as u16;
@@ -170,6 +178,8 @@ mod tests {
         for (letter, code, without) in [
             (b'R', WIN_R, Capture { win_r: false, ..ALL }),
             (b'\t', WIN_TAB, Capture { win_tab: false, ..ALL }),
+            (0x25, WIN_ARROWS.start, Capture { win_arrows: false, ..ALL }),
+            (0x28, WIN_ARROWS.end - 1, Capture { win_arrows: false, ..ALL }),
             (b'X', WIN_X, Capture { win_x: false, ..ALL }),
         ] {
             let vk = u16::from(letter);

@@ -241,6 +241,7 @@ O botão na direita da barra superior.
 | Windows | Busca (ou menu Iniciar do Lunar) |
 | Alt + Tab | Trocar de janela: Shift ou as setas para andar, Delete fecha uma, Esc desiste |
 | Win + Tab | Todas as janelas e áreas de trabalho: setas e Enter, ou clique; Delete fecha |
+| Win + setas | Encaixar a janela em metade ou um quarto da tela, maximizar, restaurar, minimizar. Arrastar até a borda também funciona |
 | Win + V | Histórico da área de transferência |
 | Win + R | Executar um programa, pasta, documento ou site; Ctrl + Shift + Enter como administrador |
 | Win + X | Menu rápido: ferramentas do Windows, terminal e opções de energia |

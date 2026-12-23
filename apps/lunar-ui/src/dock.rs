@@ -789,6 +789,7 @@ impl Dock {
             win_p: self.cfg.shell.hide_taskbar,
             win_r: self.cfg.shell.win_r,
             win_tab: self.cfg.shell.win_tab,
+            win_arrows: self.cfg.shell.snap && shell_win::snap::wanted(),
             win_x: self.cfg.shell.win_x,
             alt_tab: self.cfg.shell.alt_tab,
         };

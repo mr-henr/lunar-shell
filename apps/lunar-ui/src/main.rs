@@ -45,6 +45,8 @@ mod settings_art;
 #[cfg(windows)]
 mod smoke;
 #[cfg(windows)]
+mod snap;
+#[cfg(windows)]
 mod stack_panel;
 #[cfg(windows)]
 mod start;
@@ -71,6 +73,7 @@ mod window;
 fn give_back() {
     shell_win::taskbar::restore();
     shell_win::flyout::restore();
+    shell_win::snap::restore();
 }
 
 #[cfg(windows)]

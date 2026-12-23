@@ -28,6 +28,7 @@ pub mod reminders;
 pub mod run;
 pub mod settings;
 pub mod shelf;
+pub mod snap;
 pub mod start;
 pub mod stopwatch;
 pub mod switcher;

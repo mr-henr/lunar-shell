@@ -8,9 +8,12 @@
 //!
 //! Win+Tab opens the same panel as a task view: it takes the focus, stays
 //! until something is chosen and has a button for each virtual desktop.
+//! Beside a snapped window it offers the others for the empty part of the
+//! screen.
 
 use lunar_core::desktops::{walk, Desktops, Spot};
 use lunar_core::i18n::{tr, Lang, Text};
+use lunar_core::snap::{Area, Zone};
 use lunar_core::switcher::{self, Action, Grid, HEADER, HEADER_GAP, MARGIN, PAD};
 use shell_win::thumbnail::Thumbnail;
 use shell_win::windows_list::{self, AppWindow};
@@ -78,6 +81,8 @@ struct View {
     /// The chosen button; the choice is a card otherwise.
     tab: Option<usize>,
     empty: Option<SpriteVisual>,
+    /// Windows are offered for this zone of this work area: no desktops.
+    fill: Option<(Zone, Area)>,
 }
 
 pub struct Switcher {
@@ -96,6 +101,8 @@ pub struct Switcher {
     chosen: usize,
     /// Open with Win+Tab.
     view: Option<View>,
+    /// The window chosen for a zone.
+    choice: Option<(isize, Zone, Area)>,
     /// Where the cards start, in logical pixels.
     origin: (f32, f32),
     scale: f32,
@@ -134,6 +141,7 @@ impl Switcher {
             grid: Grid::new(0, (0.0, 0.0)),
             chosen: 0,
             view: None,
+            choice: None,
             origin: (0.0, 0.0),
             scale: 1.0,
             open: false,
@@ -193,13 +201,48 @@ impl Switcher {
         }
         let (desktops, names) = desktops::read();
         let previous = windows_list::foreground();
-        self.view = Some(View { lang, desktops, names, previous, tabs: Vec::new(), tab: None, empty: None });
+        self.view =
+            Some(View { lang, desktops, names, previous, tabs: Vec::new(), tab: None, empty: None, fill: None });
         self.open(false);
         self.chosen = 0;
         if self.windows.is_empty() {
             let home = self.view.as_ref().map(|v| v.desktops.current);
             self.view.as_mut().into_iter().for_each(|v| v.tab = home);
         }
+        self.show_focused();
+    }
+
+    /// Offers the windows not yet in place for the empty zone beside them.
+    pub fn offer(&mut self, fill: crate::snap::Fill, lang: Lang) {
+        self.close();
+        let previous = windows_list::foreground();
+        self.view = Some(View {
+            lang,
+            desktops: Desktops::parse(&[], &[]),
+            names: Vec::new(),
+            previous,
+            tabs: Vec::new(),
+            tab: None,
+            empty: None,
+            fill: Some((fill.zone, fill.work)),
+        });
+        self.open(false);
+        self.windows.retain(|w| !fill.placed.contains(&w.hwnd));
+        if self.windows.is_empty() {
+            self.close();
+            return;
+        }
+        self.measure();
+        self.chosen = 0;
+        self.show_focused();
+    }
+
+    /// The window chosen in [`Self::offer`], once.
+    pub fn take_choice(&mut self) -> Option<(isize, Zone, Area)> {
+        self.choice.take()
+    }
+
+    fn show_focused(&mut self) {
         self.show();
         if self.visible {
             windows_list::force_foreground(self.hwnd);
@@ -209,7 +252,7 @@ impl Switcher {
     }
 
     /// Esc: closes, and the window that was in front gets the focus back.
-    fn cancel(&mut self) {
+    pub fn cancel(&mut self) {
         let previous = self.view.as_ref().map_or(0, |v| v.previous);
         self.close();
         if previous != 0 {
@@ -259,12 +302,20 @@ impl Switcher {
         (info.rcMonitor, dx as f32 / 96.0)
     }
 
+    /// The zone the windows are offered for.
+    fn zone_rect(&self) -> Option<RECT> {
+        let (zone, work) = self.view.as_ref()?.fill?;
+        let a = zone.area(work);
+        Some(RECT { left: a.left, top: a.top, right: a.right, bottom: a.bottom })
+    }
+
     /// Picks the size of the cards; windows that do not fit are left out.
     fn measure(&mut self) {
         let (mon, s) = self.monitor();
         self.scale = s;
+        let mon = self.zone_rect().unwrap_or(mon);
         let area = ((mon.right - mon.left) as f32 / s * AREA, (mon.bottom - mon.top) as f32 / s * AREA);
-        let strip = if self.view.is_some() { STRIP } else { 0.0 };
+        let strip = if self.view.as_ref().is_some_and(|v| v.fill.is_none()) { STRIP } else { 0.0 };
         self.grid = Grid::new(self.windows.len(), (area.0, area.1 - strip));
         self.windows.truncate(self.grid.count);
     }
@@ -284,7 +335,7 @@ impl Switcher {
     fn try_show(&mut self) -> Result<()> {
         self.clear();
         let s = self.scale;
-        let (mon, _) = self.monitor();
+        let mon = self.zone_rect().unwrap_or_else(|| self.monitor().0);
         let (w, h) = self.lay_out_view(self.grid.size())?;
         let (w, h) = ((w * s).ceil(), (h * s).ceil());
         self.glass.set_bounds(0.0, 0.0, w, h)?;
@@ -307,7 +358,7 @@ impl Switcher {
     /// Makes the desktops' row and the room for it; returns the panel's size.
     fn lay_out_view(&mut self, cards: (f32, f32)) -> Result<(f32, f32)> {
         self.origin = (0.0, 0.0);
-        let Some(mut view) = self.view.take() else { return Ok(cards) };
+        let Some(mut view) = self.view.take_if(|v| v.fill.is_none()) else { return Ok(cards) };
         let made = self.make_tabs(&mut view, cards);
         self.view = Some(view);
         made
@@ -524,6 +575,9 @@ impl Switcher {
             return;
         }
         let target = self.windows.get(self.chosen).map(|w| w.handle());
+        if let (Some(window), Some((zone, work))) = (target, self.view.as_ref().and_then(|v| v.fill)) {
+            self.choice = Some((window.0 as isize, zone, work));
+        }
         self.close();
         if let Some(window) = target {
             if window.0 as isize != windows_list::foreground() {

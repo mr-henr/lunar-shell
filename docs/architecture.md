@@ -488,6 +488,19 @@ its keys are ordinary messages, and closes when it loses it.
 them with Windows' own shortcuts (Ctrl+Win+arrows, D and F4): the COM
 interfaces that do it are private and change with each Windows build.
 
+## Window snapping
+
+`lunar_core::snap` has the zones, what the pointer and Win+arrows ask for and
+which zone is left to fill. `shell_win::snap` hears drags through WinEvents
+(`EVENT_SYSTEM_MOVESIZESTART` and `END`), moves windows so that their visible
+frame, not their invisible borders, fills a zone, and turns Windows' own
+snapping of dragged windows off with `SPI_SETDOCKMOVING`. That is never
+saved, so it lasts until Lunar closes (or gives the shell back after a crash)
+or the user signs out. `apps/lunar-ui/src/snap.rs` follows the pointer with a
+timer during a drag only, shows the pane of glass behind the window and
+remembers the size each window had. The offer of the other windows is the
+task view's panel, inside the empty zone.
+
 ## Run box and quick menu
 
 `lunar_core::run` splits a typed line into what to open and its arguments
