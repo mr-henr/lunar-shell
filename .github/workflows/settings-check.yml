@@ -20,9 +20,17 @@ concurrency:
 
 jobs:
   check:
-    name: Every option, one by one
+    name: Every option, one by one (${{ matrix.part }})
     runs-on: windows-latest
-    timeout-minutes: 100
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: look, only: "theme.,start." }
+          - { part: dock, only: "dock." }
+          - { part: bar, only: "topbar.,island." }
+          - { part: rest, only: "shell.,launcher.,clipboard.,wallpaper.,widgets.,converter." }
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -30,7 +38,7 @@ jobs:
       - run: cargo build --release -p lunar-ui
       - run: pip install pillow tomli-w imageio-ffmpeg
       - name: Work the settings window
-        run: python -X utf8 -u .github/scripts/settings_check.py --exe target/release/lunar-ui.exe --out settings-check
+        run: python -X utf8 -u .github/scripts/settings_check.py --exe target/release/lunar-ui.exe --out settings-check --only "${{ matrix.only }}"
       - name: Print the results and captures
         if: always()
         shell: pwsh
@@ -46,7 +54,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: settings-check
+          name: settings-check-${{ matrix.part }}
           path: |
             settings-check
             !settings-check/edge
