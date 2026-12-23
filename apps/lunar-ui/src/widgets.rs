@@ -808,6 +808,7 @@ impl Widgets {
             return;
         }
         self.visible = false;
+        self.gallery = false;
         if self.field == Field::Note {
             self.save();
         }
@@ -2186,17 +2187,33 @@ impl Widgets {
             self.hits.push((bx, y, bx + h, y + h, Hit::Appearance));
         }
         // Tabs, when there is more than one page or while editing.
-        let pages: Vec<String> = self.data.layout.pages.iter().map(|p| p.title(lang).to_string()).collect();
+        let pages: Vec<(String, char)> =
+            self.data.layout.pages.iter().map(|p| (p.title(lang).to_string(), p.glyph())).collect();
         if pages.len() < 2 && !self.editing {
             return Ok(h);
         }
         let mut tx = x;
         let room = bx - 8.0 * s;
-        for (i, name) in pages.iter().enumerate() {
+        // When the names do not fit, only the open tab keeps its own.
+        let mut total = if self.editing { h } else { 0.0 };
+        for (name, _) in &pages {
+            let bold = Style(TEXT_FONT, 12.0, Weight::SemiBold, 235);
+            total += self.measure(name, bold, 140.0 * s)?.0 + 26.0 * s;
+        }
+        let names = total <= room - x;
+        for (i, (name, glyph)) in pages.iter().enumerate() {
             let current = i == self.data.layout.current;
             let renaming = current && self.field == Field::PageName;
-            let shown = if renaming { format!("{}{CARET}", self.input) } else { name.clone() };
-            let style = Style(TEXT_FONT, 12.0, if current { Weight::SemiBold } else { Weight::Regular }, 235);
+            let shown = match (renaming, names || current) {
+                (true, _) => format!("{}{CARET}", self.input),
+                (_, true) => name.clone(),
+                _ => glyph.to_string(),
+            };
+            let style = match (current, names) {
+                (true, _) => Style(TEXT_FONT, 12.0, Weight::SemiBold, 235),
+                (_, true) => Style(TEXT_FONT, 12.0, Weight::Regular, 235),
+                _ => Style(ICON_FONT, 13.0, Weight::Regular, 215),
+            };
             let (tw, th) = self.measure(&shown, style, 140.0 * s)?;
             let pw = tw + 20.0 * s;
             if tx + pw > room {

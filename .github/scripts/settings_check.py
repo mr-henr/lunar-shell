@@ -1457,6 +1457,12 @@ def central():
     time.sleep(1)
     found = keep("busca", "search")
     expect(changed(gallery, found) > 0.01, "the gallery's search changed nothing")
+    # Enter adds what was found; the tabs are kept from here on, also on
+    # the narrow panel.
+    key("enter")
+    key("esc")
+    time.sleep(1)
+    keep("adicionado", "added")
     command("widgets-hide", 0.6)
     settings_open()
     return "painel largo com cinco abas; desligado, painel estreito na lateral"
