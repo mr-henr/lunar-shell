@@ -3,7 +3,7 @@
 //! slow (tens of milliseconds): use a worker thread with COM initialized.
 
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
-use windows::core::{w, Interface, BSTR};
+use windows::core::{w, IUnknown, Param, BSTR};
 use windows::Win32::Devices::Display::{
     DestroyPhysicalMonitors, GetMonitorBrightness, GetNumberOfPhysicalMonitorsFromHMONITOR,
     GetPhysicalMonitorsFromHMONITOR, SetMonitorBrightness, PHYSICAL_MONITOR,
@@ -52,11 +52,16 @@ fn wmi() -> Option<IWbemServices> {
 /// Lets WMI act for the caller. Without this the proxy only identifies it,
 /// and WMI refuses to read the panel's brightness for a process that never
 /// called CoInitializeSecurity (as Lunar does not).
-fn secure(proxy: &impl Interface) -> Option<()> {
-    let proxy: windows::core::IUnknown = proxy.cast().ok()?;
+///
+/// The setting belongs to this very interface pointer: a cast to `IUnknown`
+/// would secure another one and leave this as it was.
+fn secure<T>(proxy: &T) -> Option<()>
+where
+    for<'a> &'a T: Param<IUnknown>,
+{
     unsafe {
         CoSetProxyBlanket(
-            &proxy,
+            proxy,
             RPC_C_AUTHN_WINNT,
             RPC_C_AUTHZ_NONE,
             None,
