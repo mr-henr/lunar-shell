@@ -351,7 +351,7 @@ it simply appears.
 | `tint` | `"default"` \| preset \| `"#RRGGBB"` | `"default"` | Glass color of the menu. `default` follows `[theme]`; a preset of `[theme] tint` or a color gives the menu its own, which wins over the theme's |
 | `tint_opacity` | number | `0.7` | How opaque the menu's own color is, 0.15 to 1.0 (only with a `tint` of its own) |
 | `show_dock` | bool | `true` | Keep the dock on screen while the menu is open, even when it would hide (autohide, or a window over it). Also in Settings > Start menu |
-| `avatar` | string | `""` | Profile picture: an image file (JPEG, PNG, BMP, GIF, WebP, HEIC). Empty uses the Windows account picture, or the user's initial when there is none. Chosen with a click on the picture in the menu |
+| `avatar` | string | `""` | Profile picture: an image file (JPEG, PNG, BMP, GIF, WebP, HEIC). WebP and HEIC need Windows' own codecs, which Windows 10 may not have. Empty, or a file that cannot be read, uses the Windows account picture, or the user's initial when there is none. Chosen with a click on the picture in the menu |
 
 In Orbit each collection card shows one row of three apps; with more, the
 third cell reads "+N" and a click shows the whole collection until the next
