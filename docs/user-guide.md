@@ -80,8 +80,7 @@ This guide shows how to use Lunar day to day. Every option has a name in
   Power saver, with a check mark on the one in use. Picking one switches
   Windows at once, and the island confirms it. On laptops where Windows
   only has the Balanced plan, the modes are the positions of Windows' own
-  power slider. Windows remembers that slider separately for plugged in and
-  on battery, so the mode can change when the charger goes in or out.
+  power slider. The mode you pick stays when the charger goes in or out.
 - **Tray:** tray icons live in a drawer that the arrow opens.
   Right-click the arrow to choose Bar, Drawer or Hidden for each app.
 - **Cleaner bar:** right-click one of Lunar's items (the clipboard, for

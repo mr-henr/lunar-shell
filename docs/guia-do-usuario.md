@@ -80,9 +80,8 @@ e uma chave no arquivo `%APPDATA%\Lunar\config.toml`, descrita em
   Performance, Equilibrado e Economia de energia, com uma marca no que está
   em uso. Escolher um troca o Windows na hora, e a ilha confirma. Em
   notebooks em que o Windows só tem o plano Equilibrado, os modos são as
-  posições do controle de energia do próprio Windows. O Windows guarda esse
-  controle separado para tomada e bateria, então o modo pode mudar ao ligar
-  ou tirar o carregador.
+  posições do controle de energia do próprio Windows. O modo escolhido
+  continua valendo ao ligar ou tirar o carregador.
 - **Bandeja:** os ícones da bandeja ficam numa gaveta que a seta abre.
   Botão direito na seta escolhe, para cada app, Barra, Gaveta ou
   Escondido.
