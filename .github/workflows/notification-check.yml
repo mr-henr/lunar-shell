@@ -4,8 +4,6 @@ name: Notification check
 
 on:
   workflow_dispatch:
-  push:
-    branches: [fix/notification-click]
   pull_request:
     paths:
       - "crates/shell-win/src/activation.rs"

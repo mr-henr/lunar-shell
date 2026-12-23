@@ -203,9 +203,11 @@ $app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell
     click("Endereço", "ms-settings:about")
     came = sc.wait(lambda: "Settings" in foreground(), 12)
     print("address front:", foreground(), mark.new(), flush=True)
+    # Windows can take seconds to say it opened the page.
+    answered = mark.saw("through its address", 15)
     subprocess.run(["taskkill", "/f", "/im", "SystemSettings.exe"], capture_output=True)
     sc.expect(came, "the page did not open")
-    sc.expect("through its address" in mark.new(), "the page opened some other way")
+    sc.expect(answered, "the page opened some other way")
     return "abriu a página das Configurações que a notificação indica"
 
 
