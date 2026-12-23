@@ -113,6 +113,12 @@ The pill in the center of the bar.
   controls. Scroll over it to change the volume. The pin in the corner
   keeps the card open, and another click releases it. Lyrics without timing
   follow the song roughly: scroll over them to adjust.
+- **Around the clock:** with the clock in the center of the bar, the island
+  goes around it and the clock never moves. The ring shows how much of the
+  song has played, and the name shows for 4 seconds when the song changes.
+  Hover either side for the card, which opens below the bar. In
+  Settings > Island, keep the name always in sight or go back to the clock
+  beside the island.
 - **Volume and brightness:** their keys show the level in the island, also
   over full-screen apps. On Windows 10 they replace Windows' own indicator.
 - **Notifications:** arrive in the island. The **×** in the corner
@@ -259,7 +265,7 @@ The button on the right of the top bar.
 | --- | --- |
 | Windows | Search (or Lunar's Start menu) |
 | Alt + Tab | Switch windows: Shift or the arrows to move, Delete closes one, Esc stays |
-| Win + Tab | All windows and virtual desktops: arrows and Enter, or click; Delete closes |
+| Win + Tab | All windows and virtual desktops: arrows and Enter, or click; Delete closes, and so does the cross on a desktop |
 | Win + arrows | Snap the window to half or a quarter of the screen, maximize, restore, minimize. Dragging it to an edge works too |
 | Win + V | Clipboard history |
 | Win + R | Run a program, folder, document or website; Ctrl + Shift + Enter as administrator |

@@ -9,7 +9,8 @@
 param(
     [string]$Exe = 'target/release/lunar-ui.exe',
     [int]$Seconds = 45,
-    [string[]]$Scenarios = @('dark-en', 'light-pt', 'left-pt', 'bismuth-pt', 'luar-pt', 'eclipse-pt', 'explorer-late')
+    [string[]]$Scenarios = @('dark-en', 'light-pt', 'left-pt', 'bismuth-pt', 'luar-pt', 'eclipse-pt', 'explorer-late',
+        'island-classic', 'island-luar', 'island-eclipse')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -53,6 +54,11 @@ $setup = @{
     # Windows Server has animations off: this one turns them on, as on most PCs.
     'luar-pt'  = @{ Light = 1; Animate = $true; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nlook = `"luar`"`n[start]`nstyle = `"phases`"`n[wallpaper]`nenabled = true`nstyle = `"moon`"`n" }
     'eclipse-pt' = @{ Light = 0; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nlook = `"eclipse`"`naccent = `"#FF6B4A`"`n[start]`nstyle = `"phases`"`n[wallpaper]`nenabled = true`nstyle = `"eclipse`"`n" }
+    # The clock in the middle of the bar, with the island around it: a song,
+    # the volume, notices, the charger and a stopwatch, in each look.
+    'island-classic' = @{ Light = 0; Music = $true; Config = "[shell]`nlanguage = `"en`"`n[topbar]`ncenter = [`"clock`"]`nright = [`"battery`", `"quick`", `"notifications`"]`n" }
+    'island-luar' = @{ Light = 0; Music = $true; Animate = $true; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nlook = `"luar`"`n[topbar]`ncenter = [`"clock`"]`nright = [`"battery`", `"quick`", `"notifications`"]`n[wallpaper]`nenabled = true`nstyle = `"moon`"`n" }
+    'island-eclipse' = @{ Light = 0; Music = $true; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nlook = `"eclipse`"`n[topbar]`ncenter = [`"clock`"]`nright = [`"battery`", `"quick`", `"notifications`"]`n[wallpaper]`nenabled = true`nstyle = `"eclipse`"`n" }
     'left-pt'  = @{ Light = 0; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nfollow_windows = true`n[start]`nstyle = `"phases`"`n[dock]`nposition = `"left`"`n[topbar]`nleft = [`"clock`", `"disk`"]`nright = [`"stats`", `"clipboard`", `"tray`", `"quick`", `"notifications`"]`n" }
 }
 
@@ -72,6 +78,14 @@ $wanted = [ordered]@{
     'BatteryLow'   = '6g-battery-low'
     'ShowPower'    = '6h-power-menu'
     'PowerPicked'  = '6i-power-mode'
+    'MusicNames'   = '8a-music-names'
+    'MusicPlaying' = '8b-music'
+    'MusicVolume'  = '8c-music-volume'
+    'MusicCard'    = '8d-music-card'
+    'MusicNotice'  = '8e-music-notice'
+    'MusicPaused'  = '8f-music-paused'
+    'MusicLive'    = '8g-music-live'
+    'StopwatchOn'  = '8h-stopwatch'
     'ShowSwitcher' = '6j-switcher'
     'StartIdle'    = '7-idle'
 }
@@ -149,7 +163,8 @@ function Invoke-Scenario([string]$name) {
         Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
         Start-Sleep -Seconds 2
     }
-    $p = Start-Process $Exe -ArgumentList '--smoke', "$Seconds" -PassThru
+    $arguments = @('--smoke', "$Seconds") + @(if ($s.Music) { '--music' })
+    $p = Start-Process $Exe -ArgumentList $arguments -PassThru
     $null = $p.Handle
     Start-Sleep -Seconds 1
     Save-Screen "$name-1-start"
@@ -189,7 +204,7 @@ function Invoke-Scenario([string]$name) {
                             # The satellite goes around while charging.
                             Start-Sleep -Milliseconds 1900
                             Save-Screen "$name-6f2-battery-orbit"
-                            if ($s.Animate -and -not (Test-Changed "$name-6f-battery-charging" "$name-6f2-battery-orbit")) {
+                            if ($s.Animate -and -not $s.Music -and -not (Test-Changed "$name-6f-battery-charging" "$name-6f2-battery-orbit")) {
                                 $p.Kill(); throw "$name`: the satellite stands still while charging"
                             }
                         }

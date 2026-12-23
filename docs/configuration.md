@@ -27,7 +27,7 @@ version 1 files get `dock.reserve_space = false` and `shell.win_key =
 | `hide_taskbar` | bool | `true` | Hide the native taskbar while Lunar runs. Windows opens its Win+P menu (how to use more than one screen) from the taskbar, so while it is hidden Lunar answers Win+P with its own menu: PC screen only, Duplicate, Extend or Second screen only, with a check on the mode in use |
 | `win_key` | `"launcher"` \| `"menu"` \| `"start"` \| `"none"` | `"launcher"` | What tapping the Windows key does: open the Lunar launcher, the Lunar Start menu (see `[start]`), the native Start menu, or nothing. With `"menu"` the dock's Windows button opens the Lunar Start menu as well. `Win + <key>` shortcuts always keep working |
 | `alt_tab` | bool | `true` | Alt + Tab opens Lunar's window switcher instead of Windows' one. Windows' switcher still answers while a window run as administrator is in front (Windows keeps its keys from Lunar) and while a Lunar menu is open. Ctrl + Alt + Tab stays with Windows |
-| `win_tab` | bool | `true` | Win + Tab opens Lunar's task view instead of Windows' one: the open windows, by last use, and a button for each virtual desktop. Click a desktop to go to it, or "New desktop" to make one; middle click or Delete closes the chosen window or desktop (its windows go to the one beside it). Windows gives other programs no way to move windows between desktops, so for that turn this off; the three-finger touchpad gesture also still opens Windows' own |
+| `win_tab` | bool | `true` | Win + Tab opens Lunar's task view instead of Windows' one: the open windows, by last use, and a button for each virtual desktop. Click a desktop to go to it, or "New desktop" to make one; the cross on a desktop's button closes it, and a middle click or Delete closes the chosen window or desktop (its windows go to the one beside it). Windows gives other programs no way to move windows between desktops, so for that turn this off; the three-finger touchpad gesture also still opens Windows' own |
 | `snap` | bool | `true` | Lunar snaps windows instead of Windows: drag one to the left or right edge for half the screen, to a corner for a quarter, to the top to maximize; a pane of glass shows where it will go. Win + arrows do the same (Win + Down restores, then minimizes). The other windows are then offered for the empty part. A window dragged away gets its earlier size back. Windows' own settings are respected: with snapping, or the suggestion of windows beside it, turned off in Settings > System > Multitasking, Lunar does not do it either. A window run as administrator cannot be moved by Lunar: Win + arrows on it are still Windows' own, and dragging it does not snap |
 | `win_r` | bool | `true` | Win + R opens Lunar's run box instead of Windows' one. It runs programs with arguments, folders, documents, `shell:` places and web addresses, expands `%VARIABLES%` and starts programs in your user folder. Ctrl + Shift + Enter runs as administrator, Tab writes the selected command to change it, Delete forgets it. The last 26 commands that worked are kept on this PC, in `%LOCALAPPDATA%\Lunar\run_history.toml` |
 | `win_x` | bool | `true` | Win + X opens Lunar's quick menu instead of Windows' one: Device Manager, Disk Management, a terminal (Windows Terminal when installed, else PowerShell), Task Manager, the power options and the other quick links |
@@ -161,7 +161,7 @@ turned off or Lunar quits, the normal Windows wallpaper is repainted.
 | `tray_reveal` | bool | `true` | | A drawer icon that changes (a new message, a finished download) shows in the bar for 6 seconds |
 | `tray_items` | list | `[]` | items below except `clock` and `tray` | Lunar's own items kept in the tray drawer, behind its arrow, even with `tray_drawer` off. They need the `tray` item on the bar. Right-click an item on the bar and pick "Send to the tray" to add it here |
 | `left` | list | `["widgets", "pomodoro", "stats"]` | items below | Items on the left part, from the left edge inwards |
-| `center` | list | `[]` | items below | Items in the middle of the bar, left to right. While the island shows what is playing they sit right beside it, so a centered clock and the music read as one group |
+| `center` | list | `[]` | items below | Items in the middle of the bar, left to right. While the island shows what is playing they sit right beside it, so a centered clock and the music read as one group. With the clock among them the island goes around it instead and nothing moves (`[island] around_clock`) |
 | `right` | list | `["eject", "tray", "clock", "battery", "quick", "notifications"]` | items below | Items on the right part, left to right (the last one sits at the right edge) |
 | `clock_with` | list | `[]` | items below except `clock` and `tray` | Items joined to the clock: they show right after the time, as one group with it, wherever the clock is. Each keeps its own click |
 | `clock_with_hover` | bool | `false` | | Show the items joined to the clock only while the mouse is over it; the rest of the time only the time shows |
@@ -252,6 +252,27 @@ card opens, once per song, and kept in `%LOCALAPPDATA%\Lunar\lyrics`
   them, so the card shows the thumbnail and, when LRCLIB has the song,
   its lyrics.
 
+**Around the clock.** With `clock` in the bar's `center`, the clock keeps the
+exact middle of the screen and the island goes around it (`around_clock`):
+
+- The artwork is on the left and the waves on the right. The lit part of the
+  ring is how much has played, from the top middle clockwise; it moves once a
+  second and dims with the song paused. Players that give no length, such as
+  a radio, light the whole ring.
+- When the song changes, both sides open for 4 seconds with its title and
+  artist. `names_always` keeps them open. Long names are cut before they
+  reach the items beside the clock.
+- The volume, the brightness and the battery take the sides for a moment,
+  with an icon and a number, and the ring shows the level in another color.
+- The stopwatch, the next reminder and the shelf use the sides while nothing
+  plays, without a ring. With nothing going on there is only the clock.
+- The media card and the notifications open below the bar and never cover the
+  clock. The mouse over a side opens the card, a double-click pins it and the
+  wheel changes the volume; the clock keeps its own click.
+
+Over a full-screen app, and with the clock anywhere else, the island is the
+usual pill.
+
 **Activities.** While nothing plays, the island shows what you have under
 way, side by side in one pill:
 
@@ -281,6 +302,8 @@ activities come back afterwards.
 | `enabled` | bool | `true` | | Show the island |
 | `show_media` | bool | `true` | | Follow the current media session |
 | `media_place` | string | `"both"` | `bar`, `widgets`, `both` | Where what is playing shows: the island on the top bar, the widgets panel's Music widget, or both. While editing the panel, Music widgets always show so they can be moved or removed |
+| `around_clock` | bool | `true` | | With the clock in the middle of the top bar, the island goes around it. Off: the clock moves to the island's side while something plays |
+| `names_always` | bool | `false` | | Around the clock, keep the title and the artist in sight instead of showing them for 4 seconds when the song changes |
 | `show_volume` | bool | `true` | | Show the volume and a laptop screen's brightness when they change, also over full-screen apps. While on, Windows 10's own indicator stays hidden; it comes back when this is off or Lunar exits. From Windows 11 22H2 on, Windows' indicator still shows |
 | `show_battery` | bool | `true` | | Show the battery for 4 seconds when the charger goes in or out, at 100%, and at 20% and 10%. A click on it opens Windows' power settings |
 | `tint` | string | `"#000000"` | `#RRGGBB` | Plate color |

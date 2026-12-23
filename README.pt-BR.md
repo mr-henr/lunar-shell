@@ -61,6 +61,7 @@ implementadas; veja o [roadmap](docs/roadmap.md).
 | Executar no Win + R (argumentos, pastas, endereços, como administrador, comandos já usados) e menu rápido no Win + X | Implementado, a validar em hardware |
 | Menu da área de trabalho: tamanho e ordem dos ícones, atualizar, colar, novos itens, configurações; o do Windows a um clique | Implementado, a validar em hardware |
 | Ilha dinâmica: o que está tocando em qualquer app, controles de mídia, volume e brilho (no lugar do indicador original do Windows 10) | Pronto |
+| Ilha ao redor do relógio centralizado: o relógio não sai do lugar e um anel mostra quanto da música já tocou | Pronto |
 | Bateria do notebook como uma lua na barra superior: a parte iluminada é a carga, crescente na tomada e minguante na bateria, com avisos na ilha ao ligar ou tirar o carregador, com carga cheia e baixa | Pronto |
 | Modos de energia no menu da bateria: Alto desempenho, Performance, Equilibrado e Economia de energia, também em notebooks em que o Windows só tem o plano Equilibrado | Implementado, ainda sem teste em notebook |
 | Atividades na ilha: prateleira de arquivos (solte arquivos na barra e arraste-os depois), cronômetro, próximo lembrete | Pronto |

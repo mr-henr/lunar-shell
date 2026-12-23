@@ -929,6 +929,13 @@ pub struct IslandConfig {
     /// Where it shows: the island ("bar"), the Music widget ("widgets") or
     /// both.
     pub media_place: MediaPlace,
+    /// With the clock in the middle of the top bar, the island wraps it
+    /// instead of taking its place. Off: the clock moves to the island's
+    /// side.
+    pub around_clock: bool,
+    /// Around the clock, keep the title and the artist in sight instead of
+    /// showing them for a moment when the track changes.
+    pub names_always: bool,
     /// Show the volume level when it changes.
     pub show_volume: bool,
     /// Show the battery when the charger is plugged in or out, when it is
@@ -960,6 +967,8 @@ impl Default for IslandConfig {
             enabled: true,
             show_media: true,
             media_place: MediaPlace::Both,
+            around_clock: true,
+            names_always: false,
             show_volume: true,
             show_battery: true,
             show_notifications: true,
