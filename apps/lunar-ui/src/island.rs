@@ -638,6 +638,12 @@ impl Island {
         self.battery_layer.root.SetOpacity(if self.mode == Mode::Battery { 1.0 } else { 0.0 })?;
         self.notify_layer.root.SetOpacity(if self.mode == Mode::Notification { 1.0 } else { 0.0 })?;
         self.activity_layer.root.SetOpacity(if self.mode == Mode::Activity { 1.0 } else { 0.0 })?;
+        if self.mode == Mode::Battery && previous != Mode::Battery {
+            // Its whole time on screen, also after waiting behind a notice.
+            unsafe {
+                SetTimer(Some(self.hwnd), TIMER_BATTERY, BATTERY_SHOW_MS, None);
+            }
+        }
         self.set_bars_playing(self.mode == Mode::Compact && self.media.as_ref().is_some_and(|m| m.playing))?;
         if self.mode == Mode::Expanded {
             self.ensure_lyrics();
