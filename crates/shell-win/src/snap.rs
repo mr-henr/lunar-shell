@@ -124,10 +124,11 @@ pub fn set_windows_own(on: bool) {
         if now.as_bool() == on {
             return;
         }
-        // The value itself goes in the pointer.
+        // Documented to take the value itself in the pointer, Windows reads it
+        // from the number: with only the pointer it turns off and never on.
         if let Err(e) = SystemParametersInfoW(
             SPI_SETDOCKMOVING,
-            0,
+            value.0 as u32,
             Some(value.0 as usize as *mut c_void),
             SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
         ) {
