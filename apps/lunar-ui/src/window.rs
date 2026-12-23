@@ -1036,9 +1036,9 @@ impl App {
             Step::Diagnostics => {
                 crate::diagnostics::write_report_to(&config::log_dir());
             }
-            Step::Notify => {
+            step @ (Step::Notify | Step::NotifyApp) => {
                 if let Some(island) = self.island.as_mut() {
-                    island.notify_local(shell_win::notifications::Toast {
+                    let toast = shell_win::notifications::Toast {
                         id: u32::MAX,
                         app_name: "Lunar".into(),
                         app_id: String::new(),
@@ -1047,7 +1047,12 @@ impl App {
                         icon: None,
                         reveal: None,
                         created: 0,
-                    });
+                    };
+                    if matches!(step, Step::Notify) {
+                        island.notify_local(toast);
+                    } else {
+                        island.notify_app(toast);
+                    }
                 }
             }
             Step::Finish => {

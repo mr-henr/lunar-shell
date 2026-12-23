@@ -218,6 +218,7 @@ BASE = {"shell.language": "pt-BR"}
 
 def prepare(**more):
     """Starts from the defaults with `more` set, written as if by hand."""
+    dismiss_dialogs()
     cfg = {}
     for name, value in (BASE | {k.replace("__", "."): v for k, v in more.items()}).items():
         section, last = name.split(".")
@@ -248,6 +249,8 @@ def start_app(exe):
     # Windows Server comes with transparency off.
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as k:
         winreg.SetValueEx(k, "EnableTransparency", 0, winreg.REG_DWORD, 1)
+    # And with animations off, which also keeps the wallpaper still.
+    u32.SystemParametersInfoW(0x1043, 0, ctypes.c_void_p(1), 3)
     PROC = subprocess.Popen([str(exe), "--check", "7000"])
     expect(wait(lambda: visible(lunar("Dock")), 20), "the dock did not show")
     time.sleep(3)
@@ -1003,7 +1006,7 @@ def quiet():
             time.sleep(4)
             before = island()
             most, best = 0.0, before
-            COMMAND.write_text("notify")
+            COMMAND.write_text("notify-app")
             for _ in range(18):
                 pic = island()
                 if (share := changed(before, pic)) > most:
@@ -1199,7 +1202,10 @@ def wallpaper_on():
 
 def desktop():
     time.sleep(2.5)
-    return beside()
+    command("settings-hide", 0.6)
+    pic = grab()
+    settings_open()
+    return pic
 
 
 visual("wallpaper.style", ["aurora", "gradient", "moon", "eclipse"], desktop, 0.05, **WALL)
@@ -1242,14 +1248,7 @@ def wallpaper_fit():
     if re.search("not playable|could not|error", LogMark("wallpaper.log").new(), re.I):
         raise NotHere("o Windows da nuvem não tocou o vídeo")
 
-    def see():
-        time.sleep(2)
-        command("settings-hide", 0.6)
-        pic = grab()
-        settings_open()
-        return pic
-
-    return differ("wallpaper.fit", ["fit", "stretch", "center", "fill"], see, 0.05)
+    return differ("wallpaper.fit", ["fit", "stretch", "center", "fill"], desktop, 0.05)
 
 
 @check("wallpaper.optimize")
@@ -1338,6 +1337,21 @@ def fahrenheit():
         raise NotHere("a previsão do tempo não carregou na nuvem")
 
 
+def item_in(h, name):
+    """Where the list item called `name` is in the window `h`."""
+    script = """
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$w = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]%d)
+$c = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
+foreach ($i in $w.FindAll('Descendants', $c)) {
+  if ($i.Current.Name -like '%s*') { $r = $i.Current.BoundingRectangle; "$([int]($r.X + 30)) $([int]($r.Y + $r.Height / 2))"; break }
+}
+""" % (h, name)
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, text=True, timeout=60)
+    print("item:", r.stdout.strip(), r.stderr.strip()[:300], flush=True)
+    return tuple(int(n) for n in r.stdout.split()[:2]) or None
+
+
 @check("converter.enabled")
 def converter():
     folder = OUT / "converter"
@@ -1356,13 +1370,9 @@ def converter():
             u32.MoveWindow(h, 100, 120, 900, 600, True)
             u32.SetForegroundWindow(h)
             time.sleep(1.5)
-            # Ctrl + A picks the file; it is found by its orange thumbnail.
-            pic = grab((100, 120, 1000, 720))
-            spots = [(x, y) for y in range(0, 600, 4) for x in range(200, 900, 4)
-                     if (lambda c: c[0] > 230 and 130 < c[1] < 190 and c[2] < 60)(pic.getpixel((x, y)))]
-            expect(spots, "the file was not found in Explorer")
-            fx, fy = spots[len(spots) // 2]
-            fx, fy = fx + 100, fy + 120
+            place = item_in(h, "foto")
+            expect(place, "the file was not found in Explorer")
+            fx, fy = place
             move(fx, fy)
             time.sleep(0.3)
             u32.keybd_event(VK["ctrl"], 0, 0, 0)
@@ -1413,13 +1423,22 @@ def startup():
     return "o Lunar entra e sai da inicialização do Windows"
 
 
+def taskbar_shown():
+    """Lunar has a hidden window of the same class for the tray."""
+    h = None
+    while h := u32.FindWindowExW(None, h, "Shell_TrayWnd", None):
+        if u32.IsWindowVisible(h):
+            return True
+    return False
+
+
 @check("shell.hide_taskbar")
 def taskbar():
     got = {}
     for on in (False, True):
         choose("shell.hide_taskbar", on)
         time.sleep(2.5)
-        got[on] = visible("Shell_TrayWnd")
+        got[on] = taskbar_shown()
         look("shell.hide_taskbar", str(on), dock())
     expect(got == {False: True, True: False}, f"the Windows taskbar is visible: {got}")
     return "a barra do Windows some ligada e volta desligada"
@@ -1580,9 +1599,10 @@ def scenes():
 
 def dismiss_dialogs():
     """Messages of the runner itself, such as the one about its page file."""
-    while h := u32.FindWindowW("#32770", "System Properties"):
-        u32.PostMessageW(h, 0x0010, 0, 0)
-        time.sleep(0.5)
+    for title in ("Performance Options", "System Properties") * 3:
+        if h := u32.FindWindowW("#32770", title):
+            u32.PostMessageW(h, 0x0010, 0, 0)
+            time.sleep(0.5)
 
 
 def resolution(w, h):

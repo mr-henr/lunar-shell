@@ -250,6 +250,10 @@ impl Wallpaper {
         if player.SetSurfaceSize(Size { Width: w, Height: h }).is_ok() {
             self.fitted = Some(video);
             log::info!("wallpaper: video {}x{} drawn at {w}x{h}", video.0, video.1);
+            if !self.playing {
+                // A paused player draws at the new size only when it seeks.
+                let _ = session.Position().and_then(|at| session.SetPosition(at));
+            }
         }
     }
 
@@ -362,9 +366,8 @@ impl Wallpaper {
     /// Plays or pauses for what can be seen, and re-attaches after an
     /// Explorer restart.
     fn check(&mut self) {
-        if self.playing {
-            self.fit_surface();
-        }
+        // Also while paused: a still frame is fitted all the same.
+        self.fit_surface();
         let lost = match self.parent {
             Some(p) => unsafe { !IsWindow(Some(p)).as_bool() || GetParent(self.hwnd).ok() != Some(p) },
             None => true,

@@ -1438,6 +1438,11 @@ impl Island {
         self.quiet = quiet;
     }
 
+    /// A notification as another app would send it, for the settings check.
+    pub fn notify_app(&mut self, toast: Toast) {
+        self.on_notification(Event::Arrived(toast));
+    }
+
     /// Shows the first queued notification, or returns to the usual mode.
     fn next_toast(&mut self) {
         unsafe {

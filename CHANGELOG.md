@@ -369,6 +369,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- A video wallpaper follows its fit (fill, fit, stretch, center) while paused too, such as on battery or with Windows' animations off; it always showed whole, with bars.
+- The date on the top bar follows Lunar's language when it differs from Windows' language.
 - With "Only the island shows notifications" on, apps Lunar had silenced before whose Windows banners came back stayed unsilenced, so their notifications showed twice; they are silenced again at start.
 - Turning Lunar off could skip its clean-up (hooks, tray host, the hidden taskbar) and crash on the way out, so the supervisor started it again; the clean-up now always runs.
 - Putting back Windows' notification banners counted apps whose setting was already gone as failures and tried them again at every start.

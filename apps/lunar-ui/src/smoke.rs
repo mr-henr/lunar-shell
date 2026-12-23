@@ -27,6 +27,8 @@ pub enum Step {
     HideWidgets,
     Diagnostics,
     Notify,
+    /// A notification as another app would send it (settings check).
+    NotifyApp,
     ShowStart,
     StartAllApps,
     HideStart,
@@ -139,6 +141,7 @@ fn command() -> Step {
         "start" => Step::ShowStart,
         "start-hide" => Step::HideStart,
         "notify" => Step::Notify,
+        "notify-app" => Step::NotifyApp,
         "finish" => Step::Finish,
         other => {
             log::warn!("settings check: unknown command {other:?}");
