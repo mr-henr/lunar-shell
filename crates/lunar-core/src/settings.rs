@@ -348,6 +348,10 @@ pub const SECTIONS: &[Section] = &[
                 "topbar.tray_reveal",
                 w("Show changed drawer icons for a moment", "Mostrar por instantes ícones da gaveta que mudam"),
             ),
+            order("topbar.tray_items", w("Lunar items in the drawer", "Itens do Lunar na gaveta")).about(w(
+                "Kept behind the arrow, for a cleaner bar.",
+                "Guardados atrás da seta, para uma barra mais limpa.",
+            )),
             heading(w("Island", "Ilha")),
             toggle("island.enabled", w("Dynamic island", "Ilha dinâmica")).about(w(
                 "A pill mid-bar for music, timers and notifications.",
@@ -516,21 +520,30 @@ pub fn bar_item_label(item: BarItem) -> Words {
         BarItem::Clipboard => w("Clipboard", "Área de transferência"),
         BarItem::Focused => w("App in front", "App em foco"),
         BarItem::Clocks => w("World clocks", "Relógios mundiais"),
+        BarItem::Eject => w("Safely remove devices", "Remover com segurança"),
     }
 }
 
 /// The menu of a top bar item, in order.
-pub const BAR_EDITS: [(BarEdit, Words); 6] = [
+pub const BAR_EDITS: [(BarEdit, Words); 7] = [
     (BarEdit::Left, w("Move left", "Mover para a esquerda")),
     (BarEdit::Right, w("Move right", "Mover para a direita")),
     (BarEdit::Center, w("Move to the center", "Mover para o centro")),
     (BarEdit::OtherSide, w("Move to the other side", "Mover para o outro lado")),
     (BarEdit::IntoClock, w("Join to the clock", "Juntar ao relógio")),
-    (BarEdit::Remove, w("Remove from the bar", "Remover da barra")),
+    (BarEdit::IntoTray, BAR_TO_TRAY),
+    (BarEdit::Remove, BAR_REMOVE),
 ];
 
 /// The menu entry that takes an item out of the clock group.
 pub const BAR_LEAVE_CLOCK: Words = w("Separate from the clock", "Separar do relógio");
+
+/// The menu entry that keeps an item in the tray drawer.
+pub const BAR_TO_TRAY: Words = w("Send to the tray", "Enviar para a bandeja");
+/// The menu entry that takes an item off the bar.
+pub const BAR_REMOVE: Words = w("Remove from the bar", "Remover da barra");
+/// The menu entry that takes an item out of the tray drawer.
+pub const BAR_LEAVE_TRAY: Words = w("Show on the bar", "Mostrar na barra");
 
 /// Heading of the menu that adds unused items.
 pub const BAR_ADD: Words = w("Add to the bar", "Adicionar à barra");

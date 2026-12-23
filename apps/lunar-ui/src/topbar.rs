@@ -4,14 +4,17 @@
 //! notifications on the right).
 
 use crate::dock::Dock;
-use lunar_core::config::{self, BarItem, TopBarConfig};
+use lunar_core::config::{self, BarEdit, BarItem, TopBarConfig};
+use lunar_core::eject::Device;
 use lunar_core::i18n::Lang;
+use lunar_core::settings;
 use lunar_core::tray::{self, Tray};
 use lunar_core::tray_drawer::{self, Place, Slide};
 use shell_win::appbar::{AppBar, Edge};
+use shell_win::notifications::Toast;
 use shell_win::sysinfo::{self, CpuMeter};
 use shell_win::tray as tray_host;
-use shell_win::{icons, launch};
+use shell_win::{eject, icons, launch};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -62,6 +65,13 @@ const REVEAL_FOR: Duration = Duration::from_secs(6);
 /// Shows the name of the tray icon under the mouse after a short rest.
 const TIMER_TIP: usize = 17;
 const TIP_DELAY_MS: u32 = 500;
+/// Reads the removable devices once a change settles: a drive's letter
+/// comes a moment after the drive.
+const TIMER_DEVICES: usize = 18;
+const DEVICES_SETTLE_MS: u32 = 700;
+/// Closes a message shown under the bar.
+const TIMER_MESSAGE: usize = 19;
+const MESSAGE_MS: u32 = 6000;
 const GLYPH_DRAWER_CLOSED: char = '\u{E76B}';
 const GLYPH_DRAWER_OPEN: char = '\u{E76C}';
 const TRAY_SETTLE_MS: u32 = 250;
@@ -79,9 +89,19 @@ const GRAPH_STEP: f32 = 3.0;
 /// Height of the graphs (logical pixels).
 const GRAPH_H: f32 = 13.0;
 const CMD_CLIP: usize = 100;
+const CMD_DEVICE: usize = 200;
+const CMD_TO_TRAY: usize = 3;
+const CMD_TO_BAR: usize = 4;
 const CMD_MINIMIZE: usize = 1;
 const CMD_CLOSE: usize = 2;
+const CMD_REMOVE: usize = 5;
 const ICON_FONT: &str = "Segoe MDL2 Assets";
+/// One size for every icon of the bar (the tray arrow is smaller).
+const ICON_SIZE: f32 = 13.0;
+/// Space between the network and volume icons, which are one item.
+const QUICK_GAP: f32 = 10.0;
+/// Height of the capitals and digits of [`TEXT_FONT`], per font size.
+const CAP_HEIGHT: f32 = 0.7;
 const GLYPH_WIFI: char = '\u{E701}';
 const GLYPH_ETHERNET: char = '\u{E839}';
 const GLYPH_GLOBE: char = '\u{E774}';
@@ -93,6 +113,7 @@ const GLYPH_BELL: char = '\u{EA8F}';
 const GLYPH_QUIET: char = '\u{E708}';
 const GLYPH_WIDGETS: char = '\u{F0E2}';
 const GLYPH_TIMER: char = '\u{E916}';
+const GLYPH_USB: char = '\u{E88E}';
 const GLYPH_BRIGHTNESS: char = '\u{E706}';
 /// The brightness is read again this often (in stats ticks) while the bar
 /// shows it: WMI and DDC/CI are slow, so not every tick.
@@ -102,6 +123,9 @@ const BRIGHTNESS_EVERY: u32 = 15;
 pub const WM_TOPBAR_TRAY: u32 = WM_APP + 13;
 /// Files dragged over the bar (see `shell_win::dragdrop`).
 const WM_TOPBAR_DROP: u32 = WM_APP + 14;
+/// The removable devices were read, or a removal ended (see
+/// `shell_win::eject`).
+const WM_TOPBAR_DEVICES: u32 = WM_APP + 15;
 
 /// What the bar's own menu (a right click on its empty part) asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,6 +160,31 @@ enum Zone {
     Clock,
     QuickSettings,
     Notifications,
+    Eject,
+}
+
+impl Zone {
+    /// The item a zone belongs to, for its right-click menu. Tray icons
+    /// have their apps' menus and the arrow has the "Tray icons" panel.
+    fn item(self) -> Option<BarItem> {
+        Some(match self {
+            Zone::Weather => BarItem::Weather,
+            Zone::Clocks => BarItem::Clocks,
+            Zone::Agenda => BarItem::Agenda,
+            Zone::Clipboard => BarItem::Clipboard,
+            Zone::Focused => BarItem::Focused,
+            Zone::Widgets => BarItem::Widgets,
+            Zone::Pomodoro => BarItem::Pomodoro,
+            Zone::Stats => BarItem::Stats,
+            Zone::Disk => BarItem::Disk,
+            Zone::Brightness => BarItem::Brightness,
+            Zone::Clock => BarItem::Clock,
+            Zone::QuickSettings => BarItem::Quick,
+            Zone::Notifications => BarItem::Notifications,
+            Zone::Eject => BarItem::Eject,
+            Zone::Tray(_) | Zone::TrayArrow => return None,
+        })
+    }
 }
 
 pub struct TopBar {
@@ -157,6 +206,7 @@ pub struct TopBar {
     brightness_due: u32,
     clock: SpriteVisual,
     quick: SpriteVisual,
+    volume: SpriteVisual,
     bell: SpriteVisual,
     /// Unread notifications, beside the bell.
     bell_count: SpriteVisual,
@@ -256,6 +306,21 @@ pub struct TopBar {
     command: Option<BarCommand>,
     /// The island's stopwatch runs (the menu offers to stop it).
     stopwatch_on: bool,
+    eject_icon: SpriteVisual,
+    /// Connected devices that need a safe removal.
+    devices: Vec<Device>,
+    /// Devices being removed now, by id.
+    removing: Vec<u32>,
+    /// Lunar's items in the open drawer with their width, from the last
+    /// [`TopBar::prepare`] of the tray.
+    drawer_parts: Vec<(BarItem, f32)>,
+    /// Bar pixels the open drawer covers.
+    drawer_span: (f32, f32),
+    /// How a removal ended, for the island.
+    notices: Vec<Toast>,
+    next_notice: u32,
+    /// The same message under the bar, when there is no island.
+    message: crate::tip::Tip,
 }
 
 impl TopBar {
@@ -272,13 +337,14 @@ impl TopBar {
             Ok(v)
         };
         let (stats, clock, quick, bell) = (sprite()?, sprite()?, sprite()?, sprite()?);
+        let volume = sprite()?;
         let bell_count = sprite()?;
         let (widgets, pomodoro, pomodoro_icon, disk) = (sprite()?, sprite()?, sprite()?, sprite()?);
         let (brightness_icon, brightness_text) = (sprite()?, sprite()?);
         let tray_arrow = sprite()?;
         let (stats_ram, weather_icon, weather_text) = (sprite()?, sprite()?, sprite()?);
         let (agenda_icon, agenda, clip_icon, focused) = (sprite()?, sprite()?, sprite()?, sprite()?);
-        let (clocks_icon, clocks) = (sprite()?, sprite()?);
+        let (clocks_icon, clocks, eject_icon) = (sprite()?, sprite()?, sprite()?);
         let drop_back = sprite()?;
         drop_back.SetBrush(&c.CreateColorBrushWithColor(windows::UI::Color { A: 245, R: 18, G: 18, B: 22 })?)?;
         drop_back.SetOpacity(0.0)?;
@@ -299,6 +365,7 @@ impl TopBar {
             brightness_due: 0,
             clock,
             quick,
+            volume,
             bell,
             bell_count,
             unread: 0,
@@ -369,6 +436,14 @@ impl TopBar {
             drop_back,
             command: None,
             stopwatch_on: false,
+            eject_icon,
+            devices: Vec::new(),
+            removing: Vec::new(),
+            drawer_parts: Vec::new(),
+            drawer_span: (0.0, 0.0),
+            notices: Vec::new(),
+            next_notice: u32::MAX - 0x2000,
+            message: crate::tip::Tip::default(),
         };
         if let Err(e) = shell_win::dragdrop::register(hwnd, WM_TOPBAR_DROP) {
             log::warn!("top bar: no file drops: {e}");
@@ -382,6 +457,7 @@ impl TopBar {
         }
         bar.schedule_clock();
         bar.schedule_stats();
+        bar.refresh_devices();
         Ok(bar)
     }
 
@@ -451,11 +527,18 @@ impl TopBar {
         )?;
         sprite.SetBrush(&img.brush)?;
         sprite.SetSize(Vector2 { x: img.width, y: img.height })?;
+        // Text is centered by its capitals and digits, so letters that hang
+        // below the line do not lift it; icons by what they really draw.
+        let middle =
+            if font == TEXT_FONT { img.baseline - CAP_HEIGHT * size * s / 2.0 } else { (img.ink.0 + img.ink.1) / 2.0 };
+        sprite.SetCenterPoint(Vector3 { x: img.width / 2.0, y: middle, z: 0.0 })?;
         Ok((img.width, img.height))
     }
 
-    fn place(&self, sprite: &SpriteVisual, x: f32, h: f32) -> Result<()> {
-        sprite.SetOffset(Vector3 { x: x.round(), y: ((self.height - h) / 2.0).round(), z: 0.0 })
+    /// Puts a text or icon at `x`, its center point on the bar's middle line.
+    fn place(&self, sprite: &SpriteVisual, x: f32) -> Result<()> {
+        let middle = sprite.CenterPoint()?.y;
+        sprite.SetOffset(Vector3 { x: x.round(), y: (self.height / 2.0 - middle).round(), z: 0.0 })
     }
 
     fn render(&mut self) {
@@ -473,6 +556,7 @@ impl TopBar {
         for sprite in [&self.widgets, &self.pomodoro, &self.pomodoro_icon, &self.stats, &self.disk].into_iter().chain([
             &self.clock,
             &self.quick,
+            &self.volume,
             &self.bell,
             &self.bell_count,
             &self.tray_arrow,
@@ -485,13 +569,18 @@ impl TopBar {
             &self.focused,
             &self.clocks_icon,
             &self.clocks,
+            &self.eject_icon,
+            &self.brightness_icon,
+            &self.brightness_text,
         ]) {
             sprite.SetOpacity(0.0)?;
         }
         for bar in &self.graph_bars {
             bar.SetIsVisible(false)?;
+            bar.SetOpacity(1.0)?;
         }
         self.graph_used = 0;
+        self.drawer_span = (0.0, 0.0);
         self.glass.visual.SetOpacity(if self.cfg.background { 1.0 } else { 0.0 })?;
         for sprite in &self.tray_sprites {
             sprite.SetIsVisible(false)?;
@@ -544,12 +633,13 @@ impl TopBar {
         Ok(match item {
             BarItem::Widgets if self.show_widgets => {
                 let glyph = GLYPH_WIDGETS.to_string();
-                Some(self.put_text(&self.widgets, &glyph, ICON_FONT, 13.0, Weight::Regular, 230)?.0)
+                Some(self.put_text(&self.widgets, &glyph, ICON_FONT, ICON_SIZE, Weight::Regular, 230)?.0)
             }
             BarItem::Pomodoro => match self.pomodoro_label.clone() {
                 Some(label) => {
                     let icon = GLYPH_TIMER.to_string();
-                    let (iw, _) = self.put_text(&self.pomodoro_icon, &icon, ICON_FONT, 12.0, Weight::Regular, 235)?;
+                    let (iw, _) =
+                        self.put_text(&self.pomodoro_icon, &icon, ICON_FONT, ICON_SIZE, Weight::Regular, 235)?;
                     let (pw, _) = self.put_text(&self.pomodoro, &label, TEXT_FONT, 12.0, Weight::SemiBold, 235)?;
                     Some(iw + 6.0 * s + pw)
                 }
@@ -591,25 +681,31 @@ impl TopBar {
                 let text = format!("{} {}%", sysinfo::system_drive(), sysinfo::disk_load());
                 Some(self.put_text(&self.disk, &text, TEXT_FONT, 12.0, Weight::Regular, 215)?.0)
             }
-            // Shown even when no screen lets Lunar read its brightness (a
-            // monitor without DDC/CI): a dash says so, and a click opens
-            // the control center, which explains it.
-            BarItem::Brightness => {
-                let icon = GLYPH_BRIGHTNESS.to_string();
-                let known = self.brightness.is_some();
-                let alpha = if known { 225 } else { 150 };
-                let (iw, _) = self.put_text(&self.brightness_icon, &icon, ICON_FONT, 12.5, Weight::Regular, alpha)?;
-                let text = self.brightness.map_or("–".to_string(), |pct| format!("{pct}%"));
-                let (tw, _) =
-                    self.put_text(&self.brightness_text, &text, TEXT_FONT, 12.0, Weight::Regular, alpha - 10)?;
-                Some(iw + 5.0 * s + tw)
-            }
+            // Hidden while no screen lets Lunar read its brightness (a
+            // monitor without DDC/CI); it comes back with one that does.
+            BarItem::Brightness => match self.brightness {
+                Some(pct) => {
+                    let icon = GLYPH_BRIGHTNESS.to_string();
+                    let (iw, _) =
+                        self.put_text(&self.brightness_icon, &icon, ICON_FONT, ICON_SIZE, Weight::Regular, 225)?;
+                    let text = format!("{pct}%");
+                    let (tw, _) = self.put_text(&self.brightness_text, &text, TEXT_FONT, 12.0, Weight::Regular, 215)?;
+                    Some(iw + 5.0 * s + tw)
+                }
+                None => None,
+            },
             BarItem::Tray => {
                 let (bar, drawer) = self.tray_sets();
                 let (size, gap) = ((TRAY_ICON * s).round(), TRAY_GAP * s);
                 let mut w = bar.len() as f32 * (size + gap);
-                if !drawer.is_empty() {
-                    w += self.arrow_width()? + gap + drawer.len() as f32 * (size + gap) * self.drawer.amount();
+                self.drawer_parts.clear();
+                for part in self.cfg.tray_items.clone() {
+                    if let Some(pw) = self.prepare(part)? {
+                        self.drawer_parts.push((part, pw));
+                    }
+                }
+                if !drawer.is_empty() || !self.drawer_parts.is_empty() {
+                    w += self.arrow_width()? + gap + self.drawer_width(drawer.len()) * self.drawer.amount();
                 }
                 (w > 0.0).then_some(w - gap)
             }
@@ -634,18 +730,23 @@ impl TopBar {
             BarItem::Clocks if self.world.is_empty() => None,
             BarItem::Clocks => {
                 let icon = GLYPH_GLOBE.to_string();
-                let (iw, _) = self.put_text(&self.clocks_icon, &icon, ICON_FONT, 12.0, Weight::Regular, 215)?;
+                let (iw, _) = self.put_text(&self.clocks_icon, &icon, ICON_FONT, ICON_SIZE, Weight::Regular, 215)?;
                 let text = self.world.join("   ");
                 let (tw, _) = self.put_text(&self.clocks, &text, TEXT_FONT, 12.0, Weight::Regular, 225)?;
                 Some(iw + 6.0 * s + tw)
             }
             BarItem::Quick => {
-                let quick = format!("{}   {GLYPH_VOLUME}", network_glyphs(&self.link));
-                Some(self.put_text(&self.quick, &quick, ICON_FONT, 13.0, Weight::Regular, 230)?.0)
+                // Two sprites, so each icon is centered on its own.
+                let network = network_glyphs(&self.link);
+                let volume = GLYPH_VOLUME.to_string();
+                let (nw, _) = self.put_text(&self.quick, &network, ICON_FONT, ICON_SIZE, Weight::Regular, 230)?;
+                let (vw, _) = self.put_text(&self.volume, &volume, ICON_FONT, ICON_SIZE, Weight::Regular, 230)?;
+                Some(nw + QUICK_GAP * s + vw)
             }
             BarItem::Notifications => {
                 let glyph = if self.quiet { GLYPH_QUIET } else { GLYPH_BELL };
-                let (bw, _) = self.put_text(&self.bell, &glyph.to_string(), ICON_FONT, 13.0, Weight::Regular, 230)?;
+                let (bw, _) =
+                    self.put_text(&self.bell, &glyph.to_string(), ICON_FONT, ICON_SIZE, Weight::Regular, 230)?;
                 if self.unread > 0 {
                     let count = if self.unread > 9 { "9+".to_string() } else { self.unread.to_string() };
                     self.put_text(&self.bell_count, &count, TEXT_FONT, 9.5, Weight::SemiBold, 245)?;
@@ -665,7 +766,8 @@ impl TopBar {
             BarItem::Agenda => match self.event.clone() {
                 Some(label) => {
                     let icon = GLYPH_CALENDAR.to_string();
-                    let (iw, _) = self.put_text(&self.agenda_icon, &icon, ICON_FONT, 12.0, Weight::Regular, 215)?;
+                    let (iw, _) =
+                        self.put_text(&self.agenda_icon, &icon, ICON_FONT, ICON_SIZE, Weight::Regular, 215)?;
                     let (tw, _) = self.put_text(&self.agenda, &label, TEXT_FONT, 12.0, Weight::Regular, 225)?;
                     Some(iw + 6.0 * s + tw)
                 }
@@ -673,7 +775,12 @@ impl TopBar {
             },
             BarItem::Clipboard => {
                 let icon = GLYPH_CLIPBOARD.to_string();
-                Some(self.put_text(&self.clip_icon, &icon, ICON_FONT, 13.0, Weight::Regular, 225)?.0)
+                Some(self.put_text(&self.clip_icon, &icon, ICON_FONT, ICON_SIZE, Weight::Regular, 225)?.0)
+            }
+            BarItem::Eject if self.devices.is_empty() => None,
+            BarItem::Eject => {
+                let icon = GLYPH_USB.to_string();
+                Some(self.put_text(&self.eject_icon, &icon, ICON_FONT, ICON_SIZE, Weight::Regular, 230)?.0)
             }
             BarItem::Focused => match self.focused_name.clone() {
                 Some(name) => Some(self.put_text(&self.focused, &name, TEXT_FONT, 12.5, Weight::SemiBold, 240)?.0),
@@ -692,7 +799,7 @@ impl TopBar {
             BarItem::Tray => return self.render_tray(x),
             BarItem::Clock => {
                 self.clock.SetOpacity(1.0)?;
-                self.place(&self.clock, x, self.clock.Size()?.y)?;
+                self.place(&self.clock, x)?;
                 let cw = self.clock.Size()?.x;
                 let half = 9.0 * s;
                 let gap = CLOCK_GROUP_GAP * s;
@@ -725,7 +832,7 @@ impl TopBar {
     fn place_item(&mut self, item: BarItem, x: f32) -> Result<Zone> {
         let s = self.scale;
         let show = |bar: &Self, sprite: &SpriteVisual, x: f32| -> Result<()> {
-            bar.place(sprite, x, sprite.Size()?.y)?;
+            bar.place(sprite, x)?;
             sprite.SetOpacity(1.0)
         };
         Ok(match item {
@@ -777,6 +884,10 @@ impl TopBar {
                 show(self, &self.clip_icon, x)?;
                 Zone::Clipboard
             }
+            BarItem::Eject => {
+                show(self, &self.eject_icon, x)?;
+                Zone::Eject
+            }
             BarItem::Focused => {
                 show(self, &self.focused, x)?;
                 Zone::Focused
@@ -793,6 +904,8 @@ impl TopBar {
             }
             BarItem::Quick => {
                 show(self, &self.quick, x)?;
+                let nw = self.quick.Size()?.x;
+                show(self, &self.volume, x + nw + QUICK_GAP * s)?;
                 Zone::QuickSettings
             }
             BarItem::Notifications => {
@@ -872,6 +985,45 @@ impl TopBar {
         Ok(self.put_text(&self.tray_arrow, &glyph.to_string(), ICON_FONT, 10.0, Weight::Regular, 200)?.0)
     }
 
+    /// Width of the open drawer: `icons` app icons, then Lunar's items,
+    /// each with the space after it.
+    fn drawer_width(&self, icons: usize) -> f32 {
+        let gap = TRAY_GAP * self.scale;
+        let size = (TRAY_ICON * self.scale).round();
+        icons as f32 * (size + gap) + self.drawer_parts.iter().map(|(_, w)| w + gap).sum::<f32>()
+    }
+
+    /// What draws `item`, to fade it with the drawer (graph bars aside).
+    fn sprites_of(&self, item: BarItem) -> Vec<&SpriteVisual> {
+        match item {
+            BarItem::Widgets => vec![&self.widgets],
+            BarItem::Pomodoro => vec![&self.pomodoro_icon, &self.pomodoro],
+            BarItem::Stats if self.cfg.stats_graph => {
+                let mut v = Vec::new();
+                if self.cfg.show_cpu {
+                    v.push(&self.stats);
+                }
+                if self.cfg.show_ram {
+                    v.push(&self.stats_ram);
+                }
+                v
+            }
+            BarItem::Stats => vec![&self.stats],
+            BarItem::Disk => vec![&self.disk],
+            BarItem::Quick => vec![&self.quick, &self.volume],
+            BarItem::Notifications if self.unread > 0 => vec![&self.bell, &self.bell_count],
+            BarItem::Notifications => vec![&self.bell],
+            BarItem::Brightness => vec![&self.brightness_icon, &self.brightness_text],
+            BarItem::Weather => vec![&self.weather_icon, &self.weather_text],
+            BarItem::Agenda => vec![&self.agenda_icon, &self.agenda],
+            BarItem::Clipboard => vec![&self.clip_icon],
+            BarItem::Focused => vec![&self.focused],
+            BarItem::Clocks => vec![&self.clocks_icon, &self.clocks],
+            BarItem::Eject => vec![&self.eject_icon],
+            BarItem::Clock | BarItem::Tray => Vec::new(),
+        }
+    }
+
     /// Draws the tray from `left` to the right: the drawer (as far as it is
     /// open), its arrow, then the icons always in the bar.
     fn render_tray(&mut self, left: f32) -> Result<()> {
@@ -896,10 +1048,11 @@ impl TopBar {
             sprite.SetOpacity(opacity)?;
             sprite.SetIsVisible(opacity > 0.0)
         };
-        if !drawer.is_empty() {
+        let parts = self.drawer_parts.clone();
+        if !drawer.is_empty() || !parts.is_empty() {
             // The drawer slides out from under the arrow: icons whose place
             // is still left of the opened part fade in as they come.
-            let full = drawer.len() as f32 * (size + gap);
+            let full = self.drawer_width(drawer.len());
             let shown = full * amount;
             let start = x + shown - full;
             for (n, (index, brush)) in drawer.iter().enumerate() {
@@ -912,9 +1065,28 @@ impl TopBar {
                     }
                 }
             }
+            // Lunar's own items come after the icons, beside the arrow.
+            let mut ix = start + drawer.len() as f32 * (size + gap);
+            for (item, w) in parts {
+                let opacity = ((ix + w - x) / w.max(1.0)).clamp(0.0, 1.0) * amount;
+                if opacity > 0.0 {
+                    let graphs = self.graph_used;
+                    let zone = self.place_item(item, ix)?;
+                    for sprite in self.sprites_of(item).into_iter().chain(&self.graph_bars[graphs..self.graph_used]) {
+                        sprite.SetOpacity(opacity)?;
+                    }
+                    if self.drawer.is_open() {
+                        self.zones.push((ix - gap / 2.0, ix + w + gap / 2.0, zone));
+                    }
+                }
+                ix += w + gap;
+            }
+            if self.drawer.is_open() {
+                self.drawer_span = (x - gap / 2.0, x + shown);
+            }
             x += shown;
             let aw = self.arrow_width()?;
-            self.place(&self.tray_arrow, x, self.tray_arrow.Size()?.y)?;
+            self.place(&self.tray_arrow, x)?;
             self.tray_arrow.SetOpacity(1.0)?;
             self.zones.push((x - gap / 2.0, x + aw + gap / 2.0, Zone::TrayArrow));
             x += aw + gap;
@@ -1228,7 +1400,16 @@ impl TopBar {
             }
             return;
         }
+        if self.in_drawer(x) {
+            // In use: the drawer stays a while longer.
+            unsafe {
+                SetTimer(Some(self.hwnd), TIMER_DRAWER_IDLE, DRAWER_IDLE_MS, None);
+            }
+        }
         if right {
+            if let Some(item) = zone.item() {
+                self.item_menu(item);
+            }
             return;
         }
         match zone {
@@ -1250,6 +1431,117 @@ impl TopBar {
             }
             Zone::Clipboard => self.clip_menu(),
             Zone::Focused => self.focused_menu(),
+            Zone::Eject => self.eject_menu(),
+        }
+    }
+
+    /// Whether bar pixel `x` is in the open drawer.
+    fn in_drawer(&self, x: f32) -> bool {
+        self.drawer.is_open() && x >= self.drawer_span.0 && x < self.drawer_span.1
+    }
+
+    /// An item's right-click menu: into the tray drawer or back on the bar,
+    /// or off the bar until it is added again in Settings.
+    fn item_menu(&mut self, item: BarItem) {
+        use crate::menu::{glyph, Entry};
+        if !item.joins_tray() {
+            return;
+        }
+        let kept = self.cfg.tray_items.contains(&item);
+        let entry = if kept {
+            Entry::item(CMD_TO_BAR, glyph::PIN, settings::BAR_LEAVE_TRAY.get(self.lang))
+        } else {
+            Entry::item(CMD_TO_TRAY, GLYPH_DRAWER_CLOSED, settings::BAR_TO_TRAY.get(self.lang))
+        };
+        let title = settings::bar_item_label(item).get(self.lang).to_string();
+        let remove = Entry::item(CMD_REMOVE, glyph::REMOVE, settings::BAR_REMOVE.get(self.lang));
+        let edit = match self.menu_at_cursor(vec![Entry::Header { icon: None, title, note: None }, entry, remove]) {
+            Some(CMD_TO_TRAY) => BarEdit::IntoTray,
+            Some(CMD_TO_BAR) => BarEdit::OtherSide,
+            Some(CMD_REMOVE) => BarEdit::Remove,
+            _ => return,
+        };
+        self.cfg.edit(item, edit);
+        log::info!("top bar: {} edited ({edit:?})", item.key());
+        self.config_change = Some(self.cfg.clone());
+        self.render();
+    }
+
+    /// The devices that need a safe removal; a pick removes one.
+    fn eject_menu(&mut self) {
+        use crate::menu::Entry;
+        let title = settings::bar_item_label(BarItem::Eject).get(self.lang).to_string();
+        let mut entries = vec![Entry::Header { icon: None, title, note: None }];
+        for (i, device) in self.devices.iter().enumerate() {
+            let busy = self.removing.contains(&device.id);
+            entries.push(Entry::item(CMD_DEVICE + i, GLYPH_USB, &device.label()).disabled(busy));
+        }
+        let picked = self.menu_at_cursor(entries).and_then(|id| id.checked_sub(CMD_DEVICE));
+        if let Some(device) = picked.and_then(|i| self.devices.get(i)).cloned() {
+            self.removing.push(device.id);
+            eject::remove(self.hwnd, WM_TOPBAR_DEVICES, device);
+        }
+    }
+
+    /// Reads the removable devices, when the bar shows them.
+    fn refresh_devices(&mut self) {
+        if self.has(BarItem::Eject) {
+            eject::refresh(self.hwnd, WM_TOPBAR_DEVICES);
+        }
+    }
+
+    /// Follows devices coming and going, and tells how removals ended.
+    /// Costs next to nothing when nothing changed. `island` says whether
+    /// the island can show the message.
+    pub fn check_devices(&mut self, island: bool) {
+        if eject::take_change() {
+            unsafe {
+                SetTimer(Some(self.hwnd), TIMER_DEVICES, DEVICES_SETTLE_MS, None);
+            }
+        }
+        for outcome in eject::take_outcomes() {
+            self.removing.retain(|id| *id != outcome.device.id);
+            let (title, body) = removal_words(self.lang, outcome.removed);
+            if island {
+                self.next_notice = self.next_notice.wrapping_sub(1);
+                self.notices.push(Toast {
+                    id: self.next_notice,
+                    app_name: settings::bar_item_label(BarItem::Eject).get(self.lang).to_string(),
+                    app_id: String::new(),
+                    title: title.to_string(),
+                    body: format!("{}. {body}", outcome.device.label()),
+                    icon: None,
+                    reveal: None,
+                    created: 0,
+                });
+            } else {
+                self.show_message(&format!("{title}\n{}. {body}", outcome.device.label()));
+            }
+        }
+        if let Some(devices) = eject::take_devices() {
+            // A device gone without an answer is no longer being removed.
+            self.removing.retain(|id| devices.iter().any(|d| d.id == *id));
+            if devices != self.devices {
+                log::info!("top bar: {} device(s) to remove safely", devices.len());
+                self.devices = devices;
+                if !self.hidden {
+                    self.render();
+                }
+            }
+        }
+    }
+
+    /// Notices for the island since the last call.
+    pub fn take_notices(&mut self) -> Vec<Toast> {
+        std::mem::take(&mut self.notices)
+    }
+
+    /// Shows `text` under the right end of the bar for a few seconds.
+    fn show_message(&mut self, text: &str) {
+        let screen = shell_win::monitors::chosen().rect;
+        self.message.show(&self.comp, text, screen.right, screen.top + self.height as i32, screen);
+        unsafe {
+            SetTimer(Some(self.hwnd), TIMER_MESSAGE, MESSAGE_MS, None);
         }
     }
 
@@ -1283,7 +1575,7 @@ impl TopBar {
 
     /// Whether the bar shows the brightness item.
     fn shows_brightness(&self) -> bool {
-        [&self.cfg.left, &self.cfg.center, &self.cfg.right].iter().any(|part| part.contains(&BarItem::Brightness))
+        self.has(BarItem::Brightness)
     }
 
     /// Unread notifications and Do Not Disturb, for the bell.
@@ -1438,6 +1730,7 @@ impl TopBar {
     fn has(&self, item: BarItem) -> bool {
         [&self.cfg.left, &self.cfg.center, &self.cfg.right].iter().any(|part| part.contains(&item))
             || (self.cfg.clock_with.contains(&item) && self.has(BarItem::Clock))
+            || (self.cfg.tray_items.contains(&item) && self.has(BarItem::Tray))
     }
 
     /// Whether the items joined to the clock show now: always, or while
@@ -1495,7 +1788,7 @@ impl TopBar {
             Some(Zone::Tray(i)) => Some(i),
             _ => None,
         };
-        if matches!(zone, Some(Zone::Tray(_) | Zone::TrayArrow)) {
+        if matches!(zone, Some(Zone::Tray(_) | Zone::TrayArrow)) || self.in_drawer(x) {
             self.track_leave();
             if self.drawer.is_open() {
                 // In use: the drawer waits until the mouse has left.
@@ -1518,7 +1811,7 @@ impl TopBar {
         }
     }
 
-    /// True while the mouse is on a tray icon or the drawer's arrow.
+    /// True while the mouse is on a tray icon, the open drawer or its arrow.
     fn mouse_on_tray(&self) -> bool {
         let (mut pt, mut r) = (POINT::default(), RECT::default());
         unsafe {
@@ -1530,7 +1823,8 @@ impl TopBar {
             return false;
         }
         let x = (pt.x - r.left) as f32;
-        self.zones.iter().any(|&(a, b, z)| x >= a && x <= b && matches!(z, Zone::Tray(_) | Zone::TrayArrow))
+        self.in_drawer(x)
+            || self.zones.iter().any(|&(a, b, z)| x >= a && x <= b && matches!(z, Zone::Tray(_) | Zone::TrayArrow))
     }
 
     fn hide_tip(&mut self) {
@@ -1770,7 +2064,15 @@ impl TopBar {
         }
         let work = shell_win::monitors::chosen().work;
         let at = POINT { x: pt.x + 150, y: work.top };
-        crate::menu::show(&self.comp, entries, at, crate::menu::Side::Left, work)
+        let picked = crate::menu::show(&self.comp, entries, at, crate::menu::Side::Left, work);
+        if self.drawer.is_open() {
+            // The wait ran on while the menu was open: it starts again, so
+            // the drawer does not close right under the mouse.
+            unsafe {
+                SetTimer(Some(self.hwnd), TIMER_DRAWER_IDLE, DRAWER_IDLE_MS, None);
+            }
+        }
+        picked
     }
 
     pub fn apply_config(&mut self, cfg: TopBarConfig) {
@@ -1797,9 +2099,12 @@ impl TopBar {
         self.render();
         self.schedule_clock();
         self.schedule_stats();
+        self.refresh_devices();
     }
 
     pub fn on_display_change(&mut self) {
+        // Another screen may or may not have a brightness to set.
+        self.brightness_due = 0;
         self.layout_window();
         self.render();
     }
@@ -1917,6 +2222,20 @@ impl TopBar {
                 self.hide_tip();
             }
             WM_TIMER if wparam.0 == TIMER_TIP => self.show_tip(),
+            WM_TIMER if wparam.0 == TIMER_DEVICES => {
+                unsafe {
+                    let _ = KillTimer(Some(self.hwnd), TIMER_DEVICES);
+                }
+                self.refresh_devices();
+            }
+            WM_TIMER if wparam.0 == TIMER_MESSAGE => {
+                unsafe {
+                    let _ = KillTimer(Some(self.hwnd), TIMER_MESSAGE);
+                }
+                self.message.hide();
+            }
+            // Only wakes the host, which then calls `check_devices`.
+            WM_TOPBAR_DEVICES => {}
             WM_LBUTTONUP => {
                 self.hide_tip();
                 self.on_click((lparam.0 & 0xFFFF) as u16 as i16 as f32, false);
@@ -1954,6 +2273,16 @@ impl TopBar {
         if let Some(mut bar) = self.appbar.take() {
             bar.remove();
         }
+    }
+}
+
+/// What to tell when a removal ended: a title and what it means.
+fn removal_words(lang: Lang, removed: bool) -> (&'static str, &'static str) {
+    match (lang == Lang::PtBr, removed) {
+        (true, true) => ("Pode desconectar", "Já é seguro retirar o dispositivo."),
+        (true, false) => ("Dispositivo em uso", "Feche os arquivos e programas que o usam e tente de novo."),
+        (false, true) => ("Safe to unplug", "The device can be removed now."),
+        (false, false) => ("Device in use", "Close the files and programs using it, then try again."),
     }
 }
 

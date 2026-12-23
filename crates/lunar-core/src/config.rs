@@ -78,11 +78,14 @@ pub enum BarItem {
     Focused,
     /// The World clocks widget's cities with their time.
     Clocks,
+    /// Removes USB drives and other devices safely (only while one is
+    /// connected).
+    Eject,
 }
 
 impl BarItem {
     /// Every item, in the order the settings offer them.
-    pub const ALL: [BarItem; 14] = [
+    pub const ALL: [BarItem; 15] = [
         BarItem::Widgets,
         BarItem::Focused,
         BarItem::Pomodoro,
@@ -96,6 +99,7 @@ impl BarItem {
         BarItem::Agenda,
         BarItem::Clocks,
         BarItem::Clipboard,
+        BarItem::Eject,
         BarItem::Notifications,
     ];
 
@@ -116,6 +120,7 @@ impl BarItem {
             BarItem::Clipboard => "clipboard",
             BarItem::Focused => "focused",
             BarItem::Clocks => "clocks",
+            BarItem::Eject => "eject",
         }
     }
 
@@ -126,6 +131,12 @@ impl BarItem {
     /// Whether the item can join the clock (`[topbar] clock_with`): all
     /// but the clock itself and the tray.
     pub fn joins_clock(self) -> bool {
+        !matches!(self, BarItem::Clock | BarItem::Tray)
+    }
+
+    /// Whether the item can wait in the tray drawer (`[topbar]
+    /// tray_items`): all but the clock and the tray itself.
+    pub fn joins_tray(self) -> bool {
         !matches!(self, BarItem::Clock | BarItem::Tray)
     }
 }
@@ -930,6 +941,9 @@ pub struct TopBarConfig {
     pub tray_bar: Vec<String>,
     /// Tray icons never shown.
     pub tray_hidden: Vec<String>,
+    /// Lunar's own items kept in the tray drawer instead of on the bar,
+    /// shown when its arrow opens it. They need the `tray` item on the bar.
+    pub tray_items: Vec<BarItem>,
     /// A drawer icon that changes (a new message, a finished download)
     /// shows in the bar for a few seconds.
     pub tray_reveal: bool,
@@ -979,10 +993,11 @@ impl Default for TopBarConfig {
             tray_drawer: true,
             tray_bar: Vec::new(),
             tray_hidden: Vec::new(),
+            tray_items: Vec::new(),
             tray_reveal: true,
             left: vec![BarItem::Widgets, BarItem::Pomodoro, BarItem::Stats],
             center: Vec::new(),
-            right: vec![BarItem::Tray, BarItem::Clock, BarItem::Quick, BarItem::Notifications],
+            right: vec![BarItem::Eject, BarItem::Tray, BarItem::Clock, BarItem::Quick, BarItem::Notifications],
             clock_with: Vec::new(),
             clock_with_hover: false,
             clock_weekday: true,
@@ -1009,10 +1024,12 @@ pub enum BarEdit {
     Center,
     /// Joined to the clock (see [`TopBarConfig::clock_with`]).
     IntoClock,
+    /// Kept in the tray drawer (see [`TopBarConfig::tray_items`]).
+    IntoTray,
     Remove,
 }
 
-/// One of the three parts of the top bar.
+/// One of the parts of the top bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BarPart {
     Left,
@@ -1020,6 +1037,8 @@ pub enum BarPart {
     Right,
     /// Joined to the clock.
     Clock,
+    /// In the tray drawer.
+    Tray,
 }
 
 /// Whether the clock writes hours from 0 to 23 or from 1 to 12.
@@ -1061,6 +1080,7 @@ impl TopBarConfig {
             BarPart::Center => &mut self.center,
             BarPart::Right => &mut self.right,
             BarPart::Clock => &mut self.clock_with,
+            BarPart::Tray => &mut self.tray_items,
         }
     }
 
@@ -1071,6 +1091,7 @@ impl TopBarConfig {
             (BarPart::Center, &self.center),
             (BarPart::Right, &self.right),
             (BarPart::Clock, &self.clock_with),
+            (BarPart::Tray, &self.tray_items),
         ]
         .into_iter()
         .find_map(|(part, list)| list.iter().position(|x| *x == item).map(|i| (part, i)))
@@ -1086,12 +1107,32 @@ impl TopBarConfig {
             t.part(part).remove(i);
         };
         match edit {
+            // The drawer goes with the tray: its items take its place, so
+            // none is lost from sight.
+            BarEdit::Remove if item == BarItem::Tray => {
+                let kept = std::mem::take(&mut self.tray_items);
+                self.part(part).splice(i..=i, kept);
+            }
             BarEdit::Remove => take(self),
             BarEdit::IntoClock if part != BarPart::Clock && item.joins_clock() => {
                 take(self);
                 self.clock_with.push(item);
             }
             BarEdit::IntoClock => {}
+            BarEdit::IntoTray if part != BarPart::Tray && item.joins_tray() => {
+                take(self);
+                self.tray_items.push(item);
+                self.ensure_tray();
+            }
+            BarEdit::IntoTray => {}
+            // Out of the drawer: beside the tray, in the tray's part.
+            BarEdit::OtherSide if part == BarPart::Tray => {
+                take(self);
+                match self.find(BarItem::Tray) {
+                    Some((p, at)) => self.part(p).insert(at + 1, item),
+                    None => self.right.insert(0, item),
+                }
+            }
             // Out of the clock: beside it, in the clock's part.
             BarEdit::OtherSide if part == BarPart::Clock => {
                 take(self);
@@ -1124,7 +1165,7 @@ impl TopBarConfig {
                     take(self);
                     self.center.push(item);
                 }
-                BarPart::Left | BarPart::Clock => {}
+                BarPart::Left | BarPart::Clock | BarPart::Tray => {}
             },
             BarEdit::Right if i + 1 < len => self.part(part).swap(i, i + 1),
             BarEdit::Right => match part {
@@ -1136,7 +1177,7 @@ impl TopBarConfig {
                     take(self);
                     self.right.insert(0, item);
                 }
-                BarPart::Right | BarPart::Clock => {}
+                BarPart::Right | BarPart::Clock | BarPart::Tray => {}
             },
             BarEdit::Center => {}
         }
@@ -1153,7 +1194,23 @@ impl TopBarConfig {
             BarPart::Center => self.center.push(item),
             BarPart::Right => self.right.insert(0, item),
             BarPart::Clock if item.joins_clock() => self.clock_with.push(item),
-            BarPart::Clock => {}
+            BarPart::Tray if item.joins_tray() => {
+                self.tray_items.push(item);
+                self.ensure_tray();
+            }
+            BarPart::Clock | BarPart::Tray => {}
+        }
+    }
+
+    /// Puts the tray on the bar, before the clock, when it is missing: the
+    /// drawer opens from its arrow.
+    fn ensure_tray(&mut self) {
+        if self.find(BarItem::Tray).is_some() {
+            return;
+        }
+        match self.find(BarItem::Clock) {
+            Some((part, at)) => self.part(part).insert(at, BarItem::Tray),
+            None => self.right.insert(0, BarItem::Tray),
         }
     }
 
@@ -1518,7 +1575,7 @@ impl Default for Config {
 }
 
 /// Current settings format version. See [`Config::migrate`].
-pub const CONFIG_VERSION: u32 = 2;
+pub const CONFIG_VERSION: u32 = 3;
 
 #[derive(Debug)]
 pub enum ConfigError {
@@ -1592,6 +1649,17 @@ impl Config {
                 self.shell.win_key = WinKeyAction::Launcher;
             }
         }
+        if self.version < 3 {
+            // Version 3 brought the item that removes devices safely. Files
+            // that list the bar's items would never show it.
+            let t = &mut self.topbar;
+            if t.find(BarItem::Eject).is_none() {
+                match t.find(BarItem::Tray) {
+                    Some((part, at)) => t.part(part).insert(at, BarItem::Eject),
+                    None => t.right.insert(0, BarItem::Eject),
+                }
+            }
+        }
         self.version = CONFIG_VERSION;
         true
     }
@@ -1620,7 +1688,8 @@ impl Config {
         let t = &mut self.topbar;
         let mut seen = Vec::new();
         t.clock_with.retain(|item| item.joins_clock());
-        for list in [&mut t.left, &mut t.center, &mut t.right, &mut t.clock_with] {
+        t.tray_items.retain(|item| item.joins_tray());
+        for list in [&mut t.left, &mut t.center, &mut t.right, &mut t.clock_with, &mut t.tray_items] {
             list.retain(|item| {
                 let fresh = !seen.contains(item);
                 seen.push(*item);
@@ -1768,6 +1837,49 @@ mod tests {
         let cfg = Config::from_toml("[topbar]\nright = [\"clock\"]\nclock_with = [\"agenda\", \"tray\", \"clock\"]\n")
             .unwrap();
         assert_eq!(cfg.topbar.clock_with, vec![BarItem::Agenda]);
+    }
+
+    #[test]
+    fn items_wait_in_the_tray_drawer() {
+        use BarItem::*;
+        let mut t = TopBarConfig { right: vec![Clipboard, Tray, Clock, Quick], ..Default::default() };
+        t.edit(Clipboard, BarEdit::IntoTray);
+        assert_eq!((t.right.clone(), t.tray_items.clone()), (vec![Tray, Clock, Quick], vec![Clipboard]));
+        assert!(!t.unused().contains(&Clipboard));
+        // The clock and the tray itself never go in.
+        t.edit(Clock, BarEdit::IntoTray);
+        t.edit(Tray, BarEdit::IntoTray);
+        assert_eq!(t.tray_items, vec![Clipboard]);
+        // Off the bar straight from the drawer, and added back.
+        t.edit(Clipboard, BarEdit::Remove);
+        assert_eq!((t.tray_items.len(), t.unused().contains(&Clipboard)), (0, true));
+        t.add(Clipboard, BarPart::Tray);
+        assert_eq!(t.tray_items, vec![Clipboard]);
+        // Back on the bar: right after the tray.
+        t.edit(Clipboard, BarEdit::OtherSide);
+        assert_eq!((t.right.clone(), t.tray_items.len()), (vec![Tray, Clipboard, Clock, Quick], 0));
+        // Without a tray on the bar, one comes with the drawer.
+        t.edit(Tray, BarEdit::Remove);
+        t.edit(Quick, BarEdit::IntoTray);
+        assert_eq!(t.right, vec![Clipboard, Tray, Clock]);
+        // Removing the tray gives its items back.
+        t.edit(Clipboard, BarEdit::IntoTray);
+        t.edit(Tray, BarEdit::Remove);
+        assert_eq!((t.right.clone(), t.tray_items.len()), (vec![Quick, Clipboard, Clock], 0));
+        let cfg = Config::from_toml("[topbar]\nright = [\"quick\"]\ntray_items = [\"quick\", \"clock\", \"disk\"]\n");
+        assert_eq!(cfg.unwrap().topbar.tray_items, vec![Disk]);
+    }
+
+    #[test]
+    fn version_2_files_get_the_eject_item_once() {
+        let mut cfg = Config::from_toml("version = 2\n[topbar]\nright = [\"tray\", \"clock\"]\n").unwrap();
+        assert!(cfg.migrate());
+        assert_eq!(cfg.topbar.right, vec![BarItem::Eject, BarItem::Tray, BarItem::Clock]);
+        // Removed by the user: it stays removed.
+        cfg.topbar.edit(BarItem::Eject, BarEdit::Remove);
+        let mut back = Config::from_toml(&cfg.to_toml()).unwrap();
+        assert!(!back.migrate());
+        assert!(back.topbar.unused().contains(&BarItem::Eject));
     }
 
     #[test]

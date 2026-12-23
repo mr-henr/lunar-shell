@@ -147,14 +147,16 @@ turned off or Lunar quits, the normal Windows wallpaper is repainted.
 | `tray_bar` | list | `[]` | icon keys | Tray icons always in the bar. Keys are `program.exe:id` or the icon's GUID; the arrow's menu writes them |
 | `tray_hidden` | list | `[]` | icon keys | Tray icons never shown |
 | `tray_reveal` | bool | `true` | | A drawer icon that changes (a new message, a finished download) shows in the bar for 6 seconds |
+| `tray_items` | list | `[]` | items below except `clock` and `tray` | Lunar's own items kept in the tray drawer, behind its arrow, even with `tray_drawer` off. They need the `tray` item on the bar. Right-click an item on the bar and pick "Send to the tray" to add it here |
 | `left` | list | `["widgets", "pomodoro", "stats"]` | items below | Items on the left part, from the left edge inwards |
 | `center` | list | `[]` | items below | Items in the middle of the bar, left to right. While the island shows what is playing they sit right beside it, so a centered clock and the music read as one group |
-| `right` | list | `["tray", "clock", "quick", "notifications"]` | items below | Items on the right part, left to right (the last one sits at the right edge) |
+| `right` | list | `["eject", "tray", "clock", "quick", "notifications"]` | items below | Items on the right part, left to right (the last one sits at the right edge) |
 | `clock_with` | list | `[]` | items below except `clock` and `tray` | Items joined to the clock: they show right after the time, as one group with it, wherever the clock is. Each keeps its own click |
 | `clock_with_hover` | bool | `false` | | Show the items joined to the clock only while the mouse is over it; the rest of the time only the time shows |
 
-Top bar items, each usable once across `left`, `center`, `right` and
-`clock_with` (a repeat is dropped: the left part wins, then the center);
+Top bar items, each usable once across `left`, `center`, `right`,
+`clock_with` and `tray_items` (a repeat is dropped: the first list in this
+order wins);
 an item left out of every list is hidden:
 
 | Item | Shows | Click |
@@ -167,16 +169,17 @@ an item left out of every list is hidden:
 | `clock` | Date and time | Widgets with the calendar (the notification list when widgets are off) |
 | `quick` | The connection in use (cable, Wi-Fi with its signal, a warning without internet) and volume | Lunar control center |
 | `notifications` | Bell, with the number of waiting notifications (a moon during Do Not Disturb) | Lunar's notification list |
-| `brightness` | Screen brightness, on laptops and DDC/CI monitors (read every 30 s); a dash when the screen does not report it | Lunar control center; scroll to change by 5% |
+| `brightness` | Screen brightness, on laptops and DDC/CI monitors (read every 30 s); hidden while no screen reports it | Lunar control center; scroll to change by 5% |
 | `weather` | The weather where you are (emoji and temperature), from the Weather widget's place | Opens the widgets panel |
 | `agenda` | The calendar event under way ("Agora: Almoço") or the next one within 12 hours ("15:30 Reunião"), from the Agenda widget's calendar | Opens the widgets panel |
 | `clipboard` | Clipboard icon | The newest copied texts; a pick copies it again |
 | `focused` | The name of the app in front | Minimize or close its window |
 | `clocks` | The World clocks widget's cities with their time ("Lisboa 20:54") | Opens the widgets panel |
+| `eject` | USB icon, only while a device that needs a safe removal is connected | Lists the devices with their drive letters; a pick removes one safely |
 
 Settings > Top bar and island arranges both lists: click an item to move it
 left or right (past the inner end it crosses to the other part), send it to
-the other side, join it to the clock or remove it; **+** adds the items not
+the other side, join it to the clock, send it to the tray or remove it; **+** adds the items not
 on the bar. A preview above the lists draws the bar as they place it, and
 each change is saved and applied at once.
 
