@@ -2267,7 +2267,8 @@ impl Widgets {
         }
         let s = self.scale;
         let icon = if self.title_icon.is_some() { 22.0 * s } else { 0.0 };
-        if let Some(glyph) = self.title_icon {
+        // While editing, the button that removes the widget takes its place.
+        if let Some(glyph) = self.title_icon.filter(|_| !self.editing) {
             self.text(&glyph.to_string(), Style(ICON_FONT, 13.0, Weight::Regular, 215), icon, x, y + 3.0 * s)?;
         }
         let style = Style(TEXT_FONT, 13.0, Weight::SemiBold, 235);
@@ -2278,7 +2279,8 @@ impl Widgets {
     /// A short detail in a card's title line, ending at `right`; returns its
     /// width.
     fn hint(&mut self, text: &str, right: f32, y: f32, max: f32) -> Result<f32> {
-        if text.is_empty() || self.compact {
+        // While editing, the button that sizes the widget sits here.
+        if text.is_empty() || self.compact || self.editing {
             return Ok(0.0);
         }
         let style = Style(TEXT_FONT, 11.0, Weight::Regular, 165);
@@ -2390,7 +2392,7 @@ impl Widgets {
         let lines = weeks.len() as f32 + 1.0;
         let fixed = p + head + p - 4.0 * s;
         // On a taller card the weeks spread out.
-        let row = ((self.min_h - fixed) / lines).clamp(22.0 * s, 34.0 * s);
+        let row = ((self.min_h - fixed) / lines).clamp(22.0 * s, 40.0 * s);
         let h = self.tall(fixed + row * lines);
         self.rect(x, y, w, h, 14.0 * s, card_color())?;
         let (name, initials) = calendar_names(month, self.lang);
@@ -2400,7 +2402,8 @@ impl Widgets {
         self.header(&title, x + p, y + p, w - 2.0 * p - 52.0 * s)?;
         // Arrows to change month.
         let d = 22.0 * s;
-        for (k, (glyph, step)) in [('\u{E76B}', -1), ('\u{E76C}', 1)].into_iter().enumerate() {
+        let arrows = if self.editing { &[][..] } else { &[('\u{E76B}', -1), ('\u{E76C}', 1)] };
+        for (k, &(glyph, step)) in arrows.iter().enumerate() {
             let bx = x + w - p - d * (2 - k) as f32 - 4.0 * s * (1 - k) as f32;
             self.rect(bx, y + p - 2.0 * s, d, d, d / 2.0, crate::theme::ink(22))?;
             let style = Style(ICON_FONT, 9.5, Weight::Regular, 215);
@@ -2455,7 +2458,7 @@ impl Widgets {
         self.rect(x, y, w, h, 14.0 * s, card_color())?;
         let max = w - 2.0 * p;
         self.header(WidgetKind::Clocks.name(self.lang), x + p, y + p, max - 30.0 * s)?;
-        if clocks.len() < MAX_CLOCKS {
+        if clocks.len() < MAX_CLOCKS && !self.editing {
             let d = 22.0 * s;
             let bx = x + w - p - d;
             self.rect(bx, y + p - 2.0 * s, d, d, d / 2.0, crate::theme::ink(22))?;
@@ -2788,7 +2791,7 @@ impl Widgets {
         self.rect(x, y, w, h, 14.0 * s, card_color())?;
         let max = w - 2.0 * p;
         self.header(WidgetKind::Tasks.name(self.lang), x + p, y + p, max / 2.0)?;
-        if self.data.tasks.iter().any(|t| t.done) && !self.compact {
+        if self.data.tasks.iter().any(|t| t.done) && !self.compact && !self.editing {
             let style = Style(TEXT_FONT, 11.0, Weight::Regular, 160);
             let label = tr(lang, Text::ClearDone);
             let (lw, lh) = self.measure(label, style, max / 2.0)?;
@@ -2894,7 +2897,7 @@ impl Widgets {
         self.text_box(&text, style, max, Some(body_max), x + p, by)?;
         self.hits.push((x, y, x + w, y + h, Hit::Note));
         // At the top right: "‹ 2/3 ›" between notes, and "+" for a new one.
-        let count = if self.compact { 0 } else { self.data.notes.len().max(1) };
+        let count = if self.compact || self.editing { 0 } else { self.data.notes.len().max(1) };
         let gs = Style(ICON_FONT, 10.0, Weight::Regular, 200);
         let bw = 22.0 * s;
         let mut bx = x + w - p - bw;

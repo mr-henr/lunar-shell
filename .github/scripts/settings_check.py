@@ -38,7 +38,7 @@ MAP = LOGS / "settings-map.txt"
 COMMAND = LOGS / "check-command.txt"
 
 SIDE, SECTION_TOP, SECTION_H = 216, 102, 38
-VK = dict(win=0x5B, ctrl=0x11, down=0x28, enter=0x0D, esc=0x1B, v=0x56, w=0x57)
+VK = dict(win=0x5B, ctrl=0x11, down=0x28, enter=0x0D, esc=0x1B, space=0x20, v=0x56, w=0x57)
 
 OUT = Path("out")
 PROC = None
@@ -1425,6 +1425,23 @@ def central():
         if tab == "1":
             keep("tela", "screen")
     expect(all(changed(a, b) > 0.01 for a, b in zip(seen, seen[1:])), "two tabs look the same")
+    # The button of an empty widget opens its field.
+    key("ctrl", "2")
+    time.sleep(0.8)
+    x, y, right, _ = bounds(window(name))
+    s = scale()
+    before = grab(bounds(window(name)))
+    click(right - 77 * s, y + 143 * s)
+    for letter in "ana":
+        key(letter)
+    key("space")
+    for letter in "9h":
+        key(letter)
+    key("enter")
+    key("esc")
+    time.sleep(1)
+    expect(changed(before, keep("lembrete", "reminder")) > 0.01, "the reminder was not created")
+    key("ctrl", "1")
     key("ctrl", "e")
     time.sleep(1)
     keep("editar", "edit")
@@ -1457,7 +1474,8 @@ for part in ("enabled", "win_w"):
         expect(got == {False: False, True: True}, f"Win+W opened the widgets: {got}")
         return "Win + W abre os widgets só com a opção ligada"
 
-    CHECKS["widgets." + part] = (widgets, {})
+    # The panel in the other lunar look.
+    CHECKS["widgets." + part] = (widgets, {"theme__look": "luar"} if part == "enabled" else {})
 
 
 @check("widgets.on_desktop")

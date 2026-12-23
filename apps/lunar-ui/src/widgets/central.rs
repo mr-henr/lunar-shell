@@ -748,7 +748,7 @@ impl Widgets {
         let h = self.tall(p + 28.0 * s + field_h + tile_h + p);
         self.rect(x, y, w, h, 14.0 * s, card_color())?;
         self.header(WidgetKind::Clocks.name(lang), x + p, y + p, max / 2.0)?;
-        if clocks.len() < MAX_CLOCKS && !typing {
+        if clocks.len() < MAX_CLOCKS && !typing && !self.editing {
             let label = format!("+ {}", tr(lang, Text::AddCity));
             let lw = self.hint(&label, x + w - p, y + p, max / 2.0)?;
             self.hits.push((x + w - p - lw - 8.0 * s, y, x + w, y + p + 22.0 * s, Hit::AddClock));

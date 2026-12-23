@@ -23,7 +23,7 @@ impl WidgetKind {
             WidgetKind::Focus => '\u{E916}',
             WidgetKind::Calendar => '\u{E787}',
             WidgetKind::Clocks => '\u{E774}',
-            WidgetKind::Devices => '\u{E83F}',
+            WidgetKind::Devices => '\u{E7F6}',
             WidgetKind::Photos => '\u{EB9F}',
             WidgetKind::Tasks => '\u{E73A}',
             WidgetKind::Note => '\u{E70B}',
@@ -68,7 +68,7 @@ impl WidgetKind {
                     ("Temperature and rain in the next hours", "Temperatura e chuva das próximas horas")
                 }
                 WidgetKind::Focus => ("A work timer with breaks", "Cronômetro de trabalho com pausas"),
-                WidgetKind::Calendar => ("The month at a glance", "O mês inteiro, com o dia de hoje marcado"),
+                WidgetKind::Calendar => ("The month at a glance", "O mês inteiro e o dia de hoje"),
                 WidgetKind::Clocks => ("The time in other cities", "A hora certa em outras cidades"),
                 WidgetKind::Devices => ("Charge of headsets, mice and keyboards", "Carga do fone, mouse e teclado"),
                 WidgetKind::Photos => ("Your pictures, one at a time", "Suas fotos, uma de cada vez"),
