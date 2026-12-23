@@ -1593,9 +1593,10 @@ def front():
 
 
 def bring(title):
-    h = u32.FindWindowW(None, title)
-    x, y, right, _ = bounds(h)
-    click((x + right) // 2, y + 12)
+    # The settings window may cover its title bar: no click. An empty mouse
+    # event lets this process choose the window in front.
+    u32.mouse_event(1, 0, 0, 0, 0)
+    u32.SwitchToThisWindow(u32.FindWindowW(None, title), True)
     expect(wait(lambda: front() == title, 4), f"{title} did not come to the front ({front()!r})")
 
 
