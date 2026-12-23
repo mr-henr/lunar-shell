@@ -1056,7 +1056,8 @@ def reading():
         side = (WIDE + 200, 10, WIDE + 370, 190)
         expect(changed(hover.crop(side), pinned.crop(side)) > 0.05, "the pinned card is not wider")
         move(mid + 200, 100)
-        wheel(-3)
+        # Up: the song may be at the end of the text.
+        wheel(5)
         time.sleep(0.8)
         expect(changed(pinned.crop(side), card(f"{theme} fixado rolado").crop(side)) > 0.005, "the wide page did not scroll")
         park()
@@ -1094,10 +1095,14 @@ def singing():
     b = pictured("sincronizada-fixado-2", card("fixado, verso seguinte"))
     expect(changed(a.crop(page), b.crop(page)) > 0.01, "the page did not follow the song")
     move(mid + 200, 100)
-    wheel(-4)
-    time.sleep(0.8)
-    c = pictured("sincronizada-rolada", card("fixado, rolado"))
-    expect(changed(b.crop(page), c.crop(page)) > 0.01, "the synced page did not scroll")
+    # One of the ways has room, wherever the song is.
+    shares = []
+    for turn in (-4, 8):
+        wheel(turn)
+        time.sleep(0.8)
+        c = pictured("sincronizada-rolada", card(f"fixado, roda {turn}"))
+        shares.append(changed(b.crop(page), c.crop(page)))
+    expect(max(shares) > 0.02, f"the synced page did not scroll: {shares}")
     click(mid + PIN_WIDE, 26)
     park()
     time.sleep(1.8)
