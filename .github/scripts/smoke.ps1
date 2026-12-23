@@ -28,6 +28,14 @@ New-Item -ItemType Directory -Force -Path $cfgDir | Out-Null
 $log = Join-Path $logs 'ui.log'
 $summary = @()
 
+# Windows asks about the location (for the weather) in a dialog over
+# everything, which would cover the captures.
+foreach ($hive in 'HKCU:', 'HKLM:') {
+    $consent = "$hive\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\location"
+    New-Item -Force -Path $consent -ErrorAction SilentlyContinue | Out-Null
+    Set-ItemProperty -Path $consent -Name Value -Value Deny -ErrorAction SilentlyContinue
+}
+
 # What each scenario changes: Windows app mode and Lunar's config.toml.
 $setup = @{
     'dark-en'  = @{ Light = 0; Config = "[shell]`nlanguage = `"en`"`n" }

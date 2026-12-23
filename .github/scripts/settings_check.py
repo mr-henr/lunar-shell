@@ -1509,6 +1509,37 @@ def learn_layout():
     key("esc")
 
 
+def scenes():
+    """Lunar in each look and Start menu, for the pictures of the options."""
+    command("settings-hide", 0.5)
+    subprocess.run(["taskkill", "/f", "/im", "notepad.exe"], capture_output=True)
+    looks = {"classic": "aurora", "luar": "moon", "eclipse": "eclipse"}
+    for style, wall in looks.items():
+        more = {"theme__accent": "#FF6B4A"} if style == "eclipse" else {}
+        prepare(theme__look=style, start__style="phases", wallpaper__enabled=True, wallpaper__style=wall, **more)
+        time.sleep(4)
+        for panel in ("start", "controls", "widgets", "launcher"):
+            command(panel, 2.5)
+            grab().save(OUT / f"scene-{style}-{panel}.jpg", quality=90)
+            command(panel + "-hide", 1)
+    for menu in ("orbit", "bismuth"):
+        prepare(start__style=menu, wallpaper__enabled=True, wallpaper__style="aurora")
+        time.sleep(2)
+        command("start", 2.5)
+        grab().save(OUT / f"scene-start-{menu}.jpg", quality=90)
+        command("start-hide", 1)
+    prepare(wallpaper__enabled=True, wallpaper__style="gradient")
+    time.sleep(4)
+    grab().save(OUT / "scene-gradient.jpg", quality=90)
+
+
+def dismiss_dialogs():
+    """Messages of the runner itself, such as the one about its page file."""
+    while h := u32.FindWindowW("#32770", "System Properties"):
+        u32.PostMessageW(h, 0x0010, 0, 0)
+        time.sleep(0.5)
+
+
 def resolution(w, h):
     class DevMode(ctypes.Structure):
         _fields_ = [
@@ -1546,6 +1577,7 @@ def main():
     WIDGETS.write_text('[place]\nname = "São Paulo"\nlatitude = -23.55\nlongitude = -46.63\n', "utf-8")
     exe = Path(args.exe).resolve()
     start_app(exe)
+    dismiss_dialogs()
     learn_layout()
     untested = sorted(set(LAYOUT) - set(CHECKS))
     names = [n for n in LAYOUT if n in CHECKS]
@@ -1577,6 +1609,8 @@ def main():
         RESULTS[name] = {"status": status, "detail": detail, "attempts": attempt}
         print(f"{status:7} {name:34} {detail} [{time.time() - began:.0f} s]", flush=True)
         (OUT / "results.json").write_text(json.dumps(RESULTS, indent=1, ensure_ascii=False), "utf-8")
+    if args.only.startswith("theme."):
+        scenes()
     alive = PROC.poll() is None
     command("finish", 3)
     text = log_text()
