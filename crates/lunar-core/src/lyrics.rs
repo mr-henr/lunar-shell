@@ -4,6 +4,7 @@
 //!
 //! Network and cache live in `shell-win`; this module is pure and tested.
 
+use crate::launcher::fold as fold_name;
 use serde::Deserialize;
 
 /// One timed line.
@@ -238,9 +239,82 @@ pub fn current(lines: &[Line], ms: u64) -> Option<usize> {
     lines.partition_point(|l| l.at_ms <= ms).checked_sub(1)
 }
 
+/// Plain lyrics as verses to read: trimmed, with a single blank line between
+/// stanzas and none at either end.
+pub fn verses(plain: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for line in plain.lines().map(str::trim) {
+        if !line.is_empty() || out.last().is_some_and(|l| !l.is_empty()) {
+            out.push(line.to_string());
+        }
+    }
+    if out.last().is_some_and(|l| l.is_empty()) {
+        out.pop();
+    }
+    out
+}
+
+/// Where a song without timing probably is: the row sung at `pos_ms`, by the
+/// share of the text above it. Songs open and close without singing, so a
+/// little time is left out at both ends. None when the length is unknown.
+pub fn estimate(rows: &[String], pos_ms: u64, duration_ms: u64) -> Option<usize> {
+    if rows.is_empty() || duration_ms == 0 {
+        return None;
+    }
+    let edge = (duration_ms as f64 * 0.06).min(15_000.0);
+    let sung = (duration_ms as f64 - 2.0 * edge).max(1.0);
+    let share = ((pos_ms as f64 - edge) / sung).clamp(0.0, 1.0);
+    // Every row takes a moment of its own, however short; so does the pause
+    // of a blank one.
+    let weight = |row: &String| row.chars().count() as f64 + 10.0;
+    let target = share * rows.iter().map(weight).sum::<f64>();
+    let mut passed = 0.0;
+    for (i, row) in rows.iter().enumerate() {
+        passed += weight(row);
+        if passed > target {
+            return Some(i);
+        }
+    }
+    Some(rows.len() - 1)
+}
+
+/// The part of plain lyrics on screen: it moves along with the song's
+/// estimated position, and scrolling corrects it from there on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Reading {
+    /// First row on screen.
+    pub first: usize,
+    /// How far the reader moved it from the estimate.
+    shift: i64,
+}
+
+impl Reading {
+    fn base(row: Option<usize>, visible: usize) -> i64 {
+        row.map_or(0, |r| r as i64 - visible as i64 / 2)
+    }
+
+    /// Follows the song to `row`, in a view of `visible` out of `total` rows.
+    pub fn follow(&mut self, row: Option<usize>, visible: usize, total: usize) {
+        let max = total.saturating_sub(visible) as i64;
+        self.first = (Self::base(row, visible) + self.shift).clamp(0, max) as usize;
+    }
+
+    /// Moves the view by `rows` (down when positive); it goes on from there.
+    pub fn scroll(&mut self, rows: i64, row: Option<usize>, visible: usize, total: usize) {
+        let max = total.saturating_sub(visible) as i64;
+        let first = (self.first as i64 + rows).clamp(0, max);
+        self.shift = first - Self::base(row, visible);
+        self.first = first as usize;
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Record {
+    #[serde(default)]
+    track_name: Option<String>,
+    #[serde(default)]
+    artist_name: Option<String>,
     #[serde(default)]
     duration: Option<f64>,
     #[serde(default)]
@@ -266,9 +340,48 @@ pub fn parse_record(json: &str) -> Option<Lyrics> {
     serde_json::from_str::<Record>(json).ok().map(Record::into_lyrics)
 }
 
+impl Record {
+    /// The record is about the song asked for: LRCLIB's search also returns
+    /// other songs that share a few words.
+    fn matches(&self, query: &Query) -> bool {
+        let title = self.track_name.as_deref().is_none_or(|t| {
+            let (a, b) = (fold_name(t), fold_name(&query.title));
+            a.is_empty() || b.is_empty() || a.contains(&b) || b.contains(&a)
+        });
+        let words = |s: &str| -> Vec<String> {
+            s.split(|c: char| !c.is_alphanumeric()).map(fold_name).filter(|w| !w.is_empty()).collect()
+        };
+        let artist = self.artist_name.as_deref().is_none_or(|a| {
+            let (a, b) = (words(a), words(&query.artist));
+            let joined = (a.concat(), b.concat());
+            a.is_empty()
+                || b.is_empty()
+                || joined.0.contains(&joined.1)
+                || joined.1.contains(&joined.0)
+                || a.iter().any(|w| w.chars().count() > 2 && b.contains(w))
+        });
+        title && artist
+    }
+}
+
+/// A timed record of the same song among `/api/search` results, for when the
+/// exact one has no timing. The length must be nearly the same, or the lines
+/// would show at the wrong moment.
+pub fn pick_synced(json: &str, query: &Query) -> Option<Lyrics> {
+    let records: Vec<Record> = serde_json::from_str(json).ok()?;
+    let distance = |r: &Record| r.duration.map_or(f64::MAX, |d| (d - f64::from(query.duration_s)).abs());
+    records
+        .into_iter()
+        .filter(|r| query.duration_s > 0 && distance(r) <= 3.0 && r.matches(query))
+        .filter(|r| r.synced_lyrics.as_deref().is_some_and(|l| !parse_lrc(l).is_empty()))
+        .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+        .map(Record::into_lyrics)
+}
+
 /// Picks the best `/api/search` result: synced lyrics first, then the
 /// closest duration (within 10 s when the duration is known).
-pub fn pick_search(json: &str, duration_s: u32) -> Option<Lyrics> {
+pub fn pick_search(json: &str, query: &Query) -> Option<Lyrics> {
+    let duration_s = query.duration_s;
     let records: Vec<Record> = serde_json::from_str(json).ok()?;
     let distance = |r: &Record| match (duration_s, r.duration) {
         (0, _) | (_, None) => 0.0,
@@ -276,7 +389,7 @@ pub fn pick_search(json: &str, duration_s: u32) -> Option<Lyrics> {
     };
     records
         .into_iter()
-        .filter(|r| distance(r) <= 10.0)
+        .filter(|r| distance(r) <= 10.0 && r.matches(query))
         .filter(|r| r.instrumental || r.synced_lyrics.is_some() || r.plain_lyrics.is_some())
         .min_by(|a, b| {
             let rank = |r: &Record| (r.synced_lyrics.is_none() as u8, distance(r));
@@ -289,6 +402,11 @@ pub fn pick_search(json: &str, duration_s: u32) -> Option<Lyrics> {
 pub const NOT_FOUND: &str = "#lunar:not-found";
 /// The cache marks instrumental tracks with this.
 pub const INSTRUMENTAL: &str = "#lunar:instrumental";
+
+/// The cache marks lyrics without timing with this. Files marked `#plain`
+/// come from versions that did not look for a timed record too, and are
+/// asked for again.
+const PLAIN: &str = "#lunar:plain";
 
 /// Serializes lyrics for the disk cache.
 pub fn to_cache(lyrics: Option<&Lyrics>) -> String {
@@ -308,7 +426,7 @@ pub fn to_cache(lyrics: Option<&Lyrics>) -> String {
                 )
             })
             .collect(),
-        Some(l) => format!("#plain\n{}", l.plain),
+        Some(l) => format!("{PLAIN}\n{}", l.plain),
     }
 }
 
@@ -320,7 +438,7 @@ pub fn from_cache(text: &str) -> Option<Option<Lyrics>> {
     if text.starts_with(INSTRUMENTAL) {
         return Some(Some(Lyrics { instrumental: true, ..Default::default() }));
     }
-    if let Some(plain) = text.strip_prefix("#plain\n") {
+    if let Some(plain) = text.strip_prefix(PLAIN).and_then(|t| t.strip_prefix('\n')) {
         return Some(Some(Lyrics { plain: plain.to_string(), ..Default::default() }));
     }
     let lines = parse_lrc(text);
@@ -414,8 +532,72 @@ mod tests {
         let search = r#"[{"duration":200.0,"plainLyrics":"x","syncedLyrics":null},
             {"duration":344.0,"plainLyrics":"y","syncedLyrics":"[00:01.00]y"},
             {"duration":500.0,"syncedLyrics":"[00:01.00]z"}]"#;
-        assert_eq!(pick_search(search, 343).unwrap().lines[0].text, "y");
-        assert!(pick_search("[]", 1).is_none());
+        let blue = query("BLUE", "Billie Eilish", 343);
+        assert_eq!(pick_search(search, &blue).unwrap().lines[0].text, "y");
+        assert!(pick_search("[]", &blue).is_none());
+    }
+
+    fn query(title: &str, artist: &str, duration_s: u32) -> Query {
+        Query { title: title.into(), artist: artist.into(), album: String::new(), duration_s }
+    }
+
+    #[test]
+    fn search_results_about_other_songs_are_left_out() {
+        let record = |title: &str, artist: &str, duration: f64| {
+            format!(
+                r#"[{{"trackName":"{title}","artistName":"{artist}","duration":{duration},"plainLyrics":"x","syncedLyrics":"[00:01.00]x"}}]"#
+            )
+        };
+        let q = query("Ação", "Banda Um feat. Outra", 200);
+        assert!(pick_search(&record("Acao (Ao Vivo)", "banda um", 205.0), &q).is_some());
+        assert!(pick_search(&record("Ação", "Outra & Banda Um", 200.0), &q).is_some());
+        assert!(pick_search(&record("Reação em cadeia", "Ninguém", 200.0), &q).is_none());
+        assert!(pick_search(&record("Outra coisa", "Banda Um", 200.0), &q).is_none());
+        // Names in other scripts still compare.
+        assert!(pick_search(&record("アイドル", "YOASOBI", 213.0), &query("アイドル", "YOASOBI", 213)).is_some());
+        // Timing is only borrowed from a recording of the same length.
+        assert!(pick_synced(&record("Ação", "Banda Um", 202.0), &q).is_some());
+        assert!(pick_synced(&record("Ação", "Banda Um", 206.0), &q).is_none());
+        assert!(pick_synced(&record("Ação", "Banda Um", 202.0), &query("Ação", "Banda Um", 0)).is_none());
+    }
+
+    #[test]
+    fn plain_lyrics_become_verses() {
+        assert_eq!(verses("\n\n a \nb\n\n\nc\n\n"), ["a", "b", "", "c"]);
+        assert!(verses(" \n").is_empty());
+    }
+
+    #[test]
+    fn the_estimate_goes_through_the_whole_text() {
+        let rows: Vec<String> = (0..10).map(|i| format!("row number {i}")).collect();
+        let at = |s: u64| estimate(&rows, s * 1000, 200_000).unwrap();
+        assert_eq!((at(0), at(100), at(200)), (0, 5, 9));
+        assert!((0..200).all(|s| at(s) <= at(s + 1)));
+        assert_eq!(estimate(&rows, 5000, 0), None);
+        assert_eq!(estimate(&[], 5000, 1000), None);
+    }
+
+    #[test]
+    fn scrolling_corrects_the_reading() {
+        let mut r = Reading::default();
+        r.follow(Some(10), 5, 40);
+        assert_eq!(r.first, 8);
+        r.scroll(3, Some(10), 5, 40);
+        assert_eq!(r.first, 11);
+        // The song goes on: the correction stays.
+        r.follow(Some(12), 5, 40);
+        assert_eq!(r.first, 13);
+        r.follow(Some(39), 5, 40);
+        assert_eq!(r.first, 35);
+        r.scroll(-100, Some(39), 5, 40);
+        assert_eq!(r.first, 0);
+        // Fewer rows than fit, or no position: nothing moves by itself.
+        let mut short = Reading::default();
+        short.scroll(2, None, 5, 3);
+        assert_eq!(short.first, 0);
+        short.scroll(2, None, 5, 30);
+        short.follow(None, 5, 30);
+        assert_eq!(short.first, 2);
     }
 
     #[test]
@@ -423,6 +605,9 @@ mod tests {
         assert_eq!(from_cache(&to_cache(None)), Some(None));
         let synced = Lyrics { lines: parse_lrc("[00:01.00]a"), ..Default::default() };
         assert_eq!(from_cache(&to_cache(Some(&synced))), Some(Some(synced)));
+        let plain = Lyrics { plain: "a\nb".into(), ..Default::default() };
+        assert_eq!(from_cache(&to_cache(Some(&plain))), Some(Some(plain)));
+        assert_eq!(from_cache("#plain\na"), None);
         let inst = Lyrics { instrumental: true, ..Default::default() };
         assert_eq!(from_cache(&to_cache(Some(&inst))), Some(Some(inst)));
         assert_eq!(clock(48_000), "00:48");

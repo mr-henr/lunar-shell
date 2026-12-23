@@ -218,7 +218,9 @@ brings the playing app to the front.
 The media card shows the artwork (a 16:9 thumbnail for videos), title,
 artist, a progress bar with elapsed and remaining time (click it to seek)
 and, with `lyrics`, the line being sung in bold with the next one dimmed.
-Double-click the card to pin it open; double-click again to release it.
+The pin in the corner keeps the card open when the mouse leaves: it is filled
+while the card is pinned, and one click pins or releases it. Double-clicking
+an empty part of the card does the same.
 
 **Lyrics** come from [LRCLIB](https://lrclib.net), a free, community-run
 database that needs no account or key. They are looked up only when the
@@ -231,8 +233,13 @@ card opens, once per song, and kept in `%LOCALAPPDATA%\Lunar\lyrics`
 - Timing follows the position the player reports to Windows. Most players
   report it; a few report none, and then the card shows no progress bar
   and the lyrics cannot follow the song.
-- Songs missing from LRCLIB, or present only without timing, show a
-  message (or the first plain line) instead of synced lines.
+- Songs missing from LRCLIB show a message.
+- Songs present only without timing show up to five lines to read. They move
+  along with an estimate (how far the song is, against how long the text is),
+  so no line is marked as the one being sung. The mouse wheel over the lyrics
+  adjusts the position, and they go on from there; elsewhere on the card it
+  still changes the volume. LRCLIB is asked again after three days, in case
+  someone added the timing.
 - Video subtitles are not available: Windows media controls do not expose
   them, so the card shows the thumbnail and, when LRCLIB has the song,
   its lyrics.

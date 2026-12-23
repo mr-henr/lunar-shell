@@ -17,10 +17,10 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11CreateDevice, ID3D11Device, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION,
 };
 use windows::Win32::Graphics::DirectWrite::{
-    DWriteCreateFactory, IDWriteFactory, IDWriteFontCollection, DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL,
-    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_LINE_METRICS,
-    DWRITE_TEXT_METRICS, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
-    DWRITE_WORD_WRAPPING_WRAP,
+    DWriteCreateFactory, IDWriteFactory, IDWriteFontCollection, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
+    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+    DWRITE_LINE_METRICS, DWRITE_TEXT_METRICS, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+    DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Dxgi::{IDXGIDevice, IDXGIDevice3};
@@ -165,14 +165,13 @@ impl Graphics {
         chosen
     }
 
-    fn layout(&self, text: &str, style: &TextStyle, wrap: Option<f32>) -> Result<TextImage> {
-        let utf16: Vec<u16> = text.encode_utf16().collect();
+    fn format(&self, style: &TextStyle) -> Result<IDWriteTextFormat> {
         let family = self.family(style.font);
         let weight = match style.weight {
             Weight::Regular => DWRITE_FONT_WEIGHT_NORMAL,
             Weight::SemiBold => DWRITE_FONT_WEIGHT_SEMI_BOLD,
         };
-        let format = unsafe {
+        unsafe {
             self.dwrite.CreateTextFormat(
                 PCWSTR(family.as_ptr()),
                 None,
@@ -181,8 +180,39 @@ impl Graphics {
                 DWRITE_FONT_STRETCH_NORMAL,
                 style.size,
                 w!(""),
-            )?
+            )
+        }
+    }
+
+    /// Splits `text` into the lines it takes at `style.max_width`, without
+    /// drawing it.
+    pub fn wrap(&self, text: &str, style: &TextStyle) -> Result<Vec<String>> {
+        let utf16: Vec<u16> = text.encode_utf16().collect();
+        let format = self.format(style)?;
+        let mut m = DWRITE_TEXT_METRICS::default();
+        let mut count = 0;
+        let lines = unsafe {
+            format.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
+            let layout = self.dwrite.CreateTextLayout(&utf16, &format, style.max_width.max(1.0), 100_000.0)?;
+            layout.GetMetrics(&mut m)?;
+            let mut lines = vec![DWRITE_LINE_METRICS::default(); m.lineCount as usize];
+            layout.GetLineMetrics(Some(&mut lines), &mut count)?;
+            lines
         };
+        let mut rest = utf16.as_slice();
+        Ok(lines
+            .iter()
+            .map(|l| {
+                let (line, after) = rest.split_at((l.length as usize).min(rest.len()));
+                rest = after;
+                String::from_utf16_lossy(line).trim_end().to_string()
+            })
+            .collect())
+    }
+
+    fn layout(&self, text: &str, style: &TextStyle, wrap: Option<f32>) -> Result<TextImage> {
+        let utf16: Vec<u16> = text.encode_utf16().collect();
+        let format = self.format(style)?;
         unsafe {
             format.SetWordWrapping(if wrap.is_some() {
                 DWRITE_WORD_WRAPPING_WRAP
