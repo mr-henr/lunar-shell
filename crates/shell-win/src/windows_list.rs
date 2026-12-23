@@ -86,6 +86,33 @@ pub fn app_id_of(hwnd: HWND) -> Option<String> {
     }
 }
 
+/// The app's name as the Start menu shows it, for the window `hwnd`; `None`
+/// for the desktop. Store apps run inside ApplicationFrameHost and File
+/// Explorer inside explorer.exe, whose own file descriptions ("Application
+/// Frame Host", "Windows Explorer") are not the app's name, so their app id
+/// is looked up first. Needs COM.
+pub fn app_name_of(hwnd: HWND) -> Option<String> {
+    let exe = exe_path_of(hwnd)?;
+    let file = exe.rsplit('\\').next().unwrap_or("").to_lowercase();
+    let app_id = match file.as_str() {
+        "explorer.exe" if is_desktop(hwnd) => return None,
+        "explorer.exe" => app_id_of(hwnd).or_else(|| Some(EXPLORER_APP_ID.to_string())),
+        _ => app_id_of(hwnd),
+    };
+    let named = app_id.as_deref().and_then(crate::apps::display_name);
+    named
+        .or_else(|| match file.as_str() {
+            // A frame whose app id is not known yet: its title names the app.
+            "applicationframehost.exe" => Some(title_of(hwnd)),
+            _ => crate::apps::exe_description(&exe),
+        })
+        .or_else(|| Some(file.trim_end_matches(".exe").to_string()))
+        .filter(|n| !n.is_empty())
+}
+
+/// File Explorer's AppUserModelID, which the Start menu names "File Explorer".
+const EXPLORER_APP_ID: &str = "Microsoft.Windows.Explorer";
+
 /// Same rules the Windows taskbar uses to decide whether a window gets a button.
 fn belongs_on_dock(hwnd: HWND) -> bool {
     unsafe {

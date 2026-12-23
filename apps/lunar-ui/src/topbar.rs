@@ -1967,15 +1967,7 @@ impl TopBar {
         if pid == std::process::id() || fg.0.is_null() {
             return;
         }
-        let name = shell_win::windows_list::exe_path_of(fg).and_then(|exe| {
-            let stem = exe.rsplit('\\').next().unwrap_or("").to_lowercase();
-            if stem == "explorer.exe" && shell_win::windows_list::is_desktop(fg) {
-                return None;
-            }
-            shell_win::apps::exe_description(&exe)
-                .or_else(|| Some(stem.trim_end_matches(".exe").to_string()))
-                .filter(|n| !n.is_empty())
-        });
+        let name = shell_win::windows_list::app_name_of(fg);
         if name != self.focused_name {
             self.focused_name = name;
             if !self.hidden {
