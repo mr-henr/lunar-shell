@@ -1,69 +1,113 @@
 //! The settings app: a window with the options of `lunar_core::settings`,
-//! drawn on glass. Every change is saved to `config.toml` at once and the
-//! shell applies it live; options that take free text stay in the file,
-//! which the window opens.
+//! drawn on glass. Sections at the left with a search box; at the right the
+//! section's options in cards, choices as small pictures or color samples
+//! where that says more than words. Every change is saved to `config.toml`
+//! at once and the shell applies it live; options that take free text stay
+//! in the file, which the window opens.
 
-use lunar_core::config::{self, BarItem, BarPart, Config};
+use crate::canvas::{Canvas, Style};
+use crate::settings_art as art;
+use lunar_core::config::{self, BarItem, BarPart, Config, ThemeLook};
 use lunar_core::i18n::Lang;
 use lunar_core::settings::Value;
-use lunar_core::settings::{self, Control, Words, SECTIONS};
+use lunar_core::settings::{self, Control, Row, Show, SECTIONS};
 use shell_win::{launch, windows_list};
 use std::collections::HashMap;
 use std::rc::Rc;
 use ui_kit::glass::{Glass, GlassStyle};
-use ui_kit::rounded::Rounded;
-use ui_kit::surface::{TextStyle, Weight};
-use ui_kit::{argb, Color, Composition, Vector2, Vector3, WindowRoot};
+use ui_kit::rounded::{Fill, Rounded};
+use ui_kit::surface::Weight;
+use ui_kit::{anim, argb, Composition, Vector2, Vector3, WindowRoot};
 use windows::core::{Result, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_DOWN, VK_ESCAPE, VK_UP,
+    ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME,
+    VK_NEXT, VK_PRIOR, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, GetWindowRect, IsIconic, KillTimer, SetTimer,
     SetWindowPos, ShowWindow, TrackPopupMenu, HTCAPTION, HWND_NOTOPMOST, MF_GRAYED, MF_STRING, SWP_NOACTIVATE, SW_HIDE,
-    SW_RESTORE, SW_SHOW, TPM_LEFTALIGN, TPM_RETURNCMD, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_NCHITTEST, WM_TIMER,
+    SW_RESTORE, SW_SHOW, TPM_LEFTALIGN, TPM_RETURNCMD, WM_CAPTURECHANGED, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_TIMER,
 };
-use windows::UI::Composition::{CompositionSurfaceBrush, ContainerVisual, SpriteVisual};
+use windows::UI::Composition::{CompositionSurfaceBrush, ContainerVisual};
 
 const FONT: &str = "Segoe UI Variable Text";
 const ICONS: &str = "Segoe MDL2 Assets";
-const WIDTH: f32 = 860.0;
-const SIDE: f32 = 220.0;
-const PAD: f32 = 20.0;
-const HEADER_H: f32 = 60.0;
-/// Space under the title for the section's intro line.
-const INTRO_H: f32 = 30.0;
-const ROW_H: f32 = 44.0;
-/// Extra height of a row with an explanation line.
-const HINT_H: f32 = 18.0;
-const HEADING_H: f32 = 38.0;
-const PREVIEW_H: f32 = 74.0;
-/// A top bar part: its label, then its items on lines of their own.
-const ORDER_H: f32 = 78.0;
+const WIDTH: f32 = 940.0;
+const HEIGHT: f32 = 720.0;
+const SIDE: f32 = 216.0;
+const HEADER_H: f32 = 80.0;
+/// Space around the page's cards, and inside them.
+const MARGIN: f32 = 24.0;
+const INSET: f32 = 16.0;
+const SECTION_TOP: f32 = 102.0;
+const SECTION_H: f32 = 38.0;
+/// A row with a small control: alone, and with a line of explanation.
+const ROW_H: f32 = 50.0;
+const HINT_H: f32 = 17.0;
+/// The label line of a row whose options go under it.
+const LABEL_H: f32 = 34.0;
+const HEADING_H: f32 = 40.0;
+const PREVIEW_H: f32 = 78.0;
+/// A small drawing and its name.
+const TILE_W: f32 = 92.0;
+const TILE_GAP: f32 = 8.0;
+const TILE_NAME_H: f32 = 24.0;
+const SWATCH: f32 = 30.0;
+const SWATCH_H: f32 = 62.0;
+const TRACK_W: f32 = 180.0;
 const CHIP_H: f32 = 28.0;
 /// Height of one line of chips, with the space under it.
 const CHIP_LINE: f32 = 34.0;
 const CHIP_TEXT: f32 = 12.5;
-const FOOTER_H: f32 = 52.0;
-const SECTION_H: f32 = 34.0;
+/// Pixels scrolled by one notch of the wheel.
+const WHEEL: f32 = 96.0;
+
+const GLYPH_SEARCH: &str = "\u{E721}";
+const GLYPH_CLOSE: &str = "\u{E8BB}";
+const GLYPH_UNDO: &str = "\u{E777}";
+const GLYPH_FILE: &str = "\u{E8A5}";
+const GLYPH_REPORT: &str = "\u{E9D9}";
+
+/// A row: its section, then its place there.
+type At = (usize, usize);
+type Area = (f32, f32, f32, f32);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Hit {
     Section(usize),
     Close,
-    Toggle(usize),
-    Choice(usize, usize),
-    Step(usize, bool),
-    /// Item `k` of the top bar part in row `i`.
-    Chip(usize, usize),
-    /// The add button of the top bar part in row `i`.
-    Add(usize),
+    ClearSearch,
+    Toggle(At),
+    Choice(At, usize),
+    Step(At, bool),
+    /// The track of a number: click or drag.
+    Slide(At),
+    /// Back to the default.
+    Reset(At),
+    /// Item `k` of the top bar part in a row.
+    Chip(At, usize),
+    /// The add button of the top bar part in a row.
+    Add(At),
     OpenFile,
     Diagnostics,
+}
+
+/// What the page shows, from top to bottom.
+enum Item {
+    Title(&'static str),
+    Row(At),
+}
+
+/// A number being dragged: its row, its track on the page and the value
+/// under the mouse, saved when the button is let go.
+struct Drag {
+    at: At,
+    track: (f32, f32),
+    value: Value,
 }
 
 /// The window stays cloaked this long after opening, while its first
@@ -76,15 +120,12 @@ const SAVED_MS: u32 = 2500;
 /// The mouse left the window (TrackMouseEvent).
 const WM_MOUSELEAVE: u32 = 0x02A3;
 
-/// Height of `row` in logical pixels.
-fn row_h(row: &settings::Row) -> f32 {
-    let base = match row.control {
-        Control::Heading => return HEADING_H,
-        Control::BarPreview => return PREVIEW_H,
-        Control::Order => ORDER_H,
-        _ => ROW_H,
-    };
-    base + if row.hint.is_some() { HINT_H } else { 0.0 }
+fn row_of((section, row): At) -> &'static Row {
+    &SECTIONS[section].rows[row]
+}
+
+fn inside((x, y, w, h): Area, px: f32, py: f32) -> bool {
+    px >= x && px <= x + w && py >= y && py <= y + h
 }
 
 pub struct SettingsWindow {
@@ -92,34 +133,41 @@ pub struct SettingsWindow {
     comp: Rc<Composition>,
     _win: WindowRoot,
     glass: Glass,
-    rect_layer: ContainerVisual,
-    text_layer: ContainerVisual,
-    rects: Vec<Rounded>,
-    sprites: Vec<SpriteVisual>,
-    used: (usize, usize),
-    texts: HashMap<String, (CompositionSurfaceBrush, f32, f32)>,
-    hits: Vec<((f32, f32, f32, f32), Hit)>,
+    /// Sidebar and header.
+    chrome: Canvas,
+    /// The options: `page` moves up and down inside `view`, which cuts it.
+    view: ContainerVisual,
+    page: ContainerVisual,
+    body: Canvas,
+    /// What the mouse points at, moved without drawing anything again:
+    /// a row and a control of the page, and a control outside it.
+    hover_row: Rounded,
+    hover_tile: Rounded,
+    hover_side: Rounded,
+    hovered: Option<Hit>,
+    chrome_hits: Vec<(Area, Hit)>,
+    /// In page coordinates.
+    page_hits: Vec<(Area, Hit)>,
+    rows: Vec<Area>,
+    pictures: HashMap<(&'static str, u32, u32), CompositionSurfaceBrush>,
     cfg: Config,
     lang: Lang,
     section: usize,
+    /// What was typed to search; empty shows the section.
+    query: String,
     scale: f32,
     visible: bool,
     /// Where the window was placed, in screen coordinates.
     placed: RECT,
     /// The tallest the window may be (physical pixels; 0 before shown).
     avail_h: i32,
-    /// The first row shown of the section, when its rows scroll.
-    first_row: usize,
+    scroll: f32,
+    page_h: f32,
+    drag: Option<Drag>,
     changed: bool,
-    /// The row under the mouse, highlighted.
-    hover: Option<usize>,
-    /// Rows on screen, for the hover highlight.
-    row_rects: Vec<((f32, f32, f32, f32), usize)>,
     /// The key just saved, shown with a note and a highlight for a moment.
     saved: Option<String>,
     tracking: bool,
-    /// Wheel movement not yet turned into rows.
-    wheel: i32,
 }
 
 impl SettingsWindow {
@@ -130,39 +178,47 @@ impl SettingsWindow {
         let style = GlassStyle { corner_radius: 16.0, tint: argb(190, 20, 22, 27), edge_light: 0.3 };
         let glass = Glass::new(c, &style, &c.CreateImplicitAnimationCollection()?)?;
         win.root.Children()?.InsertAtTop(&glass.visual)?;
-        let layer = || -> Result<ContainerVisual> {
-            let l = c.CreateContainerVisual()?;
-            l.SetRelativeSizeAdjustment(Vector2 { x: 1.0, y: 1.0 })?;
-            win.root.Children()?.InsertAtTop(&l)?;
-            Ok(l)
-        };
-        let (rect_layer, text_layer) = (layer()?, layer()?);
+        let hover_side = Rounded::filled_ink(c, &win.root, 14)?;
+        let chrome = Canvas::new(comp.clone(), &win)?;
+        let view = c.CreateContainerVisual()?;
+        view.SetClip(&c.CreateInsetClip()?)?;
+        win.root.Children()?.InsertAtTop(&view)?;
+        let page = c.CreateContainerVisual()?;
+        view.Children()?.InsertAtTop(&page)?;
+        let hover_row = Rounded::filled_ink(c, &page, 9)?;
+        let hover_tile = Rounded::filled_ink(c, &page, 24)?;
+        let body = Canvas::over(comp.clone(), &page)?;
         Ok(Self {
             hwnd,
             comp,
             _win: win,
             glass,
-            rect_layer,
-            text_layer,
-            rects: Vec::new(),
-            sprites: Vec::new(),
-            used: (0, 0),
-            texts: HashMap::new(),
-            hits: Vec::new(),
+            chrome,
+            view,
+            page,
+            body,
+            hover_row,
+            hover_tile,
+            hover_side,
+            hovered: None,
+            chrome_hits: Vec::new(),
+            page_hits: Vec::new(),
+            rows: Vec::new(),
+            pictures: HashMap::new(),
             cfg,
             lang,
             section: 0,
+            query: String::new(),
             scale: 1.0,
             visible: false,
             placed: RECT::default(),
             avail_h: 0,
-            first_row: 0,
+            scroll: 0.0,
+            page_h: 0.0,
+            drag: None,
             changed: false,
-            hover: None,
-            row_rects: Vec::new(),
             saved: None,
             tracking: false,
-            wheel: 0,
         })
     }
 
@@ -172,12 +228,12 @@ impl SettingsWindow {
 
     /// Keeps the window in step with settings changed elsewhere.
     pub fn set_config(&mut self, cfg: Config, lang: Lang) {
-        let relabel = lang != self.lang;
+        if lang != self.lang {
+            self.chrome.clear_cache();
+            self.body.clear_cache();
+        }
         self.cfg = cfg;
         self.lang = lang;
-        if relabel {
-            self.texts.clear();
-        }
         if self.visible {
             self.render();
         }
@@ -194,13 +250,22 @@ impl SettingsWindow {
     pub fn show(&mut self, dock: Option<RECT>) {
         let dpi = unsafe { GetDpiForWindow(self.hwnd) };
         self.scale = if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 };
+        self.chrome.scale = self.scale;
+        self.body.scale = self.scale;
         let work = shell_win::monitors::chosen().work;
         let margin = (12.0 * self.scale) as i32;
         self.avail_h = (work.bottom - work.top - 2 * margin).max(240);
-        self.first_row = 0;
-        let (w, h) = self.size();
+        self.scroll = 0.0;
+        self.query.clear();
         let free = dock.map_or(work, |d| beside(work, d, margin));
-        let fits = free.right - free.left >= w && free.bottom - free.top >= h;
+        // Beside the dock when most of the window fits there: the page
+        // scrolls anyway.
+        let room = free.bottom - free.top;
+        if room >= (560.0 * self.scale) as i32 {
+            self.avail_h = self.avail_h.min(room);
+        }
+        let (w, h) = self.size();
+        let fits = free.right - free.left >= w && room >= h;
         let area = if fits { free } else { work };
         let x = area.left + ((area.right - area.left) - w) / 2;
         let y = area.top + ((area.bottom - area.top) - h).max(0) / 2;
@@ -217,6 +282,7 @@ impl SettingsWindow {
         // Glass and window shape share the radius at this display's scale.
         let _ = self.glass.set_corner_radius(16.0 * self.scale);
         self.render();
+        self.point_at(None);
         let opening = !self.visible;
         self.visible = true;
         if opening {
@@ -241,124 +307,111 @@ impl SettingsWindow {
         self.visible.then_some(self.placed)
     }
 
-    /// Closes the window and frees its text images.
     pub fn is_visible(&self) -> bool {
         self.visible
     }
 
+    /// Closes the window and frees its images.
     pub fn hide(&mut self) {
         if !self.visible {
             return;
         }
         self.visible = false;
+        self.drag = None;
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_HIDE);
         }
-        self.texts = HashMap::new();
-        self.used = (0, 0);
-        let _ = self.end();
-        for s in &self.sprites {
-            let _ = s.SetBrush(None::<&windows::UI::Composition::CompositionBrush>);
-        }
+        self.chrome.release();
+        self.body.release();
+        self.pictures = HashMap::new();
     }
 
-    /// The window's size: tall enough for the longest section, but never
-    /// taller than the screen's free area; the rows scroll then.
+    /// The window's size, never taller than the screen's free area; the
+    /// page scrolls.
     fn size(&self) -> (i32, i32) {
-        let rows = SECTIONS.iter().map(|s| s.rows.iter().map(row_h).sum::<f32>()).fold(0.0, f32::max);
-        let h = HEADER_H + INTRO_H + rows + FOOTER_H + PAD;
         let s = self.scale;
-        let full = (h * s).round() as i32;
+        let full = (HEIGHT * s).round() as i32;
         let h = if self.avail_h > 0 { full.min(self.avail_h) } else { full };
         ((WIDTH * s).round() as i32, h)
     }
 
-    /// Height (logical pixels) left for rows between the header and the
-    /// footer.
-    fn rows_area(&self) -> f32 {
-        let (_, h) = self.size();
-        h as f32 / self.scale - (HEADER_H + INTRO_H + FOOTER_H + PAD)
+    /// Height of the part of the page that shows (physical pixels).
+    fn view_h(&self) -> f32 {
+        self.size().1 as f32 - (HEADER_H + 10.0) * self.scale
     }
 
-    /// The first row the section can scroll to: from there on, every row
-    /// fits.
-    fn last_first_row(&mut self) -> usize {
-        let heights = self.heights();
-        let area = self.rows_area();
-        let mut sum = 0.0;
-        for (i, h) in heights.iter().enumerate().rev() {
-            sum += h;
-            if sum > area {
-                return i + 1;
-            }
+    /// Moves the page to `scroll`; `smooth` for the wheel and the keys.
+    fn scroll_to(&mut self, scroll: f32, smooth: bool) {
+        self.scroll = scroll.clamp(0.0, (self.page_h - self.view_h()).max(0.0)).round();
+        let moves = anim::implicit(&self.comp.compositor, if smooth { 160 } else { 0 }, &["Offset"], &[]);
+        if let Ok(moves) = moves {
+            let _ = self.page.SetImplicitAnimations(&moves);
         }
-        0
+        let _ = self.page.SetOffset(Vector3 { x: 0.0, y: -self.scroll, z: 0.0 });
+        if let Err(e) = self.render_chrome() {
+            log::warn!("settings render: {e}");
+        }
+        if crate::smoke::checking() {
+            self.write_map();
+        }
     }
 
-    /// Scrolls the rows by `rows` (down is positive).
-    fn scroll_by(&mut self, rows: i32) {
-        let max = self.last_first_row();
-        let first = (self.first_row as i32 + rows).clamp(0, max as i32) as usize;
-        if first != self.first_row {
-            self.first_row = first;
-            self.render();
+    /// For the settings check: the page's position, then every control as
+    /// `key, action, option, x, y, w, h` on screen.
+    fn write_map(&self) {
+        let s = self.scale;
+        let (ox, oy) = (self.placed.left as f32 + SIDE * s, self.placed.top as f32 + HEADER_H * s);
+        let mut out = format!("view\t{}\t{}\t{oy}\t{}\t{}\n", self.section, self.query, self.view_h(), self.scroll);
+        for ((x, y, w, h), hit) in &self.page_hits {
+            let (at, action, option) = match *hit {
+                Hit::Toggle(at) => (at, "toggle", String::new()),
+                Hit::Choice(at, k) => match row_of(at).control {
+                    Control::Choice(options) => (at, "choice", options[k].0.to_string()),
+                    _ => continue,
+                },
+                Hit::Step(at, up) => (at, "step", if up { "+" } else { "-" }.to_string()),
+                Hit::Slide(at) => (at, "slide", String::new()),
+                Hit::Reset(at) => (at, "reset", String::new()),
+                Hit::Chip(at, k) => (at, "chip", k.to_string()),
+                Hit::Add(at) => (at, "add", String::new()),
+                _ => continue,
+            };
+            let (x, y) = (ox + x, oy + y - self.scroll);
+            out.push_str(&format!("{}\t{action}\t{option}\t{x}\t{y}\t{w}\t{h}\n", row_of(at).key));
         }
+        crate::smoke::write_map(&out);
     }
 
     // ------------------------------------------------------------ drawing
 
-    fn end(&mut self) -> Result<()> {
-        for r in &self.rects[self.used.0..] {
-            r.visual.SetIsVisible(false)?;
+    fn render(&mut self) {
+        if let Err(e) = self.render_page() {
+            log::warn!("settings render: {e}");
         }
-        for s in &self.sprites[self.used.1..] {
-            s.SetIsVisible(false)?;
-        }
-        Ok(())
+        self.scroll_to(self.scroll, false);
     }
 
-    fn rect(&mut self, (x, y, w, h): (f32, f32, f32, f32), radius: f32, color: Color) -> Result<()> {
-        if self.used.0 == self.rects.len() {
-            self.rects.push(Rounded::new(&self.comp.compositor, &self.rect_layer)?);
-        }
-        let r = &self.rects[self.used.0];
-        self.used.0 += 1;
-        r.set_color(&self.comp.compositor, color)?;
-        r.set_rect(x, y, w, h, radius)?;
-        r.visual.SetIsVisible(true)
+    fn style(size: f32, bold: bool, alpha: u8) -> Style {
+        Style(FONT, size, if bold { Weight::SemiBold } else { Weight::Regular }, alpha)
     }
 
-    /// Measures `text` (cached) without drawing it.
-    fn measure(&mut self, text: &str, size: f32, bold: bool, color: Color) -> Result<(f32, f32)> {
-        self.measure_in(FONT, text, size, bold, color)
+    // The page's drawing calls, in physical pixels.
+
+    fn rect(&mut self, (x, y, w, h): Area, radius: f32, fill: impl Into<Fill>) -> Result<()> {
+        self.body.rect(x, y, w, h, radius, fill)
     }
 
-    fn measure_in(
-        &mut self,
-        font: &'static str,
-        text: &str,
-        size: f32,
-        bold: bool,
-        color: Color,
-    ) -> Result<(f32, f32)> {
-        let key = format!("{font}|{size}|{bold}|{}{}{}{}|{text}", color.A, color.R, color.G, color.B);
-        if !self.texts.contains_key(&key) {
-            let style = TextStyle {
-                font,
-                size: size * self.scale,
-                weight: if bold { Weight::SemiBold } else { Weight::Regular },
-                color,
-                max_width: 600.0 * self.scale,
-            };
-            let img = self.comp.graphics.text(text, &style)?;
-            self.texts.insert(key.clone(), (img.brush, img.width, img.height));
-        }
-        let (_, w, h) = &self.texts[&key];
-        Ok((*w, *h))
+    fn measure(&mut self, text: &str, size: f32, bold: bool, alpha: u8) -> Result<(f32, f32)> {
+        self.measure_in(FONT, text, size, bold, alpha)
     }
 
-    fn text(&mut self, text: &str, size: f32, bold: bool, color: Color, x: f32, y: f32) -> Result<(f32, f32)> {
-        self.text_in(FONT, text, size, bold, color, x, y)
+    fn measure_in(&mut self, font: &'static str, text: &str, size: f32, bold: bool, alpha: u8) -> Result<(f32, f32)> {
+        let Style(_, size, weight, alpha) = Self::style(size, bold, alpha);
+        self.body.measure(text, Style(font, size, weight, alpha), 640.0 * self.scale)
+    }
+
+    fn text(&mut self, text: &str, size: f32, bold: bool, alpha: u8, x: f32, y: f32) -> Result<(f32, f32)> {
+        self.text_in(FONT, text, size, bold, alpha, x, y)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -368,280 +421,578 @@ impl SettingsWindow {
         text: &str,
         size: f32,
         bold: bool,
-        color: Color,
+        alpha: u8,
         x: f32,
         y: f32,
     ) -> Result<(f32, f32)> {
-        let (w, h) = self.measure_in(font, text, size, bold, color)?;
-        let key = format!("{font}|{size}|{bold}|{}{}{}{}|{text}", color.A, color.R, color.G, color.B);
-        let brush = self.texts[&key].0.clone();
-        if self.used.1 == self.sprites.len() {
-            let v = self.comp.compositor.CreateSpriteVisual()?;
-            self.text_layer.Children()?.InsertAtTop(&v)?;
-            self.sprites.push(v);
-        }
-        let sprite = self.sprites[self.used.1].clone();
-        self.used.1 += 1;
-        sprite.SetBrush(&brush)?;
-        sprite.SetSize(Vector2 { x: w, y: h })?;
-        sprite.SetOffset(Vector3 { x: x.round(), y: y.round(), z: 0.0 })?;
-        sprite.SetIsVisible(true)?;
-        Ok((w, h))
+        let Style(_, size, weight, alpha) = Self::style(size, bold, alpha);
+        self.body.text(text, Style(font, size, weight, alpha), 640.0 * self.scale, x, y)
     }
 
-    fn render(&mut self) {
-        if let Err(e) = self.try_render() {
-            log::warn!("settings render: {e}");
-        }
+    /// Text in the middle of an area.
+    fn text_mid(&mut self, text: &str, size: f32, bold: bool, alpha: u8, (x, y, w, h): Area) -> Result<()> {
+        let (tw, th) = self.measure(text, size, bold, alpha)?;
+        self.text(text, size, bold, alpha, x + (w - tw) / 2.0, y + (h - th) / 2.0)?;
+        Ok(())
     }
 
-    fn try_render(&mut self) -> Result<()> {
+    /// Sidebar, header and scrollbar.
+    fn render_chrome(&mut self) -> Result<()> {
         let s = self.scale;
         let (w, h) = self.size();
         let (w, h) = (w as f32, h as f32);
         let lang = self.lang;
-        let white = crate::theme::ink;
-        let accent = crate::theme::accent;
-        self.used = (0, 0);
-        self.hits.clear();
+        let ink = crate::theme::ink;
+        let wide = 640.0 * s;
+        self.chrome_hits.clear();
+        let c = &mut self.chrome;
+        c.begin();
 
-        // Sidebar.
-        let pad = PAD * s;
-        self.text("Lunar", 18.0, true, white(245), pad, 18.0 * s)?;
-        let label = |words: &Words| words.get(lang);
-        // The longest section name must fit the sidebar in any font: Windows
-        // 10 has no Segoe UI Variable, and plain Segoe UI is wider.
-        let room = (SIDE - 20.0 - 2.0 * 12.0) * s;
+        // Name and search box.
+        c.text("Lunar", Self::style(18.0, true, 245), wide, 20.0 * s, 16.0 * s)?;
+        let find = (12.0 * s, 54.0 * s, (SIDE - 24.0) * s, 34.0 * s);
+        c.rect(find.0, find.1, find.2, find.3, 9.0 * s, ink(if self.query.is_empty() { 14 } else { 26 }))?;
+        let icon = |size: f32, alpha: u8| Style(ICONS, size, Weight::Regular, alpha);
+        let (_, gh) = c.measure(GLYPH_SEARCH, icon(12.0, 170), wide)?;
+        c.text(GLYPH_SEARCH, icon(12.0, 170), wide, find.0 + 10.0 * s, find.1 + (find.3 - gh) / 2.0)?;
+        let (shown, alpha) = match (self.query.is_empty(), lang) {
+            (false, _) => (format!("{}|", self.query), 245),
+            (true, Lang::En) => ("Type to search".to_string(), 130),
+            (true, Lang::PtBr) => ("Digite para buscar".to_string(), 130),
+        };
+        let st = Self::style(13.0, false, alpha);
+        let room = find.2 - 60.0 * s;
+        let (_, th) = c.measure(&shown, st, room)?;
+        c.text(&shown, st, room, find.0 + 32.0 * s, find.1 + (find.3 - th) / 2.0)?;
+        if !self.query.is_empty() {
+            let clear = (find.0 + find.2 - 28.0 * s, find.1 + 4.0 * s, 26.0 * s, 26.0 * s);
+            let (gw, gh) = c.measure(GLYPH_CLOSE, icon(8.5, 200), wide)?;
+            c.text(GLYPH_CLOSE, icon(8.5, 200), wide, clear.0 + (clear.2 - gw) / 2.0, clear.1 + (clear.3 - gh) / 2.0)?;
+            self.chrome_hits.push((clear, Hit::ClearSearch));
+        }
+
+        // Sections. The longest name must fit the sidebar in any font:
+        // Windows 10 has no Segoe UI Variable, and plain Segoe UI is wider.
+        let room = (SIDE - 24.0 - 44.0 - 8.0) * s;
         let mut widest = 0.0f32;
         for section in SECTIONS {
-            widest = widest.max(self.measure(label(&section.title), 13.5, true, white(235))?.0);
+            widest = widest.max(c.measure(section.title.get(lang), Self::style(13.5, true, 235), wide)?.0);
         }
         let size = if widest > room { (13.5 * room / widest).max(11.0) } else { 13.5 };
         for (i, section) in SECTIONS.iter().enumerate() {
-            let y = HEADER_H * s + i as f32 * SECTION_H * s;
-            let r = (10.0 * s, y, (SIDE - 20.0) * s, (SECTION_H - 4.0) * s);
-            if i == self.section {
-                self.rect(r, 8.0 * s, accent(70))?;
+            let on = i == self.section && self.query.is_empty();
+            let r = (12.0 * s, (SECTION_TOP + i as f32 * SECTION_H) * s, (SIDE - 24.0) * s, (SECTION_H - 4.0) * s);
+            if on {
+                let fill = match crate::theme::style() {
+                    ThemeLook::Classic => crate::theme::accent(80).into(),
+                    _ => crate::theme::row(34),
+                };
+                c.rect(r.0, r.1, r.2, r.3, 9.0 * s, fill)?;
             }
-            let (_, th) = self.measure(label(&section.title), size, i == self.section, white(235))?;
-            self.text(label(&section.title), size, i == self.section, white(235), 22.0 * s, y + (r.3 - th) / 2.0)?;
-            self.hits.push((r, Hit::Section(i)));
+            let glyph = section.icon.to_string();
+            let gs = icon(15.0, if on { 250 } else { 185 });
+            let (gw, gh) = c.measure(&glyph, gs, wide)?;
+            c.text(&glyph, gs, wide, r.0 + 20.0 * s - gw / 2.0, r.1 + (r.3 - gh) / 2.0)?;
+            let st = Self::style(size, on, if on { 250 } else { 215 });
+            let (_, th) = c.measure(section.title.get(lang), st, wide)?;
+            c.text(section.title.get(lang), st, wide, r.0 + 40.0 * s, r.1 + (r.3 - th) / 2.0)?;
+            self.chrome_hits.push((r, Hit::Section(i)));
         }
-        self.rect((SIDE * s, 16.0 * s, 1.0 * s, h - 32.0 * s), 0.0, white(22))?;
+
+        // Everything else lives in the file.
+        let links = match lang {
+            Lang::En => [(GLYPH_FILE, "More, in config.toml"), (GLYPH_REPORT, "Diagnostics report")],
+            Lang::PtBr => [(GLYPH_FILE, "Mais, no config.toml"), (GLYPH_REPORT, "Relatório de diagnóstico")],
+        };
+        let base = h - 12.0 * s - 2.0 * 30.0 * s;
+        if base > (SECTION_TOP + SECTIONS.len() as f32 * SECTION_H) * s {
+            for (n, ((glyph, text), hit)) in links.into_iter().zip([Hit::OpenFile, Hit::Diagnostics]).enumerate() {
+                let r = (12.0 * s, base + n as f32 * 30.0 * s, (SIDE - 24.0) * s, 28.0 * s);
+                let (gw, gh) = c.measure(glyph, icon(12.0, 160), wide)?;
+                c.text(glyph, icon(12.0, 160), wide, r.0 + 20.0 * s - gw / 2.0, r.1 + (r.3 - gh) / 2.0)?;
+                let st = Self::style(12.0, false, 185);
+                let (_, th) = c.measure(text, st, r.2 - 44.0 * s)?;
+                c.text(text, st, r.2 - 44.0 * s, r.0 + 40.0 * s, r.1 + (r.3 - th) / 2.0)?;
+                self.chrome_hits.push((r, hit));
+            }
+        }
+        c.rect(SIDE * s, 0.0, 1.0_f32.max(s.floor()), h, 0.0, ink(18))?;
 
         // Header.
-        let x0 = (SIDE + 24.0) * s;
-        let x1 = w - 24.0 * s;
-        let section = &SECTIONS[self.section];
-        self.text(label(&section.title), 20.0, true, white(245), x0, 16.0 * s)?;
-        self.text(label(&section.intro), 12.5, false, white(150), x0, 50.0 * s)?;
-        let close = (w - 44.0 * s, 14.0 * s, 28.0 * s, 28.0 * s);
-        self.rect(close, 8.0 * s, white(18))?;
-        let (cw, ch) = self.measure("✕", 13.0, false, white(220))?;
-        self.text("✕", 13.0, false, white(220), close.0 + (close.2 - cw) / 2.0, close.1 + (close.3 - ch) / 2.0)?;
-        self.hits.push((close, Hit::Close));
-
-        // Rows.
-        let snapshot = settings::snapshot(&self.cfg);
-        let first = self.first_row.min(self.last_first_row());
-        let area = self.rows_area() * s;
-        let top = (HEADER_H + INTRO_H) * s;
-        let heights = self.heights();
-        let total: f32 = heights.iter().sum::<f32>() * s;
-        if total > area {
-            // A thin scrollbar on the right edge.
-            let before: f32 = heights[..first].iter().sum::<f32>() * s;
-            let thumb = (area * area / total).max(24.0 * s);
-            let at = top + (area - thumb) * before / (total - area).max(1.0);
-            self.rect((w - 8.0 * s, top, 3.0 * s, area), 1.5 * s, white(14))?;
-            self.rect((w - 8.0 * s, at.min(top + area - thumb), 3.0 * s, thumb), 1.5 * s, white(90))?;
-        }
-        self.row_rects.clear();
-        let mut y = top;
-        for (i, row) in section.rows.iter().enumerate().skip(first) {
-            let rh = heights[i] * s;
-            if y + rh > top + area + 0.5 {
-                break;
+        let x0 = (SIDE + MARGIN) * s;
+        let (title, intro) = if self.query.is_empty() {
+            let section = &SECTIONS[self.section];
+            (section.title.get(lang).to_string(), section.intro.get(lang).to_string())
+        } else {
+            let n = self.rows.len();
+            match lang {
+                Lang::En => (format!("Search: {}", self.query), format!("{n} options found in every section.")),
+                Lang::PtBr => (format!("Busca: {}", self.query), format!("{n} opções encontradas em todas as seções.")),
             }
-            let row_y = y;
-            y += rh;
-            let band = (x0 - 10.0 * s, row_y + 2.0 * s, x1 - x0 + 20.0 * s, rh - 4.0 * s);
-            match row.control {
-                Control::Heading => {
-                    // A short accent bar before a light title reads well on
-                    // any glass.
-                    let (_, th) = self.measure(label(&row.label), 12.5, true, white(205))?;
-                    let ty = row_y + rh - th - 8.0 * s;
-                    self.rect((x0, ty + th * 0.2, 3.0 * s, th * 0.6), 1.5 * s, accent(255))?;
-                    self.text(label(&row.label), 12.5, true, white(205), x0 + 10.0 * s, ty)?;
-                    continue;
-                }
-                Control::BarPreview => {
-                    self.bar_preview(x0, x1, row_y, label(&row.label))?;
-                    continue;
-                }
-                _ => {}
-            }
-            // The row just changed glows for a moment; the one under the
-            // mouse is lit.
-            if self.saved.as_deref() == Some(row.key) {
-                self.rect(band, 8.0 * s, accent(40))?;
-            } else if self.hover == Some(i) {
-                self.rect(band, 8.0 * s, white(10))?;
-            }
-            self.row_rects.push((band, i));
-            let next_is_row = section.rows.get(i + 1).is_some_and(|r| r.control.has_value());
-            if next_is_row {
-                self.rect((x0, row_y + rh - 1.0, x1 - x0, 1.0), 0.0, white(12))?;
-            }
-            // The label (and its explanation) sits in the middle of the row,
-            // or at its top for a bar part, whose items take a line below.
-            let (_, lh) = self.measure(label(&row.label), 14.0, false, white(230))?;
-            let block = lh + if row.hint.is_some() { HINT_H * s } else { 0.0 };
-            let ly = if matches!(row.control, Control::Order) { row_y + 8.0 * s } else { row_y + (rh - block) / 2.0 };
-            self.text(label(&row.label), 14.0, false, white(230), x0, ly)?;
-            if let Some(hint) = row.hint {
-                self.text(label(&hint), 12.0, false, white(140), x0, ly + lh + 1.0 * s)?;
-            }
-            let value = snapshot.as_ref().and_then(|v| settings::lookup(v, row.key)).cloned();
-            let y = row_y;
-            match row.control {
-                Control::Heading | Control::BarPreview => {}
-                Control::Toggle => {
-                    let on = value.and_then(|v| v.as_bool()).unwrap_or(false);
-                    let (tw, th) = (40.0 * s, 22.0 * s);
-                    let r = (x1 - tw, y + (rh - th) / 2.0, tw, th);
-                    self.rect(r, th / 2.0, if on { accent(235) } else { white(40) })?;
-                    let k = 16.0 * s;
-                    let kx = if on { r.0 + tw - k - 3.0 * s } else { r.0 + 3.0 * s };
-                    self.rect((kx, r.1 + (th - k) / 2.0, k, k), k / 2.0, argb(245, 255, 255, 255))?;
-                    self.hits.push((r, Hit::Toggle(i)));
-                }
-                Control::Choice(options) => {
-                    let current = value.as_ref().and_then(|v| v.as_str()).unwrap_or_default().to_string();
-                    // Shrink the segments until they fit beside the label.
-                    let (lw, _) = self.measure(label(&row.label), 14.0, false, white(230))?;
-                    let room = x1 - (x0 + lw + 16.0 * s);
-                    let (mut size, mut inner) = (12.5, 20.0 * s);
-                    let widths = loop {
-                        let mut widths = Vec::with_capacity(options.len());
-                        for (_, words) in options {
-                            widths.push(self.measure(label(words), size, false, white(230))?.0 + inner);
-                        }
-                        if widths.iter().sum::<f32>() <= room || size <= 10.0 {
-                            break widths;
-                        }
-                        size -= 0.5;
-                        inner = (inner - 2.0 * s).max(10.0 * s);
-                    };
-                    let total: f32 = widths.iter().sum();
-                    let sh = 26.0 * s;
-                    let top = y + (rh - sh) / 2.0;
-                    let mut x = x1 - total;
-                    self.rect((x - 2.0 * s, top, total + 4.0 * s, sh), 8.0 * s, white(18))?;
-                    for (k, ((value, words), sw)) in options.iter().zip(widths).enumerate() {
-                        let picked = value.eq_ignore_ascii_case(&current);
-                        let seg = (x, top + 2.0 * s, sw, sh - 4.0 * s);
-                        if picked {
-                            self.rect(seg, 6.0 * s, accent(200))?;
-                        }
-                        let (tw, th) = self.measure(label(words), size, picked, white(235))?;
-                        self.text(
-                            label(words),
-                            size,
-                            picked,
-                            white(235),
-                            x + (sw - tw) / 2.0,
-                            seg.1 + (seg.3 - th) / 2.0,
-                        )?;
-                        self.hits.push((seg, Hit::Choice(i, k)));
-                        x += sw;
-                    }
-                }
-                Control::Order => {
-                    // The items take lines of their own under the label,
-                    // the whole width of the row, so they never cover it.
-                    let items = self.bar_part(row.key);
-                    let names: Vec<&str> = items.iter().map(|i| label(&settings::bar_item_label(*i))).collect();
-                    let (chips, plus) = self.chip_layout(&names, x1 - x0)?;
-                    let lines = plus.1 + 1;
-                    let ch = CHIP_H * s;
-                    let top = y + rh - lines as f32 * CHIP_LINE * s - 4.0 * s;
-                    for (k, (name, (cx, line, cw))) in names.iter().zip(chips).enumerate() {
-                        let chip = (x0 + cx, top + line as f32 * CHIP_LINE * s, cw, ch);
-                        self.rect(chip, 7.0 * s, white(26))?;
-                        let (tw, th) = self.measure(name, CHIP_TEXT, false, white(235))?;
-                        self.text(
-                            name,
-                            CHIP_TEXT,
-                            false,
-                            white(235),
-                            chip.0 + (cw - tw) / 2.0,
-                            chip.1 + (ch - th) / 2.0,
-                        )?;
-                        self.hits.push((chip, Hit::Chip(i, k)));
-                    }
-                    let add = (x0 + plus.0, top + plus.1 as f32 * CHIP_LINE * s, CHIP_H * s, ch);
-                    self.rect(add, 7.0 * s, accent(150))?;
-                    let (pw, ph) = self.measure("+", 15.0, true, white(245))?;
-                    self.text("+", 15.0, true, white(245), add.0 + (add.2 - pw) / 2.0, add.1 + (ch - ph) / 2.0)?;
-                    self.hits.push((add, Hit::Add(i)));
-                    if names.is_empty() {
-                        let empty = match lang {
-                            Lang::En => "Empty. Use + to add an item.",
-                            Lang::PtBr => "Vazio. Use + para adicionar um item.",
-                        };
-                        let (_, eh) = self.measure(empty, 12.5, false, white(130))?;
-                        self.text(empty, 12.5, false, white(130), add.0 + add.2 + 10.0 * s, add.1 + (ch - eh) / 2.0)?;
-                    }
-                }
-                Control::Number { .. } => {
-                    let text = value.as_ref().map(settings::format_number).unwrap_or_default();
-                    let b = 26.0 * s;
-                    let top = y + (rh - b) / 2.0;
-                    let minus = (x1 - b * 2.0 - 56.0 * s, top, b, b);
-                    let plus = (x1 - b, top, b, b);
-                    for (r, glyph, up) in [(minus, "−", false), (plus, "+", true)] {
-                        self.rect(r, 6.0 * s, white(26))?;
-                        let (gw, gh) = self.measure(glyph, 15.0, true, white(230))?;
-                        self.text(glyph, 15.0, true, white(230), r.0 + (b - gw) / 2.0, r.1 + (b - gh) / 2.0)?;
-                        self.hits.push((r, Hit::Step(i, up)));
-                    }
-                    let (vw, vh) = self.measure(&text, 13.5, true, white(240))?;
-                    let mid = minus.0 + b + (56.0 * s - vw) / 2.0;
-                    self.text(&text, 13.5, true, white(240), mid, top + (b - vh) / 2.0)?;
-                }
-            }
-        }
-
-        // Footer: everything else lives in the file.
-        let more = match lang {
-            Lang::En => "More options in config.toml…",
-            Lang::PtBr => "Mais opções no config.toml…",
         };
-        let (mw, mh) = self.measure(more, 13.0, true, white(215))?;
-        let fy = h - (FOOTER_H - 10.0) * s;
-        self.text(more, 13.0, true, white(215), x0, fy)?;
-        self.hits.push(((x0, fy, mw, mh), Hit::OpenFile));
-        let report = match lang {
-            Lang::En => "Diagnostics report…",
-            Lang::PtBr => "Relatório de diagnóstico…",
-        };
-        let (rw, rh) = self.measure(report, 13.0, false, white(190))?;
-        let rx = x0 + mw + 28.0 * s;
-        self.text(report, 13.0, false, white(190), rx, fy)?;
-        self.hits.push(((rx, fy, rw, rh), Hit::Diagnostics));
+        c.text(&title, Self::style(21.0, true, 250), 420.0 * s, x0, 14.0 * s)?;
+        c.text(&intro, Self::style(12.5, false, 155), w - x0 - 60.0 * s, x0, 47.0 * s)?;
+        let close = (w - 44.0 * s, 14.0 * s, 30.0 * s, 30.0 * s);
+        let (gw, gh) = c.measure(GLYPH_CLOSE, icon(11.0, 225), wide)?;
+        c.text(GLYPH_CLOSE, icon(11.0, 225), wide, close.0 + (close.2 - gw) / 2.0, close.1 + (close.3 - gh) / 2.0)?;
+        self.chrome_hits.push((close, Hit::Close));
         if self.saved.is_some() {
             let note = match lang {
                 Lang::En => "✓ Saved and applied",
                 Lang::PtBr => "✓ Salvo e já aplicado",
             };
-            let (nw, nh) = self.measure(note, 12.5, true, white(245))?;
-            let pill = (x1 - nw - 20.0 * s, fy - 5.0 * s, nw + 20.0 * s, nh + 10.0 * s);
-            self.rect(pill, pill.3 / 2.0, accent(200))?;
-            self.text(note, 12.5, true, white(245), pill.0 + 10.0 * s, fy)?;
+            let st = Self::style(12.0, true, 250);
+            let (nw, nh) = c.measure(note, st, wide)?;
+            let (pw, ph) = (nw + 22.0 * s, nh + 10.0 * s);
+            let px = close.0 - 12.0 * s - pw;
+            c.rect(px, 16.0 * s, pw, ph, ph / 2.0, crate::theme::active(210))?;
+            let _on = crate::theme::over_accent(true);
+            c.text(note, st, wide, px + 11.0 * s, 16.0 * s + 5.0 * s)?;
         }
-        self.end()
+
+        // A thin scrollbar on the right edge.
+        let (top, area) = (HEADER_H * s, self.view_h());
+        if self.page_h > area + 1.0 {
+            let c = &mut self.chrome;
+            let thumb = (area * area / self.page_h).max(28.0 * s);
+            let at = top + (area - thumb) * self.scroll / (self.page_h - area);
+            c.rect(w - 9.0 * s, at, 3.0 * s, thumb, 1.5 * s, ink(90))?;
+        }
+        self.chrome.end()
+    }
+
+    /// The rows to show: the section's, or what the search found.
+    fn items(&self) -> Vec<Item> {
+        let title = |at: At| Item::Title(row_of(at).label.get(self.lang));
+        if self.query.trim().is_empty() {
+            let i = self.section;
+            return (0..SECTIONS[i].rows.len())
+                .map(
+                    |k| {
+                        if matches!(row_of((i, k)).control, Control::Heading) {
+                            title((i, k))
+                        } else {
+                            Item::Row((i, k))
+                        }
+                    },
+                )
+                .collect();
+        }
+        let mut out = Vec::new();
+        let mut last = None;
+        for at in settings::search(&self.query) {
+            if last != Some(at.0) {
+                last = Some(at.0);
+                out.push(Item::Title(SECTIONS[at.0].title.get(self.lang)));
+            }
+            out.push(Item::Row(at));
+        }
+        out
+    }
+
+    fn render_page(&mut self) -> Result<()> {
+        let s = self.scale;
+        let (w, _) = self.size();
+        let view_w = w as f32 - SIDE * s;
+        let view_h = self.view_h();
+        self.view.SetOffset(Vector3 { x: SIDE * s, y: HEADER_H * s, z: 0.0 })?;
+        self.view.SetSize(Vector2 { x: view_w, y: view_h })?;
+        self.page.SetSize(Vector2 { x: view_w, y: view_h })?;
+        self.page_hits.clear();
+        self.rows.clear();
+        self.body.begin();
+        let snapshot = settings::snapshot(&self.cfg);
+        let defaults = settings::snapshot(&Config::default());
+        let (left, right) = (MARGIN * s, view_w - MARGIN * s);
+        let (x0, x1) = (left + INSET * s, right - INSET * s);
+
+        // Each run of rows sits on a card, under its title.
+        let items = self.items();
+        let mut y = 4.0 * s;
+        let mut i = 0;
+        while i < items.len() {
+            if let Item::Title(title) = items[i] {
+                y += if i > 0 { 8.0 * s } else { 0.0 };
+                let (_, th) = self.measure(title, 13.0, true, 225)?;
+                self.text(title, 13.0, true, 225, left + 2.0 * s, y + HEADING_H * s - th - 9.0 * s)?;
+                y += HEADING_H * s;
+                i += 1;
+                continue;
+            }
+            let end = items[i..].iter().position(|t| matches!(t, Item::Title(_))).map_or(items.len(), |n| i + n);
+            let mut heights = Vec::with_capacity(end - i);
+            for item in &items[i..end] {
+                let Item::Row(at) = item else { continue };
+                heights.push((*at, self.row_height(*at, x1 - x0, snapshot.as_ref())?));
+            }
+            let total: f32 = heights.iter().map(|(_, h)| h).sum();
+            self.rect((left, y, right - left, total), 12.0 * s, crate::theme::ink(11))?;
+            for (n, (at, h)) in heights.iter().enumerate() {
+                if n > 0 {
+                    self.rect((x0, y, x1 - x0, 1.0_f32.max(s.floor())), 0.0, crate::theme::ink(14))?;
+                }
+                self.row(*at, (x0, y, x1 - x0, *h), snapshot.as_ref(), defaults.as_ref())?;
+                y += h;
+            }
+            i = end;
+        }
+        if items.is_empty() {
+            let text = match self.lang {
+                Lang::En => "Nothing found. Try another word.",
+                Lang::PtBr => "Nada encontrado. Tente outra palavra.",
+            };
+            self.text(text, 14.0, false, 170, left + 2.0 * s, y + 12.0 * s)?;
+        }
+        self.page_h = y + 14.0 * s;
+        self.body.end()
+    }
+
+    /// The line under a row's label: what to change first when the option
+    /// has no effect, else its explanation.
+    fn hint_of(&self, row: &Row, snapshot: Option<&Value>) -> Option<(String, bool)> {
+        let missing = snapshot.and_then(|root| settings::missing(row, root, self.lang));
+        missing.map(|m| (m, true)).or_else(|| row.hint.map(|h| (h.get(self.lang).to_string(), false)))
+    }
+
+    /// Small drawings that fit at the right of the label.
+    fn beside_label(options: usize) -> bool {
+        options <= 3
+    }
+
+    /// The size of each option's picture when `n` share a line `w` wide.
+    fn tile_size(&self, show: Show, n: usize, w: f32) -> (f32, f32) {
+        let s = self.scale;
+        let gap = TILE_GAP * s;
+        let each = (w - gap * (n as f32 - 1.0)) / n as f32;
+        let each = if show == Show::Gallery { each } else { each.min(TILE_W * s) };
+        (each.floor(), (each * 0.6).round())
+    }
+
+    /// Height of a row whose content is `w` wide (physical pixels).
+    fn row_height(&mut self, at: At, w: f32, snapshot: Option<&Value>) -> Result<f32> {
+        let s = self.scale;
+        let row = row_of(at);
+        let hint = if self.hint_of(row, snapshot).is_some() { HINT_H * s } else { 0.0 };
+        let label = LABEL_H * s + hint;
+        Ok(match (row.control, row.show) {
+            (Control::Heading, _) => HEADING_H * s,
+            (Control::BarPreview, _) => PREVIEW_H * s,
+            (Control::Order, _) => {
+                let names = self.item_names(row.key);
+                let names: Vec<&str> = names.iter().map(|n| n.as_str()).collect();
+                let (_, plus) = self.chip_layout(&names, w)?;
+                label + 6.0 * s + (plus.1 + 1) as f32 * CHIP_LINE * s + 6.0 * s
+            }
+            (Control::Choice(options), show @ (Show::Pictures | Show::Gallery)) => {
+                let (_, th) = self.tile_size(show, options.len(), w);
+                let tiles = th + TILE_NAME_H * s;
+                if show == Show::Pictures && Self::beside_label(options.len()) {
+                    tiles + 24.0 * s
+                } else {
+                    label + 6.0 * s + tiles + 14.0 * s
+                }
+            }
+            (Control::Choice(_), Show::Swatches) => label + 6.0 * s + SWATCH_H * s + 8.0 * s,
+            _ => ROW_H * s + if hint > 0.0 { hint - 3.0 * s } else { 0.0 },
+        })
+    }
+
+    /// Draws a row in `area` (without the card's inset).
+    fn row(&mut self, at: At, area: Area, snapshot: Option<&Value>, defaults: Option<&Value>) -> Result<()> {
+        let s = self.scale;
+        let (x0, y, w, h) = area;
+        let x1 = x0 + w;
+        let row = row_of(at);
+        let label = row.label.get(self.lang);
+        if matches!(row.control, Control::BarPreview) {
+            return self.bar_preview(x0, x1, y, label);
+        }
+        let band = (x0 - (INSET - 5.0) * s, y + 3.0 * s, w + 2.0 * (INSET - 5.0) * s, h - 6.0 * s);
+        self.rows.push(band);
+        // The row just changed glows for a moment.
+        if self.saved.as_deref() == Some(row.key) {
+            self.rect(band, 9.0 * s, crate::theme::accent(40))?;
+        }
+        let hint = self.hint_of(row, snapshot);
+        let moot = hint.as_ref().is_some_and(|(_, m)| *m);
+        let fade = if moot { 0.42 } else { 1.0 };
+
+        // The label: in the middle of a short row, at the top of one whose
+        // options go under it.
+        let below = match (row.control, row.show) {
+            (Control::Order, _) => true,
+            (Control::Choice(o), Show::Pictures) => !Self::beside_label(o.len()),
+            (Control::Choice(_), Show::Gallery | Show::Swatches) => true,
+            _ => false,
+        };
+        let (lw, lh) = self.measure(label, 14.0, false, 238)?;
+        let block = lh + if hint.is_some() { HINT_H * s } else { 0.0 };
+        let ly = if below { y + 12.0 * s } else { y + (h - block) / 2.0 };
+        self.body.fade = fade;
+        self.text(label, 14.0, false, 238, x0, ly)?;
+        if let Some((text, _)) = &hint {
+            // What to change stays easy to read.
+            self.body.fade = if moot { 0.85 } else { 1.0 };
+            self.text(text, 12.0, false, 150, x0, ly + lh + 1.0 * s)?;
+            self.body.fade = fade;
+        }
+        let value = match &self.drag {
+            Some(d) if d.at == at => Some(d.value.clone()),
+            _ => snapshot.and_then(|v| settings::lookup(v, row.key)).cloned(),
+        };
+        // Changed from the default: an arrow puts it back.
+        let mut undo = None;
+        if value.as_ref() != defaults.and_then(|v| settings::lookup(v, row.key)) {
+            let b = 22.0 * s;
+            let r = (x0 + lw + 6.0 * s, ly + (lh - b) / 2.0, b, b);
+            let (gw, gh) = self.measure_in(ICONS, GLYPH_UNDO, 10.5, false, 130)?;
+            self.text_in(ICONS, GLYPH_UNDO, 10.5, false, 130, r.0 + (b - gw) / 2.0, r.1 + (b - gh) / 2.0)?;
+            undo = Some((r, Hit::Reset(at)));
+        }
+        let under = (x0, ly + block + 10.0 * s, w, y + h - (ly + block + 10.0 * s));
+        match row.control {
+            Control::Heading | Control::BarPreview => {}
+            Control::Toggle => {
+                let on = value.and_then(|v| v.as_bool()).unwrap_or(false);
+                let (tw, th) = (42.0 * s, 22.0 * s);
+                let r = (x1 - tw, y + (h - th) / 2.0, tw, th);
+                self.rect(r, th / 2.0, if on { crate::theme::active(235) } else { crate::theme::ink(44).into() })?;
+                let k = 16.0 * s;
+                let kx = if on { r.0 + tw - k - 3.0 * s } else { r.0 + 3.0 * s };
+                let dot = if on { crate::theme::knob() } else { argb(245, 255, 255, 255) };
+                self.rect((kx, r.1 + (th - k) / 2.0, k, k), k / 2.0, dot)?;
+                // The whole row turns it on or off.
+                self.page_hits.push((band, Hit::Toggle(at)));
+            }
+            Control::Choice(options) => {
+                let current = value.as_ref().and_then(|v| v.as_str()).unwrap_or_default().to_string();
+                match row.show {
+                    Show::Pictures | Show::Gallery => self.tiles(at, row, options, &current, area, below, under.1)?,
+                    Show::Swatches => self.swatches(at, row, options, &current, under)?,
+                    _ => self.segments(at, options, &current, (x0 + lw + 34.0 * s, y, x1, h))?,
+                }
+            }
+            Control::Order => self.order(at, row.key, under)?,
+            Control::Number { .. } => {
+                let Some(value) = value else { return Ok(()) };
+                self.number(at, row, &value, (x1, y, h))?;
+            }
+        }
+        // Over the row's own area.
+        self.page_hits.extend(undo);
+        self.body.fade = 1.0;
+        Ok(())
+    }
+
+    /// A choice's options as pictures with their names under them.
+    #[allow(clippy::too_many_arguments)]
+    fn tiles(
+        &mut self,
+        at: At,
+        row: &'static Row,
+        options: &'static [(&'static str, settings::Words)],
+        current: &str,
+        (x0, y, w, h): Area,
+        below: bool,
+        under: f32,
+    ) -> Result<()> {
+        let s = self.scale;
+        let (tw, th) = self.tile_size(row.show, options.len(), w);
+        let gap = TILE_GAP * s;
+        let total = options.len() as f32 * (tw + gap) - gap;
+        let (mut x, top) = if below { (x0, under) } else { (x0 + w - total, y + (h - th - TILE_NAME_H * s) / 2.0) };
+        let radius = if row.show == Show::Gallery { 9.0 } else { 7.0 } * s;
+        for (k, (value, words)) in options.iter().enumerate() {
+            let picked = value.eq_ignore_ascii_case(current);
+            let pic = (x, top, tw, th);
+            let edge = 3.0 * s;
+            if picked {
+                let frame = (x - edge, top - edge, tw + 2.0 * edge, th + 2.0 * edge);
+                self.rect(frame, radius + edge, crate::theme::active(255))?;
+            }
+            match art::picture(row.key, value) {
+                Some(file) => self.picture(value, file, pic, radius)?,
+                None => art::draw(&mut self.body, row.key, value, pic, s)?,
+            }
+            let name = words.get(self.lang);
+            let mut size = 12.0;
+            while size > 9.5 && self.measure(name, size, picked, 235)?.0 > tw + gap * 0.5 {
+                size -= 0.5;
+            }
+            let line = (x, top + th + 4.0 * s, tw, (TILE_NAME_H - 4.0) * s);
+            self.text_mid(name, size, picked, if picked { 250 } else { 190 }, line)?;
+            let hit = (x - edge, top - edge, tw + 2.0 * edge, th + TILE_NAME_H * s + edge);
+            self.page_hits.push((hit, Hit::Choice(at, k)));
+            x += tw + gap;
+        }
+        Ok(())
+    }
+
+    /// A JPEG shown in `area` with round corners, decoded once while the
+    /// window is open.
+    fn picture(&mut self, name: &'static str, file: &'static [u8], (x, y, w, h): Area, radius: f32) -> Result<()> {
+        let (pw, ph) = (w.round() as u32, h.round() as u32);
+        // Names repeat between settings ("eclipse"); the files do not.
+        let key = (name, file.len() as u32, pw << 16 | ph);
+        if !self.pictures.contains_key(&key) {
+            let Some(mut px) = shell_win::picture::cover(file, pw, ph) else { return Ok(()) };
+            lunar_core::plate::round_corners(&mut px, pw, ph, radius);
+            let brush = self.comp.graphics.image_brush_sized(pw, ph, &px, pw, ph)?;
+            self.pictures.insert(key, brush);
+        }
+        let brush = self.pictures[&key].clone();
+        self.body.image(&brush, x, y, w, h)
+    }
+
+    /// A choice's options as round color samples.
+    fn swatches(
+        &mut self,
+        at: At,
+        row: &'static Row,
+        options: &'static [(&'static str, settings::Words)],
+        current: &str,
+        (x0, y, w, _): Area,
+    ) -> Result<()> {
+        let s = self.scale;
+        let mut list: Vec<(&str, &str, Option<usize>)> =
+            options.iter().enumerate().map(|(k, (v, words))| (*v, words.get(self.lang), Some(k))).collect();
+        // A color typed in the file is not one of the samples.
+        if !options.iter().any(|(v, _)| v.eq_ignore_ascii_case(current)) {
+            list.push((current, if self.lang == Lang::En { "Yours" } else { "Sua cor" }, None));
+        }
+        let each = (w / list.len() as f32).min(92.0 * s);
+        let side = SWATCH * s;
+        for (n, (value, name, k)) in list.into_iter().enumerate() {
+            let picked = value.eq_ignore_ascii_case(current);
+            let x = x0 + n as f32 * each;
+            let dot = (x + (each - side) / 2.0, y + 2.0 * s, side, side);
+            if picked {
+                let ring = |c: &mut Canvas, by: f32, fill: Fill| {
+                    c.rect(dot.0 - by, dot.1 - by, side + 2.0 * by, side + 2.0 * by, side / 2.0 + by, fill)
+                };
+                ring(&mut self.body, 4.5 * s, crate::theme::ink(240).into())?;
+                let gap = if crate::theme::ink(255).R > 128 { argb(255, 22, 24, 29) } else { argb(255, 240, 242, 245) };
+                ring(&mut self.body, 2.5 * s, gap.into())?;
+            }
+            art::swatch(&mut self.body, row.key, value, dot)?;
+            let mut size = 11.5;
+            while size > 9.0 && self.measure(name, size, picked, 235)?.0 > each - 2.0 * s {
+                size -= 0.5;
+            }
+            let line = (x, dot.1 + side + 6.0 * s, each, 18.0 * s);
+            self.text_mid(name, size, picked, if picked { 250 } else { 180 }, line)?;
+            if let Some(k) = k {
+                self.page_hits.push(((x, y - 4.0 * s, each, SWATCH_H * s), Hit::Choice(at, k)));
+            }
+        }
+        Ok(())
+    }
+
+    /// A choice's options as words side by side, between `x0` and `x1`.
+    fn segments(
+        &mut self,
+        at: At,
+        options: &'static [(&'static str, settings::Words)],
+        current: &str,
+        (x0, y, x1, h): Area,
+    ) -> Result<()> {
+        let s = self.scale;
+        let lang = self.lang;
+        // Shrunk until they fit beside the label.
+        let (mut size, mut inner) = (12.5, 24.0 * s);
+        let widths = loop {
+            let mut widths = Vec::with_capacity(options.len());
+            for (_, words) in options {
+                widths.push(self.measure(words.get(lang), size, true, 235)?.0 + inner);
+            }
+            if widths.iter().sum::<f32>() <= x1 - x0 || size <= 10.0 {
+                break widths;
+            }
+            size -= 0.5;
+            inner = (inner - 2.0 * s).max(10.0 * s);
+        };
+        let total: f32 = widths.iter().sum();
+        let sh = 30.0 * s;
+        let top = y + (h - sh) / 2.0;
+        let mut x = x1 - total - 2.0 * s;
+        self.rect((x - 2.0 * s, top, total + 4.0 * s, sh), 9.0 * s, crate::theme::ink(18))?;
+        for (k, ((value, words), sw)) in options.iter().zip(widths).enumerate() {
+            let picked = value.eq_ignore_ascii_case(current);
+            let seg = (x, top + 2.0 * s, sw, sh - 4.0 * s);
+            if picked {
+                self.rect(seg, 7.0 * s, crate::theme::active(210))?;
+            }
+            let _on = crate::theme::over_accent(picked);
+            self.text_mid(words.get(lang), size, picked, if picked { 250 } else { 205 }, seg)?;
+            self.page_hits.push((seg, Hit::Choice(at, k)));
+            x += sw;
+        }
+        Ok(())
+    }
+
+    /// A number: − and + around a track, and the value at the right.
+    fn number(&mut self, at: At, row: &'static Row, value: &Value, (x1, y, h): (f32, f32, f32)) -> Result<()> {
+        let s = self.scale;
+        let mid = y + h / 2.0;
+        let text = settings::show_number(row.show, value, self.lang);
+        let value_w = 62.0 * s;
+        let (vw, vh) = self.measure(&text, 13.5, true, 245)?;
+        self.text(&text, 13.5, true, 245, x1 - vw, mid - vh / 2.0)?;
+        let b = 26.0 * s;
+        let plus = (x1 - value_w - b, mid - b / 2.0, b, b);
+        let track = (plus.0 - 14.0 * s - TRACK_W * s, plus.0 - 14.0 * s);
+        let minus = (track.0 - 14.0 * s - b, mid - b / 2.0, b, b);
+        for (r, glyph, up) in [(minus, "−", false), (plus, "+", true)] {
+            self.rect(r, 7.0 * s, crate::theme::ink(22))?;
+            self.text_mid(glyph, 15.0, true, 220, r)?;
+            self.page_hits.push((r, Hit::Step(at, up)));
+        }
+        let line = 5.0 * s;
+        let x = track.0 + (track.1 - track.0) * settings::fraction(&row.control, value) as f32;
+        self.rect((track.0, mid - line / 2.0, track.1 - track.0, line), line / 2.0, crate::theme::ink(40))?;
+        self.rect((track.0, mid - line / 2.0, (x - track.0).max(line), line), line / 2.0, crate::theme::accent(245))?;
+        let k = 16.0 * s;
+        self.rect((x - k / 2.0, mid - k / 2.0, k, k), k / 2.0, argb(255, 250, 250, 250))?;
+        let zone = (track.0 - k / 2.0, mid - 14.0 * s, track.1 - track.0 + k, 28.0 * s);
+        self.page_hits.push((zone, Hit::Slide(at)));
+        Ok(())
+    }
+
+    /// The names of the items in the top bar part `key`.
+    fn item_names(&self, key: &str) -> Vec<String> {
+        self.bar_part(key).iter().map(|i| settings::bar_item_label(*i).get(self.lang).to_string()).collect()
+    }
+
+    /// A part of the top bar: its items on lines of their own, the whole
+    /// width of the row, then the button that adds one.
+    fn order(&mut self, at: At, key: &str, (x0, y, w, _): Area) -> Result<()> {
+        let s = self.scale;
+        let names = self.item_names(key);
+        let names: Vec<&str> = names.iter().map(|n| n.as_str()).collect();
+        let (chips, plus) = self.chip_layout(&names, w)?;
+        let ch = CHIP_H * s;
+        for (k, (name, (cx, line, cw))) in names.iter().zip(chips).enumerate() {
+            let chip = (x0 + cx, y + line as f32 * CHIP_LINE * s, cw, ch);
+            self.rect(chip, 8.0 * s, crate::theme::ink(26))?;
+            self.text_mid(name, CHIP_TEXT, false, 235, chip)?;
+            self.page_hits.push((chip, Hit::Chip(at, k)));
+        }
+        let add = (x0 + plus.0, y + plus.1 as f32 * CHIP_LINE * s, ch, ch);
+        self.rect(add, 8.0 * s, crate::theme::active(190))?;
+        {
+            let _on = crate::theme::over_accent(true);
+            self.text_mid("+", 15.0, true, 250, add)?;
+        }
+        self.page_hits.push((add, Hit::Add(at)));
+        if names.is_empty() {
+            let empty = match self.lang {
+                Lang::En => "Empty. Use + to add an item.",
+                Lang::PtBr => "Vazio. Use + para adicionar um item.",
+            };
+            let (_, eh) = self.measure(empty, 12.5, false, 140)?;
+            self.text(empty, 12.5, false, 140, add.0 + add.2 + 10.0 * s, add.1 + (ch - eh) / 2.0)?;
+        }
+        Ok(())
     }
 
     /// Draws the top bar as its parts place the items: the left part,
@@ -650,11 +1001,13 @@ impl SettingsWindow {
     /// the real bar, so the whole bar fits the row.
     fn bar_preview(&mut self, x0: f32, x1: f32, y: f32, title: &str) -> Result<()> {
         let s = self.scale;
-        let white = crate::theme::ink;
-        self.text(title, 12.0, false, white(150), x0, y + 6.0 * s)?;
+        let ink = crate::theme::ink;
+        self.text(title, 12.0, false, 150, x0, y + 6.0 * s)?;
         let bar = (x0, y + 28.0 * s, x1 - x0, 34.0 * s);
-        self.rect(bar, 9.0 * s, argb(255, 10, 11, 14))?;
-        self.rect((bar.0 + 9.0 * s, bar.1, bar.2 - 18.0 * s, 1.0 * s), 0.0, white(28))?;
+        // The bar's own glass is dark or light with the theme.
+        let plate = if ink(255).R > 128 { argb(255, 10, 11, 14) } else { argb(255, 236, 238, 242) };
+        self.rect(bar, 9.0 * s, plate)?;
+        self.rect((bar.0 + 9.0 * s, bar.1, bar.2 - 18.0 * s, 1.0 * s), 0.0, ink(28))?;
         let island_w = 56.0 * s;
         let island = (bar.0 + (bar.2 - island_w) / 2.0, bar.1 + 7.0 * s, island_w, bar.3 - 14.0 * s);
         self.rect(island, island.3 / 2.0, argb(255, 0, 0, 0))?;
@@ -750,12 +1103,12 @@ impl SettingsWindow {
             BarItem::Clipboard => (Some("\u{E77F}"), None),
             BarItem::Clocks => (Some("\u{E774}"), Some(if pt { "Lisboa 20:54" } else { "London 20:54" })),
         };
-        let color = crate::theme::ink(225);
+        let alpha = 225;
         let mut w = 0.0;
         if let Some(g) = glyph {
-            let (gw, gh) = self.measure_in(ICONS, g, size, false, color)?;
+            let (gw, gh) = self.measure_in(ICONS, g, size, false, alpha)?;
             if draw {
-                self.text_in(ICONS, g, size, false, color, x, mid - gh / 2.0)?;
+                self.text_in(ICONS, g, size, false, alpha, x, mid - gh / 2.0)?;
             }
             w += gw;
         }
@@ -764,22 +1117,13 @@ impl SettingsWindow {
                 w += 4.0 * s;
             }
             let bold = item == BarItem::Clock;
-            let (tw, th) = self.measure_in(FONT, t, size, bold, color)?;
+            let (tw, th) = self.measure_in(FONT, t, size, bold, alpha)?;
             if draw {
-                self.text_in(FONT, t, size, bold, color, x + w, mid - th / 2.0)?;
+                self.text_in(FONT, t, size, bold, alpha, x + w, mid - th / 2.0)?;
             }
             w += tw;
         }
         Ok(w)
-    }
-
-    fn set_hover(&mut self, row: Option<usize>) {
-        if row != self.hover {
-            self.hover = row;
-            if self.visible {
-                self.render();
-            }
-        }
     }
 
     /// Where the chips of a bar part go in a row `room` wide (physical
@@ -792,7 +1136,7 @@ impl SettingsWindow {
         let mut out = Vec::with_capacity(names.len());
         let (mut x, mut line) = (0.0, 0);
         for name in names {
-            let w = self.measure(name, CHIP_TEXT, false, crate::theme::ink(235))?.0 + inner;
+            let w = self.measure(name, CHIP_TEXT, false, 235)?.0 + inner;
             if x > 0.0 && x + w > room {
                 (x, line) = (0.0, line + 1);
             }
@@ -803,28 +1147,6 @@ impl SettingsWindow {
             (x, line) = (0.0, line + 1);
         }
         Ok((out, (x, line)))
-    }
-
-    /// Heights (logical pixels) of the current section's rows; a bar part
-    /// grows by a line for each extra line of items.
-    fn heights(&mut self) -> Vec<f32> {
-        let s = self.scale;
-        let room = (WIDTH - SIDE - 48.0) * s;
-        let rows = SECTIONS[self.section].rows;
-        rows.iter()
-            .map(|row| {
-                let mut h = row_h(row);
-                if matches!(row.control, Control::Order) {
-                    let items = self.bar_part(row.key);
-                    let lang = self.lang;
-                    let names: Vec<&str> = items.iter().map(|i| settings::bar_item_label(*i).get(lang)).collect();
-                    if let Ok((_, plus)) = self.chip_layout(&names, room) {
-                        h += plus.1 as f32 * CHIP_LINE;
-                    }
-                }
-                h
-            })
-            .collect()
     }
 
     // ------------------------------------------------------------- input
@@ -940,24 +1262,93 @@ impl SettingsWindow {
         }
     }
 
-    fn on_click(&mut self, x: f32, y: f32) {
-        let Some(hit) = self
-            .hits
-            .iter()
-            .find(|((hx, hy, hw, hh), _)| x >= *hx && x <= hx + hw && y >= *hy && y <= hy + hh)
-            .map(|(_, h)| *h)
-        else {
-            return;
-        };
-        let rows = SECTIONS[self.section].rows;
-        match hit {
-            Hit::Section(i) => {
-                self.section = i;
-                self.first_row = 0;
+    /// What is at a point of the window, and its area there. Later hits are
+    /// drawn over earlier ones.
+    fn hit_at(&self, x: f32, y: f32) -> Option<(Area, Hit)> {
+        let s = self.scale;
+        let (px, py) = (x - SIDE * s, y - HEADER_H * s);
+        if px > 0.0 && py > 0.0 && py < self.view_h() {
+            return self.page_hits.iter().rev().find(|(a, _)| inside(*a, px, py + self.scroll)).copied();
+        }
+        self.chrome_hits.iter().rev().find(|(a, _)| inside(*a, x, y)).copied()
+    }
+
+    /// Lights what is under the mouse, moving the plates that show it.
+    fn point_at(&mut self, point: Option<(f32, f32)>) {
+        let s = self.scale;
+        let hit = point.and_then(|(x, y)| self.hit_at(x, y));
+        let place = |r: &Rounded, area: Option<Area>, radius: f32| {
+            let _ = r.visual.SetIsVisible(area.is_some());
+            if let Some((x, y, w, h)) = area {
+                let _ = r.set_rect(x, y, w, h, radius);
             }
-            Hit::Close => {
-                self.hide();
-                return;
+        };
+        let row = point.and_then(|(x, y)| {
+            let (px, py) = (x - SIDE * s, y - HEADER_H * s);
+            let within = px > 0.0 && py > 0.0 && py < self.view_h();
+            self.rows.iter().find(|a| within && inside(**a, px, py + self.scroll)).copied()
+        });
+        place(&self.hover_row, row, 9.0 * s);
+        let (mut tile, mut side) = (None, None);
+        match hit {
+            Some((a, Hit::Section(_) | Hit::Close | Hit::OpenFile | Hit::Diagnostics | Hit::ClearSearch)) => {
+                side = Some(a)
+            }
+            // The row itself is lit already.
+            Some((_, Hit::Toggle(_) | Hit::Slide(_))) | None => {}
+            Some((a, _)) => tile = Some(a),
+        }
+        place(&self.hover_tile, tile, 9.0 * s);
+        place(&self.hover_side, side, 9.0 * s);
+        self.hovered = hit.map(|(_, h)| h);
+    }
+
+    /// Follows the mouse along the track of the number being dragged.
+    fn slide(&mut self, x: f32) {
+        let px = x - SIDE * self.scale;
+        let Some(d) = self.drag.as_mut() else { return };
+        let fraction = (px - d.track.0) / (d.track.1 - d.track.0).max(1.0);
+        if let Some(v) = settings::at_fraction(&row_of(d.at).control, fraction as f64) {
+            if v != d.value {
+                d.value = v;
+                self.render();
+            }
+        }
+    }
+
+    fn on_press(&mut self, x: f32, y: f32) {
+        let Some(((ax, _, aw, _), Hit::Slide(at))) = self.hit_at(x, y) else { return };
+        let Some(value) = settings::get(&self.cfg, row_of(at).key) else { return };
+        let k = 8.0 * self.scale;
+        self.drag = Some(Drag { at, track: (ax + k, ax + aw - k), value });
+        unsafe {
+            SetCapture(self.hwnd);
+        }
+        self.slide(x);
+    }
+
+    /// Shows section `i` from its top.
+    fn open_section(&mut self, i: usize) {
+        self.section = i;
+        self.scroll = 0.0;
+        self.query.clear();
+        self.render();
+    }
+
+    fn on_click(&mut self, x: f32, y: f32) {
+        let Some((_, hit)) = self.hit_at(x, y) else { return };
+        self.activate(hit);
+        self.render();
+        self.point_at(Some((x, y)));
+    }
+
+    fn activate(&mut self, hit: Hit) {
+        match hit {
+            Hit::Section(i) => self.open_section(i),
+            Hit::Close => self.hide(),
+            Hit::ClearSearch => {
+                self.query.clear();
+                self.scroll = 0.0;
             }
             Hit::OpenFile => {
                 launch::open(&config::config_path().to_string_lossy(), None);
@@ -965,35 +1356,82 @@ impl SettingsWindow {
             Hit::Diagnostics => {
                 crate::diagnostics::write_report();
             }
-            Hit::Toggle(i) => {
-                let row = &rows[i];
+            Hit::Toggle(at) => {
+                let row = row_of(at);
                 let on = settings::get(&self.cfg, row.key).and_then(|v| v.as_bool()).unwrap_or(false);
                 self.apply(row.key, Value::Boolean(!on));
             }
-            Hit::Choice(i, k) => {
-                let row = &rows[i];
+            Hit::Choice(at, k) => {
+                let row = row_of(at);
                 if let Control::Choice(options) = row.control {
                     self.apply(row.key, Value::String(options[k].0.to_string()));
                 }
             }
-            Hit::Chip(i, k) => self.edit_chip(rows[i].key, k),
-            Hit::Add(i) => self.add_chip(rows[i].key),
-            Hit::Step(i, up) => {
-                let row = &rows[i];
+            Hit::Chip(at, k) => self.edit_chip(row_of(at).key, k),
+            Hit::Add(at) => self.add_chip(row_of(at).key),
+            // Dragged, not clicked: see `on_press`.
+            Hit::Slide(_) => {}
+            Hit::Reset(at) => {
+                let row = row_of(at);
+                if let Some(v) = settings::get(&Config::default(), row.key) {
+                    self.apply(row.key, v);
+                }
+            }
+            Hit::Step(at, up) => {
+                let row = row_of(at);
                 if let Some(next) = settings::get(&self.cfg, row.key).and_then(|v| settings::step(&row.control, &v, up))
                 {
                     self.apply(row.key, next);
                 }
             }
         }
+    }
+
+    /// Typing searches every section.
+    fn on_char(&mut self, c: u16) {
+        match char::from_u32(c as u32) {
+            Some('\u{8}') => {
+                self.query.pop();
+            }
+            Some(c) if !c.is_control() && self.query.chars().count() < 40 => {
+                if !(self.query.is_empty() && c == ' ') {
+                    self.query.push(c);
+                }
+            }
+            _ => return,
+        }
+        self.scroll = 0.0;
         self.render();
+        self.point_at(None);
+    }
+
+    fn on_key(&mut self, key: u16) -> bool {
+        let page = self.view_h() * 0.85;
+        let n = SECTIONS.len();
+        match key {
+            k if k == VK_ESCAPE.0 && !self.query.is_empty() => {
+                self.query.clear();
+                self.scroll = 0.0;
+                self.render();
+            }
+            k if k == VK_ESCAPE.0 => self.hide(),
+            k if k == VK_DOWN.0 => self.open_section((self.section + 1) % n),
+            k if k == VK_UP.0 => self.open_section((self.section + n - 1) % n),
+            k if k == VK_NEXT.0 => self.scroll_to(self.scroll + page, true),
+            k if k == VK_PRIOR.0 => self.scroll_to(self.scroll - page, true),
+            k if k == VK_HOME.0 => self.scroll_to(0.0, true),
+            k if k == VK_END.0 => self.scroll_to(f32::MAX, true),
+            _ => return false,
+        }
+        true
     }
 
     pub fn handle(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
         let point = || ((lparam.0 & 0xFFFF) as u16 as i16 as f32, ((lparam.0 >> 16) & 0xFFFF) as u16 as i16 as f32);
         match msg {
             WM_NCHITTEST => {
-                // The header (outside the close button) moves the window.
+                // The header and the name (outside the buttons) move the
+                // window.
                 let (sx, sy) = point();
                 let mut r = RECT::default();
                 unsafe {
@@ -1001,8 +1439,8 @@ impl SettingsWindow {
                 }
                 let (x, y) = (sx - r.left as f32, sy - r.top as f32);
                 let s = self.scale;
-                let on_close = x > (r.right - r.left) as f32 - 50.0 * s;
-                if y < HEADER_H * s * 0.8 && x > SIDE * s && !on_close {
+                let top = if x > SIDE * s { HEADER_H } else { 50.0 };
+                if y < top * s * 0.9 && self.hit_at(x, y).is_none() {
                     return Some(LRESULT(HTCAPTION as isize));
                 }
                 return None;
@@ -1024,6 +1462,10 @@ impl SettingsWindow {
             }
             WM_MOUSEMOVE => {
                 let (x, y) = point();
+                if self.drag.is_some() {
+                    self.slide(x);
+                    return Some(LRESULT(0));
+                }
                 if !self.tracking {
                     let mut tme = TRACKMOUSEEVENT {
                         cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
@@ -1036,45 +1478,46 @@ impl SettingsWindow {
                     }
                     self.tracking = true;
                 }
-                let over = self
-                    .row_rects
-                    .iter()
-                    .find(|((rx, ry, rw, rh), _)| x >= *rx && x <= rx + rw && y >= *ry && y <= ry + rh)
-                    .map(|(_, i)| *i);
-                self.set_hover(over);
+                self.point_at(Some((x, y)));
             }
             WM_MOUSELEAVE => {
                 self.tracking = false;
-                self.set_hover(None);
+                self.point_at(None);
+            }
+            WM_LBUTTONDOWN => {
+                let (x, y) = point();
+                self.on_press(x, y);
             }
             WM_LBUTTONUP => {
                 let (x, y) = point();
-                self.on_click(x, y);
+                match self.drag.take() {
+                    Some(d) => {
+                        unsafe {
+                            let _ = ReleaseCapture();
+                        }
+                        self.apply(row_of(d.at).key, d.value);
+                        self.render();
+                    }
+                    None => self.on_click(x, y),
+                }
+            }
+            WM_CAPTURECHANGED => {
+                // Something else took the mouse: the value stays as it was.
+                if self.drag.take().is_some() {
+                    self.render();
+                }
             }
             WM_MOUSEWHEEL => {
-                // Three rows a notch; smaller steps (touchpads) add up.
                 let delta = ((wparam.0 >> 16) & 0xFFFF) as u16 as i16;
-                self.wheel -= delta as i32;
-                let rows = self.wheel * 3 / 120;
-                if rows != 0 {
-                    self.wheel -= rows * 120 / 3;
-                    self.scroll_by(rows);
+                self.scroll_to(self.scroll - delta as f32 / 120.0 * WHEEL * self.scale, true);
+                self.point_at(None);
+            }
+            WM_CHAR => self.on_char(wparam.0 as u16),
+            WM_KEYDOWN => {
+                if !self.on_key(wparam.0 as u16) {
+                    return None;
                 }
             }
-            WM_KEYDOWN => match wparam.0 as u16 {
-                k if k == VK_ESCAPE.0 => self.hide(),
-                k if k == VK_DOWN.0 => {
-                    self.first_row = 0;
-                    self.section = (self.section + 1) % SECTIONS.len();
-                    self.render();
-                }
-                k if k == VK_UP.0 => {
-                    self.first_row = 0;
-                    self.section = (self.section + SECTIONS.len() - 1) % SECTIONS.len();
-                    self.render();
-                }
-                _ => return None,
-            },
             _ => return None,
         }
         Some(LRESULT(0))

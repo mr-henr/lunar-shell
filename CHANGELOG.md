@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Two visual styles beside the current one (`[theme] look`, Settings > Appearance): **Luar** (Moonlight), dark glass lit from the right with today's textured moon on the dock, and **Eclipse**, black glass with rings of light in the accent color. Each has a still wallpaper of its own (`[wallpaper] style = "moon"` or `"eclipse"`).
+- The Settings window is more visual: options shown as pictures, color samples and sliders, grouped in cards, with an icon per section and the top bar and the island in sections of their own. Typing searches every option, one with no effect right now says what to change first, and an arrow puts a changed one back to its default.
 - Tray icons in the top bar show their app's name or status under the mouse, and the tray drawer stays open while the mouse is on it.
 - Win+P opens Lunar's own display menu (PC screen only, Duplicate, Extend, Second screen only) while the Windows taskbar is hidden, since Windows' menu does not open then.
 - User guide in English (`docs/user-guide.md`) and Portuguese (`docs/guia-do-usuario.md`).
@@ -367,6 +369,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- A video wallpaper follows its fit (fill, fit, stretch, center) while paused too, such as on battery or with Windows' animations off; it always showed whole, with bars.
+- The date on the top bar follows Lunar's language when it differs from Windows' language.
 - With "Only the island shows notifications" on, apps Lunar had silenced before whose Windows banners came back stayed unsilenced, so their notifications showed twice; they are silenced again at start.
 - Turning Lunar off could skip its clean-up (hooks, tray host, the hidden taskbar) and crash on the way out, so the supervisor started it again; the clean-up now always runs.
 - Putting back Windows' notification banners counted apps whose setting was already gone as failures and tried them again at every start.

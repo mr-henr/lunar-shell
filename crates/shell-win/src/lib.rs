@@ -31,6 +31,7 @@ pub mod menus;
 pub mod monitors;
 pub mod networks;
 pub mod notifications;
+pub mod picture;
 pub mod power;
 pub mod prefs;
 pub mod projection;

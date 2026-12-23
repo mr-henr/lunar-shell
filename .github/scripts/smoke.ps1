@@ -9,7 +9,7 @@
 param(
     [string]$Exe = 'target/release/lunar-ui.exe',
     [int]$Seconds = 45,
-    [string[]]$Scenarios = @('dark-en', 'light-pt', 'left-pt', 'bismuth-pt', 'explorer-late')
+    [string[]]$Scenarios = @('dark-en', 'light-pt', 'left-pt', 'bismuth-pt', 'luar-pt', 'eclipse-pt', 'explorer-late')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -28,6 +28,14 @@ New-Item -ItemType Directory -Force -Path $cfgDir | Out-Null
 $log = Join-Path $logs 'ui.log'
 $summary = @()
 
+# Windows asks about the location (for the weather) in a dialog over
+# everything, which would cover the captures.
+foreach ($hive in 'HKCU:', 'HKLM:') {
+    $consent = "$hive\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\location"
+    New-Item -Force -Path $consent -ErrorAction SilentlyContinue | Out-Null
+    Set-ItemProperty -Path $consent -Name Value -Value Deny -ErrorAction SilentlyContinue
+}
+
 # What each scenario changes: Windows app mode and Lunar's config.toml.
 $setup = @{
     'dark-en'  = @{ Light = 0; Config = "[shell]`nlanguage = `"en`"`n" }
@@ -36,6 +44,9 @@ $setup = @{
     # reserve its space and the Windows taskbar must end up hidden.
     'explorer-late' = @{ Light = 0; Config = "[shell]`nlanguage = `"en`"`n"; ExplorerLate = $true }
     'bismuth-pt' = @{ Light = 0; Config = "[shell]`nlanguage = `"pt-BR`"`n[start]`nstyle = `"bismuth`"`ntint = `"#7A121A`"`ntint_opacity = 0.6`n[dock]`nindicator = `"line`"`nhighlight = `"none`"`n" }
+    # The lunar looks, each with its own wallpaper.
+    'luar-pt'  = @{ Light = 1; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nlook = `"luar`"`n[start]`nstyle = `"phases`"`n[wallpaper]`nenabled = true`nstyle = `"moon`"`n" }
+    'eclipse-pt' = @{ Light = 0; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nlook = `"eclipse`"`naccent = `"#FF6B4A`"`n[start]`nstyle = `"phases`"`n[wallpaper]`nenabled = true`nstyle = `"eclipse`"`n" }
     'left-pt'  = @{ Light = 0; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nfollow_windows = true`n[start]`nstyle = `"phases`"`n[dock]`nposition = `"left`"`n[topbar]`nleft = [`"clock`", `"disk`"]`nright = [`"stats`", `"quick`", `"notifications`"]`n" }
 }
 

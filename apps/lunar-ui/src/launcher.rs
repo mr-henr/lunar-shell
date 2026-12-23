@@ -22,6 +22,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use ui_kit::glass::{Glass, GlassStyle};
+use ui_kit::rounded::Rounded;
 use ui_kit::surface::{TextStyle, Weight};
 use ui_kit::{anim, argb, Color, Composition, Vector2, Vector3, WindowRoot};
 use windows::core::{h, Result};
@@ -156,7 +157,7 @@ struct Visuals {
     caret: SpriteVisual,
     chips: Vec<(Pill, SpriteVisual)>,
     separator: SpriteVisual,
-    highlight: Pill,
+    highlight: Rounded,
     rows: Vec<Row>,
     empty: SpriteVisual,
 }
@@ -304,9 +305,8 @@ impl Launcher {
             Ok(s)
         };
 
-        let highlight = Pill::new(c, 34)?;
+        let highlight = Rounded::filled_ink(c, &content, 34)?;
         highlight.visual.SetImplicitAnimations(&anim::implicit(c, 90, &["Offset"], &[])?)?;
-        layer.InsertAtTop(&highlight.visual)?;
 
         let search_icon = sprite()?;
         let query = sprite()?;
@@ -934,6 +934,7 @@ impl Launcher {
         self.v.highlight.visual.SetIsVisible(has_rows)?;
         if has_rows {
             let y = self.rows_top + self.selected as f32 * row_h;
+            self.v.highlight.set_fill(&c, crate::theme::row(34))?;
             self.v.highlight.set_rect(pad + 4.0 * s, y, w - 2.0 * pad - 8.0 * s, row_h, 10.0 * s)?;
         }
 

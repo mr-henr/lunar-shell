@@ -5,9 +5,9 @@
 
 use std::collections::HashMap;
 use std::rc::Rc;
-use ui_kit::rounded::Rounded;
+use ui_kit::rounded::{Fill, Rounded};
 use ui_kit::surface::{TextStyle, Weight};
-use ui_kit::{Color, Composition, Vector2, Vector3, WindowRoot};
+use ui_kit::{Composition, Vector2, Vector3, WindowRoot};
 use windows::core::Result;
 use windows::UI::Composition::{CompositionSurfaceBrush, ContainerVisual, SpriteVisual};
 
@@ -26,15 +26,22 @@ pub struct Canvas {
     texts: HashMap<String, (CompositionSurfaceBrush, f32, f32)>,
     /// Logical to physical pixels.
     pub scale: f32,
+    /// Opacity of what is drawn next (1.0 unless something is dimmed).
+    pub fade: f32,
 }
 
 impl Canvas {
     /// Adds the two layers on top of `win`'s root.
     pub fn new(comp: Rc<Composition>, win: &WindowRoot) -> Result<Self> {
+        Self::over(comp, &win.root)
+    }
+
+    /// Adds the two layers on top of `parent`'s children.
+    pub fn over(comp: Rc<Composition>, parent: &ContainerVisual) -> Result<Self> {
         let layer = || -> Result<ContainerVisual> {
             let l = comp.compositor.CreateContainerVisual()?;
             l.SetRelativeSizeAdjustment(Vector2 { x: 1.0, y: 1.0 })?;
-            win.root.Children()?.InsertAtTop(&l)?;
+            parent.Children()?.InsertAtTop(&l)?;
             Ok(l)
         };
         Ok(Self {
@@ -47,6 +54,7 @@ impl Canvas {
             used_sprites: 0,
             texts: HashMap::new(),
             scale: 1.0,
+            fade: 1.0,
         })
     }
 
@@ -80,14 +88,15 @@ impl Canvas {
         }
     }
 
-    pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, color: Color) -> Result<()> {
+    pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, fill: impl Into<Fill>) -> Result<()> {
         if self.used_rects == self.rects.len() {
             self.rects.push(Rounded::new(&self.comp.compositor, &self.rect_layer)?);
         }
         let r = &self.rects[self.used_rects];
         self.used_rects += 1;
-        r.set_color(&self.comp.compositor, color)?;
+        r.set_fill(&self.comp.compositor, fill.into())?;
         r.set_rect(x, y, w, h, radius)?;
+        r.visual.SetOpacity(self.fade)?;
         r.visual.SetIsVisible(true)
     }
 
@@ -99,6 +108,7 @@ impl Canvas {
         }
         let s = self.sprites[self.used_sprites].clone();
         self.used_sprites += 1;
+        s.SetOpacity(self.fade)?;
         s.SetIsVisible(true)?;
         Ok(s)
     }
@@ -147,7 +157,7 @@ impl Canvas {
         wrap: Option<f32>,
     ) -> Result<(CompositionSurfaceBrush, f32, f32)> {
         let Style(font, size, weight, alpha) = style;
-        let key = format!("{font}|{size}|{}|{alpha}|{max_w}|{wrap:?}|{text}", weight as u8);
+        let key = format!("{font}|{size}|{}|{:?}|{max_w}|{wrap:?}|{text}", weight as u8, crate::theme::ink(alpha));
         if !self.texts.contains_key(&key) {
             if self.texts.len() > 300 {
                 self.texts.clear();
