@@ -53,6 +53,10 @@ const TAB_H: f32 = 32.0;
 const TAB_PAD: f32 = 16.0;
 const TAB_GAP: f32 = 8.0;
 const TAB_MAX: f32 = 180.0;
+/// The room for the cross that closes a desktop, at the end of its button.
+const TAB_CLOSE: f32 = 28.0;
+const ICON_FONT: &str = "Segoe MDL2 Assets";
+const CROSS: &str = "\u{E8BB}";
 /// Icons kept between uses.
 const ICON_MEMORY: usize = 48;
 
@@ -66,6 +70,8 @@ struct Card {
 struct Tab {
     pill: Rounded,
     text: SpriteVisual,
+    /// The cross that closes it, unless it is the only desktop.
+    cross: Option<SpriteVisual>,
     x: f32,
     width: f32,
 }
@@ -387,9 +393,22 @@ impl Switcher {
             let text = self.sprite()?;
             text.SetBrush(&image.brush)?;
             text.SetSize(Vector2 { x: image.width, y: image.height })?;
-            let width = image.width / s + TAB_PAD * 2.0;
+            let cross = if i < count && count > 1 {
+                let glyph = TextStyle { font: ICON_FONT, ..style(9.0, 170, TAB_CLOSE) };
+                let image = self.comp.graphics.text(CROSS, &glyph)?;
+                let v = self.sprite()?;
+                v.SetBrush(&image.brush)?;
+                v.SetSize(Vector2 { x: image.width, y: image.height })?;
+                v.SetOffset(Vector3 { x: 0.0, y: ((MARGIN + TAB_H / 2.0) * s - image.height / 2.0).round(), z: 0.0 })?;
+                Some(v)
+            } else {
+                None
+            };
+            // The cross takes the place of the padding after the name.
+            let end = if cross.is_some() { TAB_CLOSE } else { TAB_PAD };
+            let width = image.width / s + TAB_PAD + end;
             text.SetOffset(Vector3 { x, y: ((MARGIN + TAB_H / 2.0) * s - image.height / 2.0).round(), z: 0.0 })?;
-            view.tabs.push(Tab { pill, text, x, width });
+            view.tabs.push(Tab { pill, text, cross, x, width });
             x += width + TAB_GAP;
         }
         let row = x - TAB_GAP + MARGIN * 2.0;
@@ -422,6 +441,11 @@ impl Switcher {
             tab.pill.set_rect(tab.x * s, MARGIN * s, tab.width * s, TAB_H * s, TAB_H * s / 2.0)?;
             let at = tab.text.Offset()?;
             tab.text.SetOffset(Vector3 { x: ((tab.x + TAB_PAD) * s).round(), ..at })?;
+            if let Some(cross) = &tab.cross {
+                let (at, size) = (cross.Offset()?, cross.Size()?);
+                let middle = (tab.x + tab.width - TAB_CLOSE / 2.0 - 2.0) * s;
+                cross.SetOffset(Vector3 { x: (middle - size.x / 2.0).round(), ..at })?;
+            }
         }
         Ok((w, h))
     }
@@ -547,6 +571,7 @@ impl Switcher {
             self.cancel();
             return;
         }
+        desktops::let_go_of_focus();
         self.close();
         log::info!("task view: desktop {} of {count}", i + 1);
         if i >= count {
@@ -559,14 +584,17 @@ impl Switcher {
     /// Closes a desktop; its windows go to the one beside it.
     fn close_tab(&mut self, i: usize) {
         let Some(view) = &self.view else { return };
-        let (count, distance) = (view.desktops.ids.len(), view.desktops.distance(i));
+        let count = view.desktops.ids.len();
         if i >= count || count < 2 {
             return;
         }
+        let (to, back) = view.desktops.close_moves(i);
+        desktops::let_go_of_focus();
         self.close();
         log::info!("task view: closing desktop {} of {count}", i + 1);
-        desktops::switch(distance);
+        desktops::switch(to);
         desktops::close_current();
+        desktops::switch(back);
     }
 
     fn commit(&mut self) {
@@ -615,6 +643,9 @@ impl Switcher {
                 for tab in view.tabs.drain(..) {
                     let _ = children.Remove(&tab.pill.visual);
                     let _ = children.Remove(&tab.text);
+                    if let Some(cross) = &tab.cross {
+                        let _ = children.Remove(cross);
+                    }
                 }
                 if let Some(note) = view.empty.take() {
                     let _ = children.Remove(&note);
@@ -653,6 +684,13 @@ impl Switcher {
         tab.map(Spot::Tab).or_else(|| self.card_at(x, y).map(Spot::Card))
     }
 
+    /// The desktop whose cross is at this point.
+    fn cross_at(&self, x: i32, y: i32) -> Option<usize> {
+        let Some(Spot::Tab(i)) = self.spot_at(x, y) else { return None };
+        let tab = self.view.as_ref()?.tabs.get(i).filter(|t| t.cross.is_some())?;
+        (x as f32 / self.scale >= tab.x + tab.width - TAB_CLOSE).then_some(i)
+    }
+
     fn card_at(&self, x: i32, y: i32) -> Option<usize> {
         let (x, y) = (x as f32 / self.scale, y as f32 / self.scale);
         let (w, h) = self.grid.card();
@@ -680,7 +718,9 @@ impl Switcher {
                 }
             }
             WM_LBUTTONUP | WM_MBUTTONUP => {
-                if let Some(spot) = self.spot_at(x, y) {
+                if let Some(i) = self.cross_at(x, y) {
+                    self.close_tab(i);
+                } else if let Some(spot) = self.spot_at(x, y) {
                     self.pick(spot);
                     if msg == WM_LBUTTONUP {
                         self.commit();

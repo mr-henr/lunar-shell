@@ -12,6 +12,7 @@ use windows::Win32::System::Registry::{
 use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_F4, VK_LEFT, VK_LWIN, VK_RIGHT};
+use windows::Win32::UI::WindowsAndMessaging::{GetShellWindow, SetForegroundWindow};
 
 const EXPLORER: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer";
 
@@ -61,6 +62,15 @@ pub fn read() -> (Desktops, Vec<Option<String>>) {
         })
         .collect();
     (desktops, names)
+}
+
+/// Puts the desktop itself in front, before the calling window hides and the
+/// desktops are switched. Otherwise Windows gives the focus to the window
+/// behind, and goes back to the desktop where that window is.
+pub fn let_go_of_focus() {
+    unsafe {
+        let _ = SetForegroundWindow(GetShellWindow());
+    }
 }
 
 /// Goes `distance` desktops to the right, or to the left when negative.

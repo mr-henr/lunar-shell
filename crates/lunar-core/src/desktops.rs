@@ -29,6 +29,18 @@ impl Desktops {
     pub fn distance(&self, to: usize) -> isize {
         to.min(self.ids.len() - 1) as isize - self.current as isize
     }
+
+    /// The moves to close desktop `i`: how far to go to it first and, once it
+    /// is closed, to come back to the desktop in use. Closing one lands on
+    /// the desktop to its left, or on the next one for the first.
+    pub fn close_moves(&self, i: usize) -> (isize, isize) {
+        let to = self.distance(i);
+        if to == 0 {
+            return (0, 0);
+        }
+        let home = self.current - usize::from(i < self.current);
+        (to, home as isize - i.saturating_sub(1) as isize)
+    }
 }
 
 /// `{XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}`, as registry keys spell it.
@@ -74,6 +86,10 @@ mod tests {
         let d = Desktops::parse(&list, &id(2));
         assert_eq!((d.ids.len(), d.current), (3, 1));
         assert_eq!((d.distance(0), d.distance(2), d.distance(1), d.distance(9)), (-1, 1, 0, 1));
+        // Closing one: the desktop in use stays in use.
+        let at = |current| Desktops { current, ..d.clone() };
+        assert_eq!((at(1).close_moves(0), at(1).close_moves(1), at(1).close_moves(2)), ((-1, 0), (0, 0), (1, 0)));
+        assert_eq!((at(2).close_moves(0), at(0).close_moves(2)), ((-2, 1), (2, -1)));
         // An id Windows no longer lists, or none at all.
         assert_eq!(Desktops::parse(&list, &id(9)).current, 0);
         assert_eq!(Desktops::parse(&[], &[]), Desktops { ids: vec![id(0)], current: 0 });
