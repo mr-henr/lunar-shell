@@ -35,8 +35,10 @@ $summary = @()
 # everything, which would cover the captures.
 foreach ($hive in 'HKCU:', 'HKLM:') {
     $consent = "$hive\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\location"
-    New-Item -Force -Path $consent -ErrorAction SilentlyContinue | Out-Null
-    Set-ItemProperty -Path $consent -Name Value -Value Deny -ErrorAction SilentlyContinue
+    foreach ($path in $consent, "$consent\NonPackaged") {
+        New-Item -Force -Path $path -ErrorAction SilentlyContinue | Out-Null
+        Set-ItemProperty -Path $path -Name Value -Value Deny -ErrorAction SilentlyContinue
+    }
 }
 
 # What each scenario changes: Windows app mode and Lunar's config.toml.
@@ -109,7 +111,7 @@ function Test-Changed([string]$before, [string]$after) {
 # What a screen reader finds in one of Lunar's windows: the named buttons,
 # switches and options, counted by kind.
 function Test-Reader([string]$class) {
-    $hwnd = [Native.User32]::FindWindow($class, $null)
+    $hwnd = [Native.User32]::FindWindow($class, [NullString]::Value)
     if ($hwnd -eq [IntPtr]::Zero) { throw "$class`: window not found" }
     $root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
     $all = $root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)
