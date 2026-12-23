@@ -850,6 +850,11 @@ impl App {
     fn sync_notices(&mut self) {
         for action in self.notices.take_actions() {
             match action {
+                crate::notices::Action::Open(toast) => {
+                    if let Some(island) = &self.island {
+                        island.open_notification(&toast);
+                    }
+                }
                 crate::notices::Action::Dismiss(id) => {
                     if let Some(island) = &self.island {
                         island.dismiss_notification(id);
