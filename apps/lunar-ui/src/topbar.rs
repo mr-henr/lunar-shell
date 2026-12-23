@@ -4,6 +4,7 @@
 //! notifications on the right).
 
 use crate::dock::Dock;
+use lunar_core::battery::{self, Battery};
 use lunar_core::config::{self, BarItem, TopBarConfig};
 use lunar_core::i18n::Lang;
 use lunar_core::tray::{self, Tray};
@@ -115,6 +116,8 @@ pub enum BarCommand {
 const TRAY_ICON: f32 = 16.0;
 /// Space between the center items and the island beside them (logical pixels).
 const ISLAND_GAP: f32 = 12.0;
+/// Side of the battery's moon with its orbit (logical pixels).
+const BATTERY_ICON: f32 = 24.0;
 /// Space between tray icons (logical pixels).
 const TRAY_GAP: f32 = 10.0;
 
@@ -133,6 +136,7 @@ enum Zone {
     Stats,
     Disk,
     Brightness,
+    Battery,
     Clock,
     QuickSettings,
     Notifications,
@@ -149,6 +153,11 @@ pub struct TopBar {
     brightness_icon: SpriteVisual,
     brightness_text: SpriteVisual,
     brightness: Option<u32>,
+    battery_icon: SpriteVisual,
+    battery_text: SpriteVisual,
+    /// The laptop's battery; `None` on a PC without one.
+    battery: Option<Battery>,
+    battery_requested: bool,
     /// The connection in use, for the network icon.
     link: shell_win::controls::Link,
     /// Scroll steps over the brightness, for the host to apply.
@@ -275,6 +284,7 @@ impl TopBar {
         let bell_count = sprite()?;
         let (widgets, pomodoro, pomodoro_icon, disk) = (sprite()?, sprite()?, sprite()?, sprite()?);
         let (brightness_icon, brightness_text) = (sprite()?, sprite()?);
+        let (battery_icon, battery_text) = (sprite()?, sprite()?);
         let tray_arrow = sprite()?;
         let (stats_ram, weather_icon, weather_text) = (sprite()?, sprite()?, sprite()?);
         let (agenda_icon, agenda, clip_icon, focused) = (sprite()?, sprite()?, sprite()?, sprite()?);
@@ -294,6 +304,10 @@ impl TopBar {
             brightness_icon,
             brightness_text,
             brightness: None,
+            battery_icon,
+            battery_text,
+            battery: None,
+            battery_requested: false,
             link: Default::default(),
             brightness_steps: 0,
             brightness_due: 0,
@@ -472,6 +486,8 @@ impl TopBar {
         self.glass.set_bounds(0.0, 0.0, self.width, self.height)?;
         for sprite in [&self.widgets, &self.pomodoro, &self.pomodoro_icon, &self.stats, &self.disk].into_iter().chain([
             &self.clock,
+            &self.battery_icon,
+            &self.battery_text,
             &self.quick,
             &self.bell,
             &self.bell_count,
@@ -604,6 +620,34 @@ impl TopBar {
                     self.put_text(&self.brightness_text, &text, TEXT_FONT, 12.0, Weight::Regular, alpha - 10)?;
                 Some(iw + 5.0 * s + tw)
             }
+            BarItem::Battery => match self.battery {
+                Some(b) => {
+                    // The moon keeps its place in the picture with and
+                    // without its orbit, so plugging in moves nothing.
+                    let side = (BATTERY_ICON * s).round();
+                    let satellite = b.plugged.then_some(battery::ORBIT_REST);
+                    let colors = crate::theme::battery_palette(b.is_low());
+                    let pixels = battery::pixels(side as u32, b.phase(), satellite, &colors);
+                    let brush = self.comp.graphics.image_brush(side as u32, side as u32, &pixels, side as u32)?;
+                    self.battery_icon.SetBrush(&brush)?;
+                    self.battery_icon.SetSize(Vector2 { x: side, y: side })?;
+                    let text = format!("{}%", b.percent);
+                    let (r, g, blue, a) = colors.lit;
+                    let style = TextStyle {
+                        font: TEXT_FONT,
+                        size: 12.0 * s,
+                        weight: Weight::SemiBold,
+                        color: argb(a, r, g, blue),
+                        max_width: self.width / 3.0,
+                    };
+                    let img = self.comp.graphics.text(&text, &style)?;
+                    self.battery_text.SetBrush(&img.brush)?;
+                    self.battery_text.SetSize(Vector2 { x: img.width, y: img.height })?;
+                    let tw = img.width;
+                    Some(side + 2.0 * s + tw)
+                }
+                None => None,
+            },
             BarItem::Tray => {
                 let (bar, drawer) = self.tray_sets();
                 let (size, gap) = ((TRAY_ICON * s).round(), TRAY_GAP * s);
@@ -790,6 +834,12 @@ impl TopBar {
                 let iw = self.brightness_icon.Size()?.x;
                 show(self, &self.brightness_text, x + iw + 5.0 * s)?;
                 Zone::Brightness
+            }
+            BarItem::Battery => {
+                show(self, &self.battery_icon, x)?;
+                let iw = self.battery_icon.Size()?.x;
+                show(self, &self.battery_text, x + iw + 2.0 * s)?;
+                Zone::Battery
             }
             BarItem::Quick => {
                 show(self, &self.quick, x)?;
@@ -1248,6 +1298,7 @@ impl TopBar {
             Zone::Widgets | Zone::Pomodoro | Zone::Weather | Zone::Agenda | Zone::Clocks => {
                 self.widgets_requested = true
             }
+            Zone::Battery => self.battery_requested = true,
             Zone::Clipboard => self.clip_menu(),
             Zone::Focused => self.focused_menu(),
         }
@@ -1304,6 +1355,21 @@ impl TopBar {
                 self.render();
             }
         }
+    }
+
+    /// The laptop's battery to show; `None` hides the item.
+    pub fn set_battery(&mut self, battery: Option<Battery>) {
+        let look = |b: Option<Battery>| b.map(|b| (b.percent, b.plugged));
+        let changed = look(battery) != look(self.battery);
+        self.battery = battery;
+        if changed && !self.hidden && self.has(BarItem::Battery) {
+            self.render();
+        }
+    }
+
+    /// True once after the battery was clicked: the host shows its details.
+    pub fn take_battery_request(&mut self) -> bool {
+        std::mem::take(&mut self.battery_requested)
     }
 
     /// The screen brightness to show; `None` hides the item.

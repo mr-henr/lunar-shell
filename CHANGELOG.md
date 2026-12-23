@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Laptop battery as a moon (`battery` top bar item): the lit share of the disc is the charge. Plugged in, the moon waxes, lit from the right, with a small satellite on its orbit; on battery it wanes, lit from the left; at 20% or less it turns red. Hidden on PCs without a battery. Settings files from earlier versions get the item once, before `quick`.
+- The island shows the battery for a few seconds when the charger goes in (the light passes through a full moon) or out (through an eclipse), at 100%, and at 20% and 10% (`[island] show_battery`). A click on the bar's moon shows it again, with the time left that Windows estimates.
 - Tray icons in the top bar show their app's name or status under the mouse, and the tray drawer stays open while the mouse is on it.
 - Win+P opens Lunar's own display menu (PC screen only, Duplicate, Extend, Second screen only) while the Windows taskbar is hidden, since Windows' menu does not open then.
 - User guide in English (`docs/user-guide.md`) and Portuguese (`docs/guia-do-usuario.md`).

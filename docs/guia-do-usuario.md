@@ -68,6 +68,10 @@ e uma chave no arquivo `%APPDATA%\Lunar\config.toml`, descrita em
   mover, tirar ou **Juntar ao relógio**.
 - **Junto ao relógio:** clima, próximo evento e relógios mundiais podem
   aparecer logo depois da hora, sempre ou só com o mouse em cima.
+- **Bateria (notebooks):** uma lua em que a parte iluminada é a carga. Na
+  tomada, a luz fica à direita e um pequeno satélite aparece; na bateria,
+  a luz fica à esquerda; com 20% ou menos, ela fica vermelha. Clique para
+  ver o tempo restante.
 - **Bandeja:** os ícones da bandeja ficam numa gaveta que a seta abre.
   Botão direito na seta escolhe, para cada app, Barra, Gaveta ou
   Escondido.
@@ -84,6 +88,8 @@ A pílula no centro da barra.
   o volume. Duplo clique fixa o cartão aberto.
 - **Notificações:** chegam na ilha. O **×** no canto dispensa sem abrir
   o app.
+- **Bateria:** ao ligar o carregador, a lua passa por cheia; ao tirar,
+  por um eclipse. Carga completa, 20% e 10% também aparecem.
 - **Prateleira de arquivos:** arraste arquivos do Explorador para a
   barra superior; eles ficam guardados (até 50). Clique no ícone da
   prateleira na ilha para abrir a grade: clique para abrir, arraste

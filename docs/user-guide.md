@@ -68,6 +68,10 @@ This guide shows how to use Lunar day to day. Every option has a name in
   **Join the clock**.
 - **Next to the clock:** weather, next event and world clocks can show
   right after the time, always or only on hover.
+- **Battery (laptops):** a moon whose lit part is the charge. Plugged in,
+  it is lit from the right and has a small satellite; on battery it is
+  lit from the left; at 20% or less it turns red. Click it for the time
+  left.
 - **Tray:** tray icons live in a drawer that the arrow opens.
   Right-click the arrow to choose Bar, Drawer or Hidden for each app.
 - **Bar menu:** right-click an empty spot on the bar to **Start
@@ -83,6 +87,8 @@ The pill in the center of the bar.
   card open.
 - **Notifications:** arrive in the island. The **×** in the corner
   dismisses one without opening the app.
+- **Battery:** plugging in the charger sweeps the moon through full, and
+  unplugging it through an eclipse. A full charge, 20% and 10% show too.
 - **File shelf:** drag files from Explorer onto the top bar; they are
   kept (up to 50). Click the shelf icon in the island to open the grid:
   click to open, drag to a folder, email or chat, or right-click for
