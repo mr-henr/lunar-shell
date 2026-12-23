@@ -18,8 +18,9 @@ use windows::Win32::Graphics::Direct3D11::{
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteFontCollection, DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL,
-    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_METRICS,
-    DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP,
+    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_LINE_METRICS,
+    DWRITE_TEXT_METRICS, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWRITE_WORD_WRAPPING_WRAP,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Dxgi::{IDXGIDevice, IDXGIDevice3};
@@ -70,6 +71,11 @@ pub struct TextImage {
     pub brush: CompositionSurfaceBrush,
     pub width: f32,
     pub height: f32,
+    /// Top and bottom of what is really drawn, from the top of the image:
+    /// icon glyphs sit at different heights inside the font's line.
+    pub ink: (f32, f32),
+    /// The first line's baseline, from the top of the image.
+    pub baseline: f32,
 }
 
 fn d3d_device(kind: D3D_DRIVER_TYPE) -> Result<ID3D11Device> {
@@ -193,6 +199,17 @@ impl Graphics {
         unsafe { layout.GetMetrics(&mut m)? };
         let width = m.widthIncludingTrailingWhitespace.min(style.max_width).ceil().max(1.0);
         let height = m.height.min(wrap.unwrap_or(f32::MAX)).ceil().max(1.0);
+        // Overhangs are measured outwards from the layout box.
+        let over = unsafe { layout.GetOverhangMetrics()? };
+        let ink = (-over.top, box_height + over.bottom);
+        let mut lines = [DWRITE_LINE_METRICS::default(); 1];
+        let mut count = 0;
+        // Wrapped text has more lines and fails here; only one-line text is
+        // aligned by its baseline.
+        let baseline = match unsafe { layout.GetLineMetrics(Some(&mut lines), &mut count) } {
+            Ok(()) => lines[0].baseline,
+            Err(_) => height,
+        };
         let c = style.color;
         let color =
             D2D1_COLOR_F { r: c.R as f32 / 255.0, g: c.G as f32 / 255.0, b: c.B as f32 / 255.0, a: c.A as f32 / 255.0 };
@@ -204,7 +221,7 @@ impl Graphics {
         brush.SetStretch(CompositionStretch::None)?;
         brush.SetHorizontalAlignmentRatio(0.0)?;
         brush.SetVerticalAlignmentRatio(0.0)?;
-        Ok(TextImage { brush, width, height })
+        Ok(TextImage { brush, width, height, ink, baseline })
     }
 
     /// A square `size` tile: a rounded plate of `plate` color with `top`

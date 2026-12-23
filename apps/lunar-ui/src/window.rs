@@ -36,10 +36,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, KillTimer, LoadCursorW,
     PostMessageW, PostQuitMessage, RegisterClassW, SetTimer, TranslateMessage, CS_DBLCLKS, ENDSESSION_CLOSEAPP,
     IDC_ARROW, MA_ACTIVATE, MA_NOACTIVATE, MSG, WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY,
-    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION, WM_HOTKEY, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
-    WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_QUERYENDSESSION, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETTINGCHANGE,
-    WM_TIMER, WNDCLASSW, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_POPUP,
+    WM_DEVICECHANGE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION, WM_HOTKEY, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_QUERYENDSESSION, WM_RBUTTONDOWN, WM_RBUTTONUP,
+    WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 /// Not exported by the `windows` crate under this feature set.
@@ -619,6 +619,7 @@ impl App {
                 bar.set_clocks(self.widgets.bar_clocks());
             }
             bar.check_focused();
+            bar.check_devices(self.island.is_some());
             if bar.take_brightness_refresh() {
                 self.controls.refresh();
             }
@@ -711,7 +712,11 @@ impl App {
                 bar.set_clips(self.launcher.recent_clips(10));
             }
         }
-        for notice in self.widgets.take_notices() {
+        let mut notices = self.widgets.take_notices();
+        if let Some(bar) = self.topbar.as_mut() {
+            notices.extend(bar.take_notices());
+        }
+        for notice in notices {
             match self.island.as_mut() {
                 Some(island) => island.notify_local(notice),
                 None => log::info!("{}: {}", notice.title, notice.body),
@@ -1370,6 +1375,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             unsafe { PostQuitMessage(EXIT_CODE.with(|c| c.get())) };
             return LRESULT(0);
         }
+        // Noted even while a menu is open; the top bar looks at it later.
+        WM_DEVICECHANGE => shell_win::eject::note_change(),
         _ => {}
     }
     // While the app is busy in a modal loop (a menu opened from the dock)

@@ -75,6 +75,8 @@ see the [roadmap](docs/roadmap.md).
 | `Win + Esc` turns Lunar off (back to the Windows taskbar) and on again; optional start with Windows | Implemented |
 | Per-user installer (no admin rights) and release pipeline | Implemented |
 | Tray icons of other apps in the top bar (experimental) | Implemented |
+| Top bar items sent to the tray drawer with a right click | Implemented |
+| Safe removal of USB drives and other devices from the top bar | Implemented |
 | Auto-update, signed builds | Planned |
 
 ## Getting started

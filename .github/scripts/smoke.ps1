@@ -9,7 +9,7 @@
 param(
     [string]$Exe = 'target/release/lunar-ui.exe',
     [int]$Seconds = 45,
-    [string[]]$Scenarios = @('dark-en', 'light-pt', 'left-pt', 'bismuth-pt', 'luar-pt', 'eclipse-pt', 'explorer-late')
+    'left-pt'  = @{ Light = 0; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nfollow_windows = true`n[start]`nstyle = `"phases`"`n[dock]`nposition = `"left`"`n[topbar]`nleft = [`"clock`", `"disk`"]`nright = [`"stats`", `"clipboard`", `"brightness`", `"tray`", `"quick`", `"notifications`"]`n" }
 )
 
 $ErrorActionPreference = 'Stop'
@@ -47,7 +47,7 @@ $setup = @{
     # The lunar looks, each with its own wallpaper.
     'luar-pt'  = @{ Light = 1; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nlook = `"luar`"`n[start]`nstyle = `"phases`"`n[wallpaper]`nenabled = true`nstyle = `"moon`"`n" }
     'eclipse-pt' = @{ Light = 0; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nlook = `"eclipse`"`naccent = `"#FF6B4A`"`n[start]`nstyle = `"phases`"`n[wallpaper]`nenabled = true`nstyle = `"eclipse`"`n" }
-    'left-pt'  = @{ Light = 0; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nfollow_windows = true`n[start]`nstyle = `"phases`"`n[dock]`nposition = `"left`"`n[topbar]`nleft = [`"clock`", `"disk`"]`nright = [`"stats`", `"quick`", `"notifications`"]`n" }
+    'left-pt'  = @{ Light = 0; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nfollow_windows = true`n[start]`nstyle = `"phases`"`n[dock]`nposition = `"left`"`n[topbar]`nleft = [`"clock`", `"disk`"]`nright = [`"stats`", `"clipboard`", `"brightness`", `"tray`", `"quick`", `"notifications`"]`n" }
 }
 
 # Steps worth a picture, and the name of the shot.

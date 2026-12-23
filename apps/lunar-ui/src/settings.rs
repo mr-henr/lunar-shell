@@ -1101,6 +1101,7 @@ impl SettingsWindow {
             BarItem::Weather => (Some("\u{E753}"), Some("28°")),
             BarItem::Agenda => (Some("\u{E787}"), Some(if pt { "18:00 Reunião" } else { "18:00 Meeting" })),
             BarItem::Clipboard => (Some("\u{E77F}"), None),
+            BarItem::Eject => (Some("\u{E88E}"), None),
             BarItem::Clocks => (Some("\u{E774}"), Some(if pt { "Lisboa 20:54" } else { "London 20:54" })),
         };
         let alpha = 225;
@@ -1177,6 +1178,8 @@ impl SettingsWindow {
     fn part_of_key(key: &str) -> BarPart {
         if key.ends_with("clock_with") {
             BarPart::Clock
+        } else if key.ends_with("tray_items") {
+            BarPart::Tray
         } else if key.ends_with("right") {
             BarPart::Right
         } else if key.ends_with("center") {
@@ -1193,6 +1196,7 @@ impl SettingsWindow {
             BarPart::Center => self.cfg.topbar.center.clone(),
             BarPart::Right => self.cfg.topbar.right.clone(),
             BarPart::Clock => self.cfg.topbar.clock_with.clone(),
+            BarPart::Tray => self.cfg.topbar.tray_items.clone(),
         }
     }
 
@@ -1221,14 +1225,18 @@ impl SettingsWindow {
         let Some(&item) = self.bar_part(key).get(k) else { return };
         let lang = self.lang;
         let in_clock = Self::part_of_key(key) == BarPart::Clock;
-        // In the clock group "the other side" means leaving the group.
+        let in_tray = Self::part_of_key(key) == BarPart::Tray;
+        // In the clock group and in the drawer "the other side" means
+        // leaving it.
         let entries: Vec<(usize, &str)> = settings::BAR_EDITS
             .iter()
             .enumerate()
             .filter_map(|(n, (edit, words))| match edit {
-                config::BarEdit::Center if in_clock => None,
+                config::BarEdit::Center if in_clock || in_tray => None,
                 config::BarEdit::IntoClock if in_clock || !item.joins_clock() => None,
                 config::BarEdit::OtherSide if in_clock => Some((n + 1, settings::BAR_LEAVE_CLOCK.get(lang))),
+                config::BarEdit::IntoTray if in_tray || !item.joins_tray() => None,
+                config::BarEdit::OtherSide if in_tray => Some((n + 1, settings::BAR_LEAVE_TRAY.get(lang))),
                 _ => Some((n + 1, words.get(lang))),
             })
             .collect();
@@ -1246,6 +1254,9 @@ impl SettingsWindow {
         let mut unused = self.cfg.topbar.unused();
         if Self::part_of_key(key) == BarPart::Clock {
             unused.retain(|item| item.joins_clock());
+        }
+        if Self::part_of_key(key) == BarPart::Tray {
+            unused.retain(|item| item.joins_tray());
         }
         let mut entries: Vec<(usize, &str)> = vec![(0, settings::BAR_ADD.get(lang))];
         if unused.is_empty() {

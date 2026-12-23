@@ -20,6 +20,7 @@ pub mod desktop;
 pub mod dialogs;
 pub mod drag;
 pub mod dragdrop;
+pub mod eject;
 pub mod focus;
 pub mod frames;
 pub mod icons;

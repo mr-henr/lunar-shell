@@ -56,6 +56,7 @@ pub mod glyph {
     pub const REFRESH: char = '\u{E72C}';
     pub const POWER: char = '\u{E7E8}';
     pub const PERSONALIZE: char = '\u{E771}';
+    pub const REMOVE: char = '\u{E738}';
     pub const DELETE: char = '\u{E74D}';
     pub const FOLDER: char = '\u{E838}';
     pub const BACK: char = '\u{E72B}';

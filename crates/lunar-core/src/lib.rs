@@ -9,6 +9,7 @@ pub mod config;
 pub mod convert;
 pub mod diagnostics;
 pub mod display;
+pub mod eject;
 pub mod files;
 pub mod hotkey;
 pub mod i18n;

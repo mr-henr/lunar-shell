@@ -147,6 +147,37 @@ into the callback messages the app expects: button down and up, then
 `AllowSetForegroundWindow` so the app can bring its menu to the front.
 Icons of windows that no longer exist are dropped every few seconds.
 
+The drawer also holds Lunar's own items (`[topbar] tray_items`), drawn
+after the app icons and faded with them while it slides.
+
+Icon glyphs sit at different heights inside their font's line, so the bar
+centers each icon by its ink (`TextImage::ink`, from DirectWrite's overhang
+metrics) and text by its capitals (`TextImage::baseline`). The sprite's
+center point keeps that height, and `TopBar::place` puts it on the bar's
+middle line.
+
+## Safe removal of devices
+
+Windows' own "Safely Remove Hardware" icon belongs to Explorer, whose icons
+Lunar leaves out, so the `eject` item does the job itself.
+`shell_win::eject` reads the device tree and `lunar_core::eject` (unit
+tested) decides what to offer: disks that Windows marks with
+`DEVPKEY_Device_SafeRemovalRequired`, by the nearest parent that unplugs
+(`CM_DEVCAP_REMOVABLE`; on a USB stick the disk has the mark and its USB
+side unplugs), and other devices with both. The one holding the system
+drive is never offered. Disks give them their names and drive letters.
+
+A pick first checks that no file is open on the device's drives, by locking
+each volume for an instant, and only then calls `CM_Request_Device_EjectW`.
+The request is never simply repeated: on hardware, Windows refused one
+while a file was open and accepted the next a moment later, with the file
+still open. A drive Lunar is not allowed to lock gets a single request, and
+Windows decides.
+
+Nothing polls: `WM_DEVICECHANGE` starts one read, on a thread of its own,
+once the change settles. Results wait in `shell_win::eject` until the top
+bar collects them, so a change during an open menu is not lost.
+
 ## Settings window
 
 The options shown are data, not code: `lunar_core::settings::SECTIONS`
@@ -389,7 +420,8 @@ virtual). `NetworkInformation::NetworkStatusChanged` asks the worker for a
 network-only read, so the top bar's icon follows a cable pulled out without
 any polling; an unchanged read posts nothing. Brightness uses WMI
 (`WmiMonitorBrightnessMethods`) for laptop panels and DDC/CI through
-`dxva2` for external monitors; the slider is hidden when neither answers.
+`dxva2` for external monitors; the slider and the bar's
+brightness item are hidden when neither answers.
 Volume uses the same `IAudioEndpointVolume` as the island, on the UI thread.
 `shell_win::sound` lists the active playback endpoints and switches the
 default one through `IPolicyConfig`, the undocumented interface Windows'

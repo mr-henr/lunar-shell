@@ -120,6 +120,9 @@ impl Drop for ControlsService {
     }
 }
 
+/// Wait before asking again a screen that did not answer.
+const BRIGHTNESS_RETRY: std::time::Duration = std::time::Duration::from_millis(200);
+
 fn run(rx: Receiver<Request>, hwnd: isize, msg: u32) {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -213,7 +216,12 @@ fn run(rx: Receiver<Request>, hwnd: isize, msg: u32) {
             state.link = link;
         }
         if refresh {
-            state.brightness = brightness::get();
+            let had = state.brightness.is_some();
+            state.brightness = brightness::get().or_else(|| {
+                // DDC/CI misses an answer now and then: a screen that had
+                // one is asked again before its brightness is given up.
+                had.then(|| std::thread::sleep(BRIGHTNESS_RETRY)).and_then(|()| brightness::get())
+            });
         }
         if scan {
             // The quick state first, so the panel does not wait for the scan.

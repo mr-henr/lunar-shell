@@ -75,6 +75,8 @@ implementadas; veja o [roadmap](docs/roadmap.md).
 | `Win + Esc` desliga o Lunar (volta à barra do Windows) e liga de novo; opção de iniciar com o Windows | Pronto |
 | Instalador por usuário (sem admin) e publicação automática de versões | Pronto |
 | Ícones da bandeja dos outros apps na barra superior (experimental) | Pronto |
+| Itens da barra superior enviados para a gaveta da bandeja com o botão direito | Implementado |
+| Remoção segura de pendrives e outros dispositivos pela barra superior | Implementado |
 | Atualização automática, builds assinados | Planejado |
 
 ## Primeiros passos
