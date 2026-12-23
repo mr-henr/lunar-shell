@@ -632,7 +632,18 @@ impl TopBar {
                     self.battery_icon.SetBrush(&brush)?;
                     self.battery_icon.SetSize(Vector2 { x: side, y: side })?;
                     let text = format!("{}%", b.percent);
-                    let (tw, _) = self.put_text(&self.battery_text, &text, TEXT_FONT, 12.0, Weight::SemiBold, 230)?;
+                    let (r, g, blue, a) = colors.lit;
+                    let style = TextStyle {
+                        font: TEXT_FONT,
+                        size: 12.0 * s,
+                        weight: Weight::SemiBold,
+                        color: argb(a, r, g, blue),
+                        max_width: self.width / 3.0,
+                    };
+                    let img = self.comp.graphics.text(&text, &style)?;
+                    self.battery_text.SetBrush(&img.brush)?;
+                    self.battery_text.SetSize(Vector2 { x: img.width, y: img.height })?;
+                    let tw = img.width;
                     Some(side + 2.0 * s + tw)
                 }
                 None => None,

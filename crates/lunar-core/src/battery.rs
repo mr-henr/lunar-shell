@@ -144,7 +144,7 @@ pub fn pixels(size: u32, phase: f64, satellite: Option<f64>, colors: &Palette) -
     let (r, orbit) = (side * MOON_R, side * ORBIT_R);
     let line = (side * 0.018).max(0.5);
     let dot = satellite.map(|a| (orbit * a.cos(), orbit * a.sin()));
-    let dot_r = (side * 0.06).max(1.4);
+    let dot_r = (side * 0.06).max(1.8);
     let k = (TAU * phase).cos();
     let waxing = phase < 0.5;
     let color_at = |x: f64, y: f64| -> Option<Rgba> {
