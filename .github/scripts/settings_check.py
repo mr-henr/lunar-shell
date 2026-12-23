@@ -1181,7 +1181,7 @@ def quiet():
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, path) as k:
             winreg.DeleteValue(k, name)
     expect(got[False] > 0.01 and got[True] < got[False] / 3, f"island changes: {got}")
-    return "com o Não incomodar ligado, a ilha fica quieta só com a opção ligada"
+    return "com o Não perturbe ligado, a ilha fica quieta só com a opção ligada"
 
 
 # Start menu

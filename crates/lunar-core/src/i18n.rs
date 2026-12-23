@@ -508,7 +508,7 @@ pub fn tr(lang: Lang, text: Text) -> &'static str {
         (Lang::En, Airplane) => "Airplane",
         (Lang::PtBr, Airplane) => "Modo avião",
         (Lang::En, DoNotDisturb) => "Do not disturb",
-        (Lang::PtBr, DoNotDisturb) => "Não incomodar",
+        (Lang::PtBr, DoNotDisturb) => "Não perturbe",
         (Lang::En, Copy) => "copy",
         (Lang::PtBr, Copy) => "copiar",
         (Lang::En, Password) => "Password",
