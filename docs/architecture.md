@@ -113,6 +113,12 @@ Icons of windows that no longer exist are dropped every few seconds.
 The drawer also holds Lunar's own items (`[topbar] tray_items`), drawn
 after the app icons and faded with them while it slides.
 
+Icon glyphs sit at different heights inside their font's line, so the bar
+centers each icon by its ink (`TextImage::ink`, from DirectWrite's overhang
+metrics) and text by its capitals (`TextImage::baseline`). The sprite's
+center point keeps that height, and `TopBar::place` puts it on the bar's
+middle line.
+
 ## Safe removal of devices
 
 Windows' own "Safely Remove Hardware" icon belongs to Explorer, whose icons
@@ -363,7 +369,8 @@ virtual). `NetworkInformation::NetworkStatusChanged` asks the worker for a
 network-only read, so the top bar's icon follows a cable pulled out without
 any polling; an unchanged read posts nothing. Brightness uses WMI
 (`WmiMonitorBrightnessMethods`) for laptop panels and DDC/CI through
-`dxva2` for external monitors; the slider is hidden when neither answers.
+`dxva2` for external monitors; the slider and the bar's
+brightness item are hidden when neither answers.
 Volume uses the same `IAudioEndpointVolume` as the island, on the UI thread.
 `shell_win::sound` lists the active playback endpoints and switches the
 default one through `IPolicyConfig`, the undocumented interface Windows'

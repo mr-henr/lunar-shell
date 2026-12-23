@@ -66,3 +66,6 @@ Requested after daily use, to be planned later:
 - Done and validated on hardware: "Send to the tray" in the
   right-click menu of top bar items (the clipboard item, for example), for a
   cleaner bar
+- Done, to be validated on hardware: "Remove from the bar" in the same menu,
+  bar icons on one middle line, and no brightness item on a screen without
+  brightness control

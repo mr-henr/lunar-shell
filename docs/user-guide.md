@@ -72,7 +72,10 @@ This guide shows how to use Lunar day to day. Every option has a name in
   Right-click the arrow to choose Bar, Drawer or Hidden for each app.
 - **Cleaner bar:** right-click one of Lunar's items (the clipboard, for
   example) and pick **Send to the tray** to keep it in the drawer. Right-click
-  it there and pick **Show on the bar** to bring it back.
+  it there and pick **Show on the bar** to bring it back. **Remove from the
+  bar** takes it off; add it again in Settings > Top bar and island.
+- **Brightness:** the item shows only while the screen lets Lunar change its
+  brightness (most laptops, and monitors with DDC/CI on).
 - **Safely remove devices:** a USB icon shows while a USB drive or another
   device that needs it is connected. Click it, pick the device and wait for
   **Safe to unplug**. With **Device in use**, close the files and programs

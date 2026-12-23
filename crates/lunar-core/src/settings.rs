@@ -532,7 +532,7 @@ pub const BAR_EDITS: [(BarEdit, Words); 7] = [
     (BarEdit::OtherSide, w("Move to the other side", "Mover para o outro lado")),
     (BarEdit::IntoClock, w("Join to the clock", "Juntar ao rel√≥gio")),
     (BarEdit::IntoTray, BAR_TO_TRAY),
-    (BarEdit::Remove, w("Remove from the bar", "Remover da barra")),
+    (BarEdit::Remove, BAR_REMOVE),
 ];
 
 /// The menu entry that takes an item out of the clock group.
@@ -540,6 +540,8 @@ pub const BAR_LEAVE_CLOCK: Words = w("Separate from the clock", "Separar do rel√
 
 /// The menu entry that keeps an item in the tray drawer.
 pub const BAR_TO_TRAY: Words = w("Send to the tray", "Enviar para a bandeja");
+/// The menu entry that takes an item off the bar.
+pub const BAR_REMOVE: Words = w("Remove from the bar", "Remover da barra");
 /// The menu entry that takes an item out of the tray drawer.
 pub const BAR_LEAVE_TRAY: Words = w("Show on the bar", "Mostrar na barra");
 

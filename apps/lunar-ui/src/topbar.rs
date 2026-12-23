@@ -94,7 +94,14 @@ const CMD_TO_TRAY: usize = 3;
 const CMD_TO_BAR: usize = 4;
 const CMD_MINIMIZE: usize = 1;
 const CMD_CLOSE: usize = 2;
+const CMD_REMOVE: usize = 5;
 const ICON_FONT: &str = "Segoe MDL2 Assets";
+/// One size for every icon of the bar (the tray arrow is smaller).
+const ICON_SIZE: f32 = 13.0;
+/// Space between the network and volume icons, which are one item.
+const QUICK_GAP: f32 = 10.0;
+/// Height of the capitals and digits of [`TEXT_FONT`], per font size.
+const CAP_HEIGHT: f32 = 0.7;
 const GLYPH_WIFI: char = '\u{E701}';
 const GLYPH_ETHERNET: char = '\u{E839}';
 const GLYPH_GLOBE: char = '\u{E774}';
@@ -199,6 +206,7 @@ pub struct TopBar {
     brightness_due: u32,
     clock: SpriteVisual,
     quick: SpriteVisual,
+    volume: SpriteVisual,
     bell: SpriteVisual,
     /// Unread notifications, beside the bell.
     bell_count: SpriteVisual,
@@ -329,6 +337,7 @@ impl TopBar {
             Ok(v)
         };
         let (stats, clock, quick, bell) = (sprite()?, sprite()?, sprite()?, sprite()?);
+        let volume = sprite()?;
         let bell_count = sprite()?;
         let (widgets, pomodoro, pomodoro_icon, disk) = (sprite()?, sprite()?, sprite()?, sprite()?);
         let (brightness_icon, brightness_text) = (sprite()?, sprite()?);
@@ -356,6 +365,7 @@ impl TopBar {
             brightness_due: 0,
             clock,
             quick,
+            volume,
             bell,
             bell_count,
             unread: 0,
@@ -517,11 +527,18 @@ impl TopBar {
         )?;
         sprite.SetBrush(&img.brush)?;
         sprite.SetSize(Vector2 { x: img.width, y: img.height })?;
+        // Text is centered by its capitals and digits, so letters that hang
+        // below the line do not lift it; icons by what they really draw.
+        let middle =
+            if font == TEXT_FONT { img.baseline - CAP_HEIGHT * size * s / 2.0 } else { (img.ink.0 + img.ink.1) / 2.0 };
+        sprite.SetCenterPoint(Vector3 { x: img.width / 2.0, y: middle, z: 0.0 })?;
         Ok((img.width, img.height))
     }
 
-    fn place(&self, sprite: &SpriteVisual, x: f32, h: f32) -> Result<()> {
-        sprite.SetOffset(Vector3 { x: x.round(), y: ((self.height - h) / 2.0).round(), z: 0.0 })
+    /// Puts a text or icon at `x`, its center point on the bar's middle line.
+    fn place(&self, sprite: &SpriteVisual, x: f32) -> Result<()> {
+        let middle = sprite.CenterPoint()?.y;
+        sprite.SetOffset(Vector3 { x: x.round(), y: (self.height / 2.0 - middle).round(), z: 0.0 })
     }
 
     fn render(&mut self) {
@@ -539,6 +556,7 @@ impl TopBar {
         for sprite in [&self.widgets, &self.pomodoro, &self.pomodoro_icon, &self.stats, &self.disk].into_iter().chain([
             &self.clock,
             &self.quick,
+            &self.volume,
             &self.bell,
             &self.bell_count,
             &self.tray_arrow,
@@ -615,12 +633,13 @@ impl TopBar {
         Ok(match item {
             BarItem::Widgets if self.show_widgets => {
                 let glyph = GLYPH_WIDGETS.to_string();
-                Some(self.put_text(&self.widgets, &glyph, ICON_FONT, 13.0, Weight::Regular, 230)?.0)
+                Some(self.put_text(&self.widgets, &glyph, ICON_FONT, ICON_SIZE, Weight::Regular, 230)?.0)
             }
             BarItem::Pomodoro => match self.pomodoro_label.clone() {
                 Some(label) => {
                     let icon = GLYPH_TIMER.to_string();
-                    let (iw, _) = self.put_text(&self.pomodoro_icon, &icon, ICON_FONT, 12.0, Weight::Regular, 235)?;
+                    let (iw, _) =
+                        self.put_text(&self.pomodoro_icon, &icon, ICON_FONT, ICON_SIZE, Weight::Regular, 235)?;
                     let (pw, _) = self.put_text(&self.pomodoro, &label, TEXT_FONT, 12.0, Weight::SemiBold, 235)?;
                     Some(iw + 6.0 * s + pw)
                 }
@@ -662,19 +681,19 @@ impl TopBar {
                 let text = format!("{} {}%", sysinfo::system_drive(), sysinfo::disk_load());
                 Some(self.put_text(&self.disk, &text, TEXT_FONT, 12.0, Weight::Regular, 215)?.0)
             }
-            // Shown even when no screen lets Lunar read its brightness (a
-            // monitor without DDC/CI): a dash says so, and a click opens
-            // the control center, which explains it.
-            BarItem::Brightness => {
-                let icon = GLYPH_BRIGHTNESS.to_string();
-                let known = self.brightness.is_some();
-                let alpha = if known { 225 } else { 150 };
-                let (iw, _) = self.put_text(&self.brightness_icon, &icon, ICON_FONT, 12.5, Weight::Regular, alpha)?;
-                let text = self.brightness.map_or("–".to_string(), |pct| format!("{pct}%"));
-                let (tw, _) =
-                    self.put_text(&self.brightness_text, &text, TEXT_FONT, 12.0, Weight::Regular, alpha - 10)?;
-                Some(iw + 5.0 * s + tw)
-            }
+            // Hidden while no screen lets Lunar read its brightness (a
+            // monitor without DDC/CI); it comes back with one that does.
+            BarItem::Brightness => match self.brightness {
+                Some(pct) => {
+                    let icon = GLYPH_BRIGHTNESS.to_string();
+                    let (iw, _) =
+                        self.put_text(&self.brightness_icon, &icon, ICON_FONT, ICON_SIZE, Weight::Regular, 225)?;
+                    let text = format!("{pct}%");
+                    let (tw, _) = self.put_text(&self.brightness_text, &text, TEXT_FONT, 12.0, Weight::Regular, 215)?;
+                    Some(iw + 5.0 * s + tw)
+                }
+                None => None,
+            },
             BarItem::Tray => {
                 let (bar, drawer) = self.tray_sets();
                 let (size, gap) = ((TRAY_ICON * s).round(), TRAY_GAP * s);
@@ -711,18 +730,23 @@ impl TopBar {
             BarItem::Clocks if self.world.is_empty() => None,
             BarItem::Clocks => {
                 let icon = GLYPH_GLOBE.to_string();
-                let (iw, _) = self.put_text(&self.clocks_icon, &icon, ICON_FONT, 12.0, Weight::Regular, 215)?;
+                let (iw, _) = self.put_text(&self.clocks_icon, &icon, ICON_FONT, ICON_SIZE, Weight::Regular, 215)?;
                 let text = self.world.join("   ");
                 let (tw, _) = self.put_text(&self.clocks, &text, TEXT_FONT, 12.0, Weight::Regular, 225)?;
                 Some(iw + 6.0 * s + tw)
             }
             BarItem::Quick => {
-                let quick = format!("{}   {GLYPH_VOLUME}", network_glyphs(&self.link));
-                Some(self.put_text(&self.quick, &quick, ICON_FONT, 13.0, Weight::Regular, 230)?.0)
+                // Two sprites, so each icon is centered on its own.
+                let network = network_glyphs(&self.link);
+                let volume = GLYPH_VOLUME.to_string();
+                let (nw, _) = self.put_text(&self.quick, &network, ICON_FONT, ICON_SIZE, Weight::Regular, 230)?;
+                let (vw, _) = self.put_text(&self.volume, &volume, ICON_FONT, ICON_SIZE, Weight::Regular, 230)?;
+                Some(nw + QUICK_GAP * s + vw)
             }
             BarItem::Notifications => {
                 let glyph = if self.quiet { GLYPH_QUIET } else { GLYPH_BELL };
-                let (bw, _) = self.put_text(&self.bell, &glyph.to_string(), ICON_FONT, 13.0, Weight::Regular, 230)?;
+                let (bw, _) =
+                    self.put_text(&self.bell, &glyph.to_string(), ICON_FONT, ICON_SIZE, Weight::Regular, 230)?;
                 if self.unread > 0 {
                     let count = if self.unread > 9 { "9+".to_string() } else { self.unread.to_string() };
                     self.put_text(&self.bell_count, &count, TEXT_FONT, 9.5, Weight::SemiBold, 245)?;
@@ -742,7 +766,8 @@ impl TopBar {
             BarItem::Agenda => match self.event.clone() {
                 Some(label) => {
                     let icon = GLYPH_CALENDAR.to_string();
-                    let (iw, _) = self.put_text(&self.agenda_icon, &icon, ICON_FONT, 12.0, Weight::Regular, 215)?;
+                    let (iw, _) =
+                        self.put_text(&self.agenda_icon, &icon, ICON_FONT, ICON_SIZE, Weight::Regular, 215)?;
                     let (tw, _) = self.put_text(&self.agenda, &label, TEXT_FONT, 12.0, Weight::Regular, 225)?;
                     Some(iw + 6.0 * s + tw)
                 }
@@ -750,12 +775,12 @@ impl TopBar {
             },
             BarItem::Clipboard => {
                 let icon = GLYPH_CLIPBOARD.to_string();
-                Some(self.put_text(&self.clip_icon, &icon, ICON_FONT, 13.0, Weight::Regular, 225)?.0)
+                Some(self.put_text(&self.clip_icon, &icon, ICON_FONT, ICON_SIZE, Weight::Regular, 225)?.0)
             }
             BarItem::Eject if self.devices.is_empty() => None,
             BarItem::Eject => {
                 let icon = GLYPH_USB.to_string();
-                Some(self.put_text(&self.eject_icon, &icon, ICON_FONT, 13.0, Weight::Regular, 230)?.0)
+                Some(self.put_text(&self.eject_icon, &icon, ICON_FONT, ICON_SIZE, Weight::Regular, 230)?.0)
             }
             BarItem::Focused => match self.focused_name.clone() {
                 Some(name) => Some(self.put_text(&self.focused, &name, TEXT_FONT, 12.5, Weight::SemiBold, 240)?.0),
@@ -774,7 +799,7 @@ impl TopBar {
             BarItem::Tray => return self.render_tray(x),
             BarItem::Clock => {
                 self.clock.SetOpacity(1.0)?;
-                self.place(&self.clock, x, self.clock.Size()?.y)?;
+                self.place(&self.clock, x)?;
                 let cw = self.clock.Size()?.x;
                 let half = 9.0 * s;
                 let gap = CLOCK_GROUP_GAP * s;
@@ -807,7 +832,7 @@ impl TopBar {
     fn place_item(&mut self, item: BarItem, x: f32) -> Result<Zone> {
         let s = self.scale;
         let show = |bar: &Self, sprite: &SpriteVisual, x: f32| -> Result<()> {
-            bar.place(sprite, x, sprite.Size()?.y)?;
+            bar.place(sprite, x)?;
             sprite.SetOpacity(1.0)
         };
         Ok(match item {
@@ -879,6 +904,8 @@ impl TopBar {
             }
             BarItem::Quick => {
                 show(self, &self.quick, x)?;
+                let nw = self.quick.Size()?.x;
+                show(self, &self.volume, x + nw + QUICK_GAP * s)?;
                 Zone::QuickSettings
             }
             BarItem::Notifications => {
@@ -983,7 +1010,7 @@ impl TopBar {
             }
             BarItem::Stats => vec![&self.stats],
             BarItem::Disk => vec![&self.disk],
-            BarItem::Quick => vec![&self.quick],
+            BarItem::Quick => vec![&self.quick, &self.volume],
             BarItem::Notifications if self.unread > 0 => vec![&self.bell, &self.bell_count],
             BarItem::Notifications => vec![&self.bell],
             BarItem::Brightness => vec![&self.brightness_icon, &self.brightness_text],
@@ -1059,7 +1086,7 @@ impl TopBar {
             }
             x += shown;
             let aw = self.arrow_width()?;
-            self.place(&self.tray_arrow, x, self.tray_arrow.Size()?.y)?;
+            self.place(&self.tray_arrow, x)?;
             self.tray_arrow.SetOpacity(1.0)?;
             self.zones.push((x - gap / 2.0, x + aw + gap / 2.0, Zone::TrayArrow));
             x += aw + gap;
@@ -1413,7 +1440,8 @@ impl TopBar {
         self.drawer.is_open() && x >= self.drawer_span.0 && x < self.drawer_span.1
     }
 
-    /// An item's right-click menu: into the tray drawer, or back on the bar.
+    /// An item's right-click menu: into the tray drawer or back on the bar,
+    /// or off the bar until it is added again in Settings.
     fn item_menu(&mut self, item: BarItem) {
         use crate::menu::{glyph, Entry};
         if !item.joins_tray() {
@@ -1426,13 +1454,15 @@ impl TopBar {
             Entry::item(CMD_TO_TRAY, GLYPH_DRAWER_CLOSED, settings::BAR_TO_TRAY.get(self.lang))
         };
         let title = settings::bar_item_label(item).get(self.lang).to_string();
-        let edit = match self.menu_at_cursor(vec![Entry::Header { icon: None, title, note: None }, entry]) {
+        let remove = Entry::item(CMD_REMOVE, glyph::REMOVE, settings::BAR_REMOVE.get(self.lang));
+        let edit = match self.menu_at_cursor(vec![Entry::Header { icon: None, title, note: None }, entry, remove]) {
             Some(CMD_TO_TRAY) => BarEdit::IntoTray,
             Some(CMD_TO_BAR) => BarEdit::OtherSide,
+            Some(CMD_REMOVE) => BarEdit::Remove,
             _ => return,
         };
         self.cfg.edit(item, edit);
-        log::info!("top bar: {} moved ({edit:?})", item.key());
+        log::info!("top bar: {} edited ({edit:?})", item.key());
         self.config_change = Some(self.cfg.clone());
         self.render();
     }
@@ -2073,6 +2103,8 @@ impl TopBar {
     }
 
     pub fn on_display_change(&mut self) {
+        // Another screen may or may not have a brightness to set.
+        self.brightness_due = 0;
         self.layout_window();
         self.render();
     }

@@ -1850,6 +1850,11 @@ mod tests {
         t.edit(Clock, BarEdit::IntoTray);
         t.edit(Tray, BarEdit::IntoTray);
         assert_eq!(t.tray_items, vec![Clipboard]);
+        // Off the bar straight from the drawer, and added back.
+        t.edit(Clipboard, BarEdit::Remove);
+        assert_eq!((t.tray_items.len(), t.unused().contains(&Clipboard)), (0, true));
+        t.add(Clipboard, BarPart::Tray);
+        assert_eq!(t.tray_items, vec![Clipboard]);
         // Back on the bar: right after the tray.
         t.edit(Clipboard, BarEdit::OtherSide);
         assert_eq!((t.right.clone(), t.tray_items.len()), (vec![Tray, Clipboard, Clock, Quick], 0));

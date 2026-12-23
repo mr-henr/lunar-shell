@@ -169,7 +169,7 @@ an item left out of every list is hidden:
 | `clock` | Date and time | Widgets with the calendar (the notification list when widgets are off) |
 | `quick` | The connection in use (cable, Wi-Fi with its signal, a warning without internet) and volume | Lunar control center |
 | `notifications` | Bell, with the number of waiting notifications (a moon during Do Not Disturb) | Lunar's notification list |
-| `brightness` | Screen brightness, on laptops and DDC/CI monitors (read every 30 s); a dash when the screen does not report it | Lunar control center; scroll to change by 5% |
+| `brightness` | Screen brightness, on laptops and DDC/CI monitors (read every 30 s); hidden while no screen reports it | Lunar control center; scroll to change by 5% |
 | `weather` | The weather where you are (emoji and temperature), from the Weather widget's place | Opens the widgets panel |
 | `agenda` | The calendar event under way ("Agora: Almoço") or the next one within 12 hours ("15:30 Reunião"), from the Agenda widget's calendar | Opens the widgets panel |
 | `clipboard` | Clipboard icon | The newest copied texts; a pick copies it again |
