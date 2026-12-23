@@ -487,7 +487,8 @@ plays, and no timer otherwise. Its sizes are pure functions in
   timing, `pick_synced` looks for a timed one of the same song and length.
   Failing that, `estimate` maps the position to a row by the share of the
   text above it, `Reading` adds the reader's own scrolling, and the card
-  slides a page of seven reused sprites.
+  slides a page of reused sprites. The pinned card uses the same page for
+  synced lines. Lines are measured once per song and width.
 - **Volume** (`shell_win::audio`). `IAudioEndpointVolume` on the default
   playback device, with an `IAudioEndpointVolumeCallback` that posts every
   change (from any app or the keyboard) to the island. An `IMMNotificationClient` reopens it when another device becomes the
