@@ -3,15 +3,15 @@
 //!
 //! Results are posted to a window as a `Box<Found>` in the `lparam`.
 
-use lunar_core::lyrics::{from_cache, parse_record, pick_search, to_cache, Lyrics, Query};
+use lunar_core::lyrics::{from_cache, parse_record, pick_search, pick_synced, to_cache, Lyrics, Query};
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
-/// A cached "not found" is asked again after this long: LRCLIB fills
-/// missing tracks over time.
-const MISS_TTL: Duration = Duration::from_secs(3 * 24 * 3600);
+/// A cached "not found", or lyrics without timing, are asked for again after
+/// this long: LRCLIB fills in what is missing over time.
+const RETRY_TTL: Duration = Duration::from_secs(3 * 24 * 3600);
 
 fn cache_dir() -> PathBuf {
     std::env::var_os("LOCALAPPDATA")
@@ -25,14 +25,18 @@ fn cache_file(key: u64) -> PathBuf {
     cache_dir().join(format!("{key:016x}.lrc"))
 }
 
-/// Reads the disk cache. `Some(None)` is a recent cached miss.
+/// The disk cache's answer, however old. `Some(None)` is a cached miss.
+fn stored(key: u64) -> Option<Option<Lyrics>> {
+    from_cache(&std::fs::read_to_string(cache_file(key)).ok()?)
+}
+
+/// The disk cache's answer, unless it is time to ask again.
 fn cached(key: u64) -> Option<Option<Lyrics>> {
     let path = cache_file(key);
-    let text = std::fs::read_to_string(&path).ok()?;
-    let hit = from_cache(&text)?;
-    if hit.is_none() {
+    let hit = stored(key)?;
+    if hit.as_ref().is_none_or(|l| !l.synced() && !l.instrumental) {
         let age = std::fs::metadata(&path).and_then(|m| m.modified()).ok()?;
-        if SystemTime::now().duration_since(age).unwrap_or_default() > MISS_TTL {
+        if SystemTime::now().duration_since(age).unwrap_or_default() > RETRY_TTL {
             return None;
         }
     }
@@ -68,19 +72,27 @@ fn get(url: &str) -> Answer {
     }
 }
 
-/// Looks LRCLIB up: the exact record first, then a search.
+/// Looks LRCLIB up: the exact record first, then a search. When the exact
+/// record has no timing, another record of the same song may.
 fn lookup(query: &Query) -> Result<Option<Lyrics>, ()> {
     match get(&query.get_url()) {
         Answer::Found(body) => {
             if let Some(l) = parse_record(&body) {
-                return Ok(Some(l));
+                if l.synced() || l.instrumental {
+                    return Ok(Some(l));
+                }
+                let timed = match get(&query.search_url()) {
+                    Answer::Found(body) => pick_synced(&body, query),
+                    _ => None,
+                };
+                return Ok(Some(timed.unwrap_or(l)));
             }
         }
         Answer::NotFound => {}
         Answer::Failed => return Err(()),
     }
     match get(&query.search_url()) {
-        Answer::Found(body) => Ok(pick_search(&body, query.duration_s)),
+        Answer::Found(body) => Ok(pick_search(&body, query)),
         Answer::NotFound => Ok(None),
         Answer::Failed => Err(()),
     }
@@ -109,7 +121,7 @@ pub fn fetch(hwnd: HWND, msg: u32, query: Query) {
                     (found, true)
                 }
                 // Offline or LRCLIB busy: not cached, tried again next time.
-                Err(()) => (None, false),
+                Err(()) => (stored(key).flatten(), false),
             },
         };
         log::debug!(

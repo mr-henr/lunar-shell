@@ -846,9 +846,13 @@ def island_on():
     return "a janela da ilha some e volta"
 
 
-def player():
+SONG = ("Bohemian Rhapsody", "Queen", "A Night at the Opera")
+
+
+def player(song=SONG):
     """Edge playing a tone with a song's name, as Windows sees any player."""
     page = OUT / "song.html"
+    title, artist, album = song
     page.write_text(
         """<title>Song</title><audio id=a loop></audio><script>
 const n=44100*20,b=new ArrayBuffer(44+n*2),v=new DataView(b),t=(o,s)=>[...s].forEach((c,i)=>v.setUint8(o+i,c.charCodeAt(0)));
@@ -856,8 +860,11 @@ t(0,'RIFF');v.setUint32(4,36+n*2,1);t(8,'WAVEfmt ');v.setUint32(16,16,1);v.setUi
 v.setUint32(24,44100,1);v.setUint32(28,88200,1);v.setUint16(32,2,1);v.setUint16(34,16,1);t(36,'data');v.setUint32(40,n*2,1);
 for(let i=0;i<n;i++)v.setInt16(44+i*2,Math.sin(i/20)*3000,1);
 a.src=URL.createObjectURL(new Blob([b],{type:'audio/wav'}));
-navigator.mediaSession.metadata=new MediaMetadata({title:'Bohemian Rhapsody',artist:'Queen',album:'A Night at the Opera'});
-a.play();</script>""",
+navigator.mediaSession.metadata=new MediaMetadata({title:'TITLE',artist:'ARTIST',album:'ALBUM'});
+a.play();</script>"""
+        .replace("TITLE", title)
+        .replace("ARTIST", artist)
+        .replace("ALBUM", album),
         "utf-8",
     )
     edge = Path(os.environ["ProgramFiles(x86)"]) / r"Microsoft\Edge\Application\msedge.exe"
@@ -876,9 +883,9 @@ a.play();</script>""",
     return p
 
 
-def with_player(f):
+def with_player(f, song=SONG):
     def run():
-        p = player()
+        p = player(song)
         try:
             settings_open()
             return f()
@@ -919,7 +926,77 @@ def lyrics():
     return "o botão e a letra só aparecem com a opção ligada"
 
 
-CHECKS["island.lyrics"] = (with_player(lyrics), {})
+UNTIMED = ("Letra De Teste", "Banda Lunar", "")
+
+
+def untimed_lyrics():
+    """Puts lyrics without timing in Lunar's cache, as LRCLIB would send them."""
+    h = 0xCBF29CE484222325
+    # The player's sound lasts 20 s; lengths are kept in steps of 5 s.
+    for b in f"{UNTIMED[0]}\x01{UNTIMED[1]}\x01".lower().replace(" ", "").encode():
+        h = (h ^ b) * 0x100000001B3 % 2**64
+    h ^= 20 // 5
+    folder = Path(os.environ["LOCALAPPDATA"]) / "Lunar" / "lyrics"
+    folder.mkdir(parents=True, exist_ok=True)
+    verses = [f"Verso {i} da letra de teste" + (", comprido o bastante para ocupar duas linhas" if i % 4 == 0 else "")
+              + ("\n" if i % 6 == 0 else "") for i in range(1, 31)]
+    (folder / f"{h:016x}.lrc").write_text("#lunar:plain\n" + "\n".join(verses), "utf-8", newline="\n")
+
+
+def reading():
+    """Lyrics without timing scroll, and one click pins or releases the card."""
+    w, _ = screen_size()
+    mid = w // 2
+
+    def card(label):
+        # A sheet of captures for each look.
+        return look(f"island.lyrics-{label.split()[0]}", label, grab((mid - 200, 0, mid + 200, 360)))
+
+    for theme in ("classic", "luar", "eclipse"):
+        prepare(theme__look=theme)
+        park()
+        time.sleep(1.5)
+        closed = card(f"{theme} fechado")
+        move(mid, 14)
+        time.sleep(2.5)
+        opened = card(f"{theme} sem sincronia")
+        expect(changed(closed, opened) > 0.03, "the card did not open")
+        move(mid, 220)
+        for _ in range(4):
+            wheel(-1)
+            time.sleep(0.15)
+        time.sleep(0.6)
+        rows = (0, 178, 400, 285)
+        expect(changed(opened.crop(rows), card(f"{theme} rolado").crop(rows)) > 0.005, "the lyrics did not scroll")
+        pin = (mid + 167, 26)
+        move(*pin)
+        time.sleep(0.6)
+        corner = (350, 5, 385, 45)
+        hover = card(f"{theme} mouse no fixar")
+        expect(changed(opened.crop(corner), hover.crop(corner)) > 0.02, "the pin does not light up under the mouse")
+        click(*pin)
+        time.sleep(0.6)
+        pinned = card(f"{theme} fixado")
+        expect(changed(hover.crop(corner), pinned.crop(corner)) > 0.05, "the pin looks the same after a click")
+        park()
+        time.sleep(1.8)
+        kept = card(f"{theme} fixado sem mouse")
+        expect(changed(closed, kept) > 0.03, "one click on the pin did not keep the card open")
+        click(*pin)
+        park()
+        time.sleep(1.8)
+        gone = card(f"{theme} solto")
+        expect(changed(closed, gone) < 0.03, "one click on the pin did not release the card")
+
+
+def all_lyrics():
+    said = with_player(lyrics)()
+    untimed_lyrics()
+    with_player(reading, UNTIMED)()
+    return said + "; sem sincronização ela rola, e um clique no alfinete fixa ou solta o cartão"
+
+
+CHECKS["island.lyrics"] = (all_lyrics, {})
 needs_pc("island.show_battery", "precisa de um notebook com bateria", [False, True])
 
 
@@ -1845,7 +1922,8 @@ def main():
                 detail, status = f"{type(e).__name__}: {e}", "failed"
             if status != "failed":
                 break
-        sheet(name)
+        for shots in [n for n in SHOTS if n == name or n.startswith(name + "-")]:
+            sheet(shots)
         RESULTS[name] = {"status": status, "detail": detail, "attempts": attempt}
         print(f"{status:7} {name:34} {detail} [{time.time() - began:.0f} s]", flush=True)
         (OUT / "results.json").write_text(json.dumps(RESULTS, indent=1, ensure_ascii=False), "utf-8")

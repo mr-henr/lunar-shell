@@ -441,7 +441,11 @@ compositor key-frame animations, so a playing track costs no CPU in Lunar.
   (`/api/get`, falling back to `/api/search`) over WinHTTP with an
   identifying User-Agent. LRC parsing and line lookup are pure and unit
   tested. While open, a 150 ms timer moves the bar and redraws text only
-  when the second or the sung line changes.
+  when the second or the sung line changes. When the exact record has no
+  timing, `pick_synced` looks for a timed one of the same song and length.
+  Failing that, `estimate` maps the position to a row by the share of the
+  text above it, `Reading` adds the reader's own scrolling, and the card
+  slides a page of seven reused sprites.
 - **Volume** (`shell_win::audio`). `IAudioEndpointVolume` on the default
   playback device, with an `IAudioEndpointVolumeCallback` that posts every
   change (from any app or the keyboard) to the island. An `IMMNotificationClient` reopens it when another device becomes the

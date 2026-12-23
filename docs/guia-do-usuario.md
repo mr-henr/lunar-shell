@@ -112,7 +112,9 @@ A pílula no centro da barra.
 - **Mídia:** mostra o que toca em qualquer app (Spotify, navegador,
   players). Passe o mouse para o cartão com capa, progresso, letras
   sincronizadas e controles. Role a roda do mouse sobre ela para mudar
-  o volume. Duplo clique fixa o cartão aberto.
+  o volume. O alfinete no canto mantém o cartão aberto, e outro
+  clique solta. Letras sem sincronização acompanham a música de forma
+  aproximada: role a roda sobre elas para ajustar.
 - **Volume e brilho:** as teclas mostram o nível na ilha, também sobre
   apps em tela cheia. No Windows 10, substituem o indicador original.
 - **Notificações:** chegam na ilha. O **×** no canto dispensa sem abrir

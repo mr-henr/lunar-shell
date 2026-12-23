@@ -13,6 +13,7 @@ All notable changes to this project are documented here. The format follows
 - The first time, the widgets panel asks what you want to see (your day, work and study, the PC, music and photos) and sets up the tabs. A panel you had already arranged can stay as it is, or be kept in a tab of its own.
 - Every widget has an icon and a name, and an empty one takes a single line that says what it is for, with the button that sets it up.
 - The widgets gallery says what each widget does, in groups, with a search that understands other words ("battery", "pomodoro", "spotify").
+- Songs whose lyrics have no timing can be read in the media card: up to five lines that move along with the song's estimated position, and the mouse wheel over them adjusts it. No line is highlighted, since the position is approximate. Before, only the first line showed.
 - The island shows the screen brightness when its keys change it on a laptop, and shows the volume and the brightness over full-screen apps too. Settings > Top bar and island > "Volume and brightness" turns both off (`[island] show_volume`).
 - Windows' administration tools in the launcher and in the Start menu's "All apps": Disk Management, Device Manager, Services, Event Viewer, Registry Editor, Programs and Features and about 30 more, found by name in English or Portuguese, by synonyms or by file name (`diskmgmt.msc`).
 - Hold dragged files over an open app on the dock for half a second and its window comes forward, even when minimized, so the files can be dropped in it. Dropping files between icons still pins them.
@@ -381,6 +382,7 @@ All notable changes to this project are documented here. The format follows
 ### Changed
 
 - The brightness left the top bar: it is in the control center, and existing settings lose the `brightness` item once. It can be added again in Settings > Top bar.
+- The media card's pin is a button that is always there: it lights up under the mouse, says what a click does, fills with the accent while the card is pinned, and one click pins or releases it. Double-clicking the card still does the same.
 - The top bar shows other apps' tray icons by default (`[topbar] tray_icons = true`), now that they are read from Explorer's tray and clicks reach the apps. Turn it off in Settings > Top bar and island.
 
 ### Fixed
@@ -389,6 +391,7 @@ All notable changes to this project are documented here. The format follows
 - An app pinned to the dock from the Start menu, such as Visual Studio Code or Discord, got a second icon while it was open. Lunar now finds the program behind each pin, so any app and its windows share one icon, also after the app updates itself into a new folder.
 - Dock badges of an app pinned from the Start menu could count another app's notifications when both ids start with the same company name.
 - A click on a notification, in the island or in the notification center, leads to what it is about: the browser tab, the conversation or the page, as Windows' own banner does. Before, Lunar only opened the app again, which gave browsers a new window. An app that gives Windows no way to pass the click on has its open window brought forward instead.
+- Lyrics: when LRCLIB's exact record has no timing, a timed record of the same song and length is used if there is one; search results about other songs are left out; and lyrics saved without timing are asked for again after three days.
 - On Windows 10 the volume showed twice, in the island and in Windows' own indicator. Lunar now keeps Windows' one hidden and gives it back when it exits.
 - The island follows the volume of the new device when headphones or a speaker become the default output.
 - The brightness item showed nothing on laptops: Windows refused Lunar's request for the built-in screen's brightness. The log now says once whether a screen reports its brightness.

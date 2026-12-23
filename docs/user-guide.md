@@ -106,8 +106,9 @@ The pill in the center of the bar.
 
 - **Media:** shows what is playing in any app (Spotify, browsers,
   players). Hover for the card with artwork, progress, synced lyrics and
-  controls. Scroll over it to change the volume. Double-click pins the
-  card open.
+  controls. Scroll over it to change the volume. The pin in the corner
+  keeps the card open, and another click releases it. Lyrics without timing
+  follow the song roughly: scroll over them to adjust.
 - **Volume and brightness:** their keys show the level in the island, also
   over full-screen apps. On Windows 10 they replace Windows' own indicator.
 - **Notifications:** arrive in the island. The **×** in the corner
