@@ -7,7 +7,7 @@
 
 use crate::menu::Side;
 use crate::pairing::{self, Outcome, Place};
-use crate::text::{BODY, CAPTION, PANEL_RADIUS, SOFT, STRONG};
+use crate::text::{BODY, CAPTION, CARD_RADIUS, PANEL_RADIUS, SMALL_RADIUS, SOFT, STRONG};
 use lunar_core::bluetooth::Kind;
 use lunar_core::config::QuickTile;
 use lunar_core::i18n::{tr, Lang, Text};
@@ -18,13 +18,17 @@ use shell_win::{keyboard, launch, windows_list};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use ui_kit::glass::{Glass, GlassStyle};
-use ui_kit::rounded::Rounded;
+use ui_kit::rounded::{Fill, Rounded};
 use ui_kit::surface::{TextStyle, Weight};
 use ui_kit::{anim, argb, Composition, Vector2, Vector3, WindowRoot};
 use windows::core::Result;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_ESCAPE};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_DOWN, VK_ESCAPE, VK_LEFT,
+    VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, KillTimer, SetTimer, SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SW_SHOW,
     WM_ACTIVATEAPP, WM_APP, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
@@ -229,6 +233,17 @@ pub struct ControlCenter {
     shown_at: Instant,
     had_focus: bool,
     hits: Vec<(f32, f32, f32, f32, Hit)>,
+    /// A line around what the keyboard is on.
+    focus_ring: Rounded,
+    /// The light over what the mouse is on.
+    hover_plate: Rounded,
+    hover: Option<Hit>,
+    /// The arrow keys chose `hover`, not the mouse; and where the mouse
+    /// rests meanwhile.
+    keyed: bool,
+    mouse: (f32, f32),
+    /// Windows was asked to say when the mouse leaves.
+    tracking: bool,
     bars: [(f32, f32); 2],
     drag: Option<Drag>,
     /// A list (networks, devices) is open beside the panel.
@@ -273,6 +288,11 @@ impl ControlCenter {
         let (prompt_label, prompt_text) = (sprite()?, sprite()?);
         let (volume_row, brightness_row) = (slider()?, slider()?);
         let (more, settings, sound_more) = (sprite()?, sprite()?, sprite()?);
+        let hover_plate = Rounded::filled_ink(c, &layer, 24)?;
+        hover_plate.visual.SetImplicitAnimations(&anim::implicit_scalar(c, anim::FAST_MS, &["Opacity"])?)?;
+        hover_plate.visual.SetOpacity(0.0)?;
+        let focus_ring = Rounded::filled(c, &layer, argb(0, 0, 0, 0))?;
+        focus_ring.visual.SetOpacity(0.0)?;
 
         let mut volume = Volume::open().ok();
         let (level, muted) = volume.as_ref().map_or((0.0, false), |v| (v.level(), v.muted()));
@@ -317,6 +337,12 @@ impl ControlCenter {
             shown_at: Instant::now(),
             had_focus: false,
             hits: Vec::new(),
+            focus_ring,
+            hover_plate,
+            hover: None,
+            keyed: false,
+            mouse: (f32::MIN, f32::MIN),
+            tracking: false,
             bars: [(0.0, 0.0); 2],
             drag: None,
             in_menu: false,
@@ -395,6 +421,7 @@ impl ControlCenter {
             self.muted = v.muted();
         }
         self.eclipse_level = None;
+        (self.hover, self.keyed) = (None, false);
         self.place();
         self.render();
         self.visible = true;
@@ -583,8 +610,8 @@ impl ControlCenter {
             };
             tile.bg.set_fill(&self.comp.compositor, fill)?;
             let _on = crate::theme::over_accent(on == Some(true));
-            tile.bg.set_rect(x, pad, tile_w, tile_h, 14.0 * s)?;
-            let alpha = if on.is_some() { 245 } else { 110 };
+            tile.bg.set_rect(x, pad, tile_w, tile_h, CARD_RADIUS * s)?;
+            let alpha = if on.is_some() { STRONG } else { 110 };
             let (_, ih) =
                 self.text(&tile.icon, &glyph.to_string(), Style(ICON_FONT, 16.0, Weight::Regular, alpha), 30.0 * s)?;
             Self::at(&tile.icon, x + 14.0 * s, pad + (tile_h - ih) / 2.0)?;
@@ -609,7 +636,7 @@ impl ControlCenter {
             }
             let (_, lh) = self.text(&tile.label, &label, Style(TEXT_FONT, BODY, Weight::SemiBold, alpha), max)?;
             let (_, sh) =
-                self.text(&tile.sub, &sub, Style(TEXT_FONT, CAPTION, Weight::Regular, alpha.min(190)), max)?;
+                self.text(&tile.sub, &sub, Style(TEXT_FONT, CAPTION, Weight::Regular, alpha.min(SOFT)), max)?;
             let top = pad + (tile_h - lh - sh) / 2.0;
             Self::at(&tile.label, tx, top)?;
             Self::at(&tile.sub, tx, top + lh)?;
@@ -622,11 +649,7 @@ impl ControlCenter {
         let row_y = pad + tile_h + 10.0 * s;
         self.render_small_row(row_y)?;
         let mut y = row_y + self.small_block() * s;
-        let vol_glyph = if self.muted || self.level <= 0.0 {
-            GLYPH_MUTE
-        } else {
-            GLYPH_VOLUME[((self.level * 3.0).ceil() as usize).min(3)]
-        };
+        let vol_glyph = volume_glyph(self.level, self.muted);
         let vol = if self.muted { 0 } else { (self.level * 100.0).round() as u32 };
         self.bars[0] = self.slider(0, y, Some(vol_glyph), vol)?;
         self.hits.push((pad, y, pad + 30.0 * s, y + SLIDER_H * s, Hit::Mute));
@@ -668,7 +691,126 @@ impl ControlCenter {
         let gx = w - pad - gw;
         Self::at(&self.settings, gx, y + (fh - gh) / 2.0)?;
         self.hits.push((gx - 8.0 * s, y, w - pad + 4.0 * s, y + fh, Hit::Settings));
-        Ok(())
+        self.place_hover()
+    }
+
+    /// Lights what the mouse is on, or rings what the keyboard is on.
+    fn place_hover(&self) -> Result<()> {
+        let s = self.scale;
+        let found = self.hover.and_then(|hover| self.hits.iter().find(|h| h.4 == hover));
+        let Some(&(x0, y0, x1, y1, hit)) = found else {
+            self.focus_ring.visual.SetOpacity(0.0)?;
+            return self.hover_plate.visual.SetOpacity(0.0);
+        };
+        let c = &self.comp.compositor;
+        let tile = matches!(
+            hit,
+            Hit::WiFi
+                | Hit::Bluetooth
+                | Hit::Hotspot
+                | Hit::Airplane
+                | Hit::Quiet
+                | Hit::DarkMode
+                | Hit::KeepAwake
+                | Hit::Screenshot
+        );
+        // The network tile is a list button whole: its hit is the arrow's.
+        let (x0, tile) = if hit == Hit::WiFiList { (PAD * s, true) } else { (x0, tile) };
+        let (x1, tile) = if hit == Hit::WiFiList {
+            (PAD * s + (self.width - 2.0 * PAD * s - 10.0 * s) / 2.0, tile)
+        } else {
+            (x1.min(self.width - 6.0 * s), tile)
+        };
+        let radius = if tile { CARD_RADIUS } else { SMALL_RADIUS } * s;
+        if self.keyed {
+            self.hover_plate.visual.SetOpacity(0.0)?;
+            let clear = argb(0, 0, 0, 0);
+            let ring = Fill::Ring { fill: clear, glow: crate::theme::ink(70), core: crate::theme::ink(255) };
+            self.focus_ring.set_fill(c, ring)?;
+            self.focus_ring.set_rect(x0, y0, x1 - x0, y1 - y0, radius)?;
+            return self.focus_ring.visual.SetOpacity(1.0);
+        }
+        self.focus_ring.visual.SetOpacity(0.0)?;
+        // The sliders answer to a drag, not a click: no plate over them.
+        if matches!(hit, Hit::VolumeBar | Hit::BrightnessBar) {
+            return self.hover_plate.visual.SetOpacity(0.0);
+        }
+        self.hover_plate.set_rect(x0, y0, x1 - x0, y1 - y0, radius)?;
+        self.hover_plate.visual.SetOpacity(1.0)
+    }
+
+    fn set_hover(&mut self, hover: Option<Hit>, keyed: bool) {
+        if hover == self.hover && keyed == self.keyed {
+            return;
+        }
+        (self.hover, self.keyed) = (hover, keyed);
+        if let Err(e) = self.place_hover() {
+            log::warn!("control center: {e}");
+        }
+    }
+
+    fn on_move(&mut self, x: f32, y: f32) {
+        if std::mem::replace(&mut self.mouse, (x, y)) == (x, y) {
+            return;
+        }
+        if !self.tracking {
+            let mut tme = TRACKMOUSEEVENT {
+                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: self.hwnd,
+                dwHoverTime: 0,
+            };
+            self.tracking = unsafe { TrackMouseEvent(&mut tme) }.is_ok();
+        }
+        self.set_hover(self.hit(x, y), false);
+    }
+
+    /// Arrows move, and turn a slider they are on; Tab goes in order; Enter
+    /// or Space presses.
+    fn on_key(&mut self, vk: u16) -> bool {
+        use lunar_core::focus::{towards, Direction};
+        let direction = match vk {
+            k if k == VK_LEFT.0 => Some(Direction::Left),
+            k if k == VK_RIGHT.0 => Some(Direction::Right),
+            k if k == VK_UP.0 => Some(Direction::Up),
+            k if k == VK_DOWN.0 => Some(Direction::Down),
+            _ => None,
+        };
+        let n = self.hits.len();
+        let now = self.hover.filter(|_| self.keyed).and_then(|h| self.hits.iter().position(|x| x.4 == h));
+        let next = match (direction, vk) {
+            (Some(side @ (Direction::Left | Direction::Right)), _)
+                if self.keyed && matches!(self.hover, Some(Hit::VolumeBar | Hit::BrightnessBar)) =>
+            {
+                self.nudge(self.hover, if side == Direction::Left { -0.05 } else { 0.05 });
+                return true;
+            }
+            (Some(direction), _) => match now {
+                Some(i) => {
+                    let areas: Vec<_> = self.hits.iter().map(|h| (h.0, h.1, h.2, h.3)).collect();
+                    towards(&areas, i, direction)
+                }
+                None => Some(0),
+            },
+            (None, k) if k == VK_TAB.0 && n > 0 => {
+                let back = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
+                Some(match (now, back) {
+                    (None, false) => 0,
+                    (None, true) => n - 1,
+                    (Some(i), false) => (i + 1) % n,
+                    (Some(i), true) => (i + n - 1) % n,
+                })
+            }
+            (None, k) if (k == VK_RETURN.0 || k == VK_SPACE.0) && now.is_some() => {
+                self.press(self.hover);
+                return true;
+            }
+            _ => return false,
+        };
+        if let Some(h) = next.and_then(|i| self.hits.get(i)).map(|h| h.4) {
+            self.set_hover(Some(h), true);
+        }
+        true
     }
 
     /// Draws the brightness icon for `value`: the whole sun at 100%, a total
@@ -972,8 +1114,8 @@ impl ControlCenter {
             };
             tile.bg.set_fill(&self.comp.compositor, fill)?;
             let _on = crate::theme::over_accent(on == Some(true));
-            tile.bg.set_rect(x, ty, tw, th, 12.0 * s)?;
-            let alpha = if on.is_some() { 245 } else { 110 };
+            tile.bg.set_rect(x, ty, tw, th, CARD_RADIUS * s)?;
+            let alpha = if on.is_some() { STRONG } else { 110 };
             let (iw, _) =
                 self.text(&tile.icon, &glyph.to_string(), Style(ICON_FONT, 15.0, Weight::Regular, alpha), 30.0 * s)?;
             Self::at(&tile.icon, x + (tw - iw) / 2.0, ty + 11.0 * s)?;
@@ -1427,7 +1569,12 @@ impl ControlCenter {
             self.end_drag();
             return;
         }
-        match self.hit(x, y) {
+        self.press(self.hit(x, y));
+    }
+
+    /// What a click on `hit`, or Enter on it, does.
+    fn press(&mut self, hit: Option<Hit>) {
+        match hit {
             // Windows' privacy settings keep Lunar from the radios: a
             // click opens the page that allows it.
             Some(Hit::WiFi | Hit::Bluetooth) if self.state.radios_denied => {
@@ -1510,8 +1657,13 @@ impl ControlCenter {
     }
 
     fn on_wheel(&mut self, x: f32, y: f32, delta: i16) {
-        let step = delta as f32 / 120.0 * 0.02;
-        match self.hit(x, y) {
+        self.nudge(self.hit(x, y), f32::from(delta) / 120.0 * 0.02);
+    }
+
+    /// Turns the brightness, when `hit` is its slider, or the volume by
+    /// `step`.
+    fn nudge(&mut self, hit: Option<Hit>, step: f32) {
+        match hit {
             Some(Hit::BrightnessBar) => {
                 let current = self.brightness.or(self.state.brightness).unwrap_or(50) as f32 / 100.0;
                 let pct = ((current + step).clamp(0.0, 1.0) * 100.0).round() as u32;
@@ -1589,8 +1741,16 @@ impl ControlCenter {
                 self.on_down(x, y);
             }
             WM_MOUSEMOVE => {
-                if let Some(drag) = self.drag {
-                    self.set_from_x(drag, point().0);
+                let (x, y) = point();
+                match self.drag {
+                    Some(drag) => self.set_from_x(drag, x),
+                    None => self.on_move(x, y),
+                }
+            }
+            WM_MOUSELEAVE => {
+                self.tracking = false;
+                if !self.keyed {
+                    self.set_hover(None, false);
                 }
             }
             WM_LBUTTONUP => {
@@ -1621,6 +1781,11 @@ impl ControlCenter {
                     self.render();
                 } else {
                     self.hide();
+                }
+            }
+            WM_KEYDOWN if self.password.is_none() => {
+                if !self.on_key(wparam.0 as u16) {
+                    return None;
                 }
             }
             WM_ACTIVATEAPP if wparam.0 == 0 => {

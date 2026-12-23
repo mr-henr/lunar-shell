@@ -18,6 +18,7 @@ use crate::text::{
     BODY, CAPTION, CARD_RADIUS, DISPLAY, FAINT, HEADING, PANEL_RADIUS, SMALL_RADIUS, SOFT, STRONG, TITLE,
 };
 use lunar_core::config::{StartCollection, StartConfig, StartStyle, ThemeLook, COLLECTION_COLORS};
+use lunar_core::focus::Direction;
 use lunar_core::i18n::{tr, Lang, Text};
 use lunar_core::start::{
     add_to, greeting, group_by_letter, letter_of, moon_phase, moon_pixels, move_app, move_collection, move_to,
@@ -37,7 +38,9 @@ use windows::Foundation::TimeSpan;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::SetWindowRgn;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_TAB, VK_UP,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, GetForegroundWindow, KillTimer, PostMessageW,
     SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TrackPopupMenu, HMENU, HWND_TOPMOST, MF_GRAYED, MF_POPUP,
@@ -193,6 +196,27 @@ enum Hit {
     Act(usize),
     /// Bismuth: lock, sign out and the other session actions.
     Session,
+}
+
+impl Hit {
+    /// The part of the menu it belongs to, for the Tab key.
+    fn area(self) -> u8 {
+        match self {
+            Hit::Search => 0,
+            Hit::Tab(_) => 1,
+            Hit::Tile(..) | Hit::Title(_) | Hit::Expand(_) => 2,
+            Hit::Letter(_) => 3,
+            Hit::App(_) | Hit::Place(_) => 4,
+            Hit::Recent(_) => 5,
+            Hit::NewCollection | Hit::AllApps | Hit::Back => 6,
+            _ => 7,
+        }
+    }
+
+    /// Part of something that scrolls with the wheel.
+    fn scrolls(self) -> bool {
+        matches!(self, Hit::Tile(..) | Hit::Title(_) | Hit::Expand(_) | Hit::App(_) | Hit::Recent(_))
+    }
 }
 
 /// Where a dragged app lands.
@@ -369,6 +393,10 @@ pub struct StartMenu {
     avatar: Option<(String, u32, Option<CompositionSurfaceBrush>)>,
     hits: Vec<(f32, f32, f32, f32, Hit)>,
     hover: Option<Hit>,
+    /// The arrow keys chose `hover`, not the mouse; and where the mouse
+    /// rests meanwhile.
+    keyed: bool,
+    mouse: (i32, i32),
     /// A collection being renamed, and the name typed so far.
     editing: Option<(usize, String)>,
     user: String,
@@ -469,6 +497,8 @@ impl StartMenu {
             avatar: None,
             hits: Vec::new(),
             hover: None,
+            keyed: false,
+            mouse: (i32::MIN, i32::MIN),
             editing: None,
             user,
             requests: Vec::new(),
@@ -545,6 +575,7 @@ impl StartMenu {
         self.card_row = 0;
         self.list_first = 0;
         self.hover = None;
+        self.keyed = false;
         self.editing = None;
         self.load_apps();
         self.load_recent();
@@ -962,7 +993,9 @@ impl StartMenu {
     /// The hover fill behind a clickable box, and its hit zone.
     fn hover_fill(&mut self, x: f32, y: f32, w: f32, h: f32, hit: Hit, radius: f32) -> Result<()> {
         if self.hover == Some(hit) {
-            self.rect(x, y, w, h, radius, crate::theme::hover(22))?;
+            // The keyboard's choice stands out more: no pointer marks it.
+            let fill = if self.keyed { crate::theme::row(44) } else { crate::theme::hover(22) };
+            self.rect(x, y, w, h, radius, fill)?;
         }
         self.hit_box(x, y, w, h, hit);
         Ok(())
@@ -1086,10 +1119,20 @@ impl StartMenu {
             side,
         )?;
         let tx = x + moon + 16.0 * s;
-        let (picture, locale) =
-            if self.lang == Lang::PtBr { ("dddd, d 'de' MMMM", "pt-BR") } else { ("dddd, MMMM d", "en-US") };
-        let date =
-            self.ink(&sysinfo::date_with(picture, locale), BODY, Weight::Regular, FAINT, side - tx - 16.0 * s)?;
+        // The longest date that fits beside the moon, never one cut short.
+        let (pictures, locale) = if self.lang == Lang::PtBr {
+            (["dddd, d 'de' MMMM", "ddd, d 'de' MMMM", "ddd, d 'de' MMM", "d 'de' MMM"], "pt-BR")
+        } else {
+            (["dddd, MMMM d", "ddd, MMMM d", "ddd, MMM d", "MMM d"], "en-US")
+        };
+        let room = side - tx - 16.0 * s;
+        let mut date = self.ink(&sysinfo::date_with(pictures[0], locale), BODY, Weight::Regular, FAINT, 1000.0 * s)?;
+        for picture in &pictures[1..] {
+            if date.1 <= room {
+                break;
+            }
+            date = self.ink(&sysinfo::date_with(picture, locale), BODY, Weight::Regular, FAINT, 1000.0 * s)?;
+        }
         let block = clock.2 + date.2;
         self.put(&clock, tx, y + (moon - block) / 2.0)?;
         self.put(&date, tx, y + (moon - block) / 2.0 + clock.2)?;
@@ -1354,6 +1397,11 @@ impl StartMenu {
         let label = tr(self.lang, Text::JumpToLetter).to_uppercase();
         let img = self.ink(&label, CAPTION, Weight::SemiBold, FAINT, w)?;
         self.put(&img, x, y)?;
+        let names: Vec<&str> = self.apps.iter().map(|(n, _)| n.as_str()).collect();
+        let present: Vec<char> = group_by_letter(&names)
+            .into_iter()
+            .filter_map(|l| if let ListLine::Header(h) = l { Some(h) } else { None })
+            .collect();
         let letters: Vec<char> = std::iter::once('#').chain('A'..='Z').collect();
         let gap = 3.0 * s;
         let bw = ((w - gap * (letters.len() - 1) as f32) / letters.len() as f32).min(24.0 * s);
@@ -1361,10 +1409,14 @@ impl StartMenu {
         let by = y + img.2 + 6.0 * s;
         for (i, ch) in letters.into_iter().enumerate() {
             let bx = x + i as f32 * (bw + gap);
-            let fill = if self.hover == Some(Hit::Letter(ch)) { 34 } else { 10 };
+            let fill = if self.hover == Some(Hit::Letter(ch)) { 44 } else { 10 };
             self.rect(bx, by, bw, bh, SMALL_RADIUS * s, crate::theme::ink(fill))?;
-            self.hit_box(bx, by, bw, bh, Hit::Letter(ch));
-            let t = self.ink(&ch.to_string(), CAPTION, Weight::Regular, STRONG, bw)?;
+            // A letter no app starts with is dim and does nothing.
+            let any = present.contains(&ch);
+            if any {
+                self.hit_box(bx, by, bw, bh, Hit::Letter(ch));
+            }
+            let t = self.ink(&ch.to_string(), CAPTION, Weight::Regular, if any { STRONG } else { 70 }, bw)?;
             self.put(&t, bx + (bw - t.1) / 2.0, by + (bh - t.2) / 2.0)?;
         }
         Ok(())
@@ -2067,8 +2119,13 @@ impl StartMenu {
                 return;
             }
         }
+        // Drawing under a still mouse sends a move too: the keyboard's
+        // choice stays until the mouse really moves.
+        if std::mem::replace(&mut self.mouse, pt) == pt {
+            return;
+        }
         let hit = self.hit_at(pt);
-        if hit != self.hover {
+        if hit != self.hover || std::mem::take(&mut self.keyed) {
             self.hover = hit;
             self.render();
         }
@@ -2102,8 +2159,81 @@ impl StartMenu {
         self.render();
     }
 
+    /// Moves the keyboard's choice to box `i` of the last render.
+    fn choose(&mut self, i: usize) {
+        self.hover = self.hits.get(i).map(|h| h.4);
+        self.keyed = true;
+        self.render();
+    }
+
+    fn areas(&self) -> Vec<lunar_core::focus::Area> {
+        self.hits.iter().map(|h| (h.0, h.1, h.2, h.3)).collect()
+    }
+
+    /// The box of the keyboard's choice, once there is one.
+    fn chosen(&self) -> Option<usize> {
+        let hover = self.hover.filter(|_| self.keyed)?;
+        self.hits.iter().position(|h| h.4 == hover)
+    }
+
+    /// The first thing worth opening: an app, else whatever comes first.
+    fn first_choice(&self) -> Option<usize> {
+        let find = |wanted: &dyn Fn(Hit) -> bool| self.hits.iter().position(|h| wanted(h.4));
+        find(&|h| matches!(h, Hit::Tile(..)))
+            .or_else(|| find(&|h| matches!(h, Hit::App(_) | Hit::Recent(_) | Hit::Place(_))))
+            .or_else(|| find(&|_| true))
+    }
+
+    /// An arrow key: the nearest box that way, scrolling what scrolls.
+    fn step(&mut self, direction: Direction) {
+        let Some(from) = self.chosen() else {
+            if let Some(i) = self.first_choice() {
+                self.choose(i);
+            }
+            return;
+        };
+        let hit = self.hits[from].4;
+        let mut next = lunar_core::focus::towards(&self.areas(), from, direction);
+        let leaves = next.is_none_or(|i| self.hits[i].4.area() != hit.area());
+        let vertical = matches!(direction, Direction::Up | Direction::Down);
+        if vertical && leaves && hit.scrolls() {
+            let before = (self.list_first, self.card_row);
+            self.on_wheel(if direction == Direction::Up { 120 } else { -120 });
+            if before != (self.list_first, self.card_row) {
+                // The boxes moved: go on from the same one, or from the
+                // edge it left through.
+                next = match self.chosen() {
+                    Some(i) => lunar_core::focus::towards(&self.areas(), i, direction),
+                    None => {
+                        let same = |h: &(f32, f32, f32, f32, Hit)| h.4.area() == hit.area();
+                        match direction {
+                            Direction::Up => self.hits.iter().rposition(same),
+                            _ => self.hits.iter().position(same),
+                        }
+                    }
+                };
+            }
+        }
+        if let Some(i) = next {
+            self.choose(i);
+        }
+    }
+
+    /// Tab: the first box of the next part of the menu.
+    fn next_area(&mut self, back: bool) {
+        let groups: Vec<u8> = self.hits.iter().map(|h| h.4.area()).collect();
+        if let Some(i) = lunar_core::focus::next_group(&groups, self.chosen(), back) {
+            self.choose(i);
+        }
+    }
+
     fn on_click(&mut self, pt: (i32, i32)) {
         let hit = self.hit_at(pt);
+        self.act(hit);
+    }
+
+    /// What a click on `hit`, or Enter on it, does.
+    fn act(&mut self, hit: Option<Hit>) {
         if self.editing.is_some() && !matches!(hit, Some(Hit::Title(_))) {
             self.commit_rename();
         }
@@ -2540,6 +2670,27 @@ impl StartMenu {
         if vk == VK_RETURN.0 && self.editing.is_some() {
             self.commit_rename();
             return true;
+        }
+        if self.editing.is_none() && self.drag.is_none() {
+            let direction = match vk {
+                k if k == VK_LEFT.0 => Some(Direction::Left),
+                k if k == VK_RIGHT.0 => Some(Direction::Right),
+                k if k == VK_UP.0 => Some(Direction::Up),
+                k if k == VK_DOWN.0 => Some(Direction::Down),
+                _ => None,
+            };
+            if let Some(direction) = direction {
+                self.step(direction);
+                return true;
+            }
+            if vk == VK_TAB.0 {
+                self.next_area(unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0);
+                return true;
+            }
+            if vk == VK_RETURN.0 && self.chosen().is_some() {
+                self.act(self.hover);
+                return true;
+            }
         }
         if vk != VK_ESCAPE.0 {
             return false;
