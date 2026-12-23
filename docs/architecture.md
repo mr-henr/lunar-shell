@@ -268,6 +268,37 @@ size and modification time, so an edited source is encoded again. Only the
 current copy is kept. The original plays meanwhile, and the player switches
 when the copy is ready.
 
+## Screen saver and lock screen
+
+Windows already counts the idle time, opens the screen saver and asks for
+the PIN, so Lunar adds nothing that runs meanwhile.
+`shell_win::screensaver` writes `lunar-ui.exe` and the options to
+`HKCU\Control Panel\Desktop` and records what was there in
+`%APPDATA%\Lunar\screensaver.txt`, to put it back when the option is turned
+off or Lunar is uninstalled (`--restore-screens`).
+
+Windows then starts `lunar-ui /s` (`apps/lunar-ui/src/screensaver.rs`), a
+process that ends with the first key, click or real movement of the mouse.
+When the PC is to be locked, Windows runs it on a desktop apart and shows
+the PIN after it. `/p <window>` draws in the preview of Windows' dialog and
+`/c` opens Lunar's settings; `--at <seconds>` starts later in the scene, for
+checks.
+
+A scene is a few pictures in the Visual Layer, decoded once at the size of
+the monitor. Where each part is at a moment is pure code with unit tests
+(`lunar_core::screensaver`), and a timer moves them: 8 times a second for
+the eclipse, 5 for the horizon and 30 for the orbit, always less than a
+pixel at a time in the slow ones. Only the clock is drawn again, once a
+minute, when everything also moves a little to spare screens that keep still
+pictures. The timer stops while Windows has the display off, and on battery
+nothing is drawn unless `on_battery` is on.
+
+The lock screen's picture is set with
+`Windows.System.UserProfile.LockScreen`, on a short-lived thread
+(`apps/lunar-ui/src/screens.rs`). `shell_win::lock_screen` first copies the
+picture that was there to `%APPDATA%\Lunar\lockscreen-before.jpg`. No API
+lets an app draw on the lock screen, so the clock and the PIN stay Windows'.
+
 ## Multiple monitors
 
 The dock, top bar, island, control center and widgets all live on one

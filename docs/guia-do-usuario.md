@@ -19,9 +19,10 @@ e uma chave no arquivo `%APPDATA%\Lunar\config.toml`, descrita em
 8. [Widgets](#widgets)
 9. [Área de transferência e conversor](#área-de-transferência-e-conversor)
 10. [Aparência e papel de parede](#aparência-e-papel-de-parede)
-11. [Vários monitores](#vários-monitores)
-12. [Atalhos de teclado](#atalhos-de-teclado)
-13. [Problemas e segurança](#problemas-e-segurança)
+11. [Descanso de tela e bloqueio](#descanso-de-tela-e-bloqueio)
+12. [Vários monitores](#vários-monitores)
+13. [Atalhos de teclado](#atalhos-de-teclado)
+14. [Problemas e segurança](#problemas-e-segurança)
 
 ## Primeiros passos
 
@@ -249,6 +250,24 @@ O botão na direita da barra superior.
   Gradiente, que se mexem, ou Lua e Eclipse, imagens paradas feitas para
   os estilos acima. O vídeo pausa quando janelas cobrem a área de trabalho, na
   bateria e em jogos em tela cheia, e o Lunar faz uma cópia leve dele.
+
+## Descanso de tela e bloqueio
+
+Em **Configurações > Descanso e bloqueio**:
+
+- **Descanso de tela do Lunar** entra no lugar do descanso do Windows.
+  Escolha **Eclipse ao vivo**, **Órbita** (o relógio com uma lua marcando
+  os segundos) ou **Horizonte** (a Terra nascendo atrás da lua) e clique em
+  **Testar** para ver na hora.
+- Ele aparece depois dos minutos que você escolher, desde que o Windows
+  demore mais que isso para desligar a tela. Mexer o mouse ou apertar uma
+  tecla fecha, e o Windows pede o seu PIN ou senha.
+- Na bateria a tela só fica preta, para economizar. **Mostrar a cena na
+  bateria** muda isso.
+- **Imagem** põe uma das seis imagens do Lunar na tela de bloqueio do
+  Windows, ou a que combina com o seu estilo visual. O relógio e o PIN por
+  cima continuam os do Windows. **A do Windows** devolve a sua imagem.
+- Na versão portátil, desligue os dois antes de apagar a pasta do Lunar.
 
 ## Vários monitores
 
