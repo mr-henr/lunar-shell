@@ -140,17 +140,38 @@ pub fn watch(hwnd: HWND, msg: u32) {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         }
-        if wmi_get().is_none() {
-            return;
-        }
-        // The WMI service can restart: subscribe again, a few times.
+        // The WMI service can restart, or not be ready yet: try again, a
+        // few times.
         for _ in 0..WATCH_ATTEMPTS {
-            if follow(msg).is_none() {
-                log::warn!("brightness: could not follow its changes");
+            match panel_check() {
+                Ok(()) => {
+                    if follow(msg).is_none() {
+                        log::warn!("brightness: could not follow its changes");
+                    }
+                }
+                Err(why) => log::info!("brightness: no laptop panel to follow ({why})"),
             }
             std::thread::sleep(WATCH_RETRY);
         }
     });
+}
+
+/// Whether WMI reports a laptop panel's brightness, saying why not.
+fn panel_check() -> Result<(), String> {
+    let locator: IWbemLocator =
+        unsafe { CoCreateInstance(&WbemLocator, None, CLSCTX_INPROC_SERVER) }.map_err(|e| format!("locator: {e}"))?;
+    let svc = unsafe {
+        locator.ConnectServer(&BSTR::from("ROOT\\WMI"), &BSTR::new(), &BSTR::new(), &BSTR::new(), 0, &BSTR::new(), None)
+    }
+    .map_err(|e| format!("connect: {e}"))?;
+    secure(&svc).ok_or("security")?;
+    let flags = WBEM_GENERIC_FLAG_TYPE(WBEM_FLAG_FORWARD_ONLY.0 | WBEM_FLAG_RETURN_IMMEDIATELY.0);
+    let query = BSTR::from("SELECT CurrentBrightness FROM WmiMonitorBrightness WHERE Active=TRUE");
+    let rows = unsafe { svc.ExecQuery(&BSTR::from("WQL"), &query, flags, None) }.map_err(|e| format!("query: {e}"))?;
+    let mut out = [None];
+    let mut n = 0;
+    let r = unsafe { rows.Next(WBEM_INFINITE, &mut out, &mut n) };
+    out[0].take().map(|_| ()).ok_or_else(|| format!("no panel: {r:?}"))
 }
 
 /// Stops the messages of [`watch`].
