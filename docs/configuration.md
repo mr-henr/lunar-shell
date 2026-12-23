@@ -6,6 +6,9 @@ defaults and out-of-range values are clamped, so a partial file is fine.
 
 Most options can also be changed in the **settings window**: right-click the
 dock and choose *Settings…*, or search "Lunar settings" in the launcher.
+Type in the window to search every option, in English or Portuguese. An
+option with no effect right now is dimmed and says what to change first, and
+the arrow beside a changed one puts its default back.
 Each change is saved to this file at once and applied live. Options that
 take free text (paths, colors, lists, hotkeys) stay in the file, which the
 window opens.
@@ -34,7 +37,8 @@ Look shared by every surface. Changes apply live.
 
 | Key | Type | Default | Range | Description |
 | --- | --- | --- | --- | --- |
-| `accent` | `"auto"` \| `"wallpaper"` \| `"#RRGGBB"` | `"auto"` | | Accent for toggles, sliders, the converter's hover and the kanban "doing" column. `auto` follows the Windows accent color (very dark accents are lifted for contrast). `wallpaper` takes the main lively color of the Windows desktop picture (a 48-pixel copy is read once each time the picture changes, then dropped), and falls back to the Windows accent for a picture without one, such as a black and white photo. An invalid value falls back to blue `#4C8DFF` |
+| `look` | `"classic"` \| `"luar"` \| `"eclipse"` | `"classic"` | | Visual style of every surface. `classic` is glass lit from above, in the accent color. `luar` (Moonlight) is dark glass with moonlight coming from the right, a textured moon in today's phase as the dock's button and the moon's own pale color as the accent. `eclipse` is black glass where whatever is on or chosen wears a ring of light in the accent color. Both lunar styles are always dark; `tint`, `glass`, `solid` and a chosen `accent` still apply over them, and a high contrast theme goes back to `classic` |
+| `accent` | `"auto"` \| `"wallpaper"` \| `"#RRGGBB"` | `"auto"` | | Accent for toggles, sliders, the converter's hover and the kanban "doing" column. `auto` follows the Windows accent color (very dark accents are lifted for contrast), or is the moon's color with `look = "luar"`. `wallpaper` takes the main lively color of the Windows desktop picture (a 48-pixel copy is read once each time the picture changes, then dropped), and falls back to the Windows accent for a picture without one, such as a black and white photo. An invalid value falls back to blue `#4C8DFF` |
 | `tint` | `"default"` \| preset \| `"#RRGGBB"` | `"default"` | | Glass color for every surface. `default` keeps each surface's own `tint`; presets are `graphite`, `midnight`, `plum`, `forest` and `espresso` |
 | `glass` | number | `1.0` | 0.2 to 2.0 | Glass tint strength for every surface: lower is clearer, higher is more solid. Multiplies each surface's own `tint_opacity`. The blur itself comes from Windows and does not change |
 | `solid` | bool | `false` | | Solid surfaces instead of glass, for PCs where the blur behind the panels shows black |
@@ -56,7 +60,7 @@ Live wallpaper behind the desktop icons. Off by default.
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `enabled` | bool | `false` | Show the live wallpaper |
-| `style` | `"video"` \| `"aurora"` \| `"gradient"` | `"video"` | `video` plays `video`; `aurora` shows soft color clouds drifting slowly; `gradient` a slowly turning two-color gradient. The animated styles take their colors from the accent and run entirely in the system compositor |
+| `style` | `"video"` \| `"aurora"` \| `"gradient"` \| `"moon"` \| `"eclipse"` | `"video"` | `video` plays `video`; `aurora` shows soft color clouds drifting slowly; `gradient` a slowly turning two-color gradient. The animated styles take their colors from the accent and run entirely in the system compositor. `moon` and `eclipse` are still pictures made for the lunar looks, cropped to fill the monitor; they cost nothing once drawn |
 | `speed` | number | `1.0` | Speed of the animated styles, 0.25 to 4.0 |
 | `video` | string | `""` | Full path to a video file (MP4, MKV, WebM, anything Windows plays). It loops, muted, decoded by the GPU |
 | `fit` | `"fill"` \| `"fit"` \| `"stretch"` \| `"center"` | `"fill"` | Fill crops to cover the monitor, fit shows the whole video, stretch ignores the aspect ratio, center keeps the original size |
@@ -174,7 +178,7 @@ an item left out of every list is hidden:
 | `focused` | The name of the app in front | Minimize or close its window |
 | `clocks` | The World clocks widget's cities with their time ("Lisboa 20:54") | Opens the widgets panel |
 
-Settings > Top bar and island arranges both lists: click an item to move it
+Settings > Top bar arranges both lists: click an item to move it
 left or right (past the inner end it crosses to the other part), send it to
 the other side, join it to the clock or remove it; **+** adds the items not
 on the bar. A preview above the lists draws the bar as they place it, and

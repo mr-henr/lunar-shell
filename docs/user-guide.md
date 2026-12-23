@@ -63,7 +63,7 @@ This guide shows how to use Lunar day to day. Every option has a name in
 
 - **Items:** clock, date, CPU and memory, disk, weather, agenda, world
   clocks, brightness, Wi-Fi, sound, notifications, tray and more. In
-  Settings > Top bar and island, arrange the bar in three parts (left,
+  Settings > Top bar, arrange the bar in three parts (left,
   center, right) and use each item's menu to move it, remove it or
   **Join the clock**.
 - **Next to the clock:** weather, next event and world clocks can show
@@ -157,12 +157,19 @@ The button on the right of the top bar.
 
 ## Appearance and wallpaper
 
+- **Settings:** options are pictures, color samples and sliders, by
+  section. Just type to search all of them. A dimmed option says what to
+  turn on first, and the arrow beside a name goes back to the default.
+- **Visual style:** **Classic**, **Moonlight** (dark glass lit by the
+  moon, with today's moon on the dock) or **Eclipse** (black glass with
+  rings of light in your accent color). It changes everything at once.
 - **Accent color:** the Windows one, a preset, or **From wallpaper**,
   which follows the main color of your background picture.
 - **Glass:** color and strength of the glass on every surface, or
   **Match Windows**, which follows the system's light or dark mode,
   color and transparency.
-- **Live wallpaper:** a looping video or the Aurora and Gradient styles.
+- **Live wallpaper:** a looping video, the moving Aurora and
+  Gradient, or the still Moon and Eclipse, made for the styles above.
   Video pauses when windows cover the desktop, on battery and in
   full-screen games, and Lunar makes a light copy of it.
 
