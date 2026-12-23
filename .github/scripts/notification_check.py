@@ -125,8 +125,6 @@ def no_questions():
 def click(name, text):
     """The mouse on the island; without access to notifications, the same
     code without the island."""
-    sc.dismiss_dialogs()
-    no_questions()
     if ISLAND:
         return click_island(name)
     found = [r for r in kept() if text in str(r[3])]
@@ -153,9 +151,13 @@ def browser(name):
     # In the browser's own profile: a click goes to the browser as installed,
     # not to one started with another data folder. The last address is the
     # tab in front.
+    start = time.time()
     subprocess.Popen([exe, "--no-first-run", "--no-default-browser-check", SITE, "about:blank"])
     try:
         mark = sc.LogMark()
+        while time.time() < start + 7:
+            no_questions()
+            time.sleep(0.5)
         sc.expect(sc.wait(lambda: "/shown" in SEEN, 40), f"the page sent no notification ({SEEN})")
         time.sleep(3.5)
         before = titles("Chrome_WidgetWin_1")
@@ -174,7 +176,9 @@ def browser(name):
         sc.expect(answered, "the click did not reach the page")
         sc.expect(len(after) == len(before), f"another window opened: {before} -> {after}")
         sc.expect("Conversa aberta" in front, f"the tab is not in front: {front!r}")
-        gone = sc.wait(lambda: not any("Mensagem de teste" in str(r[3]) for r in kept()), 8)
+        gone = sc.wait(
+            lambda: not any(app_id in r[1].lower() and "Mensagem de teste" in str(r[3]) for r in kept()), 8
+        )
         sc.expect(gone or not ISLAND, "it was not removed")
         return "o clique chegou à página e a aba dela veio para a frente, sem janela nova"
     finally:
@@ -192,6 +196,7 @@ $x.LoadXml('<toast launch="ms-settings:about" activationType="protocol"><visual>
 $app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
 [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show([Windows.UI.Notifications.ToastNotification]::new($x))
 """
+    no_questions()
     mark = sc.LogMark()
     subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, timeout=60)
     time.sleep(3.5)
@@ -211,6 +216,7 @@ def no_callback():
     )
     try:
         sc.expect(sc.wait(lambda: titles("ConsoleWindowClass"), 15), "PowerShell did not open")
+        no_questions()
         time.sleep(2)
         sc.u32.ShowWindow(sc.window("ConsoleWindowClass"), 6)
         mark = sc.LogMark()

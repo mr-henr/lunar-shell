@@ -84,7 +84,12 @@ pub fn open(app_id: &str, origin: Option<&Origin>) -> Route {
     // The text itself can name people and conversations: it stays out of
     // the log.
     let (how, done) = match &route {
-        Route::Address(address) => ("its address", crate::launch::open(address, None)),
+        // Settings opens and still reports a failure at times, so a refusal
+        // (already in the log) does not bring the app up as well.
+        Route::Address(address) => {
+            crate::launch::open(address, None);
+            ("its address", true)
+        }
         Route::Callback(args) => ("its callback", app.callback.is_some_and(|c| logged(call_back(c, sender, args)))),
         Route::StoreApp(args) => ("its start text", logged(start_store_app(app_id, args))),
         Route::Window => ("its window", false),
