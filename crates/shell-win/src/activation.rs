@@ -13,18 +13,18 @@
 use lunar_core::config::PinnedApp;
 use lunar_core::notices::{route, Launch, Route};
 use std::ffi::{c_char, c_int, c_void, CString};
+use std::path::{Path, PathBuf};
 use windows::core::{h, w, Interface, GUID, HSTRING, PCWSTR, PWSTR};
 use windows::Data::Xml::Dom::XmlDocument;
 use windows::Win32::Foundation::ERROR_SUCCESS;
-use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ToastActivatorCLSID;
+use windows::Win32::Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_AppUserModel_ToastActivatorCLSID};
 use windows::Win32::Storage::Packaging::Appx::{GetPackagePathByFullName, GetPackagesByPackageFamily};
+use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PropVariantToGUID, PropVariantToString};
 use windows::Win32::System::Com::{CoAllowSetForegroundWindow, CoCreateInstance, CLSCTX_LOCAL_SERVER};
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
 use windows::Win32::UI::Notifications::INotificationActivationCallback;
-use windows::Win32::UI::Shell::{
-    ApplicationActivationManager, IApplicationActivationManager, IShellItem, IShellItem2, SHCreateItemFromParsingName,
-    AO_NONE,
-};
+use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreFromParsingName, GPS_DEFAULT};
+use windows::Win32::UI::Shell::{ApplicationActivationManager, IApplicationActivationManager, AO_NONE};
 
 /// Where the notification `id` of `app_id` leads, while Windows keeps it.
 pub fn launch_of(id: u32, app_id: &str) -> Option<Launch> {
@@ -197,12 +197,44 @@ fn registered_callback(app_id: &str) -> Option<GUID> {
 /// The callback named by the app's Start menu shortcut, as browsers and most
 /// desktop apps do.
 fn shortcut_callback(app_id: &str) -> Option<GUID> {
-    let path = crate::wide(&format!("shell:AppsFolder\\{app_id}"));
-    unsafe {
-        let item: IShellItem = SHCreateItemFromParsingName(PCWSTR(path.as_ptr()), None).ok()?;
-        item.cast::<IShellItem2>().ok()?.GetCLSID(&PKEY_AppUserModel_ToastActivatorCLSID).ok()
+    let mut folders: Vec<PathBuf> = ["APPDATA", "ProgramData"]
+        .iter()
+        .filter_map(|v| std::env::var(v).ok())
+        .map(|dir| PathBuf::from(dir).join("Microsoft\\Windows\\Start Menu\\Programs"))
+        .collect();
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                folders.push(path);
+            } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")) {
+                if let Some(callback) = callback_in(&path, app_id) {
+                    return Some(callback);
+                }
+            }
+        }
     }
-    .filter(|c| *c != GUID::zeroed())
+    None
+}
+
+/// The callback in one shortcut, when it belongs to `app_id`.
+fn callback_in(shortcut: &Path, app_id: &str) -> Option<GUID> {
+    unsafe {
+        let store: IPropertyStore =
+            SHGetPropertyStoreFromParsingName(&HSTRING::from(shortcut), None, GPS_DEFAULT).ok()?;
+        let mut id = store.GetValue(&PKEY_AppUserModel_ID).ok()?;
+        let mut buf = [0u16; 256];
+        let own = PropVariantToString(&id, &mut buf).is_ok()
+            && String::from_utf16_lossy(&buf).trim_end_matches('\0').eq_ignore_ascii_case(app_id);
+        let _ = PropVariantClear(&mut id);
+        if !own {
+            return None;
+        }
+        let mut callback = store.GetValue(&PKEY_AppUserModel_ToastActivatorCLSID).ok()?;
+        let clsid = PropVariantToGUID(&callback).ok().filter(|c| *c != GUID::zeroed());
+        let _ = PropVariantClear(&mut callback);
+        clsid
+    }
 }
 
 /// The manifest of the installed package of this family.

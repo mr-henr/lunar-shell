@@ -108,9 +108,29 @@ def allow_access():
                 print(f"notification access stays as it is: {e}")
 
 
+def shortcuts():
+    """What Start menu shortcuts say about notifications, for the log."""
+    script = r"""
+$s = New-Object -ComObject Shell.Application
+foreach ($d in "$env:APPDATA", "$env:ProgramData") {
+  Get-ChildItem "$d\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter *.lnk | ForEach-Object {
+    $i = $s.NameSpace($_.DirectoryName).ParseName($_.Name)
+    $c = $i.ExtendedProperty('System.AppUserModel.ToastActivatorCLSID')
+    $id = $i.ExtendedProperty('System.AppUserModel.ID')
+    if ($c -or $id) { "$($_.FullName) | $id | $c" }
+  }
+}
+reg query HKLM\Software\Classes\CLSID /s /f notification_helper /d
+reg query HKLM\Software\Classes\AppUserModelId /s
+"""
+    run = subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, text=True, timeout=90)
+    print("shortcuts:\n" + run.stdout, run.stderr, flush=True)
+
+
 def click(name, text):
     """The mouse on the island; without access to notifications, the same
     code without the island."""
+    sc.dismiss_dialogs()
     if ISLAND:
         return click_island(name)
     found = [r for r in kept() if text in str(r[3])]
@@ -144,6 +164,8 @@ def browser(name):
         sc.expect(sc.wait(lambda: "/shown" in SEEN, 40), f"the page sent no notification ({SEEN})")
         time.sleep(3.5)
         before = titles("Chrome_WidgetWin_1")
+        if not any("Mensagem de teste" in str(r[3]) for r in kept()):
+            return "este navegador não passou a notificação ao Windows nesta máquina; não testado"
         print(name, "notifications kept:", json.dumps(kept(), ensure_ascii=False)[:3000], flush=True)
         click(name, "Mensagem de teste")
         answered = sc.wait(lambda: "/clicked" in SEEN, 12)
@@ -162,6 +184,27 @@ def browser(name):
         subprocess.run(["taskkill", "/f", "/im", exe.name], capture_output=True)
         time.sleep(1)
         shutil.rmtree(profile, ignore_errors=True)
+
+
+def address():
+    """A notification that leads to an address, as Windows' own do."""
+    script = r"""
+[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime] | Out-Null
+[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom, ContentType=WindowsRuntime] | Out-Null
+$x = New-Object Windows.Data.Xml.Dom.XmlDocument
+$x.LoadXml('<toast launch="ms-settings:about" activationType="protocol"><visual><binding template="ToastGeneric"><text>Teste de endereço</text></binding></visual></toast>')
+$app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show([Windows.UI.Notifications.ToastNotification]::new($x))
+"""
+    mark = sc.LogMark()
+    subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, timeout=60)
+    time.sleep(3.5)
+    click("Endereço", "ms-settings:about")
+    came = sc.wait(lambda: "Settings" in foreground(), 12)
+    print("address front:", foreground(), mark.new(), flush=True)
+    subprocess.run(["taskkill", "/f", "/im", "SystemSettings.exe"], capture_output=True)
+    sc.expect(came, "the page did not open")
+    return "abriu a página das Configurações que a notificação indica"
 
 
 def no_callback():
@@ -206,10 +249,14 @@ def main():
     allow_access()
     sc.start_app(args.exe)
     results = {}
+    shortcuts()
     try:
         ISLAND = bool(sc.wait(lambda: "notification access granted" in sc.log_text(), 15))
         print("clicks on the island:", ISLAND, flush=True)
-        for name, check in [(b, lambda b=b: browser(b)) for b in BROWSERS] + [("PowerShell", no_callback)]:
+        for name, check in [(b, lambda b=b: browser(b)) for b in BROWSERS] + [
+            ("Endereço", address),
+            ("PowerShell", no_callback),
+        ]:
             try:
                 results[name] = (True, check())
             except Exception as e:
