@@ -512,10 +512,12 @@ impl Launcher {
             return;
         }
         self.apps_loading = true;
-        let target = self.hwnd.0 as isize;
+        let (target, lang) = (self.hwnd.0 as isize, self.lang);
         std::thread::spawn(move || {
             let started = Instant::now();
-            let entries: Vec<Entry> = apps::enumerate()
+            let installed = apps::enumerate();
+            let tools = apps::windows_tools(lang, &installed);
+            let mut entries: Vec<Entry> = installed
                 .into_iter()
                 .filter(|a| !is_noise(&a.name))
                 .map(|a| Entry {
@@ -526,6 +528,13 @@ impl Launcher {
                     subtitle: String::new(),
                 })
                 .collect();
+            entries.extend(tools.into_iter().map(|t| Entry {
+                kind: Kind::Apps,
+                name: t.name,
+                target: t.target,
+                subtitle: tr(lang, Text::WindowsTool).to_string(),
+                keywords: t.keywords,
+            }));
             log::info!("launcher: {} apps listed in {:?}", entries.len(), started.elapsed());
             post_box(target, WM_LAUNCHER_APPS, entries);
         });
@@ -1500,6 +1509,9 @@ impl Launcher {
         if lang != self.lang {
             self.lang = lang;
             self.settings = settings_entries(lang);
+            // Windows' tools are named in Lunar's language.
+            self.apps_at = None;
+            self.load_apps();
         }
         match Self::create_visuals(&self.comp, &self.win, &self.cfg) {
             Ok(v) => self.v = v,

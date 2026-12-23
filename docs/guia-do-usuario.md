@@ -100,6 +100,11 @@ A pílula no centro da barra.
 - **Abrir:** toque a tecla **Windows**, digite e aperte **Enter**.
 - **Filtrar:** **Tab** alterna entre Tudo, Apps, Configurações, Pastas e
   Arquivos. Prefixos `a:` `s:` `p:` `f:` fazem o mesmo.
+- **Ferramentas do Windows:** Gerenciamento de Disco, Gerenciador de
+  Dispositivos, Serviços, Visualizador de Eventos, Editor do Registro e
+  outras aparecem pelo nome em português ou inglês, ou pelo nome do
+  arquivo (`diskmgmt.msc`). Elas também estão em "Todos os apps" do menu
+  Iniciar do Lunar.
 - **Calculadora:** digite uma conta (`12*(3+4)`); **Enter** copia o
   resultado.
 - **Mostrar na pasta:** **Shift + Enter** num arquivo ou pasta.

@@ -719,9 +719,12 @@ impl StartMenu {
             return;
         }
         self.apps_loading = true;
-        let target = self.hwnd.0 as isize;
+        let (target, lang) = (self.hwnd.0 as isize, self.lang);
         std::thread::spawn(move || {
-            let list: Vec<(String, String)> = apps::enumerate().into_iter().map(|a| (a.name, a.target)).collect();
+            let installed = apps::enumerate();
+            let tools = apps::windows_tools(lang, &installed);
+            let mut list: Vec<(String, String)> = installed.into_iter().map(|a| (a.name, a.target)).collect();
+            list.extend(tools.into_iter().map(|t| (t.name, t.target)));
             post_box(target, WM_START_APPS, list);
         });
     }
@@ -746,10 +749,10 @@ impl StartMenu {
         for col in &self.cfg.collections {
             let mut list = Vec::new();
             for (at, target) in col.apps.iter().enumerate() {
-                if target.get(..17).is_some_and(|p| p.eq_ignore_ascii_case("shell:AppsFolder\\")) {
-                    if let Some((name, _)) = self.apps.iter().find(|(_, t)| t.eq_ignore_ascii_case(target)) {
-                        list.push(Shown { target: target.clone(), name: name.clone(), at });
-                    }
+                if let Some((name, _)) = self.apps.iter().find(|(_, t)| t.eq_ignore_ascii_case(target)) {
+                    list.push(Shown { target: target.clone(), name: name.clone(), at });
+                } else if target.get(..17).is_some_and(|p| p.eq_ignore_ascii_case("shell:AppsFolder\\")) {
+                    // Gone, or the app list is still on its way.
                 } else if Path::new(target).exists() {
                     let name =
                         Path::new(target).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
@@ -2503,6 +2506,10 @@ impl StartMenu {
     pub fn apply_config(&mut self, cfg: StartConfig, lang: Lang) {
         let look = cfg.style != self.cfg.style || cfg.recommended != self.cfg.recommended || lang != self.lang;
         let changed = cfg != self.cfg || lang != self.lang;
+        if lang != self.lang {
+            // Windows' tools are named in Lunar's language: list them again.
+            self.apps_at = None;
+        }
         self.cfg = cfg;
         self.lang = lang;
         if !changed {

@@ -215,7 +215,8 @@ pub enum RowCommand {
 
 /// The commands that fit a result of `kind` opening `target`, in menu
 /// order. Only programs and scripts run as administrator; only files on
-/// disk have a location and a path to copy; apps can be uninstalled.
+/// disk have a location and a path to copy; apps can be uninstalled, except
+/// the tools that are part of Windows.
 pub fn row_commands(kind: Kind, target: &str) -> Vec<RowCommand> {
     use RowCommand::*;
     let lower = target.to_ascii_lowercase();
@@ -235,7 +236,7 @@ pub fn row_commands(kind: Kind, target: &str) -> Vec<RowCommand> {
     if on_disk {
         list.push(CopyPath);
     }
-    if kind == Kind::Apps {
+    if kind == Kind::Apps && !crate::windows_tools::is_windows_tool(target) {
         list.push(Uninstall);
     }
     list
@@ -595,6 +596,10 @@ mod tests {
         assert_eq!(
             row_commands(Kind::Apps, r"shell:AppsFolder\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"),
             vec![Open, PinToDock, Uninstall]
+        );
+        assert_eq!(
+            row_commands(Kind::Apps, r"C:\Windows\System32\diskmgmt.msc"),
+            vec![Open, RunAsAdmin, OpenLocation, PinToDock, CopyPath]
         );
         assert_eq!(row_commands(Kind::Files, r"D:\notes\a.txt"), vec![Open, OpenLocation, PinToDock, CopyPath]);
         assert_eq!(row_commands(Kind::Folders, r"D:\Projects"), vec![Open, OpenLocation, PinToDock, CopyPath]);

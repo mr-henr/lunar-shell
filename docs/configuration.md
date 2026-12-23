@@ -291,7 +291,9 @@ listed.
 
 Classic programs are found on disk through their Start menu entry, so
 they get every command; Store apps have no file and get Open, Pin and
-Uninstall.
+Uninstall. Windows' own tools (Disk Management, Device Manager…) count as
+apps, with every command but Uninstall; Control Panel items also have no
+**Run as administrator**.
 
 After three minutes closed, the launcher lets go of its file index, app
 list and icons, and reads them again in the background the next time it

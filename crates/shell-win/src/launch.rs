@@ -7,6 +7,11 @@ use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 /// Opens `path` with `args`, like a double click. Returns false if Windows refuses.
 pub fn open(path: &str, args: Option<&str>) -> bool {
+    // Control Panel items have no "open" command of their own: control.exe
+    // shows them.
+    if args.is_none() && path.to_ascii_lowercase().ends_with(".cpl") {
+        return open("control.exe", Some(&format!("\"{path}\"")));
+    }
     let p = wide(path);
     let a = args.map(wide);
     let result = unsafe {
