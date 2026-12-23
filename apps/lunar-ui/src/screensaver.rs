@@ -60,9 +60,12 @@ const EARTH: (&[u8], &[u8]) =
     (include_bytes!("../res/screensaver/earth.jpg"), include_bytes!("../res/screensaver/earth-mask.png"));
 const TERRAIN: (&[u8], &[u8]) =
     (include_bytes!("../res/screensaver/terrain.jpg"), include_bytes!("../res/screensaver/terrain-mask.png"));
+/// A little larger than the screen, which it must fill also when the scene
+/// is moved to spare the pixels.
+const CORONA_SCALE: f32 = 1.03;
 /// Width and height of the pictures of the corona and of the ground, in
 /// percent of the screen's height.
-const CORONA_SIZE: (f32, f32) = (100.0 * 16.0 / 9.0, 100.0);
+const CORONA_SIZE: (f32, f32) = (100.0 * 16.0 / 9.0 * CORONA_SCALE, 100.0 * CORONA_SCALE);
 const GROUND_SIZE: (f32, f32) = (100.0 * 16.0 / 9.0, 100.0 * 580.0 / 1080.0);
 /// The sun's center from the top.
 const SUN_Y: f32 = 43.0;
@@ -463,7 +466,8 @@ impl Saver {
                 for v in [&glow, &sun] {
                     v.SetOffset(sun_at)?;
                 }
-                corona.SetOffset(middle)?;
+                // The sun in the picture stays over the sun.
+                corona.SetOffset(self.place.at(0.0, SUN_Y + (50.0 - SUN_Y) * CORONA_SCALE))?;
                 beads[0].SetOffset(self.place.at(19.4, SUN_Y - 3.0))?;
                 beads[1].SetOffset(self.place.at(-19.4, SUN_Y + 3.0))?;
                 for v in [&glow, &corona, &sun, &moon, &beads[0], &beads[1]] {
