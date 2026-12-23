@@ -246,9 +246,29 @@ pub const CORONA: (u8, u8, u8) = (0xFF, 0xE3, 0xD3);
 const LUAR_GLASS: ((u8, u8, u8), f32) = ((0x13, 0x16, 0x1B), 1.25);
 const ECLIPSE_GLASS: ((u8, u8, u8), f32) = ((0x07, 0x05, 0x06), 1.4);
 
+/// Contrast between two colors, 1 (the same) to 21 (black on white), as
+/// the web's accessibility guidelines measure it.
+pub fn contrast(a: (u8, u8, u8), b: (u8, u8, u8)) -> f32 {
+    let linear = |c: u8| {
+        let c = f32::from(c) / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let light = |(r, g, b): (u8, u8, u8)| 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b) + 0.05;
+    let (a, b) = (light(a), light(b));
+    a.max(b) / a.min(b)
+}
+
+/// White is what people expect on a colored fill: it stays down to this
+/// contrast, and dark text takes over below it.
+const WHITE_ENOUGH: f32 = 4.0;
+
 /// Whether text over a fill of `rgb` reads better dark.
-pub fn wants_dark_text((r, g, b): (u8, u8, u8)) -> bool {
-    0.2126 * r as f32 + 0.7152 * g as f32 + 0.0722 * b as f32 > 170.0
+pub fn wants_dark_text(rgb: (u8, u8, u8)) -> bool {
+    contrast(rgb, (255, 255, 255)) < WHITE_ENOUGH
 }
 
 /// Resolves the look. Animations always follow Windows, so a user who
@@ -309,6 +329,20 @@ pub fn scale_alpha(alpha: u8, strength: f32) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_reads_on_any_accent() {
+        assert!((contrast((0, 0, 0), (255, 255, 255)) - 21.0).abs() < 0.01);
+        assert!(!wants_dark_text((0, 120, 215)), "Windows' blue takes white");
+        assert!(!wants_dark_text((200, 30, 60)));
+        assert!(wants_dark_text((255, 185, 0)), "yellow takes dark");
+        assert!(wants_dark_text(MOONLIGHT));
+        // Whatever the choice, it is readable.
+        for (r, g, b) in [(255, 136, 0), (0, 200, 120), (120, 120, 120), (0, 183, 195), DEFAULT_ACCENT] {
+            let ink = if wants_dark_text((r, g, b)) { (0x17, 0x19, 0x1D) } else { (255, 255, 255) };
+            assert!(contrast((r, g, b), ink) >= 4.0, "{r} {g} {b}");
+        }
+    }
 
     #[test]
     fn accent_choices() {
