@@ -9,7 +9,7 @@ use lunar_core::battery::{self, Battery, Picture};
 use lunar_core::config::{self, BarEdit, BarItem, TopBarConfig};
 use lunar_core::eject::Device;
 use lunar_core::i18n::Lang;
-use lunar_core::power_mode::Mode;
+use lunar_core::power_mode::{Mode, Pick};
 use lunar_core::settings;
 use lunar_core::tray::{self, Tray};
 use lunar_core::tray_drawer::{self, Place, Slide};
@@ -97,6 +97,8 @@ const CMD_DEVICE: usize = 200;
 const CMD_POWER_MODE: usize = 300;
 const CMD_POWER_PLAN: usize = 400;
 const CMD_POWER_SETTINGS: usize = 6;
+/// Windows switches its own power settings right after the charger moves.
+const SOURCE_SETTLE: Duration = Duration::from_secs(1);
 const CMD_TO_TRAY: usize = 3;
 const CMD_TO_BAR: usize = 4;
 const CMD_MINIMIZE: usize = 1;
@@ -198,6 +200,11 @@ impl Zone {
     }
 }
 
+/// Where the picked power mode is kept, beside the settings.
+fn power_pick_path() -> std::path::PathBuf {
+    config::config_path().with_file_name("power-mode.txt")
+}
+
 pub struct TopBar {
     hwnd: HWND,
     comp: Rc<Composition>,
@@ -214,6 +221,11 @@ pub struct TopBar {
     battery_text: SpriteVisual,
     /// The laptop's battery; `None` on a PC without one.
     battery: Option<Battery>,
+    /// The power mode picked in the menu, set again when the charger goes in
+    /// or out.
+    power_pick: Option<Pick>,
+    /// Since when the PC runs from another source than the pick's.
+    source_changed: Option<Instant>,
     /// The power mode or plan just picked, for the island to show.
     power_picked: Option<String>,
     /// The connection in use, for the network icon.
@@ -384,6 +396,8 @@ impl TopBar {
             satellite,
             battery_text,
             battery: None,
+            power_pick: std::fs::read_to_string(power_pick_path()).ok().and_then(|t| Pick::parse(&t)),
+            source_changed: None,
             power_picked: None,
             link: Default::default(),
             brightness_steps: 0,
@@ -1548,6 +1562,7 @@ impl TopBar {
         let Some(battery) = self.battery else { return };
         let Some(&(from, to, _)) = self.zones.iter().find(|z| z.2 == Zone::Battery) else { return };
         let power = power_mode::read();
+        self.check_power_pick(power.mode(), battery.plugged);
         let (title, detail) = battery.lines(self.lang);
         let mut entries = vec![
             Entry::Header {
@@ -1609,11 +1624,21 @@ impl TopBar {
             }
             Some(id) if (CMD_POWER_MODE..CMD_POWER_MODE + modes.len()).contains(&id) => {
                 let mode = modes[id - CMD_POWER_MODE];
-                (mode.label(self.lang).to_string(), power_mode::set_mode(mode))
+                let done = power_mode::set_mode(mode);
+                if done {
+                    // The charger may have moved while the menu was open.
+                    let plugged = self.battery.map_or(battery.plugged, |b| b.plugged);
+                    self.set_power_pick(Some(Pick { mode, plugged }));
+                }
+                (mode.label(self.lang).to_string(), done)
             }
             Some(id) if (CMD_POWER_PLAN..CMD_POWER_PLAN + others.len()).contains(&id) => {
                 let plan = others[id - CMD_POWER_PLAN];
-                (plan.name.clone(), power_mode::set_plan(plan.id))
+                let done = power_mode::set_plan(plan.id);
+                if done {
+                    self.set_power_pick(None);
+                }
+                (plan.name.clone(), done)
             }
             _ => return,
         };
@@ -1623,6 +1648,46 @@ impl TopBar {
             let text = if pt { "O Windows não aceitou" } else { "Windows did not accept" };
             self.show_message(&format!("{text}: {name}"));
         }
+    }
+
+    fn set_power_pick(&mut self, pick: Option<Pick>) {
+        self.power_pick = pick;
+        self.source_changed = None;
+        let path = power_pick_path();
+        let saved = match pick {
+            Some(pick) => std::fs::write(&path, pick.to_text()),
+            None if path.exists() => std::fs::remove_file(&path),
+            None => Ok(()),
+        };
+        if let Err(e) = saved {
+            log::warn!("{}: {e}", path.display());
+        }
+    }
+
+    /// Lets go of the pick when the mode was changed outside Lunar.
+    fn check_power_pick(&mut self, now: Option<Mode>, plugged: bool) {
+        // Battery saver holds Windows back for a while: not a change.
+        if self.power_pick.is_some_and(|p| p.is_outdated(now, plugged)) && !shell_win::desktop::battery_saver() {
+            log::info!("power mode: changed to {now:?} outside Lunar");
+            self.set_power_pick(None);
+        }
+    }
+
+    /// Sets the picked mode for the source the PC now runs from, once
+    /// Windows has settled on it.
+    fn follow_charger(&mut self, plugged: bool) {
+        let Some(pick) = self.power_pick else { return };
+        if crate::smoke::running() || !pick.is_due(plugged) {
+            self.source_changed = None;
+            return;
+        }
+        if self.source_changed.get_or_insert_with(Instant::now).elapsed() < SOURCE_SETTLE {
+            return;
+        }
+        if power_mode::read().mode() != Some(pick.mode) {
+            power_mode::set_mode(pick.mode);
+        }
+        self.set_power_pick(Some(Pick { plugged, ..pick }));
     }
 
     /// The battery's moon as a picture `side` logical pixels wide.
@@ -1767,7 +1832,14 @@ impl TopBar {
     pub fn set_battery(&mut self, battery: Option<Battery>) {
         let look = |b: Option<Battery>| b.map(|b| (b.percent, b.plugged, b.charging));
         let changed = look(battery) != look(self.battery);
+        let first = self.battery.is_none();
         self.battery = battery;
+        if let Some(b) = battery {
+            if first && self.power_pick.is_some() && !crate::smoke::running() {
+                self.check_power_pick(power_mode::read().mode(), b.plugged);
+            }
+            self.follow_charger(b.plugged);
+        }
         if changed && !self.hidden && self.has(BarItem::Battery) {
             self.render();
         }

@@ -33,6 +33,16 @@ impl Mode {
     /// In menu order, from the fastest to the most economical.
     pub const ALL: [Mode; 4] = [Mode::High, Mode::Performance, Mode::Balanced, Mode::Saver];
 
+    /// Its name in `power-mode.txt`.
+    fn key(self) -> &'static str {
+        match self {
+            Mode::High => "high",
+            Mode::Performance => "performance",
+            Mode::Balanced => "balanced",
+            Mode::Saver => "saver",
+        }
+    }
+
     pub fn label(self, lang: Lang) -> &'static str {
         let (en, pt) = match self {
             Mode::High => ("High performance", "Alto desempenho"),
@@ -45,6 +55,43 @@ impl Mode {
         } else {
             en
         }
+    }
+}
+
+/// The mode picked in Lunar. Windows keeps its power slider apart for mains
+/// power and for the battery, so the pick is set again when the PC changes
+/// from one to the other. It is kept in `power-mode.txt`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pick {
+    pub mode: Mode,
+    /// Where the PC was running when the mode was last set.
+    pub plugged: bool,
+}
+
+impl Pick {
+    pub fn parse(text: &str) -> Option<Self> {
+        let (mode, source) = text.trim().split_once(' ')?;
+        let mode = Mode::ALL.into_iter().find(|m| m.key() == mode)?;
+        let plugged = match source {
+            "mains" => true,
+            "battery" => false,
+            _ => return None,
+        };
+        Some(Self { mode, plugged })
+    }
+
+    pub fn to_text(self) -> String {
+        format!("{} {}\n", self.mode.key(), if self.plugged { "mains" } else { "battery" })
+    }
+
+    /// The PC now runs from the other source: the mode has to be set there.
+    pub fn is_due(&self, plugged: bool) -> bool {
+        self.plugged != plugged
+    }
+
+    /// The mode was changed outside Lunar, which then no longer keeps it.
+    pub fn is_outdated(&self, now: Option<Mode>, plugged: bool) -> bool {
+        !self.is_due(plugged) && now != Some(self.mode)
     }
 }
 
@@ -194,6 +241,30 @@ mod tests {
         assert_eq!(p.route(Mode::Balanced), Some(Route { plan: PLAN_BALANCED, slider: None }));
         assert_eq!(power(&[PLAN_BALANCED], PLAN_BALANCED, None).modes(), [Mode::Balanced]);
         assert!(Power::default().modes().is_empty());
+    }
+
+    #[test]
+    fn a_pick_survives_a_restart() {
+        for mode in Mode::ALL {
+            for plugged in [true, false] {
+                let pick = Pick { mode, plugged };
+                assert_eq!(Pick::parse(&pick.to_text()), Some(pick));
+            }
+        }
+        for bad in ["", "saver", "saver moon", "fast mains"] {
+            assert_eq!(Pick::parse(bad), None);
+        }
+    }
+
+    #[test]
+    fn a_pick_follows_the_charger_but_not_a_change_made_elsewhere() {
+        let pick = Pick { mode: Mode::Saver, plugged: false };
+        assert!(pick.is_due(true) && !pick.is_due(false));
+        // Another mode after the charger went in is Windows' own switch.
+        assert!(!pick.is_outdated(Some(Mode::Balanced), true));
+        assert!(!pick.is_outdated(Some(Mode::Saver), false));
+        assert!(pick.is_outdated(Some(Mode::High), false));
+        assert!(pick.is_outdated(None, false));
     }
 
     #[test]
