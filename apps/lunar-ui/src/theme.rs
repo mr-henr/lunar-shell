@@ -1,9 +1,11 @@
 //! The theme in effect: accent, glass, ink and motion, resolved from
 //! `[theme]` and the Windows preferences (see `lunar_core::theme::resolve`).
 
-use lunar_core::config::ThemeConfig;
-use lunar_core::theme::{resolve, Look, System, DEFAULT_ACCENT};
+use lunar_core::config::{ThemeConfig, ThemeLook};
+use lunar_core::theme::{resolve, wants_dark_text, Look, System, CORONA, DEFAULT_ACCENT, MOONLIGHT};
 use std::cell::{Cell, RefCell};
+use ui_kit::glass::Edge;
+use ui_kit::rounded::Fill;
 use ui_kit::{argb, Color};
 
 /// A picture's key (path, size and time) and the accent it gave.
@@ -11,10 +13,12 @@ type WallpaperAccent = (String, Option<(u8, u8, u8)>);
 
 thread_local! {
     static LOOK: Cell<Look> = const {
-        Cell::new(Look { accent: DEFAULT_ACCENT, dark_ink: false, tint: None, glass: 1.0, animations: true })
+        Cell::new(Look { style: ThemeLook::Classic, accent: DEFAULT_ACCENT, dark_ink: false, tint: None, glass: 1.0, animations: true })
     };
     static SETTING: RefCell<ThemeConfig> = RefCell::new(ThemeConfig::default());
     static PREFS: Cell<shell_win::prefs::Prefs> = Cell::new(shell_win::prefs::Prefs::default());
+    /// Text drawn now sits on an accent fill (see [`over_accent`]).
+    static OVER_ACCENT: Cell<bool> = const { Cell::new(false) };
     static CHANGED: Cell<bool> = const { Cell::new(false) };
     /// The desktop picture's accent, by the picture's path, size and time.
     static WALLPAPER: RefCell<Option<WallpaperAccent>> = const { RefCell::new(None) };
@@ -71,6 +75,12 @@ fn recompute(prefs: shell_win::prefs::Prefs) {
     LOOK.with(|l| l.set(look));
     ui_kit::glass::set_glass_color(look.tint);
     ui_kit::glass::set_glass_strength(look.glass);
+    let (r, g, b) = look.accent;
+    ui_kit::glass::set_edge(match look.style {
+        ThemeLook::Classic => Edge::Top,
+        ThemeLook::Luar => Edge::Side(rgb(MOONLIGHT, 255)),
+        ThemeLook::Eclipse => Edge::Ring { glow: argb(255, r, g, b), core: rgb(CORONA, 255) },
+    });
     ui_kit::anim::set_animations(look.animations);
     ui_kit::ink::set_dark(look.dark_ink);
     shell_win::menus::set_dark(!look.dark_ink);
@@ -108,9 +118,91 @@ pub fn accent(alpha: u8) -> Color {
 }
 
 /// The text and icon color with `alpha`: white on dark glass, near black
-/// on light glass.
+/// on light glass or, inside [`over_accent`], on a light accent.
 pub fn ink(alpha: u8) -> Color {
+    if OVER_ACCENT.with(|o| o.get()) {
+        return argb(alpha, 0x17, 0x19, 0x1D);
+    }
     ui_kit::ink::color(alpha)
+}
+
+/// Text and icons drawn while the guard lives sit on an [`active`] fill:
+/// [`ink`] turns dark when a lunar look's fill is light.
+#[must_use]
+pub struct OverAccent(bool);
+
+pub fn over_accent(on: bool) -> OverAccent {
+    let look = LOOK.with(|l| l.get());
+    let dark = on && look.style == ThemeLook::Luar && wants_dark_text(look.accent);
+    OverAccent(OVER_ACCENT.with(|o| o.replace(dark)))
+}
+
+impl Drop for OverAccent {
+    fn drop(&mut self) {
+        OVER_ACCENT.with(|o| o.set(self.0));
+    }
+}
+
+/// The visual style in effect.
+pub fn style() -> ThemeLook {
+    LOOK.with(|l| l.get().style)
+}
+
+/// The fill of something turned on or chosen: the accent, or in Eclipse a
+/// black plate inside a ring of light. Draw what sits on it with
+/// [`over_accent`].
+pub fn active(alpha: u8) -> Fill {
+    match style() {
+        ThemeLook::Eclipse => Fill::Ring { fill: argb(255, 8, 5, 6), glow: accent(255), core: rgb(CORONA, 255) },
+        _ => Fill::Solid(accent(alpha)),
+    }
+}
+
+/// The fill of a chosen row in a list: `ink` at `alpha`, or in the lunar
+/// looks light coming from the right, or a ring.
+pub fn row(alpha: u8) -> Fill {
+    match style() {
+        ThemeLook::Classic => Fill::Solid(ink(alpha)),
+        ThemeLook::Luar => Fill::Lit(rgb(MOONLIGHT, 60)),
+        ThemeLook::Eclipse => active(255),
+    }
+}
+
+/// The fill under the pointer in a list.
+pub fn hover(alpha: u8) -> Fill {
+    match style() {
+        ThemeLook::Luar => Fill::Lit(rgb(MOONLIGHT, 40)),
+        _ => Fill::Solid(ink(alpha)),
+    }
+}
+
+/// Text on an [`active`] fill: white, or dark on moonlight.
+pub fn on_active() -> Color {
+    let look = LOOK.with(|l| l.get());
+    if look.style == ThemeLook::Luar && wants_dark_text(look.accent) {
+        return argb(255, 0x17, 0x19, 0x1D);
+    }
+    argb(255, 255, 255, 255)
+}
+
+/// The knob of a switch that is on.
+pub fn knob() -> Color {
+    let _on = over_accent(true);
+    argb(245, ink(255).R, ink(255).G, ink(255).B)
+}
+
+/// A link's color on the current glass.
+pub fn link() -> Color {
+    match style() {
+        ThemeLook::Classic if ink(255).R > 128 => argb(255, 175, 196, 255),
+        ThemeLook::Classic => accent(255),
+        ThemeLook::Luar => rgb(MOONLIGHT, 255),
+        ThemeLook::Eclipse => rgb(CORONA, 255),
+    }
+}
+
+fn rgb((r, g, b): (u8, u8, u8), alpha: u8) -> Color {
+    argb(alpha, r, g, b)
 }
 
 /// Animations are allowed (Windows' animation effects are on).

@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use ui_kit::glass::{Glass, GlassStyle};
-use ui_kit::rounded::Rounded;
+use ui_kit::rounded::{Fill, Rounded};
 use ui_kit::surface::{TextStyle, Weight};
 use ui_kit::{argb, Color, Composition, Vector2, Vector3, WindowRoot};
 use windows::core::Result;
@@ -205,19 +205,13 @@ impl Pool {
         Ok(())
     }
 
-    fn rect(
-        &mut self,
-        comp: &Composition,
-        (x, y, w, h): (f32, f32, f32, f32),
-        radius: f32,
-        color: Color,
-    ) -> Result<()> {
+    fn rect(&mut self, comp: &Composition, (x, y, w, h): (f32, f32, f32, f32), radius: f32, fill: Fill) -> Result<()> {
         if self.used_rects == self.rects.len() {
             self.rects.push(Rounded::new(&comp.compositor, &self.rect_layer)?);
         }
         let r = &self.rects[self.used_rects];
         self.used_rects += 1;
-        r.set_color(&comp.compositor, color)?;
+        r.set_fill(&comp.compositor, fill)?;
         r.set_rect(x, y, w, h, radius)?;
         r.visual.SetIsVisible(true)
     }
@@ -1848,7 +1842,7 @@ impl Widgets {
         y: f32,
     ) -> Result<(f32, f32)> {
         let Style(font, size, weight, alpha) = style;
-        let key = format!("{font}|{size}|{}|{alpha}|{max_w}|{wrap:?}|{text}", weight as u8);
+        let key = format!("{font}|{size}|{}|{:?}|{max_w}|{wrap:?}|{text}", weight as u8, crate::theme::ink(alpha));
         if !self.texts.contains_key(&key) {
             if self.texts.len() > 300 {
                 self.texts.clear();
@@ -1874,8 +1868,8 @@ impl Widgets {
         Ok((w, h))
     }
 
-    fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, color: Color) -> Result<()> {
-        self.pool.rect(&self.comp, (x, y, w, h), radius, color)
+    fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, fill: impl Into<Fill>) -> Result<()> {
+        self.pool.rect(&self.comp, (x, y, w, h), radius, fill.into())
     }
 
     fn try_render(&mut self) -> Result<()> {
@@ -2029,9 +2023,11 @@ impl Widgets {
         let (lw, lh) = self.measure(label, style, inner)?;
         let bw = lw + 22.0 * s;
         let bx = x + inner - bw;
-        let color = if self.editing { accent() } else { crate::theme::ink(26) };
-        self.rect(bx, y, bw, h, h / 2.0, color)?;
+        let fill = if self.editing { crate::theme::active(235) } else { crate::theme::ink(26).into() };
+        self.rect(bx, y, bw, h, h / 2.0, fill)?;
+        let over = crate::theme::over_accent(self.editing);
         self.text(label, style, bw, bx + 11.0 * s, y + (h - lh) / 2.0)?;
+        drop(over);
         self.hits.push((bx, y, bx + bw, y + h, Hit::Edit));
         let mut bx = bx;
         if self.editing {
@@ -2160,7 +2156,8 @@ impl Widgets {
                 // The whole preview adds it; its own buttons do nothing here.
                 self.rect(cx, y, cw, h, 14.0 * s, crate::theme::ink(14))?;
                 let d = 26.0 * s;
-                self.rect(cx + cw - d - 8.0 * s, y + 8.0 * s, d, d, d / 2.0, accent())?;
+                self.rect(cx + cw - d - 8.0 * s, y + 8.0 * s, d, d, d / 2.0, crate::theme::active(235))?;
+                let _on = crate::theme::over_accent(true);
                 let plus = Style(TEXT_FONT, 15.0, Weight::SemiBold, 255);
                 let (pw, ph) = self.measure("+", plus, d)?;
                 self.text("+", plus, d, cx + cw - d - 8.0 * s + (d - pw) / 2.0, y + 8.0 * s + (d - ph) / 2.0)?;
@@ -2348,8 +2345,9 @@ impl Widgets {
                 let today = this_month && day == u32::from(td);
                 if today {
                     let dd = 20.0 * s;
-                    self.rect(cx - dd / 2.0, cy - 2.0 * s, dd, dd, dd / 2.0, accent())?;
+                    self.rect(cx - dd / 2.0, cy - 2.0 * s, dd, dd, dd / 2.0, crate::theme::active(235))?;
                 }
+                let _on = crate::theme::over_accent(today);
                 let alpha = if c == 0 || c == 6 { 170 } else { 225 };
                 let weight = if today { Weight::SemiBold } else { Weight::Regular };
                 let style = Style(TEXT_FONT, 11.5, weight, if today { 255 } else { alpha });

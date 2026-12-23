@@ -24,6 +24,10 @@ use windows::UI::Composition::{
     CompositionLinearGradientBrush, CompositionStretch, CompositionSurfaceBrush, ContainerVisual, SpriteVisual,
 };
 
+/// The still pictures of the lunar looks.
+const MOON: &[u8] = include_bytes!("../res/wallpaper-moon.jpg");
+const ECLIPSE: &[u8] = include_bytes!("../res/wallpaper-eclipse.jpg");
+
 const TIMER_CHECK: usize = 1;
 /// Moves the animated styles along.
 const TIMER_FRAME: usize = 2;
@@ -309,6 +313,23 @@ impl Wallpaper {
                     self.movers.push(Mover::Cloud { visual: cloud, path, period: period / speed });
                 }
             }
+            WallpaperStyle::Moon | WallpaperStyle::Eclipse => {
+                let file = if self.cfg.style == WallpaperStyle::Moon { MOON } else { ECLIPSE };
+                match shell_win::picture::cover(file, w as u32, h as u32) {
+                    Some(px) => {
+                        // The drawing device lives for this one picture; the
+                        // surface keeps what it needs of it.
+                        let graphics = ui_kit::surface::Graphics::new(c, false)?;
+                        let brush = graphics.image_brush_sized(w as u32, h as u32, &px, w as u32, h as u32)?;
+                        let plate = c.CreateSpriteVisual()?;
+                        plate.SetRelativeSizeAdjustment(Vector2 { x: 1.0, y: 1.0 })?;
+                        plate.SetBrush(&brush)?;
+                        self.layer.Children()?.InsertAtTop(&plate)?;
+                        log::info!("wallpaper: still picture {:?}", self.cfg.style);
+                    }
+                    None => log::warn!("wallpaper: the picture could not be decoded"),
+                }
+            }
             WallpaperStyle::Gradient | WallpaperStyle::Video => {
                 // Two colors from the accent, slowly turning.
                 let brush = c.CreateLinearGradientBrush()?;
@@ -411,7 +432,7 @@ impl Wallpaper {
             return;
         }
         if self.cfg.style != WallpaperStyle::Video {
-            if play {
+            if play && !self.movers.is_empty() {
                 self.last_tick = Some(Instant::now());
                 unsafe {
                     SetTimer(Some(self.hwnd), TIMER_FRAME, FRAME_MS, None);

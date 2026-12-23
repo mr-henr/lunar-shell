@@ -215,6 +215,10 @@ pub enum WallpaperStyle {
     Aurora,
     /// A slowly turning two-color gradient from the accent.
     Gradient,
+    /// A still picture of the half moon.
+    Moon,
+    /// A still picture of a total eclipse.
+    Eclipse,
 }
 
 /// Live video wallpaper behind the desktop icons.
@@ -558,10 +562,26 @@ impl Default for ShellConfig {
     }
 }
 
+/// The visual style of every surface.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeLook {
+    /// Glass with a soft light on the top edge, in the accent color.
+    #[default]
+    Classic,
+    /// Moonlight: dark plates lit from the right, moonlight as the accent.
+    Luar,
+    /// Eclipse: black plates, with a ring of light around what is active.
+    Eclipse,
+}
+
 /// Look shared by every surface.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ThemeConfig {
+    /// The visual style: "classic", "luar" or "eclipse". The two lunar
+    /// styles are dark; `accent`, `tint` and `glass` still apply over them.
+    pub look: ThemeLook,
     /// Accent for highlights, toggles and sliders: "auto" follows the
     /// Windows accent color, or "#RRGGBB".
     pub accent: String,
@@ -585,7 +605,14 @@ pub struct ThemeConfig {
 
 impl Default for ThemeConfig {
     fn default() -> Self {
-        Self { accent: "auto".into(), glass: 1.0, tint: "default".into(), follow_windows: false, solid: false }
+        Self {
+            look: ThemeLook::Classic,
+            accent: "auto".into(),
+            glass: 1.0,
+            tint: "default".into(),
+            follow_windows: false,
+            solid: false,
+        }
     }
 }
 

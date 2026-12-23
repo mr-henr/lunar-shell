@@ -1,7 +1,7 @@
 //! Theme settings shared by every surface: the accent color and how
 //! strongly the glass is tinted.
 
-use crate::config::parse_color;
+use crate::config::{parse_color, ThemeLook};
 
 /// The accent used when Windows does not report one.
 pub const DEFAULT_ACCENT: (u8, u8, u8) = (76, 141, 255);
@@ -219,6 +219,8 @@ pub struct System {
 /// The look every surface uses, resolved from `[theme]` and the system.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Look {
+    /// The visual style in effect (classic while high contrast is on).
+    pub style: ThemeLook,
     pub accent: (u8, u8, u8),
     /// Text and icons are dark (on light glass).
     pub dark_ink: bool,
@@ -235,12 +237,27 @@ const DARK_GLASS: (u8, u8, u8) = (0x20, 0x20, 0x20);
 /// Glass strength that makes any tint fully opaque.
 const OPAQUE: f32 = 50.0;
 
+/// Moonlight, the accent of the Luar look.
+pub const MOONLIGHT: (u8, u8, u8) = (0xEB, 0xE6, 0xDA);
+/// The bright line of an eclipse's ring.
+pub const CORONA: (u8, u8, u8) = (0xFF, 0xE3, 0xD3);
+/// Glass colors of the lunar looks, and how much more solid than the
+/// classic glass they are.
+const LUAR_GLASS: ((u8, u8, u8), f32) = ((0x13, 0x16, 0x1B), 1.25);
+const ECLIPSE_GLASS: ((u8, u8, u8), f32) = ((0x07, 0x05, 0x06), 1.4);
+
+/// Whether text over a fill of `rgb` reads better dark.
+pub fn wants_dark_text((r, g, b): (u8, u8, u8)) -> bool {
+    0.2126 * r as f32 + 0.7152 * g as f32 + 0.0722 * b as f32 > 170.0
+}
+
 /// Resolves the look. Animations always follow Windows, so a user who
 /// turned them off gets none anywhere; high contrast always makes the
 /// glass opaque.
 pub fn resolve(cfg: &crate::config::ThemeConfig, sys: &System) -> Look {
     let mut look = if cfg.follow_windows {
         Look {
+            style: ThemeLook::Classic,
             accent: sys.accent.map(readable).unwrap_or(DEFAULT_ACCENT),
             dark_ink: sys.light,
             tint: Some(if sys.light { LIGHT_GLASS } else { DARK_GLASS }),
@@ -250,6 +267,7 @@ pub fn resolve(cfg: &crate::config::ThemeConfig, sys: &System) -> Look {
         }
     } else {
         Look {
+            style: ThemeLook::Classic,
             accent: resolve_accent(&cfg.accent, sys.accent),
             dark_ink: false,
             tint: resolve_tint(&cfg.tint),
@@ -257,6 +275,19 @@ pub fn resolve(cfg: &crate::config::ThemeConfig, sys: &System) -> Look {
             animations: sys.animations,
         }
     };
+    if cfg.look != ThemeLook::Classic && !sys.high_contrast {
+        let ((tint, solidity), follow) =
+            (if cfg.look == ThemeLook::Luar { LUAR_GLASS } else { ECLIPSE_GLASS }, cfg.follow_windows);
+        // Both are night looks: they stay dark in Windows' light mode. The
+        // colors the user picked still win over the look's own.
+        look.style = cfg.look;
+        look.dark_ink = false;
+        look.tint = Some(if follow { tint } else { resolve_tint(&cfg.tint).unwrap_or(tint) });
+        look.glass = if follow { solidity } else { cfg.glass * solidity };
+        if cfg.look == ThemeLook::Luar && (follow || cfg.accent.trim().eq_ignore_ascii_case("auto")) {
+            look.accent = MOONLIGHT;
+        }
+    }
     // Transparency effects off is an accessibility choice: solid glass
     // with any theme. Without the blur behind (battery saver, remote
     // desktop) glass would show black, and `solid` asks for it always.
@@ -385,6 +416,30 @@ mod tests {
         assert_eq!(scale_alpha(10, resolve(&cfg, &off).glass), 255, "transparency off is solid here too");
         s.high_contrast = true;
         assert_eq!(scale_alpha(10, resolve(&cfg, &s).glass), 255);
+    }
+
+    #[test]
+    fn lunar_looks_are_dark_and_keep_the_users_colors() {
+        let luar = crate::config::ThemeConfig { look: ThemeLook::Luar, ..Default::default() };
+        let look = resolve(&luar, &sys(true, true));
+        assert_eq!((look.style, look.accent, look.dark_ink), (ThemeLook::Luar, MOONLIGHT, false));
+        assert!(wants_dark_text(look.accent));
+        // Following Windows keeps the look, dark even in light mode.
+        let follow = crate::config::ThemeConfig { follow_windows: true, ..luar.clone() };
+        assert!(!resolve(&follow, &sys(true, true)).dark_ink);
+        // A picked accent and glass color win over the look's own.
+        let own = crate::config::ThemeConfig { accent: "#2BB673".into(), tint: "plum".into(), ..luar.clone() };
+        let look = resolve(&own, &sys(false, true));
+        assert_eq!((look.accent, look.tint), ((0x2B, 0xB6, 0x73), resolve_tint("plum")));
+        // Eclipse takes the Windows accent for its ring.
+        let eclipse = crate::config::ThemeConfig { look: ThemeLook::Eclipse, ..Default::default() };
+        assert_eq!(resolve(&eclipse, &sys(false, true)).accent, (0, 120, 215));
+        // Accessibility first: high contrast drops the look, and no
+        // transparency means solid plates.
+        let mut hc = sys(false, true);
+        hc.high_contrast = true;
+        assert_eq!(resolve(&luar, &hc).style, ThemeLook::Classic);
+        assert_eq!(scale_alpha(90, resolve(&eclipse, &sys(false, false)).glass), 255);
     }
 
     #[test]

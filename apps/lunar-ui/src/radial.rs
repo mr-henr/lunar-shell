@@ -453,6 +453,7 @@ impl Radial {
             }
             let (cx, cy) = ring.center_of(i);
             let (x, y) = (half + cx, half + cy);
+            let _on = crate::theme::over_accent(self.hover == Some(i));
             let (lw, lh) = self.text(&slot.label, self.targets[i].label(), TEXT_FONT, 13.0, 245)?;
             slot.label.SetOffset(Vector3 { x: (x - lw / 2.0).round(), y: (y - lh / 2.0).round(), z: 0.0 })?;
         }
