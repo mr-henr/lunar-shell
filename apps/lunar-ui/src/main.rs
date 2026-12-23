@@ -46,6 +46,8 @@ mod stack_panel;
 #[cfg(windows)]
 mod start;
 #[cfg(windows)]
+mod switcher;
+#[cfg(windows)]
 mod theme;
 mod tip;
 #[cfg(windows)]

@@ -384,7 +384,7 @@ fn group_icon(size: u32, icons: &[shell_win::icons::IconPixels], plate: (u8, u8,
 }
 
 /// An app's icon pixels, from its path (or `shell:` name).
-fn app_pixels(path: &str) -> Option<shell_win::icons::IconPixels> {
+pub(crate) fn app_pixels(path: &str) -> Option<shell_win::icons::IconPixels> {
     let shell_item = path.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("shell:"));
     if shell_item {
         icons::for_shell_item(path, 64)
@@ -787,6 +787,7 @@ impl Dock {
             win_v: self.cfg.clipboard.enabled && self.cfg.clipboard.win_v,
             win_w: self.cfg.widgets.enabled && self.cfg.widgets.win_w,
             win_p: self.cfg.shell.hide_taskbar,
+            alt_tab: self.cfg.shell.alt_tab,
         };
         if capture != keyboard::Capture::default() {
             keyboard::install(self.hwnd, WM_WINKEY, capture)?;

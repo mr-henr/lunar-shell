@@ -1584,6 +1584,75 @@ def win_key():
     return "a tecla Windows abre cada uma das quatro escolhas"
 
 
+@check("shell.alt_tab")
+def alt_tab():
+    script = (
+        "import sys, tkinter as t; r=t.Tk(); r.title(sys.argv[1]); r.configure(bg=sys.argv[2]);"
+        "r.geometry(sys.argv[3]); r.after(300,r.focus_force); r.mainloop()"
+    )
+
+    def front():
+        buf = ctypes.create_unicode_buffer(200)
+        u32.GetWindowTextW(u32.GetForegroundWindow(), buf, 200)
+        return buf.value
+
+    def bring(title):
+        h = u32.FindWindowW(None, title)
+        x, y, right, _ = bounds(h)
+        click((x + right) // 2, y + 12)
+        expect(wait(lambda: front() == title, 4), f"{title} did not come to the front ({front()!r})")
+
+    def switch(hold, *more):
+        """Alt+Tab from one window; whether the switcher showed, and the
+        window in front afterwards."""
+        bring("lunar-one")
+        bring("lunar-two")
+        u32.keybd_event(0x12, 0, 0, 0)
+        try:
+            for code in (0x09, *more):
+                u32.keybd_event(code, 0, 0, 0)
+                u32.keybd_event(code, 0, 2, 0)
+                time.sleep(0.05)
+            time.sleep(hold)
+            shown = visible(lunar("Switcher"))
+            if hold > 0.5:
+                look("shell.alt_tab", "Lunar" if shown else "Windows", whole())
+        finally:
+            u32.keybd_event(0x12, 0, 2, 0)
+        time.sleep(1)
+        expect(not visible(lunar("Switcher")), "the switcher stayed open")
+        return shown, front()
+
+    apps = [
+        subprocess.Popen([sys.executable, "-c", script, title, color, place])
+        for title, color, place in (
+            ("lunar-one", "#2BB673", "520x320+80+120"),
+            ("lunar-two", "#4C8DFF", "620x300+700+420"),
+        )
+    ]
+    try:
+        for title in ("lunar-one", "lunar-two"):
+            expect(wait(lambda t=title: u32.FindWindowW(None, t), 10), f"{title} did not open")
+        time.sleep(1)
+        choose("shell.alt_tab", True)
+        got = {
+            "held": switch(1.2),
+            "quick": switch(0.0),
+            "Esc": switch(0.6, 0x1B),
+        }
+        choose("shell.alt_tab", False)
+        got["off"] = switch(1.2)
+        choose("shell.alt_tab", True)
+    finally:
+        for p in apps:
+            p.kill()
+    expect(got["held"] == (True, "lunar-one"), f"Alt+Tab, held: {got}")
+    expect(got["quick"] == (False, "lunar-one"), f"a quick Alt+Tab: {got}")
+    expect(got["Esc"] == (False, "lunar-two"), f"Esc stays: {got}")
+    expect(got["off"][0] is False, f"with the option off: {got}")
+    return "Alt+Tab abre o do Lunar e troca de janela; Esc desiste; desligado, fica o do Windows"
+
+
 @check("shell.display")
 def display():
     press("shell.display", "step", "+")

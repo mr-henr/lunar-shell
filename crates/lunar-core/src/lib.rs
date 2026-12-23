@@ -27,6 +27,7 @@ pub mod settings;
 pub mod shelf;
 pub mod start;
 pub mod stopwatch;
+pub mod switcher;
 pub mod theme;
 pub mod tray;
 pub mod tray_drawer;

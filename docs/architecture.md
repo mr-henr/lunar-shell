@@ -448,6 +448,24 @@ Sound settings use (there is no public call); app volumes are the audio
 sessions (`IAudioSessionManager2`, `ISimpleAudioVolume`) of the default
 output, named by the executable's file description.
 
+## Window switcher
+
+`lunar_core::switcher` decides what the keyboard hook takes (`AltTab`), the
+order of the windows and the grid of cards; `apps/lunar-ui/src/switcher.rs`
+draws them, with one DWM thumbnail per window. The panel never takes the
+focus: every key of an open switcher comes from the hook, and Alt going up
+goes to the chosen window. The first Tab sends the same mask key as the
+Windows key, so the app that saw Alt go down does not open its menu.
+
+The order is by last use, noted from the foreground window as the shell hook
+reports changes; the z-order would always put topmost windows first. The
+panel shows after 90 ms, so a quick Alt+Tab only switches.
+
+The hook leaves Alt+Tab to Windows while the UI thread is inside a menu
+(`keyboard::set_ready`), since the message would be lost, and Windows itself
+keeps the keys of elevated windows from the hook. A timer goes to the chosen
+window if Alt went up unseen.
+
 ## Launcher
 
 ```text

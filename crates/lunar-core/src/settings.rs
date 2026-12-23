@@ -669,6 +669,11 @@ pub const SECTIONS: &[Section] = &[
                     ("none", w("Nothing", "Nada")),
                 ],
             ),
+            toggle(
+                "shell.alt_tab",
+                w("Lunar window switcher (Alt + Tab)", "Alternador de janelas do Lunar (Alt + Tab)"),
+            )
+            .about(w("Off, Alt + Tab opens Windows' own.", "Desligado, o Alt + Tab abre o do Windows.")),
             integer("shell.display", w("Monitor", "Monitor"), 0.0, 6.0, 1.0).show(Show::Monitor).about(w(
                 "Which monitor shows the dock and the top bar.",
                 "Em qual monitor ficam a dock e a barra superior.",
@@ -911,6 +916,7 @@ mod tests {
         "shell.respect_do_not_disturb",
         "shell.game_mode",
         "shell.win_key",
+        "shell.alt_tab",
         "shell.display",
         "theme.follow_windows",
         "theme.solid",

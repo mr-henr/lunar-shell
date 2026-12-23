@@ -16,6 +16,7 @@ use crate::previews::Previews;
 use crate::radial::Radial;
 use crate::settings::SettingsWindow;
 use crate::start::StartMenu;
+use crate::switcher::Switcher;
 use crate::topbar::TopBar;
 use crate::widgets::Widgets;
 use lunar_core::config::{self, Config, WinKeyAction};
@@ -58,6 +59,7 @@ const CLASS_PREVIEWS: PCWSTR = w!("LunarShell.Previews");
 const CLASS_NOTICES: PCWSTR = w!("LunarShell.Notices");
 const CLASS_TRAY_PANEL: PCWSTR = w!("LunarShell.TrayIcons");
 const CLASS_STACK: PCWSTR = w!("LunarShell.Stack");
+const CLASS_SWITCHER: PCWSTR = w!("LunarShell.Switcher");
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
@@ -263,6 +265,7 @@ struct App {
     radial: Option<Radial>,
     widgets: Widgets,
     previews: Previews,
+    switcher: Switcher,
     /// The notification center under the bell.
     notices: NoticePanel,
     /// Where each tray icon goes, from the drawer arrow's right click.
@@ -362,6 +365,8 @@ impl App {
             bar.handle(msg, wparam, lparam)
         } else if hwnd == self.previews.hwnd() {
             self.previews.handle(msg, wparam, lparam)
+        } else if hwnd == self.switcher.hwnd() {
+            self.switcher.handle(msg, wparam, lparam)
         } else if hwnd == self.widgets.hwnd() {
             if display {
                 self.widgets.on_display_change();
@@ -452,7 +457,10 @@ impl App {
                 }
             }
             WM_WINKEY => {
-                if wparam.0 == shell_win::keyboard::WIN_V {
+                if let Some(action) = lunar_core::switcher::Action::from_code(wparam.0) {
+                    self.previews.hide();
+                    self.switcher.on_action(action);
+                } else if wparam.0 == shell_win::keyboard::WIN_V {
                     self.widgets.hide();
                     self.launcher.toggle_clipboard();
                 } else if wparam.0 == shell_win::keyboard::WIN_W {
@@ -505,6 +513,7 @@ impl App {
     /// Work that follows any message: settings changed by a surface, and
     /// hiding the top bar with the dock while a full-screen app runs.
     fn after_message(&mut self) {
+        self.switcher.note_front();
         self.dock.set_own_cover(self.settings.open_rect());
         if self.dock.take_reload_request() | self.settings.take_changed() | crate::theme::take_changed() {
             self.reload();
@@ -1117,6 +1126,8 @@ impl App {
             }
             // Closes by itself during a smoke run.
             Step::ShowPairing => self.pair_from("Smoke test headphones".into()),
+            Step::ShowSwitcher => self.switcher.show_for_test(),
+            Step::HideSwitcher => self.switcher.close(),
             Step::PlugIn | Step::BatteryLow => self.check_battery(),
             Step::Finish => {
                 if let Some(smoke) = &self.smoke {
@@ -1320,6 +1331,10 @@ impl App {
         unsafe {
             let _ = DestroyWindow(self.previews.hwnd());
         }
+        self.switcher.close();
+        unsafe {
+            let _ = DestroyWindow(self.switcher.hwnd());
+        }
         self.widgets.shutdown();
         unsafe {
             let _ = DestroyWindow(self.widgets.hwnd());
@@ -1463,6 +1478,7 @@ pub fn run() -> Result<i32> {
         CLASS_NOTICES,
         CLASS_TRAY_PANEL,
         CLASS_STACK,
+        CLASS_SWITCHER,
         CLASS_SETTINGS,
     ] {
         register_class(class)?;
@@ -1522,6 +1538,10 @@ pub fn run() -> Result<i32> {
 
     let previews_hwnd = create_window(CLASS_PREVIEWS, w!("Lunar Window Previews"), surface_style())?;
     let previews = Previews::new(previews_hwnd, comp.clone())?;
+    let switcher_hwnd = create_window(CLASS_SWITCHER, w!("Lunar Window Switcher"), surface_style())?;
+    let switcher = Switcher::new(switcher_hwnd, comp.clone())?;
+    // Inside a menu the app is busy and would miss the key.
+    shell_win::keyboard::set_ready(|| APP.with(|a| a.try_borrow_mut().is_ok()));
 
     let app = App {
         comp,
@@ -1538,6 +1558,7 @@ pub fn run() -> Result<i32> {
         radial,
         widgets,
         previews,
+        switcher,
         notices,
         tray_panel,
         stack,
