@@ -5,6 +5,7 @@
 //! Everything here blocks; [`spawn`] runs a job on its own thread and posts
 //! the [`Outcome`] back to a window.
 
+use crate::icons::IconPixels;
 use lunar_core::convert::{jpeg_pdf, output_path, png_ico, Category, Target};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -16,7 +17,7 @@ use windows::Win32::Foundation::{GENERIC_READ, HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_ContainerFormatBmp, GUID_ContainerFormatJpeg, GUID_ContainerFormatPng,
     GUID_ContainerFormatTiff, GUID_WICPixelFormat24bppBGR, GUID_WICPixelFormat32bppBGRA, GUID_WICPixelFormat32bppPBGRA,
-    IWICBitmapSource, IWICImagingFactory, WICBitmapDitherTypeNone, WICBitmapEncoderNoCache,
+    IWICBitmapSource, IWICImagingFactory, WICBitmapCacheOnLoad, WICBitmapDitherTypeNone, WICBitmapEncoderNoCache,
     WICBitmapInterpolationModeFant, WICBitmapPaletteTypeCustom, WICBitmapTransformFlipHorizontal,
     WICBitmapTransformFlipVertical, WICBitmapTransformOptions, WICBitmapTransformRotate0, WICBitmapTransformRotate180,
     WICBitmapTransformRotate270, WICBitmapTransformRotate90, WICDecodeMetadataCacheOnDemand,
@@ -175,6 +176,50 @@ fn decode(wic: &IWICImagingFactory, path: &Path) -> Result<Pixels, String> {
     let mut bgra = vec![0u8; width as usize * height as usize * 4];
     unsafe { source.CopyPixels(std::ptr::null(), width * 4, &mut bgra) }.map_err(|e| e.message())?;
     Ok(Pixels { width, height, bgra })
+}
+
+/// The picture at `path`, upright, scaled down to at most `size` pixels on its
+/// longer side, as premultiplied BGRA. Only the small copy is kept in memory.
+/// COM must be initialized on the calling thread.
+pub(crate) fn scaled_picture(path: &Path, size: u32) -> Result<IconPixels, String> {
+    let name = HSTRING::from(path.as_os_str());
+    let read = || -> windows::core::Result<IconPixels> {
+        unsafe {
+            let wic = factory()?;
+            let decoder = wic.CreateDecoderFromFilename(
+                PCWSTR(name.as_ptr()),
+                None,
+                GENERIC_READ,
+                WICDecodeMetadataCacheOnDemand,
+            )?;
+            let frame = decoder.GetFrame(0)?;
+            let (mut w, mut h) = (0, 0);
+            frame.GetSize(&mut w, &mut h)?;
+            let k = (size as f32 / w.max(h).max(1) as f32).min(1.0);
+            let side = |v: u32| ((v as f32 * k).round() as u32).max(1);
+            let scaler = wic.CreateBitmapScaler()?;
+            scaler.Initialize(&frame, side(w), side(h), WICBitmapInterpolationModeFant)?;
+            // Kept in memory: turning it would otherwise decode the file again.
+            let small = wic.CreateBitmapFromSource(&scaler, WICBitmapCacheOnLoad)?;
+            let rotator = wic.CreateBitmapFlipRotator()?;
+            rotator.Initialize(&small, orientation(&frame))?;
+            let converter = wic.CreateFormatConverter()?;
+            converter.Initialize(
+                &rotator,
+                &GUID_WICPixelFormat32bppPBGRA,
+                WICBitmapDitherTypeNone,
+                None,
+                0.0,
+                WICBitmapPaletteTypeCustom,
+            )?;
+            let (mut width, mut height) = (0, 0);
+            converter.GetSize(&mut width, &mut height)?;
+            let mut bgra = vec![0u8; width as usize * height as usize * 4];
+            converter.CopyPixels(std::ptr::null(), width * 4, &mut bgra)?;
+            Ok(IconPixels { width, height, bgra })
+        }
+    };
+    read().map_err(|e| format!("cannot read image: {}", e.message()))
 }
 
 /// Drops the alpha channel onto white: 24-bit BGR rows padded to 4 bytes.

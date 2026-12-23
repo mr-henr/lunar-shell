@@ -12,6 +12,7 @@ use windows::Win32::UI::Controls::{IImageList, ILD_TRANSPARENT};
 use windows::Win32::UI::Shell::{
     IShellItemImageFactory, SHCreateItemFromParsingName, SHGetFileInfoW, SHGetImageList, SHFILEINFOW,
     SHGFI_SYSICONINDEX, SHIL_EXTRALARGE, SHIL_JUMBO, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY, SIIGBF_RESIZETOFIT,
+    SIIGBF_THUMBNAILONLY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyIcon, GetClassLongPtrW, GetIconInfo, SendMessageTimeoutW, GCLP_HICON, HICON, ICONINFO, ICON_BIG,
@@ -220,18 +221,121 @@ pub fn for_shell_item(parsing_name: &str, size: i32) -> Option<IconPixels> {
 }
 
 /// A picture file's thumbnail, at most `size` pixels on its longer side,
-/// opaque. Uses Windows' thumbnail cache, so any format Explorer previews
-/// works and big photos are not decoded in full.
+/// opaque unless the picture has transparency. Uses Windows' thumbnail
+/// cache, so any format Explorer previews works and big photos are not
+/// decoded in full. When Windows gives no thumbnail (Explorer set to always
+/// show icons, for one), the file itself is decoded. `None` when it is not a
+/// picture Windows can read: never the icon of the file's type.
 pub fn thumbnail(path: &str, size: i32) -> Option<IconPixels> {
+    let px = shell_thumbnail(path, size).or_else(|| {
+        crate::convert::scaled_picture(std::path::Path::new(path), size.max(1) as u32)
+            .map_err(|e| log::warn!("no thumbnail and {e}"))
+            .ok()
+    });
+    px.map(opaque_without_alpha)
+}
+
+/// The thumbnail Windows keeps or makes for a file, without its fallback to
+/// the icon of the file's type.
+fn shell_thumbnail(path: &str, size: i32) -> Option<IconPixels> {
     let name = wide(path);
     let factory: IShellItemImageFactory = unsafe { SHCreateItemFromParsingName(PCWSTR(name.as_ptr()), None) }.ok()?;
-    let bitmap = unsafe { factory.GetImage(SIZE { cx: size, cy: size }, SIIGBF_RESIZETOFIT) }.ok()?;
-    let mut px = take_shell_bitmap(bitmap)?;
-    // Photos come without alpha (all zero): make them opaque.
+    let flags = SIIGBF_RESIZETOFIT | SIIGBF_THUMBNAILONLY;
+    let bitmap = unsafe { factory.GetImage(SIZE { cx: size, cy: size }, flags) }.ok()?;
+    take_shell_bitmap(bitmap)
+}
+
+/// Photos come from the shell without alpha (all zero): makes them opaque.
+fn opaque_without_alpha(mut px: IconPixels) -> IconPixels {
     if px.bgra.chunks_exact(4).all(|p| p[3] == 0) {
         for p in px.bgra.chunks_exact_mut(4) {
             p[3] = 255;
         }
     }
-    Some(px)
+    px
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+
+    /// A file in the temporary folder, removed at the end of the test.
+    struct TempFile(std::path::PathBuf);
+
+    impl TempFile {
+        fn new(name: &str, bytes: &[u8]) -> Self {
+            let path = std::env::temp_dir().join(format!("lunar-{}-{name}", std::process::id()));
+            std::fs::write(&path, bytes).expect("temporary file");
+            Self(path)
+        }
+
+        fn path(&self) -> &str {
+            self.0.to_str().expect("UTF-8 path")
+        }
+    }
+
+    impl Drop for TempFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    fn init_com() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        }
+    }
+
+    /// A `w`×`h` 24-bit BMP file of one color.
+    fn bmp(w: u32, h: u32, bgr: [u8; 3]) -> Vec<u8> {
+        let stride = (w * 3).div_ceil(4) * 4;
+        let size = stride * h;
+        let mut out = b"BM".to_vec();
+        for v in [54 + size, 0, 54, 40, w, h, 1 | (24 << 16), 0, size, 0, 0, 0, 0] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        for _ in 0..h {
+            let row = out.len();
+            for _ in 0..w {
+                out.extend_from_slice(&bgr);
+            }
+            out.resize(row + stride as usize, 0);
+        }
+        out
+    }
+
+    fn assert_picture(px: &IconPixels) {
+        assert_eq!((px.width, px.height), (64, 32));
+        let mid = ((16 * px.width + 32) * 4) as usize;
+        for (got, want) in px.bgra[mid..mid + 4].iter().zip([200u8, 40, 20, 255]) {
+            assert!(got.abs_diff(want) <= 3, "{:?}", &px.bgra[mid..mid + 4]);
+        }
+    }
+
+    #[test]
+    fn a_picture_gives_its_own_pixels() {
+        init_com();
+        let file = TempFile::new("picture.bmp", &bmp(256, 128, [200, 40, 20]));
+        assert_picture(&thumbnail(file.path(), 64).expect("thumbnail"));
+    }
+
+    #[test]
+    fn a_picture_is_decoded_when_the_shell_has_no_thumbnail() {
+        init_com();
+        // An extension Windows has no thumbnails for: only the decoder, which
+        // goes by the content, can read it.
+        let file = TempFile::new("picture.lunartest", &bmp(256, 128, [200, 40, 20]));
+        assert!(shell_thumbnail(file.path(), 64).is_none());
+        assert_picture(&thumbnail(file.path(), 64).expect("decoded"));
+    }
+
+    #[test]
+    fn a_file_that_is_not_a_picture_never_gives_its_type_icon() {
+        init_com();
+        for name in ["broken.png", "broken.jpg"] {
+            let file = TempFile::new(name, b"not a picture");
+            assert!(thumbnail(file.path(), 64).is_none(), "{name}");
+        }
+    }
 }

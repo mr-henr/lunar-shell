@@ -895,8 +895,10 @@ impl StartMenu {
                 return brush.clone();
             }
         }
-        let path = if source.is_empty() { shell_win::dialogs::account_picture() } else { Some(source.clone()) };
-        let brush = path.and_then(|p| icons::thumbnail(&p, (px * 2) as i32)).and_then(|pic| {
+        let load = |path: String| icons::thumbnail(&path, (px * 2) as i32);
+        // A chosen photo that is gone or unreadable leaves the account picture.
+        let chosen = if source.is_empty() { None } else { load(source.clone()) };
+        let brush = chosen.or_else(|| shell_win::dialogs::account_picture().and_then(load)).and_then(|pic| {
             let (round, side) = lunar_core::plate::circle(&pic.bgra, pic.width, pic.height);
             (side > 0).then(|| self.comp.graphics.image_brush(side, side, &round, px).ok()).flatten()
         });
