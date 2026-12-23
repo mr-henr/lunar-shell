@@ -65,7 +65,7 @@ see the [roadmap](docs/roadmap.md).
 | Laptop battery as a moon in the top bar: the lit part is the charge, waxing while plugged in and waning on battery, with plug, unplug, full and low moments in the island | Implemented |
 | Power modes in the battery's menu: High performance, Performance, Balanced and Power saver, also on laptops where Windows lists only the Balanced plan | Implemented, not yet tested on a laptop |
 | Island activities: file shelf (drop files on the bar, drag them out later), stopwatch, next reminder | Implemented |
-| Media card: progress bar with seeking, synced lyrics (LRCLIB) or, without timing, lyrics to scroll, video thumbnails, a button to pin it open | Implemented |
+| Media card: progress bar with seeking, synced lyrics (LRCLIB) or, without timing, lyrics to scroll, video thumbnails, a button to pin it open and widen it with more lyrics | Implemented |
 | Integrated with Windows: light or dark mode, accent, transparency, animation effects and high contrast followed live | Implemented |
 | Keyboard in the Start menu, launcher, control center and Settings; dock and Settings readable by screen readers (UI Automation) | Implemented, to be validated on hardware |
 | Smart dock hiding: hides only while a window overlaps it | Implemented |

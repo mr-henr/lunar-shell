@@ -65,7 +65,7 @@ implementadas; veja o [roadmap](docs/roadmap.md).
 | Bateria do notebook como uma lua na barra superior: a parte iluminada é a carga, crescente na tomada e minguante na bateria, com avisos na ilha ao ligar ou tirar o carregador, com carga cheia e baixa | Pronto |
 | Modos de energia no menu da bateria: Alto desempenho, Performance, Equilibrado e Economia de energia, também em notebooks em que o Windows só tem o plano Equilibrado | Implementado, ainda sem teste em notebook |
 | Atividades na ilha: prateleira de arquivos (solte arquivos na barra e arraste-os depois), cronômetro, próximo lembrete | Pronto |
-| Cartão de mídia: barra de progresso com avanço, letras sincronizadas (LRCLIB) ou, sem sincronização, letra para rolar, miniaturas de vídeo, botão para fixar aberto | Pronto |
+| Cartão de mídia: barra de progresso com avanço, letras sincronizadas (LRCLIB) ou, sem sincronização, letra para rolar, miniaturas de vídeo, botão para fixar aberto e mais largo, com mais letra | Pronto |
 | Integrado ao Windows: modo claro ou escuro, cor de destaque, transparência, efeitos de animação e alto contraste seguidos ao vivo | Pronto |
 | Teclado no menu Iniciar, launcher, central de controle e Configurações; dock e Configurações lidas por leitores de tela (UI Automation) | Implementado, a validar em hardware |
 | Dock que se esconde de forma inteligente: só quando uma janela a cobre | Pronto |

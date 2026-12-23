@@ -988,20 +988,43 @@ def lyrics():
 
 
 UNTIMED = ("Letra De Teste", "Banda Lunar", "")
+TIMED = ("Versos Compridos", "Banda Lunar", "")
 
 
-def untimed_lyrics():
-    """Puts lyrics without timing in Lunar's cache, as LRCLIB would send them."""
+def save_lyrics(song, text):
+    """Puts lyrics in Lunar's cache, as LRCLIB would send them."""
     h = 0xCBF29CE484222325
     # The player's sound lasts 20 s; lengths are kept in steps of 5 s.
-    for b in f"{UNTIMED[0]}\x01{UNTIMED[1]}\x01".lower().replace(" ", "").encode():
+    for b in f"{song[0]}\x01{song[1]}\x01".lower().replace(" ", "").encode():
         h = (h ^ b) * 0x100000001B3 % 2**64
     h ^= 20 // 5
     folder = Path(os.environ["LOCALAPPDATA"]) / "Lunar" / "lyrics"
     folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{h:016x}.lrc").write_text(text, "utf-8", newline="\n")
+
+
+def untimed_lyrics():
     verses = [f"Verso {i} da letra de teste" + (", comprido o bastante para ocupar duas linhas" if i % 4 == 0 else "")
               + ("\n" if i % 6 == 0 else "") for i in range(1, 31)]
-    (folder / f"{h:016x}.lrc").write_text("#lunar:plain\n" + "\n".join(verses), "utf-8", newline="\n")
+    save_lyrics(UNTIMED, "#lunar:plain\n" + "\n".join(verses))
+
+
+def timed_lyrics():
+    long = "um verso bem comprido (que não cabe em uma linha só do cartão de mídia) e termina aqui"
+    verses = [f"[00:{i * 2:02}.000]{i + 1}: {long if i % 2 else 'um verso curto'}" for i in range(10)]
+    save_lyrics(TIMED, "\n".join(verses))
+
+
+def pictured(name, picture):
+    """Kept whole too: the sheets are small."""
+    picture.save(OUT / f"card-{name}.jpg", quality=92)
+    return picture
+
+
+# Half the widest card, which the pin opens, and where the pin is on it and
+# on the narrow one, from the middle of the screen.
+WIDE = 430
+PIN_NARROW, PIN_WIDE = 167, 397
 
 
 def reading():
@@ -1011,7 +1034,10 @@ def reading():
 
     def card(label):
         # A sheet of captures for each look.
-        return look(f"island.lyrics-{label.split()[0]}", label, grab((mid - 200, 0, mid + 200, 360)))
+        return look(f"island.lyrics-{label.split()[0]}", label, grab((mid - WIDE, 0, mid + WIDE, 360)))
+
+    def corner(at):
+        return (WIDE + at - 17, 5, WIDE + at + 18, 45)
 
     for theme in ("classic", "luar", "eclipse"):
         prepare(theme__look=theme)
@@ -1027,34 +1053,78 @@ def reading():
             wheel(-1)
             time.sleep(0.15)
         time.sleep(0.6)
-        rows = (0, 178, 400, 285)
+        rows = (WIDE - 190, 178, WIDE + 190, 285)
         expect(changed(opened.crop(rows), card(f"{theme} rolado").crop(rows)) > 0.005, "the lyrics did not scroll")
-        pin = (mid + 167, 26)
-        move(*pin)
+        move(mid + PIN_NARROW, 26)
         time.sleep(0.6)
-        corner = (350, 5, 385, 45)
         hover = card(f"{theme} mouse no fixar")
-        expect(changed(opened.crop(corner), hover.crop(corner)) > 0.02, "the pin does not light up under the mouse")
-        click(*pin)
-        time.sleep(0.6)
-        pinned = card(f"{theme} fixado")
-        expect(changed(hover.crop(corner), pinned.crop(corner)) > 0.05, "the pin looks the same after a click")
+        expect(changed(opened.crop(corner(PIN_NARROW)), hover.crop(corner(PIN_NARROW))) > 0.02, "the pin does not light up under the mouse")
+        click(mid + PIN_NARROW, 26)
+        time.sleep(0.8)
+        pinned = pictured(f"{theme}-sem-sincronia", card(f"{theme} fixado"))
+        side = (WIDE + 200, 10, WIDE + 370, 190)
+        expect(changed(hover.crop(side), pinned.crop(side)) > 0.05, "the pinned card is not wider")
+        move(mid + 200, 100)
+        # Up: the song may be at the end of the text.
+        wheel(5)
+        time.sleep(0.8)
+        expect(changed(pinned.crop(side), card(f"{theme} fixado rolado").crop(side)) > 0.005, "the wide page did not scroll")
         park()
         time.sleep(1.8)
         kept = card(f"{theme} fixado sem mouse")
         expect(changed(closed, kept) > 0.03, "one click on the pin did not keep the card open")
-        click(*pin)
+        click(mid + PIN_WIDE, 26)
         park()
         time.sleep(1.8)
         gone = card(f"{theme} solto")
         expect(changed(closed, gone) < 0.03, "one click on the pin did not release the card")
 
 
+def singing():
+    """Synced lines show whole, and the pinned card opens a page of them."""
+    w, _ = screen_size()
+    mid = w // 2
+    prepare(theme__look="eclipse")
+    park()
+    time.sleep(1.5)
+
+    def card(label):
+        return look("island.lyrics-sincronizada", label, grab((mid - WIDE, 0, mid + WIDE, 360)))
+
+    move(mid, 14)
+    time.sleep(2.5)
+    pictured("sincronizada", card("aberto"))
+    time.sleep(2)
+    card("aberto, verso seguinte")
+    click(mid + PIN_NARROW, 26)
+    time.sleep(1)
+    page = (WIDE - 10, 10, WIDE + 370, 190)
+    a = pictured("sincronizada-fixado", card("fixado"))
+    time.sleep(2.2)
+    b = pictured("sincronizada-fixado-2", card("fixado, verso seguinte"))
+    expect(changed(a.crop(page), b.crop(page)) > 0.01, "the page did not follow the song")
+    move(mid + 200, 100)
+    # One of the ways has room, wherever the song is.
+    shares = []
+    for turn in (-4, 8):
+        wheel(turn)
+        time.sleep(0.8)
+        c = pictured("sincronizada-rolada", card(f"fixado, roda {turn}"))
+        shares.append(changed(b.crop(page), c.crop(page)))
+    expect(max(shares) > 0.02, f"the synced page did not scroll: {shares}")
+    click(mid + PIN_WIDE, 26)
+    park()
+    time.sleep(1.8)
+    card("solto")
+
+
 def all_lyrics():
     said = with_player(lyrics)()
     untimed_lyrics()
     with_player(reading, UNTIMED)()
-    return said + "; sem sincronização ela rola, e um clique no alfinete fixa ou solta o cartão"
+    timed_lyrics()
+    with_player(singing, TIMED)()
+    return said + "; sem sincronização ela rola, e um clique no alfinete fixa e alarga o cartão, outro solta"
 
 
 CHECKS["island.lyrics"] = (all_lyrics, {})
