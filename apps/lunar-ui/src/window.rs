@@ -707,6 +707,24 @@ impl App {
                 None => log::info!("{}: {}", notice.title, notice.body),
             }
         }
+        for (title, body) in self.controls.take_notices() {
+            match self.island.as_mut() {
+                Some(island) => island.notify_local(shell_win::notifications::Toast {
+                    id: u32::MAX - 1,
+                    app_name: "Bluetooth".into(),
+                    app_id: String::new(),
+                    title,
+                    body,
+                    icon: None,
+                    reveal: None,
+                    created: 0,
+                }),
+                None => log::info!("bluetooth: {title}: {body}"),
+            }
+        }
+        if let Some(text) = self.island.as_mut().and_then(|i| i.take_pair_request()) {
+            self.pair_from(text);
+        }
         if let Some(island) = self.island.as_mut() {
             island.set_hidden(fullscreen);
         }
@@ -822,6 +840,7 @@ impl App {
                         island.clear_notifications();
                     }
                 }
+                crate::notices::Action::Pair(text) => self.pair_from(text),
                 crate::notices::Action::Quiet(on) => {
                     self.lunar_quiet = on;
                     self.check_quiet();
@@ -902,6 +921,23 @@ impl App {
                 self.show_shelf();
             }
         }
+    }
+
+    /// Pairs the Bluetooth device a notification offers, under the island.
+    fn pair_from(&mut self, text: String) {
+        let work = shell_win::monitors::chosen().work;
+        let (x, y) = self.island.as_ref().map_or(((work.left + work.right) / 2, work.top), |i| i.shelf_anchor());
+        self.launcher.hide();
+        self.start.hide();
+        self.widgets.hide();
+        self.controls.hide();
+        self.notices.hide();
+        let place = crate::pairing::Place {
+            at: windows::Win32::Foundation::POINT { x, y },
+            side: crate::menu::Side::Below,
+            work,
+        };
+        self.controls.pair(place, Some(text));
     }
 
     /// Opens the shelf panel under the island.
@@ -1040,6 +1076,22 @@ impl App {
                     });
                 }
             }
+            Step::NotifyPairing => {
+                if let Some(island) = self.island.as_mut() {
+                    island.notify_local(shell_win::notifications::Toast {
+                        id: u32::MAX - 2,
+                        app_name: "Bluetooth".into(),
+                        app_id: "Windows.SystemToast.BthQuickPair".into(),
+                        title: "New Bluetooth device".into(),
+                        body: "Smoke test headphones".into(),
+                        icon: None,
+                        reveal: None,
+                        created: 0,
+                    });
+                }
+            }
+            // Closes by itself during a smoke run.
+            Step::ShowPairing => self.pair_from("Smoke test headphones".into()),
             Step::Finish => {
                 if let Some(smoke) = &self.smoke {
                     smoke.report();

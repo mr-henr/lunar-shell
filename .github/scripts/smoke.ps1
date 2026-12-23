@@ -48,6 +48,8 @@ $wanted = [ordered]@{
     'Notify'       = '6-island'
     'ShowStart'    = '6b-start'
     'StartAllApps' = '6c-start-all'
+    'NotifyPairing' = '6d-pairing-notice'
+    'ShowPairing'  = '6e-pairing-search'
     'StartIdle'    = '7-idle'
 }
 

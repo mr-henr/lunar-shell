@@ -62,6 +62,7 @@ see the [roadmap](docs/roadmap.md).
 | Smart dock hiding: hides only while a window overlaps it | Implemented |
 | Respects Do Not Disturb; game mode yields the CPU to full-screen games | Implemented |
 | Control center: Wi-Fi, Bluetooth, volume and brightness | Implemented |
+| Pair and remove Bluetooth devices, also from the notification | Implemented, to be validated on hardware |
 | Look: accent from the wallpaper, tinted or grey dock icons, quick buttons of the control center chosen and ordered | Implemented |
 | Notifications in the dynamic island | Implemented |
 | Clipboard history on Win + V: text, images and files, search, pin, paste | Implemented |

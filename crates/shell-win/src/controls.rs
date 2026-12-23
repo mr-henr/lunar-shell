@@ -27,6 +27,8 @@ pub struct ControlsState {
     pub hotspot_info: Option<networks::HotspotInfo>,
     /// Paired Bluetooth devices.
     pub devices: Vec<networks::Device>,
+    /// A Bluetooth device Windows did not remove.
+    pub not_removed: Option<String>,
     /// A Wi-Fi network that could not be joined: the UI asks for its
     /// password (or hands it to Windows' own list).
     pub failed: Option<String>,
@@ -49,6 +51,8 @@ pub enum Request {
     /// Join a network with a password typed in Lunar (never logged).
     ConnectWith(String, String),
     Disconnect,
+    /// Remove (unpair) a Bluetooth device: its name and Windows' ids.
+    Unpair(String, Vec<String>),
     SetHotspot(bool),
     SetRadio(RadioKind, bool),
     /// Airplane mode: every radio off (true) or Wi-Fi back on (false).
@@ -97,6 +101,7 @@ impl std::fmt::Debug for Request {
             Request::Scan => write!(f, "Scan"),
             Request::Connect(ssid) => write!(f, "Connect({ssid:?})"),
             Request::Disconnect => write!(f, "Disconnect"),
+            Request::Unpair(name, _) => write!(f, "Unpair({name:?})"),
             Request::SetHotspot(on) => write!(f, "SetHotspot({on})"),
             Request::SetRadio(kind, on) => write!(f, "SetRadio({kind:?}, {on})"),
             Request::SetAirplane(on) => write!(f, "SetAirplane({on})"),
@@ -129,6 +134,7 @@ fn run(rx: Receiver<Request>, hwnd: isize, msg: u32) {
         let mut network = false;
         state.failed = None;
         state.failed_password = false;
+        state.not_removed = None;
         for request in std::iter::once(first).chain(rx.try_iter()) {
             match request {
                 Request::Quit => return,
@@ -158,6 +164,12 @@ fn run(rx: Receiver<Request>, hwnd: isize, msg: u32) {
                 Request::Disconnect => {
                     networks::disconnect();
                     refresh = true;
+                    scan = true;
+                }
+                Request::Unpair(name, ids) => {
+                    if !crate::pairing::unpair(&ids) {
+                        state.not_removed = Some(name);
+                    }
                     scan = true;
                 }
                 Request::SetHotspot(on) => {
@@ -206,8 +218,10 @@ fn run(rx: Receiver<Request>, hwnd: isize, msg: u32) {
         if scan {
             // The quick state first, so the panel does not wait for the scan.
             let failed = state.failed.take();
+            let not_removed = state.not_removed.take();
             post(hwnd, msg, state.clone());
             state.failed = failed;
+            state.not_removed = not_removed;
             state.networks = if state.wifi == Some(true) { networks::scan() } else { Vec::new() };
             state.hotspot = networks::hotspot();
             state.hotspot_info = if state.hotspot.is_some() { networks::hotspot_info() } else { None };

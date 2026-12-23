@@ -2,12 +2,17 @@
 //! Wi-Fi and Bluetooth toggles, volume and brightness sliders, and a link to
 //! the native Quick Settings for everything else (cast, ...). The arrow of
 //! each radio tile opens a list beside the panel: the Wi-Fi networks in
-//! range (join, disconnect, mobile hotspot) or the paired Bluetooth devices.
+//! range (join, disconnect, mobile hotspot) or the paired Bluetooth devices
+//! (connect, pair, remove).
 
+use crate::menu::Side;
+use crate::pairing::{self, Outcome, Place};
+use lunar_core::bluetooth::Kind;
 use lunar_core::config::QuickTile;
 use lunar_core::i18n::{tr, Lang, Text};
 use shell_win::audio::Volume;
 use shell_win::controls::{ControlsService, ControlsState, LinkKind, RadioKind, Reach, Request};
+use shell_win::pairing::{Pairing, Step};
 use shell_win::{keyboard, launch, windows_list};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -31,6 +36,8 @@ use windows::UI::Composition::{ContainerVisual, SpriteVisual};
 pub const WM_CONTROLS_STATE: u32 = WM_APP + 30;
 /// Volume changed (`wparam`: thousandths, `lparam`: 1 if muted).
 pub const WM_CONTROLS_VOLUME: u32 = WM_APP + 31;
+/// A Bluetooth pairing took a step.
+pub const WM_CONTROLS_PAIRING: u32 = WM_APP + 32;
 
 const TIMER_FOCUS: usize = 40;
 const FOCUS_POLL_MS: u32 = 150;
@@ -70,6 +77,7 @@ const CMD_TILE_LEFT: usize = 520;
 const CMD_TILE_RIGHT: usize = 521;
 const CMD_NETWORK: usize = 100;
 const CMD_DEVICE: usize = 200;
+const CMD_REMOVE: usize = 250;
 const CMD_DISCONNECT: usize = 1;
 const CMD_HOTSPOT: usize = 2;
 const CMD_MORE_NETWORKS: usize = 3;
@@ -84,6 +92,8 @@ const CMD_HOTSPOT_TOGGLE: usize = 11;
 const CMD_COPY_SSID: usize = 12;
 const CMD_COPY_PASS: usize = 13;
 const CMD_HOTSPOT_SETTINGS: usize = 14;
+const CMD_BT_PAIR: usize = 15;
+const CMD_BT_ON: usize = 16;
 const CMD_OUTPUT: usize = 300;
 const CMD_APP: usize = 400;
 /// The volumes an app can be set to from the list (0 mutes it).
@@ -206,6 +216,11 @@ pub struct ControlCenter {
     drag: Option<Drag>,
     /// A list (networks, devices) is open beside the panel.
     in_menu: bool,
+    /// A pairing still under way after its menu was dismissed.
+    pairing: Option<Pairing>,
+    /// Where the pairing menus last opened.
+    pair_place: Option<Place>,
+    notices: Vec<(String, String)>,
 }
 
 impl ControlCenter {
@@ -285,6 +300,9 @@ impl ControlCenter {
             bars: [(0.0, 0.0); 2],
             drag: None,
             in_menu: false,
+            pairing: None,
+            pair_place: None,
+            notices: Vec::new(),
         })
     }
 
@@ -652,13 +670,18 @@ impl ControlCenter {
 
     // --------------------------------------------------------------- input
 
-    /// Opens one of the lists beside the panel and returns the choice.
-    fn list(&mut self, entries: Vec<crate::menu::Entry>, tile_y: f32) -> Option<usize> {
+    /// Screen point on the panel's left edge, `y` pixels down.
+    fn beside(&self, y: f32) -> POINT {
         let mut rc = windows::Win32::Foundation::RECT::default();
         unsafe {
             let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(self.hwnd, &mut rc);
         }
-        let at = POINT { x: rc.left, y: rc.top + tile_y as i32 };
+        POINT { x: rc.left, y: rc.top + y as i32 }
+    }
+
+    /// Opens one of the lists beside the panel and returns the choice.
+    fn list(&mut self, entries: Vec<crate::menu::Entry>, tile_y: f32) -> Option<usize> {
+        let at = self.beside(tile_y);
         let work = shell_win::monitors::chosen().work;
         self.in_menu = true;
         let chosen = crate::menu::show(&self.comp, entries, at, crate::menu::Side::Left, work);
@@ -1157,14 +1180,46 @@ impl ControlCenter {
             if let Some(pct) = d.battery {
                 label = format!("{label} · {pct}%");
             }
-            entries.push(Entry::item(CMD_DEVICE + i, GLYPH_BLUETOOTH, &label));
+            entries.push(Entry::item(CMD_DEVICE + i, kind_glyph(d.kind), &label));
         }
         if !self.state.devices.is_empty() {
             entries.push(Entry::Line);
         }
-        entries.push(Entry::item(CMD_BT_SETTINGS, GLYPH_ADD, tr(lang, Text::AddDevice)));
+        let w = |en, pt| pairing::words(lang, en, pt);
+        if self.state.bluetooth == Some(true) {
+            entries.push(Entry::item(CMD_BT_PAIR, GLYPH_ADD, w("Pair a device", "Emparelhar um dispositivo")));
+        } else {
+            entries.push(Entry::item(CMD_BT_ON, GLYPH_BLUETOOTH, w("Turn on Bluetooth", "Ligar o Bluetooth")));
+        }
+        if !self.state.devices.is_empty() {
+            let remove = |(i, d): (usize, &shell_win::networks::Device)| {
+                Entry::danger(CMD_REMOVE + i, crate::menu::glyph::DELETE, &d.name)
+            };
+            entries.push(Entry::Page {
+                glyph: Some(crate::menu::glyph::DELETE),
+                label: w("Remove a device", "Remover um dispositivo").to_string(),
+                entries: self.state.devices.iter().take(12).enumerate().map(remove).collect(),
+            });
+        }
+        entries.push(Entry::item(CMD_BT_SETTINGS, GLYPH_SETTINGS, tr(lang, Text::AddDevice)));
         let devices = self.state.devices.clone();
-        match self.list(entries, PAD * self.scale + TILE_H * self.scale / 2.0) {
+        let y = PAD * self.scale + TILE_H * self.scale / 2.0;
+        match self.list(entries, y) {
+            Some(CMD_BT_PAIR) => {
+                let place = Place { at: self.beside(y), side: Side::Left, work: shell_win::monitors::chosen().work };
+                self.pair(place, None);
+            }
+            Some(CMD_BT_ON) => {
+                self.state.bluetooth = Some(true);
+                self.service.send(Request::SetRadio(RadioKind::Bluetooth, true));
+                self.render();
+            }
+            Some(n) if n >= CMD_REMOVE => {
+                if let Some(d) = devices.get(n - CMD_REMOVE) {
+                    log::info!("bluetooth: removing {}", d.name);
+                    self.service.send(Request::Unpair(d.name.clone(), d.ids.clone()));
+                }
+            }
             // Headsets and speakers connect from here; for other devices
             // Windows has no such call, and its settings do it.
             Some(n) if n >= CMD_DEVICE => {
@@ -1173,16 +1228,67 @@ impl ControlCenter {
                     log::info!("bluetooth: {} {}", if d.connected { "disconnecting" } else { "connecting" }, d.name);
                     self.service.send(Request::Scan);
                 } else {
-                    self.hide();
-                    launch::open("ms-settings:bluetooth", None);
+                    self.bluetooth_settings();
                 }
             }
-            Some(_) => {
-                self.hide();
-                launch::open("ms-settings:bluetooth", None);
-            }
+            Some(_) => self.bluetooth_settings(),
             None => {}
         }
+    }
+
+    fn bluetooth_settings(&mut self) {
+        self.hide();
+        launch::open("ms-settings:bluetooth", None);
+    }
+
+    /// Looks for Bluetooth devices and pairs the one picked. `notice` is the
+    /// text of the notification that offered one: the device it names is
+    /// picked by itself.
+    pub fn pair(&mut self, place: Place, notice: Option<String>) {
+        self.pair_place = Some(place);
+        // One left under way goes on in Windows; its notice is not needed.
+        self.pairing = None;
+        self.in_menu = true;
+        let outcome = pairing::search(&self.comp, self.lang, place, notice, self.hwnd, WM_CONTROLS_PAIRING);
+        self.in_menu = false;
+        self.paired(outcome);
+    }
+
+    fn paired(&mut self, outcome: Outcome) {
+        match outcome {
+            Outcome::Closed => {}
+            Outcome::Paired => self.service.send(Request::Scan),
+            Outcome::Background(pairing) => self.pairing = Some(pairing),
+            Outcome::Settings => self.bluetooth_settings(),
+        }
+    }
+
+    /// A pairing whose menu was dismissed moved on: a code comes back on
+    /// screen, and the end is told by a notice.
+    fn pairing_moved(&mut self) {
+        let Some(pairing) = self.pairing.take() else { return };
+        let step = pairing.step();
+        if let Some((title, body)) = pairing::ended(self.lang, &pairing.name, &step) {
+            self.notices.push((title, body));
+            self.service.send(Request::Scan);
+            return;
+        }
+        let (Some(place), true) = (self.pair_place, step != Step::Working) else {
+            self.pairing = Some(pairing);
+            return;
+        };
+        self.in_menu = true;
+        let outcome = pairing::follow(&self.comp, self.lang, place, pairing);
+        self.in_menu = false;
+        match outcome {
+            Some(outcome) => self.paired(outcome),
+            None => self.pair(place, None),
+        }
+    }
+
+    /// Titles and texts for the island (a pairing that ended out of sight).
+    pub fn take_notices(&mut self) -> Vec<(String, String)> {
+        std::mem::take(&mut self.notices)
     }
 
     fn hit(&self, x: f32, y: f32) -> Option<Hit> {
@@ -1368,6 +1474,10 @@ impl ControlCenter {
                     self.hide();
                     launch::open("ms-availablenetworks:", None);
                 }
+                if let Some(name) = &state.not_removed {
+                    let text = pairing::words(self.lang, "Could not remove the device", "Não foi possível remover");
+                    self.notices.push((name.clone(), text.to_string()));
+                }
                 let resize = state.brightness.is_some() != self.state.brightness.is_some();
                 self.state = state;
                 if self.visible {
@@ -1377,6 +1487,7 @@ impl ControlCenter {
                     self.render();
                 }
             }
+            WM_CONTROLS_PAIRING => self.pairing_moved(),
             WM_CONTROLS_VOLUME => {
                 self.level = wparam.0 as f32 / 1000.0;
                 self.muted = lparam.0 != 0;
@@ -1438,6 +1549,18 @@ impl ControlCenter {
     pub fn shutdown(&mut self) {
         self.hide();
         self.volume = None;
+    }
+}
+
+fn kind_glyph(kind: Kind) -> char {
+    match kind {
+        Kind::Computer => '\u{E7F8}',
+        Kind::Phone => '\u{E8EA}',
+        Kind::Audio => '\u{E7F6}',
+        Kind::Keyboard => '\u{E765}',
+        Kind::Mouse => '\u{E962}',
+        Kind::Gamepad => '\u{E7FC}',
+        Kind::Watch | Kind::Other => GLYPH_BLUETOOTH,
     }
 }
 

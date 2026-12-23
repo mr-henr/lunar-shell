@@ -83,6 +83,8 @@ pub enum Action {
     ClearAll,
     /// Lunar's own Do Not Disturb, as it should be now.
     Quiet(bool),
+    /// Pair the Bluetooth device this notification text is about.
+    Pair(String),
 }
 
 /// Visuals reused across renders: rectangles on one layer, text and icons
@@ -777,6 +779,8 @@ impl NoticePanel {
                 let Some(t) = self.list.as_ref().and_then(|l| l.get(i)).cloned() else { return };
                 if let Some(path) = &t.reveal {
                     shell_win::launch::show_in_folder(path);
+                } else if crate::island::offers_pairing(&t) {
+                    self.actions.push(Action::Pair(format!("{}\n{}", t.title, t.body)));
                 } else if !t.app_id.is_empty() {
                     shell_win::launch::open(&format!("shell:AppsFolder\\{}", t.app_id), None);
                 }

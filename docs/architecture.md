@@ -71,6 +71,31 @@ from other apps while quiet (Windows keeps them in its notification
 center); during a game `set_background_mode` sets `BELOW_NORMAL_PRIORITY_CLASS`
 and EcoQoS execution-speed throttling, and restores both afterwards.
 
+## Bluetooth pairing
+
+`shell_win::pairing::Search` runs two `DeviceWatcher`s (classic and Low
+Energy, unpaired devices only) on a thread of its own and stops them when it
+is dropped, so nothing scans while no list is open. `Pairing` uses
+`DeviceInformationCustomPairing`: a device that only needs consent is
+accepted, since the person picked it; a code to compare
+(`ConfirmPinMatch`) is accepted only after a click, and refused when the menu
+closes or after 60 seconds; a code to type on the device is shown. Devices
+that need a code typed on the PC (`ProvidePin`) are left to Windows'
+settings. Lunar does not register for pairing requests other devices start.
+
+The menus (`apps/lunar-ui/src/pairing.rs`) use `menu::show_live`, which asks
+for new rows on the menu's own timer. A pairing whose menu is dismissed goes
+on and ends with a notice on the island.
+
+Windows' notification of a device nearby (Swift Pair) reaches the island
+through the notification listener. It does not carry the device's address, so
+`lunar_core::bluetooth` recognizes the notification (a system toast that
+mentions Bluetooth) and matches the names of the devices found against its
+text. Only one clear match, stable for 1.5 seconds, is paired without another
+click; otherwise the person picks from the list. Paired entries are merged by
+address or by name across the two radios, so removing one device never removes
+another of the same model.
+
 ## Notification banners and the notification center
 
 With `[island] replace_banners`, `shell_win::banners::silence` sets
