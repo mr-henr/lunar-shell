@@ -26,15 +26,22 @@ pub struct Canvas {
     texts: HashMap<String, (CompositionSurfaceBrush, f32, f32)>,
     /// Logical to physical pixels.
     pub scale: f32,
+    /// Opacity of what is drawn next (1.0 unless something is dimmed).
+    pub fade: f32,
 }
 
 impl Canvas {
     /// Adds the two layers on top of `win`'s root.
     pub fn new(comp: Rc<Composition>, win: &WindowRoot) -> Result<Self> {
+        Self::over(comp, &win.root)
+    }
+
+    /// Adds the two layers on top of `parent`'s children.
+    pub fn over(comp: Rc<Composition>, parent: &ContainerVisual) -> Result<Self> {
         let layer = || -> Result<ContainerVisual> {
             let l = comp.compositor.CreateContainerVisual()?;
             l.SetRelativeSizeAdjustment(Vector2 { x: 1.0, y: 1.0 })?;
-            win.root.Children()?.InsertAtTop(&l)?;
+            parent.Children()?.InsertAtTop(&l)?;
             Ok(l)
         };
         Ok(Self {
@@ -47,6 +54,7 @@ impl Canvas {
             used_sprites: 0,
             texts: HashMap::new(),
             scale: 1.0,
+            fade: 1.0,
         })
     }
 
@@ -88,6 +96,7 @@ impl Canvas {
         self.used_rects += 1;
         r.set_fill(&self.comp.compositor, fill.into())?;
         r.set_rect(x, y, w, h, radius)?;
+        r.visual.SetOpacity(self.fade)?;
         r.visual.SetIsVisible(true)
     }
 
@@ -99,6 +108,7 @@ impl Canvas {
         }
         let s = self.sprites[self.used_sprites].clone();
         self.used_sprites += 1;
+        s.SetOpacity(self.fade)?;
         s.SetIsVisible(true)?;
         Ok(s)
     }

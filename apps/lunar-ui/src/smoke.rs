@@ -34,12 +34,19 @@ pub enum Step {
     Finish,
 }
 
+/// The file the settings check writes commands to (see `--check`).
+const COMMANDS: &str = "check-command.txt";
+/// Where the settings window writes what can be clicked during a check.
+const MAP: &str = "settings-map.txt";
+
 pub struct Smoke {
     seconds: u32,
     tick: u32,
     started: Instant,
     idle_from: Option<(Instant, ProcessUsage)>,
     peak_private: u64,
+    /// Follow the commands of the settings check instead of the schedule.
+    check: bool,
 }
 
 impl Smoke {
@@ -47,15 +54,19 @@ impl Smoke {
     /// enough for the steps and 10 s of idle).
     pub fn from_args() -> Option<Self> {
         let args: Vec<String> = std::env::args().collect();
-        let i = args.iter().position(|a| a == "--smoke")?;
+        let check = args.iter().any(|a| a == "--check");
+        let i = args.iter().position(|a| a == "--smoke" || a == "--check")?;
         let seconds = args.get(i + 1).and_then(|s| s.parse().ok()).unwrap_or(45u32).max(STEPS_END + 10);
-        Some(Self { seconds, tick: 0, started: Instant::now(), idle_from: None, peak_private: 0 })
+        Some(Self { seconds, tick: 0, started: Instant::now(), idle_from: None, peak_private: 0, check })
     }
 
     /// Advances one second and says what to do now.
     pub fn next(&mut self) -> Step {
         self.tick += 1;
         self.peak_private = self.peak_private.max(process_usage().private);
+        if self.check {
+            return if self.tick >= self.seconds { Step::Finish } else { command() };
+        }
         match self.tick {
             // The launcher stays open longer: the CI script types a query.
             2 => Step::ShowLauncher,
@@ -108,6 +119,49 @@ impl Smoke {
         }
         log::info!("smoke run finished:\n{text}");
         text
+    }
+}
+
+/// The step the settings check asks for, taken from its file.
+fn command() -> Step {
+    let path = lunar_core::config::log_dir().join(COMMANDS);
+    let Ok(text) = std::fs::read_to_string(&path) else { return Step::Nothing };
+    let _ = std::fs::remove_file(&path);
+    match text.trim() {
+        "settings" => Step::ShowSettings,
+        "settings-hide" => Step::HideSettings,
+        "launcher" => Step::ShowLauncher,
+        "launcher-hide" => Step::HideLauncher,
+        "controls" => Step::ShowControls,
+        "controls-hide" => Step::HideControls,
+        "widgets" => Step::ShowWidgets,
+        "widgets-hide" => Step::HideWidgets,
+        "start" => Step::ShowStart,
+        "start-hide" => Step::HideStart,
+        "notify" => Step::Notify,
+        "finish" => Step::Finish,
+        other => {
+            log::warn!("settings check: unknown command {other:?}");
+            Step::Nothing
+        }
+    }
+}
+
+/// True when this process was started for the settings check
+/// (`--check <seconds>`): Lunar runs as usual, and
+/// `.github/scripts/settings_check.py` works its settings window with the
+/// real mouse and looks at what each change does.
+pub fn checking() -> bool {
+    use std::sync::OnceLock;
+    static CHECK: OnceLock<bool> = OnceLock::new();
+    *CHECK.get_or_init(|| std::env::args().any(|a| a == "--check"))
+}
+
+/// Writes what the settings window shows and where, for the check.
+pub fn write_map(text: &str) {
+    let path = lunar_core::config::log_dir().join(MAP);
+    if let Err(e) = std::fs::write(&path, text) {
+        log::warn!("settings map not written: {e}");
     }
 }
 

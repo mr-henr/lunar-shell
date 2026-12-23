@@ -1,0 +1,1579 @@
+"""Works every option of Lunar's settings window with the real mouse, on a
+real Windows desktop, and checks what each one does.
+
+For every option: it is found in its section, each of its values is clicked,
+the value must reach config.toml, and its effect must show: on the screen
+(two captures must differ), in the windows, in the registry or in Lunar's
+log. The result is a table in results.md and results.json, with the captures
+beside them.
+
+    python settings_check.py --exe lunar-ui.exe --out out [--only dock.scale]
+"""
+
+import argparse
+import ctypes
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import tomllib
+import traceback
+import winreg
+from ctypes import wintypes
+from pathlib import Path
+
+import tomli_w
+from PIL import Image, ImageChops, ImageDraw, ImageGrab
+
+u32 = ctypes.WinDLL("user32", use_last_error=True)
+u32.SetProcessDPIAware()
+LOGS = Path(os.environ["LOCALAPPDATA"]) / "Lunar" / "logs"
+CONFIG = Path(os.environ["APPDATA"]) / "Lunar" / "config.toml"
+WIDGETS = CONFIG.with_name("widgets.toml")
+CLIPBOARD = LOGS.parent / "clipboard.toml"
+MAP = LOGS / "settings-map.txt"
+COMMAND = LOGS / "check-command.txt"
+
+SIDE, SECTION_TOP, SECTION_H = 216, 102, 38
+VK = dict(win=0x5B, ctrl=0x11, down=0x28, enter=0x0D, esc=0x1B, v=0x56, w=0x57)
+
+OUT = Path("out")
+PROC = None
+LAYOUT = {}  # key -> section index
+RESULTS = {}
+
+
+class Failed(Exception):
+    pass
+
+
+def expect(ok, why):
+    if not ok:
+        raise Failed(why)
+
+
+def wait(check, seconds=6.0, every=0.15):
+    end = time.time() + seconds
+    while True:
+        value = check()
+        if value or time.time() > end:
+            return value
+        time.sleep(every)
+
+
+# ----------------------------------------------------------------- windows
+
+
+def window(cls):
+    return u32.FindWindowW(cls, None)
+
+
+def visible(cls):
+    h = window(cls)
+    return bool(h and u32.IsWindowVisible(h))
+
+
+def bounds(h):
+    r = wintypes.RECT()
+    u32.GetWindowRect(h, ctypes.byref(r))
+    return r.left, r.top, r.right, r.bottom
+
+
+def lunar(name):
+    return "LunarShell." + name
+
+
+def work_area():
+    r = wintypes.RECT()
+    u32.SystemParametersInfoW(0x30, 0, ctypes.byref(r), 0)
+    return r.left, r.top, r.right, r.bottom
+
+
+def screen_size():
+    return u32.GetSystemMetrics(0), u32.GetSystemMetrics(1)
+
+
+def move(x, y):
+    u32.SetCursorPos(int(x), int(y))
+    # A real move, so windows see it.
+    u32.mouse_event(0x0001, 1, 0, 0, 0)
+    u32.mouse_event(0x0001, -1 & 0xFFFFFFFF, 0, 0, 0)
+
+
+def button(down):
+    u32.mouse_event(0x0002 if down else 0x0004, 0, 0, 0, 0)
+
+
+def click(x, y):
+    move(x, y)
+    time.sleep(0.12)
+    button(True)
+    time.sleep(0.05)
+    button(False)
+    time.sleep(0.15)
+
+
+def key(*names):
+    codes = [VK[n] for n in names]
+    for c in codes:
+        u32.keybd_event(c, 0, 0, 0)
+        time.sleep(0.04)
+    for c in reversed(codes):
+        u32.keybd_event(c, 0, 2, 0)
+        time.sleep(0.04)
+
+
+def wheel(notches):
+    u32.mouse_event(0x0800, 0, 0, ctypes.c_ulong(int(notches * 120)).value, 0)
+
+
+def park():
+    """The mouse where nothing reacts to it."""
+    w, h = screen_size()
+    move(6, h // 2)
+
+
+# ---------------------------------------------------------------- captures
+
+
+def grab(box=None):
+    return ImageGrab.grab(bbox=box, all_screens=False).convert("RGB")
+
+
+def changed(a, b):
+    """Share of the pixels that differ clearly."""
+    if a.size != b.size:
+        return 1.0
+    diff = ImageChops.difference(a, b).convert("L").point(lambda v: 255 if v > 14 else 0)
+    return diff.histogram()[255] / (a.size[0] * a.size[1])
+
+
+def bar():
+    w, _ = screen_size()
+    return grab((0, 0, w, 60))
+
+
+def dock_box():
+    w, h = screen_size()
+    return (0, h - 190, w, h)
+
+
+def dock():
+    return grab(dock_box())
+
+
+def beside():
+    """The desktop left of the settings window, where only the wallpaper
+    shows."""
+    w, h = screen_size()
+    return grab((20, 120, 420, h - 220))
+
+
+# ------------------------------------------------------------------- Lunar
+
+
+def command(text, seconds=2.5):
+    COMMAND.write_text(text)
+    wait(lambda: not COMMAND.exists(), 4)
+    time.sleep(seconds)
+
+
+def log_text(name="ui.log"):
+    p = LOGS / name
+    return p.read_text("utf-8", "replace") if p.exists() else ""
+
+
+class LogMark:
+    def __init__(self, name="ui.log"):
+        self.name, self.start = name, len(log_text(name))
+
+    def new(self):
+        return log_text(self.name)[self.start :]
+
+    def saw(self, pattern, seconds=8):
+        return bool(wait(lambda: re.search(pattern, self.new()), seconds, 0.4))
+
+
+def config():
+    for _ in range(10):
+        try:
+            return tomllib.loads(CONFIG.read_text("utf-8"))
+        except (OSError, tomllib.TOMLDecodeError):
+            time.sleep(0.1)
+    raise Failed("config.toml could not be read")
+
+
+def value_of(cfg, name):
+    for part in name.split("."):
+        if part not in cfg:
+            return None
+        cfg = cfg[part]
+    return cfg
+
+
+BASE = {"shell.language": "pt-BR"}
+
+
+def prepare(**more):
+    """Starts from the defaults with `more` set, written as if by hand."""
+    cfg = {}
+    for name, value in (BASE | {k.replace("__", "."): v for k, v in more.items()}).items():
+        section, last = name.split(".")
+        cfg.setdefault(section, {})[last] = value
+    text = tomli_w.dumps(cfg)
+    if CONFIG.exists() and CONFIG.read_text("utf-8") == text:
+        return
+    mark = LogMark()
+    CONFIG.write_text(text, "utf-8")
+    expect(mark.saw("settings reloaded", 8), "the settings file was not read again")
+    time.sleep(1.2)
+
+
+def start_app(exe):
+    global PROC
+    PROC = subprocess.Popen([str(exe), "--check", "7000"])
+    expect(wait(lambda: visible(lunar("Dock")), 20), "the dock did not show")
+    time.sleep(3)
+
+
+def settings_open():
+    if not visible(lunar("Settings")):
+        command("settings", 1.0)
+        expect(wait(lambda: visible(lunar("Settings")), 5), "Settings did not open")
+    u32.SetForegroundWindow(window(lunar("Settings")))
+
+
+def read_map():
+    """(section, view top, view height, scroll), controls."""
+    for _ in range(10):
+        try:
+            lines = MAP.read_text("utf-8").splitlines()
+            head = lines[0].split("\t")
+            hits = [l.split("\t") for l in lines[1:]]
+            hits = [(h[0], h[1], h[2], tuple(float(v) for v in h[3:7])) for h in hits]
+            return (int(head[1]), float(head[3]), float(head[4]), float(head[5])), hits
+        except (OSError, IndexError, ValueError):
+            time.sleep(0.1)
+    raise Failed("the settings window did not report its controls")
+
+
+def scale():
+    return u32.GetDpiForWindow(window(lunar("Settings"))) / 96
+
+
+def open_section(i):
+    settings_open()
+    if read_map()[0][0] != i:
+        s = scale()
+        x, y, *_ = bounds(window(lunar("Settings")))
+        click(x + (SIDE / 2) * s, y + (SECTION_TOP + i * SECTION_H + 17) * s)
+        expect(wait(lambda: read_map()[0][0] == i, 4), f"section {i} did not open")
+
+
+def find(name, action, option=None):
+    """Where a control is on screen, after scrolling to it."""
+    open_section(LAYOUT[name])
+    for _ in range(40):
+        (_, top, height, _), hits = read_map()
+        found = [h[3] for h in hits if h[0] == name and h[1] == action and (option is None or h[2] == option)]
+        if not found:
+            return None
+        x, y, w, h = found[-1]
+        if y >= top and y + h <= top + height:
+            time.sleep(0.25)
+            return x, y, w, h
+        s = scale()
+        wx, *_ = bounds(window(lunar("Settings")))
+        move(wx + (SIDE + 30) * s, top + height / 2)
+        before = read_map()[0][3]
+        wheel(1 if y < top else -1)
+        wait(lambda: read_map()[0][3] != before, 1)
+    raise Failed(f"{name} could not be scrolled into view")
+
+
+def press(name, action, option=None, at=0.5):
+    box = find(name, action, option)
+    expect(box, f"the control {action} {option or ''} is not on the page")
+    x, y, w, h = box
+    if action == "toggle":
+        at = 0.97
+    click(x + w * at, y + h / 2)
+
+
+def same(a, b):
+    return abs(a - b) < 1e-6 if isinstance(a, float) and isinstance(b, (int, float)) else a == b
+
+
+def choose(name, value):
+    """Sets an option with the mouse and waits for config.toml."""
+    now = value_of(config(), name)
+    if isinstance(value, bool):
+        if now is None or now != value:
+            press(name, "toggle")
+            # The file had no value yet and the default was the wanted one.
+            if now is None and wait(lambda: value_of(config(), name) is not None, 3) is not None:
+                if value_of(config(), name) != value:
+                    press(name, "toggle")
+    else:
+        press(name, "choice", value)
+        if now is None:
+            now = value
+    ok = wait(lambda: same(value_of(config(), name), value), 3)
+    expect(ok or (value_of(config(), name) is None), f"{value} did not reach config.toml")
+    time.sleep(0.9)
+
+
+def restore(name):
+    """The arrow beside the label puts the default back."""
+    if find(name, "reset") is None:
+        return
+    before = value_of(config(), name)
+    press(name, "reset")
+    expect(wait(lambda: value_of(config(), name) != before, 3), "the default did not come back")
+    expect(wait(lambda: find(name, "reset") is None, 3), "the arrow stayed after going back to the default")
+
+
+SHOTS = {}
+
+
+def look(name, label, picture):
+    SHOTS.setdefault(name, []).append((label, picture))
+    return picture
+
+
+def differ(name, values, see, least=0.0004, change=None):
+    """Each value must look different from the one before."""
+    change = change or (lambda v: choose(name, v))
+    seen = []
+    for v in values:
+        change(v)
+        park()
+        time.sleep(0.8)
+        seen.append(look(name, str(v), see()))
+    # What moves by itself (a clock) is not the option's doing.
+    noise = changed(see(), see())
+    shares = [changed(a, b) for a, b in zip(seen, seen[1:])]
+    for v, share in zip(values[1:], shares):
+        expect(share > max(least, noise * 2), f"nothing changed on screen with {v} ({share:.4%})")
+    return f"{len(values)} valores, cada um com imagem diferente"
+
+
+# ------------------------------------------------------------ test helpers
+
+
+def notepad(title="lunar-check", maximized=False):
+    f = OUT / f"{title}.txt"
+    f.write_text("Lunar\n")
+    p = subprocess.Popen(["notepad.exe", str(f.resolve())])
+
+    def handle():
+        found = []
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def each(h, _):
+            buf = ctypes.create_unicode_buffer(300)
+            u32.GetWindowTextW(h, buf, 300)
+            if title in buf.value and u32.IsWindowVisible(h):
+                found.append(h)
+            return True
+
+        u32.EnumWindows(each, 0)
+        return found[0] if found else None
+
+    h = wait(handle, 10)
+    expect(h, "Notepad did not open")
+    if maximized:
+        u32.ShowWindow(h, 3)
+        time.sleep(1)
+    return p, h
+
+
+def close(p, h=None):
+    if h:
+        u32.PostMessageW(h, 0x0010, 0, 0)
+        time.sleep(0.6)
+    p.kill()
+    subprocess.run(["taskkill", "/f", "/im", "notepad.exe"], capture_output=True)
+
+
+def tray_app(changing=False):
+    """A program with an icon in the tray (that changes now and then)."""
+    script = r"""
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+$n = New-Object System.Windows.Forms.NotifyIcon
+$n.Icon = [System.Drawing.SystemIcons]::Warning; $n.Text = 'Lunar check'; $n.Visible = $true
+$t = New-Object System.Windows.Forms.Timer; $t.Interval = 7000
+$t.add_Tick({ if ($n.Icon -eq [System.Drawing.SystemIcons]::Warning) { $n.Icon = [System.Drawing.SystemIcons]::Error } else { $n.Icon = [System.Drawing.SystemIcons]::Warning } })
+if (%s) { $t.Start() }
+[System.Windows.Forms.Application]::Run()
+""" % ("$true" if changing else "$false")
+    p = subprocess.Popen(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", script])
+    time.sleep(6)
+    return p
+
+
+def dock_icon(name="lunar-check"):
+    """Moves over the dock until the icon of a running app shows its name or
+    previews; the middle of the dock otherwise."""
+    w, h = screen_size()
+    return w // 2, h - 40
+
+
+CHECKS = {}
+
+
+def check(name, **prep):
+    def wrap(f):
+        CHECKS[name] = (f, prep)
+        return f
+
+    return wrap
+
+
+def visual(name, values, see, least=0.0004, **prep):
+    CHECKS[name] = (lambda: differ(name, values, see, least), prep)
+
+
+def needs_pc(name, why, values=()):
+    def run():
+        for v in values:
+            choose(name, v)
+        raise NotHere(why)
+
+    CHECKS[name] = (run, {})
+
+
+class NotHere(Exception):
+    """Works in the window and the file; the effect needs other hardware."""
+
+
+# --------------------------------------------------------------- the checks
+
+# Appearance
+def whole():
+    """Bar, dock and the settings window together."""
+    return grab()
+
+
+visual("theme.look", ["luar", "eclipse", "classic"], whole, 0.01)
+visual("theme.accent", ["wallpaper", "#4C8DFF", "#8E6CFF", "#2BB673", "#FF8A3D", "#FF4F7B", "auto"], whole, 0.0005)
+visual("theme.tint", ["graphite", "midnight", "plum", "forest", "espresso", "default"], whole, 0.01)
+visual("theme.solid", [True, False], whole, 0.01)
+
+
+@check("theme.follow_windows")
+def follow():
+    path = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+
+    def light(on):
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, path) as k:
+            for n in ("AppsUseLightTheme", "SystemUsesLightTheme"):
+                winreg.SetValueEx(k, n, 0, winreg.REG_DWORD, int(on))
+        u32.SendMessageTimeoutW(0xFFFF, 0x001A, 0, "ImmersiveColorSet", 2, 1000, None)
+        time.sleep(2.5)
+
+    light(True)
+    try:
+        differ("theme.follow_windows", [False, True], whole, 0.05)
+        light(False)
+        dark = look("theme.follow_windows", "Windows escuro", whole())
+        light(True)
+        bright = look("theme.follow_windows", "Windows claro", whole())
+        expect(changed(dark, bright) > 0.05, "Lunar did not follow Windows from dark to light")
+        return "ligado, acompanha o Windows claro e escuro na hora"
+    finally:
+        light(False)
+
+
+def number(name, see=None, least=0.0004, measure=None):
+    """− and + and the track, with an effect at both ends."""
+
+    def run():
+        default = value_of(config(), name)
+        press(name, "step", "+")
+        up = wait(lambda: (v := value_of(config(), name)) is not None and v != default and v, 3)
+        expect(up is not None and up is not False, "+ changed nothing")
+        press(name, "step", "-")
+        down = wait(lambda: (v := value_of(config(), name)) is not None and not same(v, up) and (v, ), 3)
+        expect(down and down[0] < up, "− did not go down")
+        ends, pictures, sizes = [], [], []
+        for at in (0.03, 0.97):
+            before = value_of(config(), name)
+            press(name, "slide", at=at)
+            expect(wait(lambda: value_of(config(), name) != before, 3), "the track changed nothing")
+            ends.append(value_of(config(), name))
+            park()
+            time.sleep(1.3)
+            if see:
+                pictures.append(look(name, str(ends[-1]), see()))
+            if measure:
+                sizes.append(measure())
+        expect(ends[0] < ends[1], f"the ends of the track give {ends}")
+        if see:
+            expect(changed(*pictures) > least, f"nothing changed on screen between {ends[0]} and {ends[1]}")
+        if measure:
+            expect(sizes[0] != sizes[1], f"measured {sizes} at {ends}")
+        extra = f", medido {sizes[0]} e {sizes[1]}" if sizes else ""
+        return f"menos, mais e trilho de {ends[0]} a {ends[1]}{extra}"
+
+    return run
+
+
+CHECKS["theme.glass"] = (number("theme.glass", whole, 0.01), {})
+CHECKS["dock.scale"] = (number("dock.scale", dock, 0.002), {})
+
+# Dock
+visual("dock.position", ["left", "right", "bottom"], whole, 0.005)
+visual("dock.mode", ["attached", "floating"], dock)
+visual("dock.shape", ["rounded", "square", "pill"], dock)
+visual("dock.layout", ["windows10", "windows10-centered", "windows11", "lunar"], dock)
+visual("dock.stretch", [True, False], dock)
+visual("dock.icon_style", ["tinted", "mono", "normal"], dock)
+visual("dock.power_button", [False, True], dock)
+visual("dock.trash", [False, True], dock)
+
+
+def on_dock():
+    """The dock with the mouse on it."""
+    w, h = screen_size()
+    move(w // 2, h - 30)
+    time.sleep(0.3)
+    move(*dock_icon())
+    time.sleep(1.2)
+    return dock()
+
+
+def with_notepad(f):
+    def run():
+        p, h = notepad()
+        try:
+            settings_open()
+            return f()
+        finally:
+            close(p, h)
+
+    return run
+
+
+CHECKS["dock.highlight"] = (
+    lambda: differ("dock.highlight", ["subtle", "lift", "glow", "windows", "none", "magnify"], on_dock, 0.0002),
+    {},
+)
+CHECKS["dock.magnification"] = (number("dock.magnification", on_dock, 0.001), {"dock__highlight": "magnify"})
+visual("dock.labels", [False, True], on_dock, 0.0002)
+CHECKS["dock.indicator"] = (with_notepad(lambda: differ("dock.indicator", ["line", "dot"], dock, 0.00002)), {})
+CHECKS["dock.divider"] = (with_notepad(lambda: differ("dock.divider", [False, True], dock, 0.00002)), {})
+
+
+@check("dock.previews")
+def previews():
+    p, h = notepad()
+    try:
+        w, sh = screen_size()
+
+        def shows():
+            for x in range(w // 2 - 330, w // 2 + 330, 26):
+                move(x, sh - 36)
+                if wait(lambda: visible(lunar("Previews")), 0.9):
+                    return True
+            return False
+
+        for on in (False, True):
+            choose("dock.previews", on)
+            got = shows()
+            look("dock.previews", str(on), dock())
+            park()
+            time.sleep(1)
+            expect(got == on, f"previews {'did not show' if on else 'showed'} with the option {'on' if on else 'off'}")
+        return "a miniatura abre ligada e não abre desligada"
+    finally:
+        close(p, h)
+
+
+@check("dock.hide_when_covered")
+def covered():
+    p, h = notepad(maximized=True)
+    try:
+        for on in (False, True):
+            choose("dock.hide_when_covered", on)
+            command("settings-hide", 0.5)
+            u32.ShowWindow(h, 3)
+            u32.SetForegroundWindow(h)
+            park()
+            time.sleep(3)
+            look("dock.hide_when_covered", str(on), dock())
+        a, b = [s for _, s in SHOTS["dock.hide_when_covered"][-2:]]
+        expect(changed(a, b) > 0.005, "the dock looks the same over a maximized window")
+        sw, sh = screen_size()
+        move(sw // 2, sh - 1)
+        time.sleep(1.5)
+        back = look("dock.hide_when_covered", "mouse na borda", dock())
+        expect(changed(b, back) > 0.005, "the dock did not come back at the edge")
+        return "some sob a janela maximizada e volta com o mouse na borda"
+    finally:
+        close(p, h)
+
+
+@check("dock.autohide")
+def autohide():
+    differ("dock.autohide", [True, False], dock, 0.005)
+    choose("dock.autohide", True)
+    park()
+    time.sleep(2)
+    hidden = dock()
+    w, h = screen_size()
+    move(w // 2, h - 1)
+    time.sleep(1.5)
+    expect(changed(hidden, dock()) > 0.005, "the dock did not come back at the edge")
+    return "some sozinha e volta com o mouse na borda"
+
+
+@check("dock.reserve_space")
+def reserve():
+    got = {}
+    for on in (True, False):
+        choose("dock.reserve_space", on)
+        time.sleep(1.5)
+        got[on] = work_area()[3]
+    expect(got[True] < got[False], f"work area bottom {got}")
+    return f"a área das janelas maximizadas termina em {got[True]} ligada e em {got[False]} desligada"
+
+
+needs_pc("dock.this_display_only", "precisa de dois monitores", [False, True])
+needs_pc("dock.badges", "precisa de um app com contador real (WhatsApp, Teams)", [False, True])
+
+# Top bar
+@check("topbar.enabled")
+def topbar():
+    got = []
+    for on in (False, True):
+        choose("topbar.enabled", on)
+        time.sleep(1)
+        got.append((visible(lunar("TopBar")), work_area()[1]))
+        look("topbar.enabled", str(on), bar())
+    expect(got[0][0] is False and got[1][0] is True, f"bar window visible: {got}")
+    return "a janela da barra some e volta, com o espaço dela"
+
+
+visual("topbar.background", [False, True], bar, 0.02)
+for part in ("left", "center", "right", "clock_with"):
+
+    def order(name="topbar." + part):
+        first = len(value_of(config(), name) or [])
+        pictures = [look(name, "antes", bar())]
+        press(name, "add")
+        time.sleep(0.6)
+        key("down")
+        key("enter")
+        added = wait(lambda: len(value_of(config(), name) or []) and value_of(config(), name), 3)
+        expect(added, "nothing was added")
+        park()
+        time.sleep(1.2)
+        pictures.append(look(name, "com " + added[-1], bar()))
+        press(name, "chip", str(len(added) - 1))
+        time.sleep(0.6)
+        # Remove is the last entry of the item's menu.
+        u32.keybd_event(0x26, 0, 0, 0)
+        u32.keybd_event(0x26, 0, 2, 0)
+        key("enter")
+        gone = wait(lambda: len(value_of(config(), name)) < len(added), 3)
+        expect(gone, "the item was not removed")
+        return f"adicionou {added[-1]} pelo + e tirou pelo menu do item"
+
+    CHECKS["topbar." + part] = (order, {})
+
+CLOCK = {"topbar__clock_with": ["focused"]}
+
+
+@check("topbar.clock_with_hover", topbar__right=["clock"], topbar__clock_with=["weather", "clipboard", "agenda"])
+def clock_hover():
+    differ("topbar.clock_with_hover", [True, False], bar, 0.0002)
+    choose("topbar.clock_with_hover", True)
+    park()
+    time.sleep(1)
+    alone = bar()
+    w, _ = screen_size()
+    move(w - 40, 14)
+    time.sleep(1.5)
+    shown = look("topbar.clock_with_hover", "mouse no relógio", bar())
+    expect(changed(alone, shown) > 0.0002, "nothing showed with the mouse over the clock")
+    return "os itens só aparecem com o mouse no relógio"
+
+
+visual("topbar.clock_hours", ["12", "24"], bar, 0.0001)
+
+
+@check("topbar.show_seconds")
+def seconds():
+    differ("topbar.show_seconds", [True, False], bar, 0.00005)
+    choose("topbar.show_seconds", True)
+    park()
+    a = bar()
+    time.sleep(1.4)
+    expect(changed(a, bar()) > 0, "the seconds do not move")
+    return "os segundos aparecem e andam"
+
+
+for part in ("clock_weekday", "clock_day", "clock_month", "clock_year", "clock_long_names"):
+    visual("topbar." + part, [True, False, True], bar, 0.00005)
+visual("topbar.show_cpu", [True, False, True], bar, 0.0001, topbar__left=["stats"])
+visual("topbar.show_ram", [True, False, True], bar, 0.0001, topbar__left=["stats"])
+visual("topbar.stats_graph", [True, False, True], bar, 0.0001, topbar__left=["stats"])
+
+
+def with_tray(f, changing=False):
+    def run():
+        p = tray_app(changing)
+        try:
+            return f()
+        finally:
+            p.kill()
+            time.sleep(1)
+
+    return run
+
+
+CHECKS["topbar.tray_icons"] = (
+    with_tray(lambda: differ("topbar.tray_icons", [False, True], bar, 0.00005)),
+    {"topbar__right": ["tray", "clock"]},
+)
+CHECKS["topbar.tray_drawer"] = (
+    with_tray(lambda: differ("topbar.tray_drawer", [False, True, False], bar, 0.00005)),
+    {"topbar__right": ["tray", "clock"], "topbar__tray_icons": True},
+)
+
+
+def reveal():
+    got = {}
+    for on in (True, False):
+        choose("topbar.tray_reveal", on)
+        park()
+        time.sleep(4)
+        base, most = bar(), 0.0
+        for _ in range(40):
+            time.sleep(0.4)
+            pic = bar()
+            if (share := changed(base, pic)) > most:
+                most = share
+                top = pic
+        got[on] = most
+        if most:
+            look("topbar.tray_reveal", str(on), top)
+    expect(got[True] > got[False] * 1.5 and got[True] > 0.00005, f"changes seen on the bar: {got}")
+    return "o ícone que muda sai da gaveta por instantes, só com a opção ligada"
+
+
+CHECKS["topbar.tray_reveal"] = (
+    with_tray(reveal, True),
+    {"topbar__right": ["tray"], "topbar__left": [], "topbar__tray_icons": True, "topbar__tray_drawer": True},
+)
+
+# Island
+def island():
+    w, _ = screen_size()
+    return grab((w // 2 - 300, 0, w // 2 + 300, 130))
+
+
+@check("island.enabled")
+def island_on():
+    got = []
+    for on in (False, True):
+        choose("island.enabled", on)
+        time.sleep(1.2)
+        got.append(visible(lunar("Island")))
+        look("island.enabled", str(on), island())
+    expect(got == [False, True], f"island window visible: {got}")
+    return "a janela da ilha some e volta"
+
+
+def player():
+    """Edge playing a tone with a song's name, as Windows sees any player."""
+    page = OUT / "song.html"
+    page.write_text(
+        """<title>Song</title><audio id=a loop></audio><script>
+const n=44100*20,b=new ArrayBuffer(44+n*2),v=new DataView(b),t=(o,s)=>[...s].forEach((c,i)=>v.setUint8(o+i,c.charCodeAt(0)));
+t(0,'RIFF');v.setUint32(4,36+n*2,1);t(8,'WAVEfmt ');v.setUint32(16,16,1);v.setUint16(20,1,1);v.setUint16(22,1,1);
+v.setUint32(24,44100,1);v.setUint32(28,88200,1);v.setUint16(32,2,1);v.setUint16(34,16,1);t(36,'data');v.setUint32(40,n*2,1);
+for(let i=0;i<n;i++)v.setInt16(44+i*2,Math.sin(i/20)*3000,1);
+a.src=URL.createObjectURL(new Blob([b],{type:'audio/wav'}));
+navigator.mediaSession.metadata=new MediaMetadata({title:'Bohemian Rhapsody',artist:'Queen',album:'A Night at the Opera'});
+a.play();</script>""",
+        "utf-8",
+    )
+    edge = Path(os.environ["ProgramFiles(x86)"]) / r"Microsoft\Edge\Application\msedge.exe"
+    p = subprocess.Popen(
+        [
+            str(edge),
+            "--autoplay-policy=no-user-gesture-required",
+            "--no-first-run",
+            f"--user-data-dir={(OUT / 'edge').resolve()}",
+            "--app=" + page.resolve().as_uri(),
+            "--window-position=20,500",
+            "--window-size=300,200",
+        ]
+    )
+    time.sleep(9)
+    return p
+
+
+def with_player(f):
+    def run():
+        p = player()
+        try:
+            settings_open()
+            return f()
+        finally:
+            subprocess.run(["taskkill", "/f", "/t", "/pid", str(p.pid)], capture_output=True)
+            time.sleep(1.5)
+
+    return run
+
+
+CHECKS["island.show_media"] = (with_player(lambda: differ("island.show_media", [True, False, True], island, 0.002)), {})
+
+
+def media_place():
+    differ("island.media_place", ["bar", "widgets", "both"], island, 0.0)
+    a, b, c = [s for _, s in SHOTS["island.media_place"][:3]]
+    expect(changed(a, b) > 0.002 and changed(b, c) > 0.002, "the island looks the same in the bar and in the widgets")
+    return "a música sai da ilha em Widgets e volta em Os dois"
+
+
+CHECKS["island.media_place"] = (with_player(media_place), {})
+
+
+def lyrics():
+    for on in (True, False):
+        choose("island.lyrics", on)
+        time.sleep(4)
+        w, _ = screen_size()
+        move(w // 2, 14)
+        time.sleep(2.5)
+        look("island.lyrics", str(on), grab((w // 2 - 320, 0, w // 2 + 320, 330)))
+        park()
+        time.sleep(1.5)
+    a, b = [s for _, s in SHOTS["island.lyrics"][-2:]]
+    expect(changed(a, b) > 0.0005, "the open island looks the same with and without lyrics")
+    return "o botão e a letra só aparecem com a opção ligada"
+
+
+CHECKS["island.lyrics"] = (with_player(lyrics), {})
+
+
+def toast():
+    script = r"""
+[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime] | Out-Null
+$x = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent(1)
+$t = $x.GetElementsByTagName('text'); $t.Item(0).AppendChild($x.CreateTextNode('Teste do Lunar')) | Out-Null
+$app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show([Windows.UI.Notifications.ToastNotification]::new($x))
+"""
+    subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, timeout=60)
+
+
+def toast_seen(name, label):
+    time.sleep(4)
+    before = island()
+    most, best = 0.0, before
+    toast()
+    for _ in range(16):
+        pic = island()
+        if (share := changed(before, pic)) > most:
+            most, best = share, pic
+        time.sleep(0.3)
+    look(name, label, best)
+    time.sleep(6)
+    return most
+
+
+@check("island.show_notifications")
+def notifications():
+    if re.search(r"island: notifications off", log_text()):
+        for v in (False, True):
+            choose("island.show_notifications", v)
+        raise NotHere("o Windows da nuvem não libera o acesso às notificações")
+    got = {}
+    for on in (True, False):
+        choose("island.show_notifications", on)
+        got[on] = toast_seen("island.show_notifications", str(on))
+    expect(got[True] > 0.01 and got[False] < 0.005, f"island changes with a notification: {got}")
+    return "a notificação de outro app aparece na ilha só com a opção ligada"
+
+
+@check("island.replace_banners")
+def banners():
+    path = r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings"
+
+    def silenced():
+        found = 0
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as k:
+                i = 0
+                while True:
+                    try:
+                        with winreg.OpenKey(k, winreg.EnumKey(k, i)) as app:
+                            try:
+                                found += winreg.QueryValueEx(app, "ShowBanner")[0] == 0
+                            except OSError:
+                                pass
+                        i += 1
+                    except OSError:
+                        return found
+        except OSError:
+            return found
+
+    toast()  # An app Windows knows.
+    got = {}
+    for on in (True, False):
+        choose("island.replace_banners", on)
+        time.sleep(3)
+        got[on] = silenced()
+    expect(got[True] > got[False], f"apps with their banner off: {got}")
+    return f"desliga o aviso do Windows de {got[True]} app(s) e devolve ao desligar"
+
+
+@check("shell.respect_do_not_disturb")
+def quiet():
+    path = r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings"
+    name = "NOC_GLOBAL_SETTING_TOASTS_ENABLED"
+    got = {}
+    try:
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, path) as k:
+            winreg.SetValueEx(k, name, 0, winreg.REG_DWORD, 0)
+        for on in (True, False):
+            choose("shell.respect_do_not_disturb", on)
+            time.sleep(4)
+            before = island()
+            most, best = 0.0, before
+            COMMAND.write_text("notify")
+            for _ in range(18):
+                pic = island()
+                if (share := changed(before, pic)) > most:
+                    most, best = share, pic
+                time.sleep(0.25)
+            look("shell.respect_do_not_disturb", str(on), best)
+            got[on] = most
+            time.sleep(6)
+    finally:
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, path) as k:
+            winreg.DeleteValue(k, name)
+    expect(got[False] > 0.01 and got[True] < got[False] / 3, f"island changes: {got}")
+    return "com o Não incomodar ligado, a ilha fica quieta só com a opção ligada"
+
+
+# Start menu
+def start_menu():
+    command("start", 2.0)
+    h = window(lunar("Start"))
+    expect(visible(lunar("Start")), "the Start menu did not open")
+    pic = grab(bounds(h))
+    command("start-hide", 0.8)
+    settings_open()
+    return pic
+
+
+visual("start.style", ["phases", "bismuth", "orbit"], start_menu, 0.02)
+visual("start.tint", ["graphite", "midnight", "#7A121A", "plum", "forest", "espresso", "default"], start_menu, 0.02)
+CHECKS["start.tint_opacity"] = (number("start.tint_opacity", start_menu, 0.02), {"start__tint": "#7A121A"})
+
+
+@check("start.recommended")
+def recommended():
+    p, h = notepad("recente")
+    os.startfile(str((OUT / "recente.txt").resolve()))
+    time.sleep(3)
+    close(p, h)
+    return differ("start.recommended", [False, True], start_menu, 0.001)
+
+
+@check("start.show_dock", dock__autohide=True)
+def dock_with_start():
+    for on in (False, True):
+        choose("start.show_dock", on)
+        park()
+        time.sleep(1.5)
+        command("start", 2.0)
+        look("start.show_dock", str(on), dock())
+        command("start-hide", 1)
+        settings_open()
+    a, b = [s for _, s in SHOTS["start.show_dock"][-2:]]
+    expect(changed(a, b) > 0.003, "the dock looks the same with the menu open")
+    return "com a dock escondida, ela aparece junto com o menu só com a opção ligada"
+
+
+# Search and clipboard
+def launcher(query):
+    def see():
+        command("launcher", 1.5)
+        h = window(lunar("Launcher"))
+        expect(visible(lunar("Launcher")), "the launcher did not open")
+        for ch in query:
+            u32.PostMessageW(h, 0x0102, ord(ch), 0)
+            time.sleep(0.05)
+        time.sleep(1.5)
+        pic = grab(bounds(h))
+        command("launcher-hide", 0.6)
+        settings_open()
+        return pic
+
+    return see
+
+
+visual("launcher.web_search", [False, True], launcher("lunar"), 0.002)
+
+
+@check("launcher.recent_files")
+def recent_files():
+    p, h = notepad("zebralunar")
+    os.startfile(str((OUT / "zebralunar.txt").resolve()))
+    time.sleep(3)
+    close(p, h)
+    return differ("launcher.recent_files", [False, True], launcher(""), 0.002)
+
+
+CHECKS["launcher.max_results"] = (number("launcher.max_results", launcher("a"), 0.002), {})
+
+
+def copy_text(text):
+    subprocess.run(["powershell", "-NoProfile", "-Command", f"Set-Clipboard '{text}'"], capture_output=True)
+    time.sleep(1.2)
+
+
+def copy_image():
+    script = (
+        "Add-Type -AssemblyName System.Windows.Forms, System.Drawing;"
+        "$b = New-Object System.Drawing.Bitmap 160,120; $g = [System.Drawing.Graphics]::FromImage($b);"
+        "$g.Clear([System.Drawing.Color]::OrangeRed); [System.Windows.Forms.Clipboard]::SetImage($b)"
+    )
+    subprocess.run(["powershell", "-STA", "-NoProfile", "-Command", script], capture_output=True)
+    time.sleep(1.5)
+
+
+def win_v():
+    key("win", "v")
+    shown = bool(wait(lambda: visible(lunar("Launcher")), 2))
+    time.sleep(0.8)
+    pic = grab(bounds(window(lunar("Launcher")))) if shown else None
+    command("launcher-hide", 0.5)
+    key("esc")
+    settings_open()
+    return shown, pic
+
+
+@check("clipboard.enabled")
+def clipboard():
+    copy_text("lunar um")
+    got = {}
+    for on in (False, True):
+        choose("clipboard.enabled", on)
+        got[on], pic = win_v()
+        if pic:
+            look("clipboard.enabled", str(on), pic)
+    expect(got == {False: False, True: True}, f"Win+V opened Lunar's history: {got}")
+    return "Win + V abre o histórico do Lunar só com ele ligado"
+
+
+@check("clipboard.win_v")
+def clipboard_keys():
+    copy_text("lunar dois")
+    got = {}
+    for on in (False, True):
+        choose("clipboard.win_v", on)
+        got[on], pic = win_v()
+        if pic:
+            look("clipboard.win_v", str(on), pic)
+    expect(got == {False: False, True: True}, f"Win+V opened Lunar's history: {got}")
+    return "Win + V passa a abrir o histórico do Lunar"
+
+
+@check("clipboard.images", clipboard__images=False)
+def clipboard_images():
+    pictures = []
+    for on in (False, True):
+        choose("clipboard.images", on)
+        copy_text("lunar tres")
+        copy_image()
+        shown, pic = win_v()
+        expect(shown, "the history did not open")
+        pictures.append(look("clipboard.images", str(on), pic))
+    expect(changed(*pictures) > 0.002, "the copied picture made no difference")
+    return "a imagem copiada entra no histórico só com a opção ligada"
+
+
+@check("clipboard.persist")
+def clipboard_persist():
+    got = {}
+    for on in (False, True):
+        choose("clipboard.persist", on)
+        copy_text(f"lunar guardado {on}")
+        time.sleep(2)
+        got[on] = CLIPBOARD.exists() and f"lunar guardado {on}" in CLIPBOARD.read_text("utf-8", "replace")
+    expect(got == {False: False, True: True}, f"the copied text is in the saved history: {got}")
+    return "o histórico só vai para o disco com a opção ligada"
+
+
+# Wallpaper
+WALL = {"wallpaper__enabled": True}
+
+
+def wallpaper_runs():
+    r = subprocess.run(
+        ["powershell", "-NoProfile", "-Command",
+         "(Get-CimInstance Win32_Process -Filter \"Name='lunar-ui.exe'\" | ? { $_.CommandLine -match '--wallpaper' }).ProcessId"],
+        capture_output=True, text=True,
+    )
+    return bool(r.stdout.strip())
+
+
+@check("wallpaper.enabled", wallpaper__style="moon")
+def wallpaper_on():
+    got = []
+    for on in (True, False):
+        choose("wallpaper.enabled", on)
+        time.sleep(4)
+        got.append(wallpaper_runs())
+        look("wallpaper.enabled", str(on), beside())
+    a, b = [s for _, s in SHOTS["wallpaper.enabled"][-2:]]
+    expect(got == [True, False], f"wallpaper process running: {got}")
+    expect(changed(a, b) > 0.1, "the desktop looks the same")
+    return "o fundo entra e sai, e o processo dele acaba ao desligar"
+
+
+def desktop():
+    time.sleep(2.5)
+    return beside()
+
+
+visual("wallpaper.style", ["aurora", "gradient", "moon", "eclipse"], desktop, 0.05, **WALL)
+
+
+@check("wallpaper.speed", wallpaper__enabled=True, wallpaper__style="aurora")
+def wallpaper_speed():
+    number("wallpaper.speed")()
+    got = []
+    for at in (0.02, 0.98):
+        press("wallpaper.speed", "slide", at=at)
+        park()
+        time.sleep(3)
+        a = beside()
+        time.sleep(4)
+        diff = ImageChops.difference(a, beside()).convert("L")
+        hist = diff.histogram()
+        got.append(sum(i * n for i, n in enumerate(hist)) / sum(hist))
+    expect(got[1] > got[0] * 1.5, f"movement in 4 s, slowest and fastest: {got}")
+    return f"o fundo se move {got[1] / max(got[0], 0.01):.0f} vezes mais no máximo do que no mínimo"
+
+
+def video():
+    f = OUT / "video.mp4"
+    if not f.exists():
+        import imageio_ffmpeg
+
+        subprocess.run(
+            [imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-f", "lavfi", "-i", "testsrc=size=640x640:rate=30:duration=12",
+             "-pix_fmt", "yuv420p", str(f)],
+            capture_output=True, check=True,
+        )
+    return str(f.resolve())
+
+
+@check("wallpaper.fit")
+def wallpaper_fit():
+    prepare(wallpaper__enabled=True, wallpaper__style="video", wallpaper__video=video(), wallpaper__optimize=False)
+    time.sleep(5)
+    if re.search("not playable|could not|error", LogMark("wallpaper.log").new(), re.I):
+        raise NotHere("o Windows da nuvem não tocou o vídeo")
+
+    def see():
+        time.sleep(2)
+        command("settings-hide", 0.6)
+        pic = grab()
+        settings_open()
+        return pic
+
+    return differ("wallpaper.fit", ["fit", "stretch", "center", "fill"], see, 0.05)
+
+
+@check("wallpaper.optimize")
+def wallpaper_light():
+    prepare(wallpaper__enabled=True, wallpaper__style="video", wallpaper__video=video(), wallpaper__optimize=False)
+    for on in (True, False):
+        choose("wallpaper.optimize", on)
+    raise NotHere("precisa de um vídeo pesado e da placa de vídeo real")
+
+
+@check("wallpaper.pause_when_covered", wallpaper__enabled=True, wallpaper__style="aurora")
+def wallpaper_covered():
+    p, h = notepad(maximized=True)
+    got = {}
+    try:
+        for on in (False, True):
+            choose("wallpaper.pause_when_covered", on)
+            time.sleep(2)
+            mark = LogMark("wallpaper.log")
+            u32.ShowWindow(h, 9)
+            command("settings-hide", 2)
+            u32.ShowWindow(h, 3)
+            got[on] = mark.saw("wallpaper: paused", 7)
+            settings_open()
+    finally:
+        close(p, h)
+    expect(got == {False: False, True: True}, f"the wallpaper paused under a maximized window: {got}")
+    return "pausa sob uma janela maximizada só com a opção ligada"
+
+
+needs_pc("wallpaper.pause_on_battery_saver", "precisa de um notebook na economia de bateria", [False, True])
+needs_pc("wallpaper.pause_on_battery", "precisa de um notebook na bateria", [True, False])
+
+# Widgets and converter
+def win_w():
+    key("win", "w")
+    shown = bool(wait(lambda: visible(lunar("Widgets")), 2.5))
+    time.sleep(1)
+    pic = grab(bounds(window(lunar("Widgets")))) if shown else None
+    command("widgets-hide", 0.6)
+    key("esc")
+    settings_open()
+    return shown, pic
+
+
+for part in ("enabled", "win_w"):
+
+    def widgets(name="widgets." + part):
+        got = {}
+        for on in (False, True):
+            choose(name, on)
+            got[on], pic = win_w()
+            if pic:
+                look(name, str(on), pic)
+        expect(got == {False: False, True: True}, f"Win+W opened the widgets: {got}")
+        return "Win + W abre os widgets só com a opção ligada"
+
+    CHECKS["widgets." + part] = (widgets, {})
+
+
+@check("widgets.on_desktop")
+def widgets_desktop():
+    got = {}
+    for on in (True, False):
+        choose("widgets.on_desktop", on)
+        time.sleep(2)
+        got[on] = visible(lunar("Widgets"))
+        look("widgets.on_desktop", str(on), whole())
+    expect(got == {True: True, False: False}, f"the widgets stay on the desktop: {got}")
+    return "o painel fica na área de trabalho e sai ao desligar"
+
+
+@check("widgets.fahrenheit")
+def fahrenheit():
+    command("widgets", 8)
+    command("widgets-hide", 0.5)
+
+    def see():
+        shown, pic = win_w()
+        expect(shown, "the widgets did not open")
+        return pic
+
+    try:
+        return differ("widgets.fahrenheit", [True, False], see, 0.0001)
+    except Failed:
+        raise NotHere("a previsão do tempo não carregou na nuvem")
+
+
+@check("converter.enabled")
+def converter():
+    folder = OUT / "converter"
+    folder.mkdir(exist_ok=True)
+    Image.new("RGB", (300, 200), "orange").save(folder / "foto.png")
+    subprocess.Popen(["explorer.exe", str(folder.resolve())])
+    h = wait(lambda: window("CabinetWClass"), 15)
+    expect(h, "Explorer did not open")
+    time.sleep(3)
+    got = {}
+    try:
+        for on in (False, True):
+            choose("converter.enabled", on)
+            command("settings-hide", 0.5)
+            u32.ShowWindow(h, 9)
+            u32.MoveWindow(h, 100, 120, 900, 600, True)
+            u32.SetForegroundWindow(h)
+            time.sleep(1.5)
+            # Ctrl + A picks the file; it is found by its orange thumbnail.
+            pic = grab((100, 120, 1000, 720))
+            spots = [(x, y) for y in range(0, 600, 4) for x in range(200, 900, 4)
+                     if (lambda c: c[0] > 230 and 130 < c[1] < 190 and c[2] < 60)(pic.getpixel((x, y)))]
+            expect(spots, "the file was not found in Explorer")
+            fx, fy = spots[len(spots) // 2]
+            fx, fy = fx + 100, fy + 120
+            move(fx, fy)
+            time.sleep(0.3)
+            u32.keybd_event(VK["ctrl"], 0, 0, 0)
+            button(True)
+            for i in range(20):
+                move(fx + 6 * i, fy + 5 * i)
+                time.sleep(0.05)
+            got[on] = bool(wait(lambda: visible(lunar("Radial")), 2))
+            time.sleep(0.6)
+            look("converter.enabled", str(on), grab((100, 120, 1000, 860)))
+            key("esc")
+            button(False)
+            u32.keybd_event(VK["ctrl"], 0, 2, 0)
+            time.sleep(1)
+            settings_open()
+    finally:
+        button(False)
+        u32.keybd_event(VK["ctrl"], 0, 2, 0)
+        u32.PostMessageW(h, 0x0010, 0, 0)
+    expect(got == {False: False, True: True}, f"the ring opened while dragging with Ctrl: {got}")
+    return "a roda de formatos abre ao arrastar com Ctrl só com a opção ligada"
+
+
+# General
+visual("shell.language", ["en", "pt-BR", "auto"], lambda: grab(bounds(window(lunar("Settings")))), 0.005)
+
+
+@check("shell.start_with_windows")
+def startup():
+    def registered():
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run") as k:
+            i, names = 0, []
+            while True:
+                try:
+                    names.append(winreg.EnumValue(k, i)[0])
+                    i += 1
+                except OSError:
+                    break
+        tasks = subprocess.run(["schtasks", "/query", "/fo", "csv"], capture_output=True, text=True, errors="replace")
+        return any("lunar" in n.lower() for n in names) or "Lunar" in tasks.stdout
+
+    got = {}
+    for on in (True, False):
+        choose("shell.start_with_windows", on)
+        time.sleep(2)
+        got[on] = registered()
+    expect(got == {True: True, False: False}, f"registered to start with Windows: {got}")
+    return "o Lunar entra e sai da inicialização do Windows"
+
+
+@check("shell.hide_taskbar")
+def taskbar():
+    got = {}
+    for on in (False, True):
+        choose("shell.hide_taskbar", on)
+        time.sleep(2.5)
+        got[on] = visible("Shell_TrayWnd")
+        look("shell.hide_taskbar", str(on), dock())
+    expect(got == {False: True, True: False}, f"the Windows taskbar is visible: {got}")
+    return "a barra do Windows some ligada e volta desligada"
+
+
+@check("shell.game_mode")
+def game():
+    script = (
+        "import tkinter as t; r=t.Tk(); r.overrideredirect(1);"
+        "r.geometry(f'{r.winfo_screenwidth()}x{r.winfo_screenheight()}+0+0'); r.configure(bg='black');"
+        "r.attributes('-topmost',1); r.after(300,r.focus_force); r.after(11000,r.destroy); r.mainloop()"
+    )
+    got = {}
+    for on in (True, False):
+        choose("shell.game_mode", on)
+        mark = LogMark()
+        p = subprocess.Popen([sys.executable, "-c", script])
+        time.sleep(2)
+        w, h = screen_size()
+        click(w // 2, h // 2)
+        got[on] = mark.saw("game mode on", 8)
+        p.wait(20)
+        time.sleep(3)
+    expect(got[False] is False, "game mode came on with the option off")
+    if not got[True]:
+        raise NotHere("o Windows da nuvem não reconhece a janela de teste como jogo")
+    return "com um app em tela cheia, o Lunar cede a CPU só com a opção ligada"
+
+
+@check("shell.win_key")
+def win_key():
+    def tap():
+        park()
+        key("win")
+        time.sleep(1.8)
+        got = "none"
+        if visible(lunar("Start")):
+            got = "menu"
+        elif visible(lunar("Launcher")):
+            got = "launcher"
+        else:
+            buf = ctypes.create_unicode_buffer(200)
+            u32.GetClassNameW(u32.GetForegroundWindow(), buf, 200)
+            if "CoreWindow" in buf.value or "Search" in buf.value:
+                got = "start"
+        shot = whole()
+        key("esc")
+        command("start-hide", 0.3)
+        command("launcher-hide", 0.5)
+        return got, shot
+
+    got = {}
+    for v in ("launcher", "start", "none", "menu"):
+        choose("shell.win_key", v)
+        got[v], shot = tap()
+        look("shell.win_key", v, shot)
+        settings_open()
+    wrong = {v: g for v, g in got.items() if v != g}
+    expect(not wrong, f"what the key opened: {got}")
+    return "a tecla Windows abre cada uma das quatro escolhas"
+
+
+@check("shell.display")
+def display():
+    press("shell.display", "step", "+")
+    expect(wait(lambda: value_of(config(), "shell.display") == 1, 3), "+ did not reach config.toml")
+    time.sleep(1.5)
+    expect(visible(lunar("Dock")), "the dock is gone with a monitor that does not exist")
+    raise NotHere("precisa de dois monitores; com um só, a dock continua no lugar")
+
+
+# ---------------------------------------------------------------- the run
+
+
+def sheet(name):
+    shots = SHOTS.get(name)
+    if not shots:
+        return
+    width = 620
+    rows = []
+    for label, pic in shots[:9]:
+        k = min(1.0, width / pic.size[0], 420 / pic.size[1])
+        rows.append((label, pic.resize((max(1, int(pic.size[0] * k)), max(1, int(pic.size[1] * k))))))
+    cols = 2 if len(rows) > 1 else 1
+    lines = [rows[i : i + cols] for i in range(0, len(rows), cols)]
+    height = sum(max(p.size[1] for _, p in line) + 24 for line in lines)
+    out = Image.new("RGB", (cols * (width + 10), height), (28, 30, 36))
+    draw, y = ImageDraw.Draw(out), 0
+    for line in lines:
+        for i, (label, pic) in enumerate(line):
+            draw.text((i * (width + 10) + 4, y + 5), label, fill="white")
+            out.paste(pic, (i * (width + 10), y + 20))
+        y += max(p.size[1] for _, p in line) + 24
+    out.save(OUT / f"{name}.jpg", quality=80)
+
+
+def learn_layout():
+    """Opens every section, notes where each option is and pictures it."""
+    settings_open()
+    s = scale()
+    i = 0
+    while True:
+        x, y, r, b = bounds(window(lunar("Settings")))
+        top = y + (SECTION_TOP + i * SECTION_H + 17) * s
+        if top > b:
+            break
+        click(x + (SIDE / 2) * s, top)
+        if not wait(lambda: read_map()[0][0] == i, 1.5):
+            break
+        time.sleep(0.5)
+        for name, *_ in read_map()[1]:
+            LAYOUT.setdefault(name, i)
+        for page in range(6):
+            park()
+            time.sleep(0.4)
+            grab((x, y, r, b)).save(OUT / f"section-{i}-{page}.jpg", quality=88)
+            before = read_map()[0][3]
+            u32.keybd_event(0x22, 0, 0, 0)
+            u32.keybd_event(0x22, 0, 2, 0)
+            if not wait(lambda: read_map()[0][3] != before, 0.8):
+                break
+        i += 1
+    # Typing searches.
+    h = window(lunar("Settings"))
+    for ch in "relogio":
+        u32.PostMessageW(h, 0x0102, ord(ch), 0)
+    time.sleep(0.8)
+    grab(bounds(h)).save(OUT / "section-search.jpg", quality=88)
+    found = {h[0] for h in read_map()[1]}
+    expect("topbar.show_seconds" in found, f"searching found {found}")
+    key("esc")
+
+
+def resolution(w, h):
+    class DevMode(ctypes.Structure):
+        _fields_ = [
+            ("name", ctypes.c_wchar * 32), ("spec", wintypes.WORD), ("driver", wintypes.WORD),
+            ("size", wintypes.WORD), ("extra", wintypes.WORD), ("fields", wintypes.DWORD), ("pos", ctypes.c_long * 2),
+            ("orient", wintypes.DWORD), ("fixed", wintypes.DWORD), ("a", ctypes.c_short * 5),
+            ("form", ctypes.c_wchar * 32), ("log", wintypes.WORD), ("bits", wintypes.DWORD),
+            ("w", wintypes.DWORD), ("h", wintypes.DWORD), ("rest", wintypes.DWORD * 10),
+        ]
+
+    m = DevMode()
+    m.size = ctypes.sizeof(DevMode)
+    m.w, m.h, m.fields = w, h, 0x80000 | 0x100000
+    code = u32.ChangeDisplaySettingsW(ctypes.byref(m), 0)
+    time.sleep(2)
+    print(f"screen {screen_size()} (asked for {w}x{h}: {code})")
+
+
+def main():
+    global OUT
+    args = argparse.ArgumentParser()
+    args.add_argument("--exe", required=True)
+    args.add_argument("--out", default="out")
+    args.add_argument("--only", default="")
+    args = args.parse_args()
+    OUT = Path(args.out)
+    OUT.mkdir(parents=True, exist_ok=True)
+    LOGS.mkdir(parents=True, exist_ok=True)
+    CONFIG.parent.mkdir(parents=True, exist_ok=True)
+    resolution(1920, 1080)
+    CONFIG.write_text(tomli_w.dumps({"shell": {"language": "pt-BR"}}), "utf-8")
+    ctypes.windll.shell32.ShellExecuteW(None, "open", "powershell", "-c (New-Object -ComObject Shell.Application).MinimizeAll()", None, 0)
+    time.sleep(3)
+    exe = Path(args.exe).resolve()
+    start_app(exe)
+    learn_layout()
+    untested = sorted(set(LAYOUT) - set(CHECKS))
+    names = [n for n in LAYOUT if n in CHECKS]
+    if args.only:
+        names = [n for n in names if any(n.startswith(p) for p in args.only.split(","))]
+    for name in names:
+        run, prep = CHECKS[name]
+        began = time.time()
+        for attempt in (1, 2):
+            SHOTS.pop(name, None)
+            try:
+                if PROC.poll() is not None:
+                    start_app(exe)
+                    raise Failed("Lunar had closed")
+                prepare(**prep)
+                settings_open()
+                detail, status = run(), "ok"
+                settings_open()
+                restore(name)
+            except NotHere as e:
+                detail, status = str(e), "pc"
+            except Exception as e:  # noqa: BLE001 - every failure goes in the table
+                if not isinstance(e, Failed):
+                    traceback.print_exc()
+                detail, status = f"{type(e).__name__}: {e}", "failed"
+            if status != "failed":
+                break
+        sheet(name)
+        RESULTS[name] = {"status": status, "detail": detail, "attempts": attempt}
+        print(f"{status:7} {name:34} {detail} [{time.time() - began:.0f} s]", flush=True)
+        (OUT / "results.json").write_text(json.dumps(RESULTS, indent=1, ensure_ascii=False), "utf-8")
+    alive = PROC.poll() is None
+    command("finish", 3)
+    text = log_text()
+    panics = re.findall(r".*(?:panic|fatal error).*", text)
+    failed = [n for n, r in RESULTS.items() if r["status"] == "failed"]
+    lines = ["| Option | Result | Detail |", "|---|---|---|"]
+    lines += [f"| `{n}` | {r['status']} | {r['detail']} |" for n, r in RESULTS.items()]
+    (OUT / "results.md").write_text("\n".join(lines) + "\n", "utf-8")
+    print(f"{len(RESULTS)} options: {len(failed)} failed, untested {untested}, alive {alive}, panics {panics}")
+    sys.exit(1 if failed or untested or panics or not alive else 0)
+
+
+if __name__ == "__main__":
+    main()

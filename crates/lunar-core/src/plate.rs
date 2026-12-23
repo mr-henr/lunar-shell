@@ -197,9 +197,39 @@ pub fn circle(bgra: &[u8], w: u32, h: u32) -> (Vec<u8>, u32) {
     (out, side)
 }
 
+/// Rounds the corners of a premultiplied BGRA picture by `radius` pixels.
+pub fn round_corners(bgra: &mut [u8], w: u32, h: u32, radius: f32) {
+    let r = radius.min(w.min(h) as f32 / 2.0);
+    for y in 0..h {
+        for x in 0..w {
+            // Only pixels inside a corner's square are cut.
+            let dx = (r - (x as f32 + 0.5)).max(x as f32 + 0.5 - (w as f32 - r)).max(0.0);
+            let dy = (r - (y as f32 + 0.5)).max(y as f32 + 0.5 - (h as f32 - r)).max(0.0);
+            let cover = (r - dx.hypot(dy) + 0.5).clamp(0.0, 1.0);
+            if (dx > 0.0 && dy > 0.0) && cover < 1.0 {
+                let i = ((y * w + x) * 4) as usize;
+                for c in bgra.iter_mut().skip(i).take(4) {
+                    *c = (f32::from(*c) * cover).round() as u8;
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn corners_are_cut_and_the_rest_stays() {
+        let mut px = vec![200u8; 20 * 10 * 4];
+        round_corners(&mut px, 20, 10, 4.0);
+        let alpha = |x: usize, y: usize| px[(y * 20 + x) * 4 + 3];
+        for (x, y) in [(0, 0), (19, 0), (0, 9), (19, 9)] {
+            assert!(alpha(x, y) < 20);
+        }
+        assert_eq!((alpha(10, 0), alpha(0, 5), alpha(19, 5), alpha(6, 5)), (200, 200, 200, 200));
+    }
 
     /// A `size` tile of `plate` color with a white square logo of `logo`
     /// pixels in the middle.
