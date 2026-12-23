@@ -1406,6 +1406,12 @@ def central():
         look("widgets.central", str(on), pic)
         widths[on] = pic.size[0]
     expect(widths[True] > 1.7 * widths[False], f"the panel is not wide: {widths}")
+    def keep(label, file):
+        """A capture for the sheet, also saved in its own size."""
+        picture = look("widgets.central", label, whole() if label == "tela" else grab(bounds(window(name))))
+        picture.save(OUT / f"panel-{file}.jpg", quality=92)
+        return picture
+
     # Every tab, edit mode and the gallery, as a person opens them.
     key("win", "w")
     expect(wait(lambda: visible(name), 2.5), "the panel did not open again")
@@ -1415,23 +1421,24 @@ def central():
         key("ctrl", tab)
         park()
         time.sleep(1.2)
-        seen.append(look("widgets.central", f"aba {tab}", grab(bounds(window(name)))))
-    look("widgets.central", "tela", whole())
+        seen.append(keep(f"aba {tab}", tab))
+        if tab == "1":
+            keep("tela", "screen")
     expect(all(changed(a, b) > 0.01 for a, b in zip(seen, seen[1:])), "two tabs look the same")
     key("ctrl", "e")
     time.sleep(1)
-    look("widgets.central", "editar", grab(bounds(window(name))))
+    keep("editar", "edit")
     key("ctrl", "e")
     time.sleep(0.6)
     x, y, right, _ = bounds(window(name))
     s = scale()
     click(right - 120 * s, y + 36 * s)
     time.sleep(1)
-    gallery = look("widgets.central", "galeria", grab(bounds(window(name))))
+    gallery = keep("galeria", "gallery")
     for letter in "bateria":
         key(letter)
     time.sleep(1)
-    found = look("widgets.central", "busca", grab(bounds(window(name))))
+    found = keep("busca", "search")
     expect(changed(gallery, found) > 0.01, "the gallery's search changed nothing")
     command("widgets-hide", 0.6)
     settings_open()

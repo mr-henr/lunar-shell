@@ -50,11 +50,8 @@ impl Widgets {
     /// The layout until the user arranges one: the ready-made tabs, or on
     /// the narrow panel the widgets switched on in the settings.
     pub(super) fn starting_layout(&self) -> Layout {
-        if self.central() {
-            Layout::tabbed(&[])
-        } else {
-            layout_from(&self.cfg)
-        }
+        let ready = if self.central() { Layout::tabbed(&[]) } else { layout_from(&self.cfg) };
+        Layout { welcomed: self.data.layout.welcomed, ..ready }
     }
 
     /// Columns of the grid at the panel's current width.
