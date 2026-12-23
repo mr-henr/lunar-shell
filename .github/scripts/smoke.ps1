@@ -84,21 +84,22 @@ function Save-Screen([string]$name) {
     Write-Host "captured $name ($($b.Width)x$($b.Height))"
 }
 
-# Whether the moon in the island's card differs between two captures.
+# Whether the moon in the bar differs between two captures. The one in the
+# island also moves during its sweep, so it would not tell.
 function Test-Changed([string]$before, [string]$after) {
     $a = New-Object System.Drawing.Bitmap (Join-Path $shots "$before.jpg")
     $b = New-Object System.Drawing.Bitmap (Join-Path $shots "$after.jpg")
     $changed = 0
-    $left = [int]($a.Width / 2) - 125
-    foreach ($x in $left..($left + 60)) {
-        foreach ($y in 4..66) {
+    $left = $a.Width - 160
+    foreach ($x in $left..($left + 28)) {
+        foreach ($y in 2..29) {
             $p, $q = $a.GetPixel($x, $y), $b.GetPixel($x, $y)
-            if ([Math]::Abs($p.R - $q.R) + [Math]::Abs($p.G - $q.G) + [Math]::Abs($p.B - $q.B) -gt 120) { $changed++ }
+            if ([Math]::Abs($p.R - $q.R) + [Math]::Abs($p.G - $q.G) + [Math]::Abs($p.B - $q.B) -gt 90) { $changed++ }
         }
     }
     $a.Dispose(); $b.Dispose()
     Write-Host "$before -> $after`: $changed pixels of the moon changed"
-    $changed -ge 10
+    $changed -ge 4
 }
 
 function Invoke-Scenario([string]$name) {
