@@ -8,12 +8,13 @@ use crate::satellite::Satellite;
 use lunar_core::battery::{self, Battery, Picture};
 use lunar_core::config::{self, BarEdit, BarItem, TopBarConfig};
 use lunar_core::eject::Device;
-use lunar_core::i18n::Lang;
+use lunar_core::i18n::{tr, Lang, Text};
 use lunar_core::power_mode::{Mode, Pick};
 use lunar_core::settings;
 use lunar_core::tray::{self, Tray};
 use lunar_core::tray_drawer::{self, Place, Slide};
 use shell_win::appbar::{AppBar, Edge};
+use shell_win::audio::{DefaultDevice, Volume};
 use shell_win::notifications::Toast;
 use shell_win::power_mode;
 use shell_win::sysinfo::{self, CpuMeter};
@@ -25,7 +26,7 @@ use std::time::{Duration, Instant};
 use ui_kit::glass::{Glass, GlassStyle};
 use ui_kit::rounded::Rounded;
 use ui_kit::surface::{TextStyle, Weight};
-use ui_kit::{argb, Composition, Vector2, Vector3, WindowRoot};
+use ui_kit::{anim, argb, Composition, Vector2, Vector3, WindowRoot};
 use windows::core::{Interface, Result};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
@@ -118,7 +119,6 @@ const GLYPH_GLOBE: char = '\u{E774}';
 const GLYPH_WARNING: char = '\u{E7BA}';
 /// Wi-Fi signal, by bars (none and one bar share the faintest glyph).
 const GLYPH_SIGNAL: [char; 5] = ['\u{E872}', '\u{E872}', '\u{E873}', '\u{E874}', '\u{E701}'];
-const GLYPH_VOLUME: char = '\u{E767}';
 const GLYPH_BELL: char = '\u{EA8F}';
 const GLYPH_QUIET: char = '\u{E708}';
 const GLYPH_WIDGETS: char = '\u{F0E2}';
@@ -136,6 +136,11 @@ const WM_TOPBAR_DROP: u32 = WM_APP + 14;
 /// The removable devices were read, or a removal ended (see
 /// `shell_win::eject`).
 const WM_TOPBAR_DEVICES: u32 = WM_APP + 15;
+
+/// The volume changed (`wparam`: level in thousandths, `lparam`: 1 if muted).
+const WM_TOPBAR_VOLUME: u32 = WM_APP + 16;
+/// Another playback device is the default one now.
+const WM_TOPBAR_OUTPUT: u32 = WM_APP + 17;
 
 /// What the bar's own menu (a right click on its empty part) asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -326,10 +331,19 @@ pub struct TopBar {
     /// Screen span (bar pixels) of the clock with its group.
     clock_span: (f32, f32),
     tracking: bool,
-    /// Name of the tray icon under the mouse.
+    /// The light behind the item under the mouse.
+    hover_plate: Rounded,
+    /// Name of the item under the mouse.
     tip: crate::tip::Tip,
-    /// The tray icon the tip is for (an index into the tray icons).
-    tip_icon: Option<usize>,
+    /// The item under the mouse, which the tip is for.
+    hover: Option<Zone>,
+    /// The speaker's level, for its icon.
+    volume_watch: Option<Volume>,
+    output_watch: Option<DefaultDevice>,
+    level: f32,
+    muted: bool,
+    /// The network in use and its state, for the tip.
+    network_text: String,
     /// Files dropped on the bar, for the shelf.
     dropped: Vec<String>,
     /// Files being dragged over the bar (filled when the drag enters).
@@ -365,6 +379,9 @@ impl TopBar {
         let glass = Glass::new(c, &Self::style(&cfg), &c.CreateImplicitAnimationCollection()?)?;
         let children = win.root.Children()?;
         children.InsertAtTop(&glass.visual)?;
+        let hover_plate = Rounded::filled_ink(c, &win.root, 0)?;
+        hover_plate.visual.SetImplicitAnimations(&anim::implicit_scalar(c, anim::FAST_MS, &["Opacity"])?)?;
+        hover_plate.visual.SetOpacity(0.0)?;
         let clock_plate = Rounded::new(c, &win.root)?;
         clock_plate.visual.SetIsVisible(false)?;
         let sprite = || -> Result<SpriteVisual> {
@@ -476,7 +493,13 @@ impl TopBar {
             clock_span: (0.0, 0.0),
             tracking: false,
             tip: crate::tip::Tip::default(),
-            tip_icon: None,
+            hover_plate,
+            hover: None,
+            volume_watch: None,
+            output_watch: None,
+            level: 1.0,
+            muted: false,
+            network_text: String::new(),
             dropped: Vec::new(),
             dragging: Vec::new(),
             drop_hint,
@@ -496,6 +519,7 @@ impl TopBar {
             log::warn!("top bar: no file drops: {e}");
         }
         bar.sync_tray_host();
+        bar.sync_volume();
         bar.cpu.sample();
         bar.layout_window();
         bar.render();
@@ -673,7 +697,7 @@ impl TopBar {
                 right -= w + gap;
             }
         }
-        Ok(())
+        self.place_hover()
     }
 
     /// Draws `item`'s content and returns its width, or `None` when it has
@@ -699,14 +723,14 @@ impl TopBar {
                 let graph = GRAPH_SAMPLES as f32 * GRAPH_STEP * s;
                 let mut w = 0.0;
                 if self.cfg.show_cpu {
-                    let text = format!("CPU {}%", self.cpu_pct);
+                    let text = percent_text("CPU", self.cpu_pct);
                     w += graph + 5.0 * s + self.put_text(&self.stats, &text, TEXT_FONT, 12.0, Weight::Regular, 215)?.0;
                 }
                 if self.cfg.show_ram {
                     if w > 0.0 {
                         w += 14.0 * s;
                     }
-                    let text = format!("RAM {}%", sysinfo::memory_load());
+                    let text = percent_text("RAM", sysinfo::memory_load());
                     w += graph
                         + 5.0 * s
                         + self.put_text(&self.stats_ram, &text, TEXT_FONT, 12.0, Weight::Regular, 215)?.0;
@@ -716,10 +740,10 @@ impl TopBar {
             BarItem::Stats => {
                 let mut parts = Vec::new();
                 if self.cfg.show_cpu {
-                    parts.push(format!("CPU {}%", self.cpu_pct));
+                    parts.push(percent_text("CPU", self.cpu_pct));
                 }
                 if self.cfg.show_ram {
-                    parts.push(format!("RAM {}%", sysinfo::memory_load()));
+                    parts.push(percent_text("RAM", sysinfo::memory_load()));
                 }
                 if parts.is_empty() {
                     None
@@ -821,7 +845,7 @@ impl TopBar {
             BarItem::Quick => {
                 // Two sprites, so each icon is centered on its own.
                 let network = network_glyphs(&self.link);
-                let volume = GLYPH_VOLUME.to_string();
+                let volume = crate::control::volume_glyph(self.level, self.muted).to_string();
                 let (nw, _) = self.put_text(&self.quick, &network, ICON_FONT, ICON_SIZE, Weight::Regular, 230)?;
                 let (vw, _) = self.put_text(&self.volume, &volume, ICON_FONT, ICON_SIZE, Weight::Regular, 230)?;
                 Some(nw + QUICK_GAP * s + vw)
@@ -2032,7 +2056,7 @@ impl TopBar {
     /// the tray drawer open while the mouse is on it, and names the tray
     /// icon under the mouse.
     fn on_mouse_move(&mut self, x: f32) {
-        self.on_tray_hover(x);
+        self.on_hover(x);
         if !self.cfg.clock_with_hover || self.cfg.clock_with.is_empty() {
             return;
         }
@@ -2061,12 +2085,39 @@ impl TopBar {
         self.tracking = true;
     }
 
-    fn on_tray_hover(&mut self, x: f32) {
-        let zone = self.zones.iter().find(|(a, b, _)| x >= *a && x <= *b).map(|&(_, _, z)| z);
-        let icon = match zone {
-            Some(Zone::Tray(i)) => Some(i),
-            _ => None,
+    /// Puts the light behind the item under the mouse, or takes it away.
+    fn place_hover(&self) -> Result<()> {
+        let s = self.scale;
+        // The panel the clock opens lights it already.
+        let zone = self.hover.filter(|z| !(self.panel_open && *z == Zone::Clock));
+        let Some(&(a, b, _)) = self.zones.iter().find(|(_, _, z)| Some(*z) == zone) else {
+            return self.hover_plate.visual.SetOpacity(0.0);
         };
+        // The outermost items answer up to the screen's edge, but the light
+        // keeps to the item.
+        let inset = 5.0 * s;
+        let (a, b) = (if a <= 0.0 { inset } else { a }, if b >= self.width { self.width - inset } else { b });
+        let y = 3.0 * s;
+        let h = self.height - 2.0 * y;
+        self.hover_plate.set_fill(&self.comp.compositor, crate::theme::hover(26))?;
+        self.hover_plate.set_rect(a.round(), y, (b - a).round(), h, h / 2.0)?;
+        self.hover_plate.visual.SetOpacity(1.0)
+    }
+
+    fn set_hover(&mut self, zone: Option<Zone>) {
+        if zone != self.hover {
+            self.hover = zone;
+            if let Err(e) = self.place_hover() {
+                log::warn!("top bar: {e}");
+            }
+        }
+    }
+
+    fn on_hover(&mut self, x: f32) {
+        let zone = self.zones.iter().find(|(a, b, _)| x >= *a && x <= *b).map(|&(_, _, z)| z);
+        if zone.is_some() {
+            self.track_leave();
+        }
         if matches!(zone, Some(Zone::Tray(_) | Zone::TrayArrow)) || self.in_drawer(x) {
             self.track_leave();
             if self.drawer.is_open() {
@@ -2076,13 +2127,13 @@ impl TopBar {
                 }
             }
         }
-        if icon == self.tip_icon {
+        if zone == self.hover {
             return;
         }
         self.tip.hide();
-        self.tip_icon = icon;
+        self.set_hover(zone);
         unsafe {
-            if icon.is_some() {
+            if zone.is_some() {
                 SetTimer(Some(self.hwnd), TIMER_TIP, TIP_DELAY_MS, None);
             } else {
                 let _ = KillTimer(Some(self.hwnd), TIMER_TIP);
@@ -2107,7 +2158,6 @@ impl TopBar {
     }
 
     fn hide_tip(&mut self) {
-        self.tip_icon = None;
         self.tip.hide();
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_TIP);
@@ -2119,16 +2169,9 @@ impl TopBar {
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_TIP);
         }
-        let Some(i) = self.tip_icon else { return };
-        let Some(&(a, b, _)) = self.zones.iter().find(|(_, _, z)| *z == Zone::Tray(i)) else { return };
-        let Some(icon) = self.tray.icons.get(i) else { return };
-        let text: String = icon.tip.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n");
-        let text = if text.is_empty() {
-            let exe = self.tray_exes.get(&icon.hwnd).cloned().unwrap_or_default();
-            exe.rsplit(['\\', '/']).next().unwrap_or("").trim_end_matches(".exe").to_string()
-        } else {
-            text
-        };
+        let Some(zone) = self.hover else { return };
+        let Some(&(a, b, _)) = self.zones.iter().find(|(_, _, z)| *z == zone) else { return };
+        let text = self.name_of(zone);
         if text.is_empty() {
             return;
         }
@@ -2139,6 +2182,113 @@ impl TopBar {
         let x = r.left + ((a + b) / 2.0).round() as i32;
         let work = shell_win::monitors::chosen().rect;
         self.tip.show(&self.comp, &text, x, r.bottom, work);
+    }
+
+    /// What the tip says about an item: its name, or its state in words
+    /// when the bar shows only an icon.
+    fn name_of(&self, zone: Zone) -> String {
+        let pt = self.lang == Lang::PtBr;
+        let w = |en: &str, p: &str| if pt { p } else { en }.to_string();
+        match zone {
+            Zone::Tray(i) => self.tray_name(i),
+            Zone::TrayArrow if self.drawer.is_open() => w("Hide icons", "Ocultar ícones"),
+            Zone::TrayArrow => w("Show more icons", "Mostrar mais ícones"),
+            Zone::Widgets => "Widgets".to_string(),
+            Zone::Pomodoro => w("Focus timer", "Tempo de foco"),
+            Zone::Stats => w("Processor and memory in use", "Uso do processador e da memória"),
+            Zone::Disk => w("Disk space in use", "Espaço usado no disco"),
+            Zone::Brightness => w("Screen brightness", "Brilho da tela"),
+            Zone::Battery => match self.battery {
+                Some(b) => {
+                    let (state, detail) = b.lines(self.lang);
+                    format!("{state}\n{detail}")
+                }
+                None => String::new(),
+            },
+            Zone::Clock => {
+                let picture = if pt { "dddd, d 'de' MMMM 'de' yyyy" } else { "dddd, MMMM d, yyyy" };
+                crate::window::local_date(picture, self.lang)
+            }
+            Zone::QuickSettings => {
+                let level = if self.muted {
+                    w("Sound off", "Sem som")
+                } else {
+                    format!("Volume: {}%", (self.level * 100.0).round() as u32)
+                };
+                format!("{}\n{level}", self.network_text)
+            }
+            Zone::Notifications => {
+                let count = match (self.unread, pt) {
+                    (0, true) => "Nenhuma notificação".to_string(),
+                    (0, false) => "No notifications".to_string(),
+                    (1, true) => "1 notificação".to_string(),
+                    (1, false) => "1 notification".to_string(),
+                    (n, true) => format!("{n} notificações"),
+                    (n, false) => format!("{n} notifications"),
+                };
+                if self.quiet {
+                    format!("{}\n{count}", tr(self.lang, Text::DoNotDisturb))
+                } else {
+                    count
+                }
+            }
+            Zone::Weather => w("Weather", "Clima"),
+            Zone::Clocks => w("World clocks", "Relógios do mundo"),
+            Zone::Agenda => w("Next event", "Próximo evento"),
+            Zone::Clipboard => w("Clipboard", "Área de transferência"),
+            Zone::Focused => w("App in front", "App em uso"),
+            Zone::Eject => w("Safely remove a device", "Remover um dispositivo com segurança"),
+        }
+    }
+
+    /// A tray icon's own words, or its program's name.
+    fn tray_name(&self, i: usize) -> String {
+        let Some(icon) = self.tray.icons.get(i) else { return String::new() };
+        let text: String = icon.tip.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n");
+        if text.is_empty() {
+            let exe = self.tray_exes.get(&icon.hwnd).cloned().unwrap_or_default();
+            exe.rsplit(['\\', '/']).next().unwrap_or("").trim_end_matches(".exe").to_string()
+        } else {
+            text
+        }
+    }
+
+    /// Follows the speaker's volume while the bar shows its icon. Windows
+    /// calls on a change; nothing runs in between.
+    fn sync_volume(&mut self) {
+        if !self.has(BarItem::Quick) {
+            self.volume_watch = None;
+            self.output_watch = None;
+            return;
+        }
+        if self.output_watch.is_none() {
+            self.output_watch = DefaultDevice::watch(self.hwnd, WM_TOPBAR_OUTPUT)
+                .map_err(|e| log::warn!("top bar: changes of the playback device unavailable: {e}"))
+                .ok();
+        }
+        if self.volume_watch.is_none() {
+            match Volume::open() {
+                Ok(mut v) => {
+                    v.watch(self.hwnd, WM_TOPBAR_VOLUME);
+                    (self.level, self.muted) = (v.level(), v.muted());
+                    self.volume_watch = Some(v);
+                }
+                Err(e) => log::info!("top bar: no playback device to follow: {e}"),
+            }
+        }
+    }
+
+    fn on_volume(&mut self, level: f32, muted: bool) {
+        let icon = |level: f32, muted: bool| crate::control::volume_glyph(level, muted);
+        let redraw = icon(level, muted) != icon(self.level, self.muted);
+        (self.level, self.muted) = (level, muted);
+        if redraw && !self.hidden {
+            self.render();
+        }
+    }
+
+    pub fn set_network_text(&mut self, text: String) {
+        self.network_text = text;
     }
 
     fn set_clock_hover(&mut self, over: bool) {
@@ -2366,6 +2516,7 @@ impl TopBar {
             Err(e) => log::error!("top bar glass: {e}"),
         }
         self.sync_tray_host();
+        self.sync_volume();
         self.layout_window();
         self.render();
         self.schedule_clock();
@@ -2491,6 +2642,15 @@ impl TopBar {
                 self.tracking = false;
                 self.set_clock_hover(false);
                 self.hide_tip();
+                self.set_hover(None);
+            }
+            WM_TOPBAR_VOLUME => self.on_volume(wparam.0 as f32 / 1000.0, lparam.0 != 0),
+            WM_TOPBAR_OUTPUT => {
+                self.volume_watch = None;
+                self.sync_volume();
+                if !self.hidden {
+                    self.render();
+                }
             }
             WM_TIMER if wparam.0 == TIMER_TIP => self.show_tip(),
             WM_TIMER if wparam.0 == TIMER_DEVICES => {
@@ -2571,6 +2731,12 @@ fn network_glyphs(link: &shell_win::controls::Link) -> String {
         Reach::Internet => base.to_string(),
         _ => format!("{base}{GLYPH_WARNING}"),
     }
+}
+
+/// "CPU 7%" with room for the second digit, so the items beside it stay put
+/// as the figure changes. Every digit, and the figure space, is as wide.
+fn percent_text(name: &str, value: u32) -> String {
+    format!("{name} {value:\u{2007}>2}%")
 }
 
 /// Keeps the last [`GRAPH_SAMPLES`] percentages.

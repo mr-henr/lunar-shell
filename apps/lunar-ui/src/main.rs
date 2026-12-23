@@ -30,6 +30,8 @@ mod launcher;
 #[cfg(windows)]
 mod menu;
 #[cfg(windows)]
+mod motion;
+#[cfg(windows)]
 mod notices;
 #[cfg(windows)]
 mod pairing;

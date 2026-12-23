@@ -32,15 +32,15 @@ use ui_kit::{argb, Color, Composition, Vector2, Vector3, WindowRoot};
 use windows::core::{h, Result, PCWSTR};
 use windows::Foundation::TimeSpan;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
+use windows::Win32::Graphics::Gdi::SetWindowRgn;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN};
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, GetForegroundWindow, KillTimer, PostMessageW,
     SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TrackPopupMenu, HMENU, HWND_TOPMOST, MF_GRAYED, MF_POPUP,
-    MF_SEPARATOR, MF_STRING, SWP_NOACTIVATE, SW_HIDE, SW_SHOW, TPM_BOTTOMALIGN, TPM_LEFTBUTTON, TPM_RETURNCMD,
-    WM_ACTIVATE, WM_ACTIVATEAPP, WM_APP, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_RBUTTONUP, WM_TIMER,
+    MF_SEPARATOR, MF_STRING, SWP_NOACTIVATE, SW_SHOW, TPM_BOTTOMALIGN, TPM_LEFTBUTTON, TPM_RETURNCMD, WM_ACTIVATE,
+    WM_ACTIVATEAPP, WM_APP, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_RBUTTONUP, WM_TIMER,
 };
 use windows::UI::Composition::{CompositionSurfaceBrush, ContainerVisual, SpriteVisual};
 
@@ -55,7 +55,7 @@ const TIMER_CLOCK: usize = 81;
 /// Puts the rounded window shape back once the slide-in is over.
 const TIMER_SETTLE: usize = 82;
 /// How long the slide-in runs, in ms.
-const SLIDE_MS: u32 = 260;
+const SLIDE_MS: u32 = ui_kit::anim::MORPH_MS;
 const FOCUS_POLL_MS: u32 = 150;
 const FOCUS_GRACE: Duration = Duration::from_millis(1000);
 /// A toggle this soon after closing is the click that closed it.
@@ -617,15 +617,11 @@ impl StartMenu {
     /// to the windows below), or to nothing while the panel slides in.
     fn shape(&self) {
         let (bx, by) = (self.base.0 as i32, self.base.1 as i32);
-        let r = (RADIUS * self.scale * 2.0) as i32;
-        unsafe {
-            if self.sliding {
-                SetWindowRgn(self.hwnd, None, true);
-            } else {
-                let rgn =
-                    CreateRoundRectRgn(bx, by, bx + self.width as i32 + 1, by + self.height.ceil() as i32 + 1, r, r);
-                SetWindowRgn(self.hwnd, Some(rgn), true);
-            }
+        if self.sliding {
+            unsafe { SetWindowRgn(self.hwnd, None, true) };
+        } else {
+            let size = (self.width as i32, self.height.ceil() as i32);
+            crate::motion::shape(self.hwnd, (bx, by), size, RADIUS * self.scale);
         }
     }
 
@@ -633,6 +629,7 @@ impl StartMenu {
     /// side dock, like a dash), growing from the Windows button and
     /// fading in. Off when Windows' animations are off.
     fn animate_in(&mut self) {
+        crate::motion::cancel_close(self.hwnd);
         self.sliding = crate::theme::animations();
         self.shape();
         if self.sliding {
@@ -692,8 +689,14 @@ impl StartMenu {
             let _ = KillTimer(Some(self.hwnd), TIMER_FOCUS);
             let _ = KillTimer(Some(self.hwnd), TIMER_CLOCK);
             let _ = KillTimer(Some(self.hwnd), TIMER_SETTLE);
-            let _ = ShowWindow(self.hwnd, SW_HIDE);
         }
+        if crate::motion::close(self.hwnd, &self.win.root) {
+            self.release();
+        }
+    }
+
+    /// Lets go of what only an open menu needs.
+    fn release(&mut self) {
         // A closed menu keeps only the collections' icons.
         if let Err(e) = self.pool.clear() {
             log::warn!("start menu: {e}");
@@ -2591,6 +2594,11 @@ impl StartMenu {
                 return None;
             }
             WM_TIMER if wparam.0 == TIMER_FOCUS => self.check_focus(),
+            WM_TIMER if wparam.0 == crate::motion::TIMER_CLOSED => {
+                if crate::motion::finish(self.hwnd) {
+                    self.release();
+                }
+            }
             WM_TIMER if wparam.0 == TIMER_SETTLE => {
                 unsafe {
                     let _ = KillTimer(Some(self.hwnd), TIMER_SETTLE);

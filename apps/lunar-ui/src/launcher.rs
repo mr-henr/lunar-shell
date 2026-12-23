@@ -30,9 +30,7 @@ use ui_kit::{anim, argb, Color, Composition, Vector2, Vector3, WindowRoot};
 use windows::core::{h, Result};
 use windows::Foundation::TimeSpan;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows::Win32::Graphics::Gdi::{
-    CreateRoundRectRgn, GetMonitorInfoW, MonitorFromPoint, SetWindowRgn, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
-};
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTOPRIMARY};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_NEXT, VK_PRIOR, VK_RETURN, VK_SHIFT,
@@ -40,8 +38,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetForegroundWindow, IsWindowVisible, KillTimer, PostMessageW, SetTimer, SetWindowPos, ShowWindow,
-    HWND_TOPMOST, SWP_NOACTIVATE, SW_HIDE, SW_SHOW, WM_ACTIVATE, WM_ACTIVATEAPP, WM_APP, WM_CHAR, WM_KEYDOWN,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WM_TIMER,
+    HWND_TOPMOST, SWP_NOACTIVATE, SW_SHOW, WM_ACTIVATE, WM_ACTIVATEAPP, WM_APP, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WM_TIMER,
 };
 use windows::UI::Composition::{
     AnimationIterationBehavior, CompositionRoundedRectangleGeometry, CompositionSurfaceBrush, Compositor,
@@ -317,7 +315,7 @@ impl Launcher {
         };
 
         let highlight = Rounded::filled_ink(c, &content, 34)?;
-        highlight.visual.SetImplicitAnimations(&anim::implicit(c, 90, &["Offset"], &[])?)?;
+        highlight.visual.SetImplicitAnimations(&anim::implicit(c, anim::FAST_MS, &["Offset"], &[])?)?;
 
         let search_icon = sprite()?;
         let query = sprite()?;
@@ -423,6 +421,7 @@ impl Launcher {
         self.visible = true;
         self.shown_at = Instant::now();
         self.had_focus = false;
+        crate::motion::open(self.hwnd, &self.win.root);
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_SHOW);
         }
@@ -440,10 +439,11 @@ impl Launcher {
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_FOCUS);
             let _ = KillTimer(Some(self.hwnd), TIMER_SEARCH);
-            let _ = ShowWindow(self.hwnd, SW_HIDE);
             SetTimer(Some(self.hwnd), TIMER_IDLE, IDLE_RELEASE_MS, None);
         }
-        self.release();
+        if crate::motion::close(self.hwnd, &self.win.root) {
+            self.release();
+        }
     }
 
     /// Closed for a while: gives back the memory of the file index, the
@@ -1045,11 +1045,7 @@ impl Launcher {
         let height = if rows == 0 { sep_y + pad } else { self.rows_top + rows as f32 * row_h + pad };
         self.v.glass.set_bounds(0.0, 0.0, w, height)?;
         self.v.glass.set_corner_radius(self.cfg.corner_radius * s)?;
-        let r = (self.cfg.corner_radius * s * 2.0) as i32;
-        unsafe {
-            let rgn = CreateRoundRectRgn(0, 0, w as i32 + 1, height.ceil() as i32 + 1, r, r);
-            SetWindowRgn(self.hwnd, Some(rgn), true);
-        }
+        crate::motion::shape(self.hwnd, (0, 0), (w as i32, height.ceil() as i32), self.cfg.corner_radius * s);
         Ok(())
     }
 
@@ -1677,6 +1673,11 @@ impl Launcher {
                 return None;
             }
             WM_TIMER if wparam.0 == TIMER_FOCUS => self.check_focus(),
+            WM_TIMER if wparam.0 == crate::motion::TIMER_CLOSED => {
+                if crate::motion::finish(self.hwnd) {
+                    self.release();
+                }
+            }
             WM_TIMER if wparam.0 == TIMER_SEARCH => self.flush_search(),
             WM_TIMER if wparam.0 == TIMER_IDLE => self.release_idle(),
             WM_MOUSEMOVE => self.on_mouse_move(point(lparam)),

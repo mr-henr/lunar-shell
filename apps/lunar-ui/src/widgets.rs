@@ -33,14 +33,13 @@ use ui_kit::surface::{TextStyle, Weight};
 use ui_kit::{argb, Color, Composition, Vector2, Vector3, WindowRoot};
 use windows::core::Result;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, KillTimer, PostMessageW, SetTimer, SetWindowPos, ShowWindow, HWND_BOTTOM, HWND_NOTOPMOST,
-    HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE,
-    WM_ACTIVATEAPP, WM_APP, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVING,
-    WM_RBUTTONUP, WM_TIMER,
+    HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOW, SW_SHOWNOACTIVATE, WM_ACTIVATEAPP,
+    WM_APP, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVING, WM_RBUTTONUP,
+    WM_TIMER,
 };
 use windows::UI::Composition::{CompositionSurfaceBrush, ContainerVisual, SpriteVisual};
 
@@ -558,6 +557,7 @@ impl Widgets {
                 let _ = KillTimer(Some(self.hwnd), TIMER_FOCUS);
                 let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
             }
+            crate::motion::open(self.hwnd, &self._win.root);
         } else if self.visible && !self.desktop_front && self.cfg.on_desktop != self.was_on_desktop {
             self.hide_now();
         }
@@ -768,6 +768,7 @@ impl Widgets {
         }
         self.shown_at = Instant::now();
         self.had_focus = false;
+        crate::motion::open(self.hwnd, &self._win.root);
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_SHOW);
         }
@@ -815,8 +816,8 @@ impl Widgets {
         self.field = Field::None;
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_FOCUS);
-            let _ = ShowWindow(self.hwnd, SW_HIDE);
         }
+        let _ = crate::motion::close(self.hwnd, &self._win.root);
         self.system_timer();
         self.media_timer();
     }
@@ -886,10 +887,8 @@ impl Widgets {
             (true, false) => (Some(HWND_BOTTOM), SWP_NOACTIVATE),
             (true, true) => (Some(HWND_NOTOPMOST), SWP_NOACTIVATE | SWP_NOZORDER),
         };
+        crate::motion::shape(self.hwnd, (0, 0), (w, h), self.radius() * s);
         unsafe {
-            let r = (2.0 * self.radius() * s) as i32;
-            let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, r, r);
-            SetWindowRgn(self.hwnd, Some(rgn), true);
             if desktop && !self.desktop_front {
                 // Leave the topmost band first; HWND_BOTTOM alone keeps it.
                 let _ =
@@ -3763,6 +3762,9 @@ impl Widgets {
                 self.on_click(x, y, true);
             }
             WM_TIMER if wparam.0 == TIMER_FOCUS => self.check_focus(),
+            WM_TIMER if wparam.0 == crate::motion::TIMER_CLOSED => {
+                crate::motion::finish(self.hwnd);
+            }
             WM_TIMER if wparam.0 == TIMER_REMIND => self.check_reminders(),
             WM_TIMER if wparam.0 == TIMER_SYSTEM => self.sample_system(),
             WM_TIMER if wparam.0 == TIMER_MEDIA => self.render(),

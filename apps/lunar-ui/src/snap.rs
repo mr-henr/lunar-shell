@@ -95,7 +95,7 @@ impl Snap {
         let win = comp.attach(hwnd)?;
         let c = &comp.compositor;
         let style = GlassStyle { corner_radius: RADIUS, tint: argb(110, 40, 44, 54), edge_light: 0.4 };
-        let glass = Glass::new(c, &style, &anim::implicit(c, 140, &["Offset"], &["Size"])?)?;
+        let glass = Glass::new(c, &style, &anim::implicit(c, anim::OPEN_MS, &["Offset"], &["Size"])?)?;
         win.root.Children()?.InsertAtTop(&glass.visual)?;
         let mut snap =
             Self { hwnd, _win: win, glass, on: false, drag: None, snapped: HashMap::new(), settling: None, fill: None };

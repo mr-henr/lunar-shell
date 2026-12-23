@@ -20,7 +20,6 @@ use ui_kit::surface::Weight;
 use ui_kit::{anim, argb, Composition, Vector2, Vector3, WindowRoot};
 use windows::core::{Result, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME,
@@ -28,7 +27,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, GetWindowRect, IsIconic, KillTimer, SetTimer,
-    SetWindowPos, ShowWindow, TrackPopupMenu, HTCAPTION, HWND_NOTOPMOST, MF_GRAYED, MF_STRING, SWP_NOACTIVATE, SW_HIDE,
+    SetWindowPos, ShowWindow, TrackPopupMenu, HTCAPTION, HWND_NOTOPMOST, MF_GRAYED, MF_STRING, SWP_NOACTIVATE,
     SW_RESTORE, SW_SHOW, TPM_LEFTALIGN, TPM_RETURNCMD, WM_CAPTURECHANGED, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN,
     WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_TIMER,
 };
@@ -272,9 +271,8 @@ impl SettingsWindow {
         // An ordinary window, under the dock when the screen is small, so
         // Show desktop (Win + D) minimizes it like any other.
         let z = HWND_NOTOPMOST;
+        crate::motion::shape(self.hwnd, (0, 0), (w, h), 16.0 * self.scale);
         unsafe {
-            let r = (32.0 * self.scale) as i32;
-            SetWindowRgn(self.hwnd, Some(CreateRoundRectRgn(0, 0, w + 1, h + 1, r, r)), true);
             let _ = SetWindowPos(self.hwnd, Some(z), x, y, w, h, SWP_NOACTIVATE);
         }
         self.placed = RECT { left: x, top: y, right: x + w, bottom: y + h };
@@ -284,6 +282,7 @@ impl SettingsWindow {
         self.render();
         self.point_at(None);
         let opening = !self.visible;
+        crate::motion::cancel_close(self.hwnd);
         self.visible = true;
         if opening {
             // Shown cloaked until the first frame is drawn, so it never
@@ -318,9 +317,13 @@ impl SettingsWindow {
         }
         self.visible = false;
         self.drag = None;
-        unsafe {
-            let _ = ShowWindow(self.hwnd, SW_HIDE);
+        if crate::motion::close(self.hwnd, &self._win.root) {
+            self.release();
         }
+    }
+
+    /// Lets go of what only an open window needs.
+    fn release(&mut self) {
         self.chrome.release();
         self.body.release();
         self.pictures = HashMap::new();
@@ -343,7 +346,7 @@ impl SettingsWindow {
     /// Moves the page to `scroll`; `smooth` for the wheel and the keys.
     fn scroll_to(&mut self, scroll: f32, smooth: bool) {
         self.scroll = scroll.clamp(0.0, (self.page_h - self.view_h()).max(0.0)).round();
-        let moves = anim::implicit(&self.comp.compositor, if smooth { 160 } else { 0 }, &["Offset"], &[]);
+        let moves = anim::implicit(&self.comp.compositor, if smooth { anim::OPEN_MS } else { 0 }, &["Offset"], &[]);
         if let Ok(moves) = moves {
             let _ = self.page.SetImplicitAnimations(&moves);
         }
@@ -1461,7 +1464,13 @@ impl SettingsWindow {
                 unsafe {
                     let _ = KillTimer(Some(self.hwnd), TIMER_REVEAL);
                 }
+                crate::motion::open(self.hwnd, &self._win.root);
                 windows_list::set_cloaked(self.hwnd, false);
+            }
+            WM_TIMER if wparam.0 == crate::motion::TIMER_CLOSED => {
+                if crate::motion::finish(self.hwnd) {
+                    self.release();
+                }
             }
             WM_TIMER if wparam.0 == TIMER_SAVED => {
                 unsafe {

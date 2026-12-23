@@ -66,6 +66,15 @@ pub struct DockLayout {
     pub plate_length: f32,
 }
 
+/// Corner radius of the window region around glass with corners of `radius`:
+/// smaller, so that the region's stair-stepped corner stays at least a pixel
+/// outside the glass's smooth one.
+pub fn region_radius(radius: f32) -> f32 {
+    // Between two arcs of the same corner the gap is widest on the diagonal:
+    // (R - r) * (sqrt(2) - 1).
+    (radius - 1.5 / (std::f32::consts::SQRT_2 - 1.0)).max(0.0)
+}
+
 /// Share of an icon's slot that takes files for the app itself.
 const CORE: f32 = 0.6;
 
@@ -268,6 +277,15 @@ pub fn drag_outcome(pinned: usize, from: usize, to: usize, pulled_out: bool) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_region_leaves_room_for_the_smooth_corner() {
+        for radius in [8.0, 14.0, 18.0, 27.0] {
+            let gap = (radius - region_radius(radius)) * (std::f32::consts::SQRT_2 - 1.0);
+            assert!((1.0..2.0).contains(&gap), "{radius}: {gap}");
+        }
+        assert_eq!(region_radius(0.0), 0.0);
+    }
 
     fn metrics() -> DockMetrics {
         DockMetrics { icon: 48.0, spacing: 6.0, padding: 8.0, max_scale: 1.6, range: 2.5 }

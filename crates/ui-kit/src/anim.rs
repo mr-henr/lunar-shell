@@ -13,6 +13,15 @@ use windows::UI::Composition::{CompositionEasingFunction, Compositor, ImplicitAn
 use windows_core::Weak;
 use windows_numerics::Vector2;
 
+/// An immediate answer to the pointer: highlights, presses.
+pub const FAST_MS: u32 = 100;
+/// Something comes in: a panel, a menu, a name.
+pub const OPEN_MS: u32 = 180;
+/// The same thing leaves.
+pub const CLOSE_MS: u32 = 120;
+/// Something changes shape: the island, the Start menu.
+pub const MORPH_MS: u32 = 280;
+
 /// What a collection animates.
 #[derive(Clone)]
 struct Spec {
@@ -34,7 +43,8 @@ pub fn ease(c: &Compositor) -> Result<CompositionEasingFunction> {
     )
 }
 
-fn duration(ms: u32) -> TimeSpan {
+/// `ms` as the compositor counts time.
+pub fn duration(ms: u32) -> TimeSpan {
     TimeSpan { duration: ms as i64 * 10_000 }
 }
 

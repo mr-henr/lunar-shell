@@ -115,6 +115,12 @@ fn sync_startup(cfg: &mut Config, before: Option<bool>) {
     cfg.shell.start_with_windows = shell_win::startup::enabled();
 }
 
+/// The mouse or the keyboard.
+fn is_input(msg: u32) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{WM_KEYFIRST, WM_KEYLAST, WM_MOUSEFIRST, WM_MOUSELAST};
+    (WM_MOUSEFIRST..=WM_MOUSELAST).contains(&msg) || (WM_KEYFIRST..=WM_KEYLAST).contains(&msg)
+}
+
 fn mtime(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
@@ -315,6 +321,10 @@ struct App {
 
 impl App {
     fn dispatch(&mut self, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
+        // A panel on its way out still shows, but no longer answers.
+        if is_input(msg) && crate::motion::closing(hwnd) {
+            return Some(LRESULT(0));
+        }
         let display = matches!(msg, WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SETTINGCHANGE);
         // The dock and the bar never take focus, so clicking them does not
         // deactivate the launcher: close it explicitly.
@@ -698,6 +708,7 @@ impl App {
                 island.show_power_mode(name);
             }
             bar.set_link(self.controls.link());
+            bar.set_network_text(self.controls.network_text());
             bar.set_notifications(unread, self.do_not_disturb);
             if open_widgets {
                 self.toggle_widgets();

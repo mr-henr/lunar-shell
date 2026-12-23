@@ -328,6 +328,18 @@ pub fn force_foreground(hwnd: HWND) {
     }
 }
 
+/// Hands the keyboard from `from` to the window behind it, as Windows does
+/// when a window is hidden. Nothing happens when another window has it.
+pub fn give_focus_back(from: HWND) {
+    if unsafe { GetForegroundWindow() } != from {
+        return;
+    }
+    let next = enumerate_all().into_iter().find(|w| w.handle() != from && !w.minimized).map(|w| w.handle());
+    unsafe {
+        let _ = SetForegroundWindow(next.unwrap_or_else(|| windows::Win32::UI::WindowsAndMessaging::GetShellWindow()));
+    }
+}
+
 /// Hides a shown window from the screen without hiding it from Windows
 /// (DWM cloaking), or shows it again. A window cloaked while it draws its
 /// first frame never flashes an empty (black) frame.

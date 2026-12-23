@@ -22,11 +22,10 @@ use ui_kit::surface::{TextStyle, Weight};
 use ui_kit::{anim, argb, Composition, Vector2, Vector3, WindowRoot};
 use windows::core::Result;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, KillTimer, SetTimer, SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SW_HIDE, SW_SHOW,
+    GetForegroundWindow, KillTimer, SetTimer, SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SW_SHOW,
     WM_ACTIVATEAPP, WM_APP, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
     WM_RBUTTONUP, WM_TIMER,
 };
@@ -59,6 +58,16 @@ const GLYPH_AIRPLANE: char = '\u{E709}';
 const GLYPH_QUIET: char = '\u{E708}';
 const GLYPH_COPY: char = '\u{E8C8}';
 const GLYPH_BLUETOOTH: char = '\u{E702}';
+/// The speaker for a level: crossed out at zero or muted, with more waves
+/// as it gets louder.
+pub fn volume_glyph(level: f32, muted: bool) -> char {
+    if muted || level <= 0.0 {
+        GLYPH_MUTE
+    } else {
+        GLYPH_VOLUME[((level * 3.0).ceil() as usize).min(3)]
+    }
+}
+
 const GLYPH_MUTE: char = '\u{E74F}';
 const GLYPH_VOLUME: [char; 4] = ['\u{E992}', '\u{E993}', '\u{E994}', '\u{E995}'];
 const GLYPH_SETTINGS: char = '\u{E713}';
@@ -248,7 +257,7 @@ impl ControlCenter {
         };
         let tile = || -> Result<Tile> {
             let bg = Rounded::filled_ink(c, &layer, 22)?;
-            bg.visual.SetImplicitAnimations(&anim::implicit_scalar(c, 150, &["Opacity"])?)?;
+            bg.visual.SetImplicitAnimations(&anim::implicit_scalar(c, anim::FAST_MS, &["Opacity"])?)?;
             Ok(Tile { bg, icon: sprite()?, label: sprite()?, sub: sprite()?, more: sprite()? })
         };
         let slider = || -> Result<Slider> {
@@ -340,6 +349,12 @@ impl ControlCenter {
     /// Screen brightness as last read or set; `None` when no screen can
     /// be controlled (or it was not read yet).
     /// The connections, as last read (kept current while hidden too).
+    /// The network in use and its state, such as "Casa · Internet".
+    pub fn network_text(&self) -> String {
+        let (_, name, state) = self.network_tile();
+        format!("{name} · {state}")
+    }
+
     pub fn link(&self) -> &shell_win::controls::Link {
         &self.state.link
     }
@@ -384,6 +399,7 @@ impl ControlCenter {
         self.visible = true;
         self.shown_at = Instant::now();
         self.had_focus = false;
+        crate::motion::open(self.hwnd, &self._win.root);
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_SHOW);
         }
@@ -403,8 +419,8 @@ impl ControlCenter {
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_FOCUS);
             let _ = KillTimer(Some(self.hwnd), TIMER_ECLIPSE);
-            let _ = ShowWindow(self.hwnd, SW_HIDE);
         }
+        let _ = crate::motion::close(self.hwnd, &self._win.root);
     }
 
     fn check_focus(&mut self) {
@@ -528,11 +544,7 @@ impl ControlCenter {
         self.glass.set_bounds(0.0, 0.0, w, h)?;
         // Glass and window shape share the radius at this display's scale.
         self.glass.set_corner_radius(18.0 * s)?;
-        unsafe {
-            let r = (36.0 * s) as i32;
-            let rgn = CreateRoundRectRgn(0, 0, w as i32 + 1, h as i32 + 1, r, r);
-            SetWindowRgn(self.hwnd, Some(rgn), true);
-        }
+        crate::motion::shape(self.hwnd, (0, 0), (w as i32, h as i32), 18.0 * s);
 
         // Toggle tiles.
         let tile_w = (w - 2.0 * pad - 10.0 * s) / 2.0;
@@ -1616,6 +1628,9 @@ impl ControlCenter {
                 return None;
             }
             WM_TIMER if wparam.0 == TIMER_FOCUS => self.check_focus(),
+            WM_TIMER if wparam.0 == crate::motion::TIMER_CLOSED => {
+                crate::motion::finish(self.hwnd);
+            }
             _ => return None,
         }
         Some(LRESULT(0))

@@ -15,12 +15,11 @@ use ui_kit::surface::Weight;
 use ui_kit::{Color, Composition, WindowRoot};
 use windows::core::Result;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetForegroundWindow, KillTimer, SetTimer, SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE,
-    SW_HIDE, SW_SHOW, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP, WM_TIMER,
+    SW_SHOW, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP, WM_TIMER,
 };
 use windows::UI::Composition::CompositionSurfaceBrush;
 
@@ -263,6 +262,7 @@ impl StackPanel {
             self.visible = true;
             self.shown_at = Instant::now();
             self.had_focus = false;
+            crate::motion::open(self.hwnd, &self._win.root);
             unsafe {
                 let _ = ShowWindow(self.hwnd, SW_SHOW);
             }
@@ -278,13 +278,19 @@ impl StackPanel {
             return;
         }
         self.visible = false;
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), TIMER_FOCUS);
+        }
+        if crate::motion::close(self.hwnd, &self._win.root) {
+            self.release();
+        }
+    }
+
+    /// Lets go of what only an open panel needs.
+    fn release(&mut self) {
         self.cells.clear();
         self.images.clear();
         self.canvas.release();
-        unsafe {
-            let _ = KillTimer(Some(self.hwnd), TIMER_FOCUS);
-            let _ = ShowWindow(self.hwnd, SW_HIDE);
-        }
     }
 
     /// The actions taken since the last call, with the cell they are about.
@@ -327,10 +333,8 @@ impl StackPanel {
         };
         let x = x.clamp(work.left + margin, (work.right - margin - w).max(work.left + margin));
         let y = y.clamp(work.top + margin, (work.bottom - margin - h).max(work.top + margin));
+        crate::motion::shape(self.hwnd, (0, 0), (w, h), 18.0 * s);
         unsafe {
-            let r = (36.0 * s) as i32;
-            let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, r, r);
-            SetWindowRgn(self.hwnd, Some(rgn), true);
             let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);
         }
     }
@@ -681,6 +685,11 @@ impl StackPanel {
                 }
             }
             WM_TIMER if wparam.0 == TIMER_FOCUS => self.check_focus(),
+            WM_TIMER if wparam.0 == crate::motion::TIMER_CLOSED => {
+                if crate::motion::finish(self.hwnd) {
+                    self.release();
+                }
+            }
             _ => return None,
         }
         Some(LRESULT(0))

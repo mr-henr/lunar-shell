@@ -25,7 +25,7 @@ use ui_kit::{anim, argb, Composition, Vector2, Vector3, WindowRoot};
 use windows::core::{h, Result};
 use windows::Foundation::TimeSpan;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{CreateRectRgn, CreateRoundRectRgn, SetWindowRgn};
+use windows::Win32::Graphics::Gdi::{CreateRectRgn, SetWindowRgn};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetDoubleClickTime, VK_VOLUME_DOWN, VK_VOLUME_MUTE, VK_VOLUME_UP,
@@ -76,7 +76,7 @@ const PROGRESS_MS: u32 = 150;
 const LYRICS_MEMORY: usize = 32;
 const POLL_MS: u32 = 50;
 const EXPAND_DELAY_MS: u32 = 140;
-const MORPH_MS: u32 = 300;
+const MORPH_MS: u32 = anim::MORPH_MS;
 const VOLUME_SHOW_MS: u32 = 1600;
 const COLLAPSE_AFTER_MS: u128 = 300;
 
@@ -182,6 +182,8 @@ struct NotifyLayer {
     /// The × that dismisses the notification without opening it.
     close_back: Rounded,
     close: SpriteVisual,
+    /// "+2": how many more wait behind this one.
+    more: SpriteVisual,
 }
 
 struct CompactLayer {
@@ -244,7 +246,7 @@ struct VolumeLayer {
 pub struct Island {
     hwnd: HWND,
     comp: Rc<Composition>,
-    _win: WindowRoot,
+    win: WindowRoot,
     cfg: IslandConfig,
     /// Height of the top bar the island sits in, or 0 without one.
     bar_height: f32,
@@ -281,6 +283,8 @@ pub struct Island {
     muted: bool,
     mode: Mode,
     want_expanded: bool,
+    /// Shrinking back into the bar; the window hides when that ends.
+    leaving: bool,
     volume_flash: bool,
     /// The level pill shows this brightness instead of the volume.
     brightness: Option<u32>,
@@ -375,7 +379,7 @@ impl Island {
             let v = c.CreateContainerVisual()?;
             v.SetRelativeSizeAdjustment(Vector2 { x: 1.0, y: 1.0 })?;
             v.SetOpacity(0.0)?;
-            v.SetImplicitAnimations(&anim::implicit_scalar(c, 180, &["Opacity"])?)?;
+            v.SetImplicitAnimations(&anim::implicit_scalar(c, anim::OPEN_MS, &["Opacity"])?)?;
             parent.Children()?.InsertAtTop(&v)?;
             Ok(v)
         };
@@ -391,9 +395,9 @@ impl Island {
             parent.Children()?.InsertAtTop(&view)?;
             let page = c.CreateContainerVisual()?;
             view.Children()?.InsertAtTop(&page)?;
-            let slide = anim::implicit(c, 320, &["Offset"], &[])?;
+            let slide = anim::implicit(c, anim::MORPH_MS, &["Offset"], &[])?;
             page.SetImplicitAnimations(&slide)?;
-            let fade = anim::implicit_scalar(c, 320, &["Opacity"])?;
+            let fade = anim::implicit_scalar(c, anim::MORPH_MS, &["Opacity"])?;
             let mut slots = Vec::new();
             // One row more at each end, seen while the page slides.
             for _ in 0..READING_ROWS + 2 {
@@ -442,10 +446,10 @@ impl Island {
         };
         expanded.vol_track.visual.SetBrush(&ui_kit::ink::brush(c, 60)?)?;
         expanded.vol_fill.visual.SetBrush(&ui_kit::ink::brush(c, 240)?)?;
-        expanded.vol_fill.visual.SetImplicitAnimations(&anim::implicit(c, 120, &[], &["Size"])?)?;
+        expanded.vol_fill.visual.SetImplicitAnimations(&anim::implicit(c, anim::FAST_MS, &[], &["Size"])?)?;
         expanded.bar_track.visual.SetBrush(&ui_kit::ink::brush(c, 60)?)?;
         expanded.bar_fill.visual.SetBrush(&ui_kit::ink::brush(c, 235)?)?;
-        expanded.line_now.SetImplicitAnimations(&anim::implicit_scalar(c, 160, &["Opacity"])?)?;
+        expanded.line_now.SetImplicitAnimations(&anim::implicit_scalar(c, anim::OPEN_MS, &["Opacity"])?)?;
 
         let root = layer(&glass.visual)?;
         let icon = sprite(&root)?;
@@ -453,7 +457,7 @@ impl Island {
         track.visual.SetBrush(&ui_kit::ink::brush(c, 60)?)?;
         let fill = Rounded::new(c, &root)?;
         fill.visual.SetBrush(&ui_kit::ink::brush(c, 240)?)?;
-        fill.visual.SetImplicitAnimations(&anim::implicit(c, 120, &[], &["Size"])?)?;
+        fill.visual.SetImplicitAnimations(&anim::implicit(c, anim::FAST_MS, &[], &["Size"])?)?;
         let percent = sprite(&root)?;
         let volume_layer = VolumeLayer { root, icon, track, fill, percent };
 
@@ -473,6 +477,7 @@ impl Island {
             symbol: sprite(&root)?,
             close_back: Rounded::new(c, &root)?,
             close: sprite(&root)?,
+            more: sprite(&root)?,
             root,
         };
 
@@ -486,7 +491,7 @@ impl Island {
         let mut island = Self {
             hwnd,
             comp: comp.clone(),
-            _win: win,
+            win,
             cfg,
             bar_height,
             glass,
@@ -517,6 +522,7 @@ impl Island {
             muted: false,
             mode: Mode::Hidden,
             want_expanded: false,
+            leaving: false,
             volume_flash: false,
             brightness: None,
             device: None,
@@ -796,7 +802,11 @@ impl Island {
             Mode::Notification | Mode::Battery => 22.0 * s,
             _ => h / 2.0,
         };
-        self.glass.set_corner_radius(radius)?;
+        if previous == Mode::Hidden && !self.leaving {
+            self.glass.set_corner_radius(radius)?;
+        } else {
+            self.glass.morph_corner_radius(radius, MORPH_MS)?;
+        }
         self.glass.set_bounds(x, y, w, h)?;
         self.compact.root.SetOpacity(if self.mode == Mode::Compact { 1.0 } else { 0.0 })?;
         self.expanded.root.SetOpacity(if self.mode == Mode::Expanded { 1.0 } else { 0.0 })?;
@@ -819,10 +829,21 @@ impl Island {
         }
 
         if self.mode == Mode::Hidden {
-            unsafe {
-                let _ = ShowWindow(self.hwnd, SW_HIDE);
+            // It shrinks back into the bar and fades; the window hides once
+            // that ends. Over a full-screen app it goes at once.
+            self.leaving = previous != Mode::Hidden && !self.hidden_for_fullscreen && crate::theme::animations();
+            if self.leaving {
+                self.fade_to(0.0)?;
+                unsafe {
+                    SetTimer(Some(self.hwnd), TIMER_SETTLE, MORPH_MS, None);
+                }
+            } else {
+                self.leave();
             }
             return Ok(());
+        }
+        if std::mem::take(&mut self.leaving) {
+            self.fade_to(1.0)?;
         }
         if previous == Mode::Hidden {
             unsafe {
@@ -844,18 +865,37 @@ impl Island {
         Ok(())
     }
 
-    fn settle_region(&self) {
+    /// Fades the whole island from where it is.
+    fn fade_to(&self, opacity: f32) -> Result<()> {
+        let c = &self.comp.compositor;
+        let fade = c.CreateScalarKeyFrameAnimation()?;
+        fade.InsertKeyFrameWithEasingFunction(1.0, opacity, &anim::ease(c)?)?;
+        fade.SetDuration(anim::duration(if opacity > 0.0 { anim::FAST_MS } else { MORPH_MS }))?;
+        self.win.root.StartAnimation(windows::core::h!("Opacity"), &fade)
+    }
+
+    /// Hides the window, ready to show again.
+    fn leave(&mut self) {
+        self.leaving = false;
+        unsafe {
+            let _ = ShowWindow(self.hwnd, SW_HIDE);
+        }
+        let _ = self.win.root.StopAnimation(windows::core::h!("Opacity"));
+        let _ = self.win.root.SetOpacity(1.0);
+    }
+
+    fn settle_region(&mut self) {
+        if self.mode == Mode::Hidden {
+            self.leave();
+            return;
+        }
         let (x, y, w, h) = self.plate;
         let r = match self.mode {
-            Mode::Expanded => 56.0 * self.scale,
-            Mode::Notification | Mode::Battery => 44.0 * self.scale,
-            _ => h,
+            Mode::Expanded => 28.0 * self.scale,
+            Mode::Notification | Mode::Battery => 22.0 * self.scale,
+            _ => h / 2.0,
         };
-        unsafe {
-            let rgn =
-                CreateRoundRectRgn(x as i32, y as i32, (x + w) as i32 + 1, (y + h) as i32 + 1, r as i32, r as i32);
-            SetWindowRgn(self.hwnd, Some(rgn), true);
-        }
+        crate::motion::shape(self.hwnd, (x as i32, y as i32), (w as i32, h as i32), r);
     }
 
     // ------------------------------------------------------------- content
@@ -1966,6 +2006,8 @@ impl Island {
                 self.toasts.push_back(toast);
                 if self.toasts.len() == 1 {
                     self.next_toast();
+                } else if let Err(e) = self.render_toast() {
+                    log::warn!("island notification: {e}");
                 }
             }
             Event::Counts(counts) => self.counts = counts,
@@ -1980,6 +2022,8 @@ impl Island {
                 self.toasts.retain(|t| !gone.contains(&t.id));
                 if showing != self.toasts.front().map(|t| t.id) {
                     self.next_toast();
+                } else if let Err(e) = self.render_toast() {
+                    log::warn!("island notification: {e}");
                 }
             }
         }
@@ -2110,8 +2154,18 @@ impl Island {
         n.close_back.set_rect(cx, cy, cb, cb, cb / 2.0)?;
         let (gw, gh) = self.text(&n.close, "\u{E711}", Style(ICON_FONT, 9.0, Weight::Regular, 220), cb)?;
         n.close.SetOffset(Vector3 { x: (cx + (cb - gw) / 2.0).round(), y: (cy + (cb - gh) / 2.0).round(), z: 0.0 })?;
+        // How many more wait behind it, before the ×.
+        let waiting = self.toasts.len() - 1;
+        n.more.SetIsVisible(waiting > 0)?;
+        let mut more_w = 0.0;
+        if waiting > 0 {
+            let label = format!("+{}", waiting.min(99));
+            let (mw, mh) = self.text(&n.more, &label, Style(TEXT_FONT, 11.0, Weight::SemiBold, 180), 40.0 * s)?;
+            n.more.SetOffset(Vector3 { x: (cx - 8.0 * s - mw).round(), y: (cy + (cb - mh) / 2.0).round(), z: 0.0 })?;
+            more_w = 8.0 * s + mw;
+        }
         // "Pair" under the ×; a click anywhere on the notification does it.
-        let mut side = cb;
+        let mut side = cb + more_w;
         let pairs = offers_pairing(&t);
         n.action_back.visual.SetIsVisible(pairs)?;
         n.action.SetIsVisible(pairs)?;
@@ -2124,7 +2178,7 @@ impl Island {
             n.action_back.visual.SetBrush(&fill)?;
             n.action_back.set_rect(bx, by, bw, bh, bh / 2.0)?;
             n.action.SetOffset(Vector3 { x: (bx + 10.0 * s).round(), y: (by + (bh - lh) / 2.0).round(), z: 0.0 })?;
-            side = bw;
+            side = side.max(bw);
         }
         let max = w - x - m - side - 8.0 * s;
         let (_, ah) = self.text(&n.app, &t.app_name, Style(TEXT_FONT, 11.0, Weight::Regular, 150), max)?;
@@ -2414,7 +2468,7 @@ impl Island {
         self.bar_height = bar_height;
         match Self::make_glass(&self.comp.compositor, &self.cfg) {
             Ok(glass) => {
-                if let Ok(children) = self._win.root.Children() {
+                if let Ok(children) = self.win.root.Children() {
                     let _ = children.Remove(&self.glass.visual);
                     let _ = children.InsertAtBottom(&glass.visual);
                 }
