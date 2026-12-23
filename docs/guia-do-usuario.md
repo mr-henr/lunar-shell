@@ -241,6 +241,8 @@ O botão na direita da barra superior.
 | Windows | Busca (ou menu Iniciar do Lunar) |
 | Alt + Tab | Trocar de janela: Shift ou as setas para andar, Delete fecha uma, Esc desiste |
 | Win + V | Histórico da área de transferência |
+| Win + R | Executar um programa, pasta, documento ou site; Ctrl + Shift + Enter como administrador |
+| Win + X | Menu rápido: ferramentas do Windows, terminal e opções de energia |
 | Win + W | Widgets |
 | Win + P | Modo das telas |
 | Win + Esc | Liga ou desliga o Lunar |

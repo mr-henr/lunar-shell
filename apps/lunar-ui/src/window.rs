@@ -465,6 +465,19 @@ impl App {
                     self.launcher.toggle_clipboard();
                 } else if wparam.0 == shell_win::keyboard::WIN_W {
                     self.toggle_widgets();
+                } else if wparam.0 == shell_win::keyboard::WIN_R {
+                    self.start.hide();
+                    self.widgets.hide();
+                    self.launcher.toggle_run();
+                } else if wparam.0 == shell_win::keyboard::WIN_X {
+                    self.start.hide();
+                    self.widgets.hide();
+                    self.launcher.hide();
+                    match crate::quick_menu::show(&self.comp, resolve_lang(&self.cfg)) {
+                        Some(crate::quick_menu::Request::Search) => self.launcher.show(),
+                        Some(crate::quick_menu::Request::Run) => self.launcher.toggle_run(),
+                        None => {}
+                    }
                 } else if wparam.0 == shell_win::keyboard::WIN_P {
                     if crate::projection::show(&self.comp, resolve_lang(&self.cfg)) {
                         // Windows sends no display message when the new

@@ -56,6 +56,7 @@ implementadas; veja o [roadmap](docs/roadmap.md).
 | Menu Iniciar do Lunar (opcional, na tecla Windows e no botão da dock), visual Órbita, Fases ou Bismuth, com cor de vidro própria: coleções que você cria, nomeia, colore, organiza arrastando e compacta, foto de perfil, todos os apps por letra, arquivos recentes, a lua do dia, bloquear e energia | Implementado |
 | Launcher na tecla Windows: apps, ferramentas do Windows (Gerenciamento de Disco, Gerenciador de Dispositivos, Serviços…), configurações, pastas, arquivos, arquivos recentes, calculadora, pesquisa na web, filtros por tipo e exclusões; atalho extra opcional | Pronto |
 | Alternador de janelas no Alt + Tab, com miniaturas ao vivo por último uso | Implementado, a validar em hardware |
+| Executar no Win + R (argumentos, pastas, endereços, como administrador, comandos já usados) e menu rápido no Win + X | Implementado, a validar em hardware |
 | Ilha dinâmica: o que está tocando em qualquer app, controles de mídia, volume e brilho (no lugar do indicador original do Windows 10) | Pronto |
 | Bateria do notebook como uma lua na barra superior: a parte iluminada é a carga, crescente na tomada e minguante na bateria, com avisos na ilha ao ligar ou tirar o carregador, com carga cheia e baixa | Pronto |
 | Modos de energia no menu da bateria: Alto desempenho, Performance, Equilibrado e Economia de energia, também em notebooks em que o Windows só tem o plano Equilibrado | Implementado, ainda sem teste em notebook |
@@ -147,6 +148,7 @@ Toque na **tecla Windows** para abrir o launcher, digite e pressione **Enter**.
 | --- | --- |
 | Prefixo `a:` `s:` `p:` `f:` | Busca só apps, configurações, pastas ou arquivos |
 | Prefixo `=`, ou qualquer conta como `12*(3+4)` | Calculadora; Enter copia o resultado |
+| Prefixo `>`, ou Win + R | Executa um comando, com seus argumentos |
 | Setas para cima e para baixo, Page Up / Page Down | Move a seleção |
 | Tab / Shift + Tab | Troca o filtro de tipo (Tudo, Apps, Configurações, Pastas, Arquivos) |
 | Shift + Enter | Mostra o arquivo ou a pasta no Explorer |

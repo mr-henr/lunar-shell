@@ -4,6 +4,13 @@ name: Settings check
 
 on:
   workflow_dispatch:
+    inputs:
+      only:
+        description: "Options to check, by the start of their names (shell.win_r,dock.); empty for all"
+        default: ""
+      os:
+        description: "Runner for the chosen options"
+        default: windows-latest
   pull_request:
     paths:
       - "apps/lunar-ui/src/settings*.rs"
@@ -26,14 +33,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { part: look, only: "theme.,start." }
-          - { part: dock, only: "dock." }
-          - { part: bar, only: "topbar.,island." }
-          # The Windows 10 desktop, whose tray Lunar reads and whose volume
-          # indicator it hides.
-          - { part: tray, only: "topbar.tray,island.show_volume", os: windows-2022 }
-          - { part: rest, only: "shell.,launcher.,clipboard.,wallpaper.,widgets.,converter." }
+        # The tray part runs on the Windows 10 desktop, whose tray Lunar reads
+        # and whose volume indicator it hides.
+        include: >-
+          ${{ fromJSON(inputs.only
+          && format('[{{"part":"chosen","only":{0},"os":{1}}}]', toJSON(inputs.only), toJSON(inputs.os))
+          || '[
+            {"part":"look","only":"theme.,start."},
+            {"part":"dock","only":"dock."},
+            {"part":"bar","only":"topbar.,island."},
+            {"part":"tray","only":"topbar.tray,island.show_volume","os":"windows-2022"},
+            {"part":"rest","only":"shell.,launcher.,clipboard.,wallpaper.,widgets.,converter."}
+          ]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

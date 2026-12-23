@@ -35,6 +35,8 @@ mod pairing;
 mod previews;
 mod projection;
 #[cfg(windows)]
+mod quick_menu;
+#[cfg(windows)]
 mod radial;
 #[cfg(windows)]
 mod satellite;

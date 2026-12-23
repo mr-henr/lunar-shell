@@ -482,6 +482,17 @@ The hook leaves Alt+Tab to Windows while the UI thread is inside a menu
 keeps the keys of elevated windows from the hook. A timer goes to the chosen
 window if Alt went up unseen.
 
+## Run box and quick menu
+
+`lunar_core::run` splits a typed line into what to open and its arguments
+(quotes, unquoted paths with spaces, addresses) and keeps the past commands.
+The run box is the launcher with only `Kind::Run` rows and no prefixes, since
+`F:\` is a drive there; `launch::run` passes the line to `ShellExecuteW`,
+which finds programs by name as Windows' own box does.
+
+`apps/lunar-ui/src/quick_menu.rs` is the Win+X menu: a table of links shown
+with `menu::show`. Both keys come from the keyboard hook like Win+V.
+
 ## Launcher
 
 ```text
@@ -506,7 +517,7 @@ Windows key tap ─► keyboard hook ─► WM_APP+1 ─► App ─► Launcher:
 - **Ranking.** `nucleo-matcher` scores the query against names and keywords,
   plus a weight per kind (apps before settings, folders and files), a prefix
   bonus, and a history boost that grows with the log of the launch count.
-- **Filters.** A query prefix (`a:`, `s:`, `p:`, `f:`, `v:`, `=`, `w:`) or a
+- **Filters.** A query prefix (`a:`, `s:`, `p:`, `f:`, `v:`, `=`, `w:`, `>`) or a
   chip restricts the search to one kind; otherwise `default_kinds` applies.
 - **Recent files.** Each time the launcher opens, a worker thread reads the
   newest shortcuts in the user's Recent items folder (`shell_win::recent`,
