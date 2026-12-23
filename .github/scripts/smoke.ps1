@@ -9,7 +9,7 @@
 param(
     [string]$Exe = 'target/release/lunar-ui.exe',
     [int]$Seconds = 45,
-    'left-pt'  = @{ Light = 0; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nfollow_windows = true`n[start]`nstyle = `"phases`"`n[dock]`nposition = `"left`"`n[topbar]`nleft = [`"clock`", `"disk`"]`nright = [`"stats`", `"clipboard`", `"brightness`", `"tray`", `"quick`", `"notifications`"]`n" }
+    [string[]]$Scenarios = @('dark-en', 'light-pt', 'left-pt', 'bismuth-pt', 'luar-pt', 'eclipse-pt', 'explorer-late')
 )
 
 $ErrorActionPreference = 'Stop'
