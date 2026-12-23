@@ -1,0 +1,29 @@
+name: Dock icon check
+on:
+  push:
+    branches: [ci/dock-icon-check]
+permissions:
+  contents: read
+jobs:
+  check:
+    name: ${{ matrix.build }}
+    runs-on: windows-2022
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { build: before, ref: b255146 }
+          - { build: after, ref: fix/dock-one-icon-per-app }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.ref }}", path: src }
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release -p lunar-ui --config profile.release.lto=false --config profile.release.codegen-units=16
+        working-directory: src
+      - run: cargo test -p shell-win -p lunar-core
+        if: matrix.build == 'after'
+        working-directory: src
+      - shell: pwsh
+        run: ./.github/scripts/dock_icons.ps1 -Exe src/target/release/lunar-ui.exe -Build ${{ matrix.build }}
