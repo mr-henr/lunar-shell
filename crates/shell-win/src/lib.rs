@@ -36,6 +36,7 @@ pub mod notifications;
 pub mod pairing;
 pub mod picture;
 pub mod power;
+pub mod power_mode;
 pub mod prefs;
 pub mod projection;
 pub mod radios;

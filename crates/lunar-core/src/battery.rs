@@ -134,30 +134,42 @@ pub struct Palette {
     pub satellite: Rgba,
 }
 
+/// What [`pixels`] draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Picture {
+    /// The moon alone, on battery.
+    Moon,
+    /// The moon and its orbit, for a satellite drawn apart.
+    Orbit,
+    /// The satellite alone at [`ORBIT_REST`]; turned about the center of the
+    /// picture it stays on the orbit.
+    Satellite,
+    /// All of it, standing still.
+    Whole,
+}
+
 /// The moon at `phase` in a `size` square picture, as premultiplied BGRA,
-/// with its satellite at angle `satellite` when plugged in.
-pub fn pixels(size: u32, phase: f64, satellite: Option<f64>, colors: &Palette) -> Vec<u8> {
+/// or the parts of it that `picture` asks for.
+pub fn pixels(size: u32, phase: f64, picture: Picture, colors: &Palette) -> Vec<u8> {
     /// Samples per pixel along each side.
     const SUB: usize = 4;
     let n = size as usize;
     let side = f64::from(size);
     let (r, orbit) = (side * MOON_R, side * ORBIT_R);
     let line = (side * 0.018).max(0.5);
-    let dot = satellite.map(|a| (orbit * a.cos(), orbit * a.sin()));
+    let dot = (orbit * ORBIT_REST.cos(), orbit * ORBIT_REST.sin());
     let dot_r = (side * 0.06).max(1.8);
     let k = (TAU * phase).cos();
     let waxing = phase < 0.5;
     let color_at = |x: f64, y: f64| -> Option<Rgba> {
         let d = x.hypot(y);
-        if let Some((dx, dy)) = dot {
-            if (x - dx).hypot(y - dy) <= dot_r {
-                return Some(colors.satellite);
-            }
-            if (d - orbit).abs() <= line {
-                return Some(colors.orbit);
-            }
+        if matches!(picture, Picture::Satellite | Picture::Whole) && (x - dot.0).hypot(y - dot.1) <= dot_r {
+            return Some(colors.satellite);
         }
-        if d > r {
+        if matches!(picture, Picture::Orbit | Picture::Whole) && (d - orbit).abs() <= line {
+            return Some(colors.orbit);
+        }
+        if d > r || picture == Picture::Satellite {
             return None;
         }
         // The terminator is half an ellipse as tall as the disc.
@@ -227,7 +239,7 @@ mod tests {
     fn the_lit_area_is_the_charge() {
         for plugged in [false, true] {
             for percent in [0u8, 12, 35, 50, 68, 90, 100] {
-                let px = pixels(120, on(percent, plugged).phase(), None, &COLORS);
+                let px = pixels(120, on(percent, plugged).phase(), Picture::Moon, &COLORS);
                 let lit: f64 = px.chunks(4).map(|p| f64::from(p[0])).sum();
                 let disc: f64 = px.chunks(4).map(|p| f64::from(p[3])).sum();
                 assert!((lit / disc * 100.0 - f64::from(percent)).abs() < 1.5, "{percent}% drew {}", lit / disc);
@@ -238,7 +250,7 @@ mod tests {
     #[test]
     fn it_waxes_on_mains_and_wanes_on_battery() {
         let half = |plugged| {
-            let px = pixels(40, on(50, plugged).phase(), None, &COLORS);
+            let px = pixels(40, on(50, plugged).phase(), Picture::Moon, &COLORS);
             let at = |x: usize| px[(20 * 40 + x) * 4];
             (at(12), at(28))
         };
@@ -260,15 +272,20 @@ mod tests {
     }
 
     #[test]
-    fn the_satellite_shows_only_when_plugged() {
-        let corner = |satellite| {
-            let px = pixels(100, 0.5, satellite, &COLORS);
+    fn each_picture_has_its_parts() {
+        let corner = |picture| {
+            let px = pixels(100, 0.5, picture, &COLORS);
             let at = (50.0 + 44.0 * ORBIT_REST.cos()) as usize;
             let up = (50.0 + 44.0 * ORBIT_REST.sin()) as usize;
             px[(up * 100 + at) * 4..][..4].to_vec()
         };
-        assert_eq!(corner(Some(ORBIT_REST)), vec![255, 0, 0, 255]);
-        assert_eq!(corner(None), vec![0, 0, 0, 0]);
+        let (blue, grey) = (vec![255, 0, 0, 255], vec![90, 90, 90, 255]);
+        assert_eq!(corner(Picture::Whole), blue);
+        assert_eq!(corner(Picture::Satellite), blue);
+        assert_eq!(corner(Picture::Orbit), grey);
+        assert_eq!(corner(Picture::Moon), vec![0; 4]);
+        let middle = |picture| pixels(100, 0.5, picture, &COLORS)[(50 * 100 + 50) * 4 + 3];
+        assert_eq!((middle(Picture::Orbit), middle(Picture::Satellite)), (255, 0));
     }
 
     #[test]

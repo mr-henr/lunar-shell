@@ -6,7 +6,8 @@
 //! compositor; each content layer lives inside it, so the rounded clip masks
 //! the content while it morphs.
 
-use lunar_core::battery::{self, Battery};
+use crate::satellite::Satellite;
+use lunar_core::battery::{self, Battery, Picture};
 use lunar_core::config::{self, IslandConfig};
 use lunar_core::i18n::Lang;
 use lunar_core::lyrics::{self, Lyrics, Query};
@@ -202,6 +203,7 @@ struct ExpandedLayer {
 struct BatteryLayer {
     root: ContainerVisual,
     moon: SpriteVisual,
+    satellite: Satellite,
     title: SpriteVisual,
     detail: SpriteVisual,
 }
@@ -261,6 +263,8 @@ pub struct Island {
     device: Option<DefaultDevice>,
     battery: Option<Battery>,
     battery_flash: bool,
+    /// Title of the battery card after a change of power mode.
+    power_mode: Option<String>,
     /// When the light began to move to the other side of the moon.
     battery_sweep: Option<Instant>,
     hidden_for_fullscreen: bool,
@@ -397,7 +401,9 @@ impl Island {
         let volume_layer = VolumeLayer { root, icon, track, fill, percent };
 
         let root = layer(&glass.visual)?;
-        let battery_layer = BatteryLayer { moon: sprite(&root)?, title: sprite(&root)?, detail: sprite(&root)?, root };
+        let moon = sprite(&root)?;
+        let satellite = Satellite::new(&comp, &moon)?;
+        let battery_layer = BatteryLayer { moon, satellite, title: sprite(&root)?, detail: sprite(&root)?, root };
 
         let root = layer(&glass.visual)?;
         let notify_layer = NotifyLayer {
@@ -459,6 +465,7 @@ impl Island {
             device: None,
             battery: None,
             battery_flash: false,
+            power_mode: None,
             battery_sweep: None,
             hidden_for_fullscreen: false,
             scale: 1.0,
@@ -714,6 +721,7 @@ impl Island {
                 SetTimer(Some(self.hwnd), TIMER_BATTERY, BATTERY_SHOW_MS, None);
             }
         }
+        self.turn_satellite()?;
         self.set_bars_playing(self.mode == Mode::Compact && self.media.as_ref().is_some_and(|m| m.playing))?;
         if self.mode == Mode::Expanded {
             self.ensure_lyrics();
@@ -1268,6 +1276,7 @@ impl Island {
         match change.filter(|_| self.cfg.show_battery) {
             Some(change) => {
                 let turned = matches!(change, battery::Change::Plugged | battery::Change::Unplugged);
+                self.power_mode = None;
                 self.show_battery(turned);
             }
             // The card follows the figures while it is open.
@@ -1277,10 +1286,10 @@ impl Island {
     }
 
     /// Opens the battery card, with the light moving to the other side of
-    /// the moon when `sweep` is set. False on a PC without a battery.
-    pub fn show_battery(&mut self, sweep: bool) -> bool {
+    /// the moon when `sweep` is set.
+    fn show_battery(&mut self, sweep: bool) {
         if self.battery.is_none() {
-            return false;
+            return;
         }
         self.battery_sweep = (sweep && crate::theme::animations()).then(Instant::now);
         self.render_battery();
@@ -1292,7 +1301,12 @@ impl Island {
             }
         }
         self.apply_mode(false);
-        true
+    }
+
+    /// Tells that the PC changed to the power mode called `name`.
+    pub fn show_power_mode(&mut self, name: String) {
+        self.power_mode = Some(name);
+        self.show_battery(false);
     }
 
     fn on_battery_timeout(&mut self) {
@@ -1338,19 +1352,34 @@ impl Island {
             .map_or(1.0, |at| ((at.elapsed().as_secs_f64() * 1000.0 - SWEEP_DELAY_MS) / SWEEP_MS).clamp(0.0, 1.0));
         let side = (BATTERY_MOON * s).round();
         let turn = (1.0 - t).powi(2) * std::f64::consts::TAU;
-        let satellite = b.plugged.then_some(battery::ORBIT_REST - turn);
-        let pixels = battery::pixels(side as u32, b.sweep(t), satellite, &crate::theme::battery_palette(b.is_low()));
+        let colors = crate::theme::battery_palette(b.is_low());
+        let picture = if b.plugged { Picture::Orbit } else { Picture::Moon };
+        let pixels = battery::pixels(side as u32, b.sweep(t), picture, &colors);
         let brush = self.comp.graphics.image_brush(side as u32, side as u32, &pixels, side as u32)?;
         let moon = &self.battery_layer.moon;
         moon.SetBrush(&brush)?;
         moon.SetSize(Vector2 { x: side, y: side })?;
+        let satellite = &self.battery_layer.satellite;
+        satellite.draw(&self.comp, side as u32, &colors, b.plugged)?;
+        if self.battery_sweep.is_some() {
+            satellite.set_angle(-turn as f32)?;
+        } else {
+            self.turn_satellite()?;
+        }
         moon.SetOffset(Vector3 { x: (12.0 * s).round(), y: ((BATTERY_H * s - side) / 2.0).round(), z: 0.0 })
+    }
+
+    /// The satellite goes around while the card shows a charging battery.
+    fn turn_satellite(&self) -> Result<()> {
+        let charging = self.battery.is_some_and(|b| b.charging) && self.battery_sweep.is_none();
+        self.battery_layer.satellite.turn(charging && self.mode == Mode::Battery)
     }
 
     fn render_battery_text(&self) -> Result<()> {
         let Some(b) = self.battery else { return Ok(()) };
         let s = self.scale;
-        let (title, detail) = b.lines(self.lang);
+        let (state, detail) = b.lines(self.lang);
+        let title = self.power_mode.as_deref().unwrap_or(state);
         let x = ((12.0 + BATTERY_MOON + 12.0) * s).round();
         let max = BATTERY_W * s - x - 14.0 * s;
         let l = &self.battery_layer;
