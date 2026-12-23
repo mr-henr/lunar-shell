@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, ci/battery-check]
     tags: ["v*"]
   pull_request:
 
