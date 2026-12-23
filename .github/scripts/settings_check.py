@@ -1725,6 +1725,97 @@ def win_tab():
     return "Win + Tab mostra as janelas e as áreas de trabalho, cria e fecha uma; desligado, fica o do Windows"
 
 
+def frame(title):
+    """The part of a window that shows (DWM's extended frame)."""
+    h = u32.FindWindowW(None, title)
+    r = wintypes.RECT()
+    ctypes.windll.dwmapi.DwmGetWindowAttribute(h, 9, ctypes.byref(r), ctypes.sizeof(r))
+    return r.left, r.top, r.right, r.bottom
+
+
+@check("shell.snap")
+def snapping():
+    left, top, right, bottom = work_area()
+    middle, center = (left + right) // 2, (top + bottom) // 2
+    offer = lunar("Switcher")
+
+    def size(title):
+        f = frame(title)
+        return f[2] - f[0], f[3] - f[1]
+
+    def fills(title, want):
+        ok = wait(lambda: all(abs(a - b) <= 2 for a, b in zip(frame(title), want)), 4)
+        expect(ok, f"{title} is at {frame(title)}, not at {want}")
+
+    def drag(title, to, label):
+        """Drags a window by its title bar; whether Lunar's pane showed."""
+        x, y, r, _ = frame(title)
+        x, y = (x + r) // 2, y + 12
+        move(x, y)
+        time.sleep(0.2)
+        button(True)
+        for i in range(1, 21):
+            move(x + (to[0] - x) * i // 20, y + (to[1] - y) * i // 20)
+            time.sleep(0.03)
+        time.sleep(0.6)
+        pane = visible(lunar("Snap"))
+        look("shell.snap", label, whole())
+        button(False)
+        time.sleep(1.2)
+        return pane
+
+    def windows_own():
+        on = wintypes.BOOL()
+        u32.SystemParametersInfoW(0x90, 0, ctypes.byref(on), 0)
+        return bool(on.value)
+
+    with two_windows():
+        choose("shell.snap", True)
+        expect(not windows_own(), "Windows' own snapping stayed on")
+        bring("lunar-two")
+        bring("lunar-one")
+        before = size("lunar-one")
+        key("win", "left")
+        fills("lunar-one", (left, top, middle, bottom))
+        expect(wait(lambda: visible(offer), 3), "no windows were offered for the other half")
+        time.sleep(0.8)
+        look("shell.snap", "offer", whole())
+        key("enter")
+        fills("lunar-two", (middle, top, right, bottom))
+        time.sleep(0.8)
+        look("shell.snap", "halves", whole())
+        bring("lunar-one")
+        key("win", "up")
+        fills("lunar-one", (left, top, middle, center))
+        key("esc")
+        time.sleep(0.5)
+        pane = drag("lunar-one", (middle, center), "dragged away")
+        expect(not pane, "the pane of glass showed in the middle of the screen")
+        expect(size("lunar-one") == before, f"dragged away: {size('lunar-one')}, before {before}")
+        expect(drag("lunar-one", (screen_size()[0] - 1, center), "right edge"), "no pane at the edge")
+        fills("lunar-one", (middle, top, right, bottom))
+        key("esc")
+        time.sleep(0.5)
+        drag("lunar-one", (middle, 0), "top edge")
+        h = u32.FindWindowW(None, "lunar-one")
+        expect(u32.IsZoomed(h), "the top edge did not maximize")
+        key("win", "down")
+        time.sleep(1)
+        expect(not u32.IsZoomed(h) and size("lunar-one") == before, "Win+Down did not restore it")
+        choose("shell.snap", False)
+        expect(windows_own(), "Windows' own snapping did not come back")
+        bring("lunar-one")
+        key("win", "left")
+        time.sleep(2)
+        off = visible(offer)
+        look("shell.snap", "Windows", whole())
+        key("esc")
+        settings_open()
+        choose("shell.snap", True)
+    expect(not off, "Lunar offered windows with the option off")
+    return "arrastar até a borda e Win + setas encaixam; o Lunar oferece as outras janelas; desligado, fica o do Windows"
+
+
 @check("shell.win_r")
 def win_r():
     panel = lunar("Launcher")

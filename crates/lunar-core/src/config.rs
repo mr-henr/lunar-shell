@@ -553,6 +553,9 @@ pub struct ShellConfig {
     pub win_r: bool,
     /// Win+X opens Lunar's quick menu instead of Windows' one.
     pub win_x: bool,
+    /// Dragging a window to an edge and Win+arrows use Lunar's snapping
+    /// instead of Windows' one.
+    pub snap: bool,
     /// Interface language: "auto", "en" or "pt-BR".
     pub language: LanguageSetting,
     /// Monitor for the dock, top bar and island: 0 is the primary one,
@@ -579,6 +582,7 @@ impl Default for ShellConfig {
             win_tab: true,
             win_r: true,
             win_x: true,
+            snap: true,
             language: LanguageSetting::Auto,
             display: 0,
             respect_do_not_disturb: true,
