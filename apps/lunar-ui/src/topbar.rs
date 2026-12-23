@@ -5,6 +5,7 @@
 
 use crate::dock::Dock;
 use crate::satellite::Satellite;
+use crate::text::{BODY, STRONG};
 use lunar_core::battery::{self, Battery, Picture};
 use lunar_core::config::{self, BarEdit, BarItem, TopBarConfig};
 use lunar_core::eject::Device;
@@ -714,7 +715,7 @@ impl TopBar {
                     let icon = GLYPH_TIMER.to_string();
                     let (iw, _) =
                         self.put_text(&self.pomodoro_icon, &icon, ICON_FONT, ICON_SIZE, Weight::Regular, 235)?;
-                    let (pw, _) = self.put_text(&self.pomodoro, &label, TEXT_FONT, 12.0, Weight::SemiBold, 235)?;
+                    let (pw, _) = self.put_text(&self.pomodoro, &label, TEXT_FONT, BODY, Weight::SemiBold, STRONG)?;
                     Some(iw + 6.0 * s + pw)
                 }
                 None => None,
@@ -724,7 +725,9 @@ impl TopBar {
                 let mut w = 0.0;
                 if self.cfg.show_cpu {
                     let text = percent_text("CPU", self.cpu_pct);
-                    w += graph + 5.0 * s + self.put_text(&self.stats, &text, TEXT_FONT, 12.0, Weight::Regular, 215)?.0;
+                    w += graph
+                        + 5.0 * s
+                        + self.put_text(&self.stats, &text, TEXT_FONT, BODY, Weight::Regular, STRONG)?.0;
                 }
                 if self.cfg.show_ram {
                     if w > 0.0 {
@@ -733,7 +736,7 @@ impl TopBar {
                     let text = percent_text("RAM", sysinfo::memory_load());
                     w += graph
                         + 5.0 * s
-                        + self.put_text(&self.stats_ram, &text, TEXT_FONT, 12.0, Weight::Regular, 215)?.0;
+                        + self.put_text(&self.stats_ram, &text, TEXT_FONT, BODY, Weight::Regular, STRONG)?.0;
                 }
                 Some(w)
             }
@@ -748,12 +751,12 @@ impl TopBar {
                 if parts.is_empty() {
                     None
                 } else {
-                    Some(self.put_text(&self.stats, &parts.join("    "), TEXT_FONT, 12.0, Weight::Regular, 215)?.0)
+                    Some(self.put_text(&self.stats, &parts.join("    "), TEXT_FONT, BODY, Weight::Regular, STRONG)?.0)
                 }
             }
             BarItem::Disk => {
                 let text = format!("{} {}%", sysinfo::system_drive(), sysinfo::disk_load());
-                Some(self.put_text(&self.disk, &text, TEXT_FONT, 12.0, Weight::Regular, 215)?.0)
+                Some(self.put_text(&self.disk, &text, TEXT_FONT, BODY, Weight::Regular, STRONG)?.0)
             }
             // Hidden while no screen lets Lunar read its brightness (a
             // monitor without DDC/CI); it comes back with one that does.
@@ -763,7 +766,8 @@ impl TopBar {
                     let (iw, _) =
                         self.put_text(&self.brightness_icon, &icon, ICON_FONT, ICON_SIZE, Weight::Regular, 225)?;
                     let text = format!("{pct}%");
-                    let (tw, _) = self.put_text(&self.brightness_text, &text, TEXT_FONT, 12.0, Weight::Regular, 215)?;
+                    let (tw, _) =
+                        self.put_text(&self.brightness_text, &text, TEXT_FONT, BODY, Weight::Regular, STRONG)?;
                     Some(iw + 5.0 * s + tw)
                 }
                 None => None,
@@ -785,7 +789,7 @@ impl TopBar {
                     let (r, g, blue, a) = colors.lit;
                     let style = TextStyle {
                         font: TEXT_FONT,
-                        size: 12.0 * s,
+                        size: BODY * s,
                         weight: Weight::SemiBold,
                         color: argb(a, r, g, blue),
                         max_width: self.width / 3.0,
@@ -822,7 +826,7 @@ impl TopBar {
                     Some(date) => format!("{}   {time}", crate::window::local_date(&date, self.lang)),
                     None => time,
                 };
-                let mut w = self.put_text(&self.clock, &clock, TEXT_FONT, 12.5, Weight::SemiBold, 240)?.0;
+                let mut w = self.put_text(&self.clock, &clock, TEXT_FONT, BODY, Weight::SemiBold, STRONG)?.0;
                 self.clock_parts.clear();
                 if self.clock_group_open() {
                     for part in self.cfg.clock_with.clone() {
@@ -839,7 +843,7 @@ impl TopBar {
                 let icon = GLYPH_GLOBE.to_string();
                 let (iw, _) = self.put_text(&self.clocks_icon, &icon, ICON_FONT, ICON_SIZE, Weight::Regular, 215)?;
                 let text = self.world.join("   ");
-                let (tw, _) = self.put_text(&self.clocks, &text, TEXT_FONT, 12.0, Weight::Regular, 225)?;
+                let (tw, _) = self.put_text(&self.clocks, &text, TEXT_FONT, BODY, Weight::Regular, STRONG)?;
                 Some(iw + 6.0 * s + tw)
             }
             BarItem::Quick => {
@@ -865,7 +869,8 @@ impl TopBar {
             BarItem::Weather => match self.weather.clone() {
                 Some((emoji, temp)) => {
                     let (iw, _) = self.put_text(&self.weather_icon, emoji, EMOJI_FONT, 12.0, Weight::Regular, 255)?;
-                    let (tw, _) = self.put_text(&self.weather_text, &temp, TEXT_FONT, 12.0, Weight::SemiBold, 230)?;
+                    let (tw, _) =
+                        self.put_text(&self.weather_text, &temp, TEXT_FONT, BODY, Weight::SemiBold, STRONG)?;
                     Some(iw + 4.0 * s + tw)
                 }
                 None => None,
@@ -875,7 +880,7 @@ impl TopBar {
                     let icon = GLYPH_CALENDAR.to_string();
                     let (iw, _) =
                         self.put_text(&self.agenda_icon, &icon, ICON_FONT, ICON_SIZE, Weight::Regular, 215)?;
-                    let (tw, _) = self.put_text(&self.agenda, &label, TEXT_FONT, 12.0, Weight::Regular, 225)?;
+                    let (tw, _) = self.put_text(&self.agenda, &label, TEXT_FONT, BODY, Weight::Regular, STRONG)?;
                     Some(iw + 6.0 * s + tw)
                 }
                 None => None,
@@ -890,7 +895,7 @@ impl TopBar {
                 Some(self.put_text(&self.eject_icon, &icon, ICON_FONT, ICON_SIZE, Weight::Regular, 230)?.0)
             }
             BarItem::Focused => match self.focused_name.clone() {
-                Some(name) => Some(self.put_text(&self.focused, &name, TEXT_FONT, 12.5, Weight::SemiBold, 240)?.0),
+                Some(name) => Some(self.put_text(&self.focused, &name, TEXT_FONT, BODY, Weight::SemiBold, STRONG)?.0),
                 None => None,
             },
             BarItem::Widgets => None,
@@ -2460,7 +2465,7 @@ impl TopBar {
                     children.InsertAtTop(v)?;
                 }
                 self.drop_back.SetSize(Vector2 { x: self.width, y: self.height })?;
-                let (w, h) = self.put_text(&self.drop_hint, text, TEXT_FONT, 12.5, Weight::SemiBold, 255)?;
+                let (w, h) = self.put_text(&self.drop_hint, text, TEXT_FONT, BODY, Weight::SemiBold, STRONG)?;
                 self.drop_hint.SetOffset(Vector3 {
                     x: (self.width / 4.0 - w / 2.0).max(12.0 * self.scale).round(),
                     y: ((self.height - h) / 2.0).round(),

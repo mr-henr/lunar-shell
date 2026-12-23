@@ -57,6 +57,7 @@ mod start;
 #[cfg(windows)]
 mod switcher;
 #[cfg(windows)]
+mod text;
 mod theme;
 mod tip;
 #[cfg(windows)]

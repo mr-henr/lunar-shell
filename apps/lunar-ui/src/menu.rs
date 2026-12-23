@@ -10,6 +10,7 @@
 //! the same panel ("Customize the dock ›"), which comes with a way back.
 //! Window rows can carry a close button of their own.
 
+use crate::text::{BODY, CAPTION, CARD_RADIUS, FAINT, HEADING, SOFT, STRONG};
 use std::cell::RefCell;
 use std::rc::Rc;
 use ui_kit::glass::{Glass, GlassStyle};
@@ -38,7 +39,7 @@ const PAD: f32 = 6.0;
 const ROW: f32 = 34.0;
 const HEADER: f32 = 54.0;
 const LINE: f32 = 9.0;
-const RADIUS: f32 = 14.0;
+const RADIUS: f32 = CARD_RADIUS;
 const TIMER_FOCUS: usize = 1;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 
@@ -430,10 +431,10 @@ impl State {
                         tx += side + 12.0 * s;
                     }
                     let max = w - tx - pad - 8.0 * s;
-                    let t = self.text(title, TEXT_FONT, 14.0, Weight::SemiBold, ink(245), max)?;
+                    let t = self.text(title, TEXT_FONT, HEADING, Weight::SemiBold, ink(STRONG), max)?;
                     match note {
                         Some(n) => {
-                            let b = self.text(n, TEXT_FONT, 11.5, Weight::Regular, ink(140), max)?;
+                            let b = self.text(n, TEXT_FONT, CAPTION, Weight::Regular, ink(FAINT), max)?;
                             let top = y + (h - t.height - b.height) / 2.0;
                             self.put(&t, tx, top)?;
                             self.put(&b, tx, top + t.height)?;
@@ -459,7 +460,7 @@ impl State {
                 }
                 Entry::Choice { glyph, label, active, .. } => {
                     let end = if *active { 30.0 * s } else { 0.0 };
-                    self.row(*glyph, label, ink(if *active { 250 } else { 205 }), y, h, w - end, false)?;
+                    self.row(*glyph, label, ink(if *active { STRONG } else { SOFT }), y, h, w - end, false)?;
                     if *active {
                         let (font, color) = (ICON_FONT, argb(255, ar, ag, ab));
                         let mark = self.text(&glyph::CHECK.to_string(), font, 12.0, Weight::Regular, color, end)?;
@@ -481,7 +482,15 @@ impl State {
                             1.5 * s,
                         )?;
                     }
-                    self.row(glyph::WINDOW, label, ink(if *active { 250 } else { 205 }), y, h, w - 34.0 * s, false)?;
+                    self.row(
+                        glyph::WINDOW,
+                        label,
+                        ink(if *active { STRONG } else { SOFT }),
+                        y,
+                        h,
+                        w - 34.0 * s,
+                        false,
+                    )?;
                     // Its own close button, on the right.
                     let side = 26.0 * s;
                     let bx = w - pad - side - 4.0 * s;
@@ -526,7 +535,7 @@ impl State {
         self.put(&g, gx + (16.0 * s - g.width) / 2.0, y + (h - g.height) / 2.0)?;
         let tx = gx + 16.0 * s + 12.0 * s;
         let max = w - tx - pad - if more { 28.0 * s } else { 10.0 * s };
-        let t = self.text(label, TEXT_FONT, 13.0, Weight::Regular, color, max)?;
+        let t = self.text(label, TEXT_FONT, BODY, Weight::Regular, color, max)?;
         self.put(&t, tx, y + (h - t.height) / 2.0)?;
         if more {
             let m = self.text(

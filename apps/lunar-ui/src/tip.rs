@@ -2,6 +2,7 @@
 //! name of a tray icon under the mouse. It never takes focus or clicks,
 //! and its window exists only while it shows.
 
+use crate::text::{BODY, SMALL_RADIUS, STRONG};
 use std::cell::Cell;
 use std::rc::Rc;
 use ui_kit::glass::{Glass, GlassStyle};
@@ -19,10 +20,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 const CLASS: PCWSTR = w!("LunarShell.Tip");
 const FONT: &str = "Segoe UI Variable Text";
-const SIZE: f32 = 12.5;
+const SIZE: f32 = BODY;
 const PAD_X: f32 = 10.0;
 const PAD_Y: f32 = 6.0;
-const RADIUS: f32 = 8.0;
+const RADIUS: f32 = SMALL_RADIUS;
 const GAP: f32 = 6.0;
 const MAX_WIDTH: f32 = 320.0;
 
@@ -118,7 +119,7 @@ fn open(comp: &Rc<Composition>, text: &str, x: i32, y: i32, work: RECT) -> Resul
         font: FONT,
         size: SIZE * s,
         weight: Weight::Regular,
-        color: crate::theme::ink(235),
+        color: crate::theme::ink(STRONG),
         max_width: MAX_WIDTH * s,
     };
     let img = comp.graphics.text(text, &style)?;

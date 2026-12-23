@@ -2,6 +2,7 @@
 
 use crate::previews::PreviewRequest;
 use crate::stack_panel::{Action as StackAction, Cell as StackCell, Source as StackSource};
+use crate::text::{BODY, STRONG};
 use crate::window::request_exit;
 use lunar_core::config::{
     self, Config, DockLayoutStyle, DockMode, DockPosition, DockShape, DockTile, Highlight, Indicator, PinnedApp,
@@ -149,7 +150,7 @@ const DOT: f32 = 5.0;
 const LABEL_FONT: &str = "Segoe UI Variable Text";
 /// Label text size, horizontal and vertical padding, and gap to the icon,
 /// in logical pixels.
-const LABEL_SIZE: f32 = 13.0;
+const LABEL_SIZE: f32 = BODY;
 const LABEL_PAD: (f32, f32) = (10.0, 5.0);
 const LABEL_GAP: f32 = 6.0;
 /// Room past each end of the plate, while hovered, for an end icon's name.
@@ -2020,7 +2021,7 @@ impl Dock {
                 font: LABEL_FONT,
                 size: LABEL_SIZE * s,
                 weight: Weight::Regular,
-                color: crate::theme::ink(240),
+                color: crate::theme::ink(STRONG),
                 max_width,
             },
         )?;

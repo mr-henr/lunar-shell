@@ -7,6 +7,7 @@
 
 use crate::menu::Side;
 use crate::pairing::{self, Outcome, Place};
+use crate::text::{BODY, CAPTION, PANEL_RADIUS, SOFT, STRONG};
 use lunar_core::bluetooth::Kind;
 use lunar_core::config::QuickTile;
 use lunar_core::i18n::{tr, Lang, Text};
@@ -244,7 +245,7 @@ impl ControlCenter {
         ui_kit::backdrop::enable(hwnd);
         let win = comp.attach(hwnd)?;
         let c = &comp.compositor;
-        let style = GlassStyle { corner_radius: 18.0, tint: argb(170, 20, 22, 27), edge_light: 0.3 };
+        let style = GlassStyle { corner_radius: PANEL_RADIUS, tint: argb(170, 20, 22, 27), edge_light: 0.3 };
         let glass = Glass::new(c, &style, &c.CreateImplicitAnimationCollection()?)?;
         win.root.Children()?.InsertAtTop(&glass.visual)?;
         let layer: ContainerVisual = c.CreateContainerVisual()?;
@@ -543,8 +544,8 @@ impl ControlCenter {
         self.hits.clear();
         self.glass.set_bounds(0.0, 0.0, w, h)?;
         // Glass and window shape share the radius at this display's scale.
-        self.glass.set_corner_radius(18.0 * s)?;
-        crate::motion::shape(self.hwnd, (0, 0), (w as i32, h as i32), 18.0 * s);
+        self.glass.set_corner_radius(PANEL_RADIUS * s)?;
+        crate::motion::shape(self.hwnd, (0, 0), (w as i32, h as i32), PANEL_RADIUS * s);
 
         // Toggle tiles.
         let tile_w = (w - 2.0 * pad - 10.0 * s) / 2.0;
@@ -606,8 +607,9 @@ impl ControlCenter {
             } else {
                 tile.more.SetSize(Vector2 { x: 0.0, y: 0.0 })?;
             }
-            let (_, lh) = self.text(&tile.label, &label, Style(TEXT_FONT, 13.0, Weight::SemiBold, alpha), max)?;
-            let (_, sh) = self.text(&tile.sub, &sub, Style(TEXT_FONT, 11.5, Weight::Regular, alpha.min(190)), max)?;
+            let (_, lh) = self.text(&tile.label, &label, Style(TEXT_FONT, BODY, Weight::SemiBold, alpha), max)?;
+            let (_, sh) =
+                self.text(&tile.sub, &sub, Style(TEXT_FONT, CAPTION, Weight::Regular, alpha.min(190)), max)?;
             let top = pad + (tile_h - lh - sh) / 2.0;
             Self::at(&tile.label, tx, top)?;
             Self::at(&tile.sub, tx, top + lh)?;
@@ -652,7 +654,7 @@ impl ControlCenter {
         let (mw, mh) = self.text(
             &self.more,
             tr(self.lang, Text::MoreSettings),
-            Style(TEXT_FONT, 12.0, Weight::Regular, 190),
+            Style(TEXT_FONT, BODY, Weight::Regular, SOFT),
             w / 2.0,
         )?;
         Self::at(&self.more, pad, y + (fh - mh) / 2.0)?;
@@ -737,7 +739,7 @@ impl ControlCenter {
             Self::at(&self.sound_more, w - pad - aw, cy - ah / 2.0)?;
         }
         let (vw, vh) =
-            self.text(&row.value, &value.to_string(), Style(TEXT_FONT, 12.0, Weight::SemiBold, 220), 40.0 * s)?;
+            self.text(&row.value, &value.to_string(), Style(TEXT_FONT, BODY, Weight::SemiBold, STRONG), 40.0 * s)?;
         Self::at(&row.value, w - pad - arrow - vw, cy - vh / 2.0)?;
         let x0 = pad + 36.0 * s;
         let x1 = w - pad - arrow - 36.0 * s;
@@ -976,7 +978,7 @@ impl ControlCenter {
                 self.text(&tile.icon, &glyph.to_string(), Style(ICON_FONT, 15.0, Weight::Regular, alpha), 30.0 * s)?;
             Self::at(&tile.icon, x + (tw - iw) / 2.0, ty + 11.0 * s)?;
             let (lw, lh) =
-                self.text(&tile.label, label, Style(TEXT_FONT, 11.5, Weight::SemiBold, alpha), tw - 12.0 * s)?;
+                self.text(&tile.label, label, Style(TEXT_FONT, CAPTION, Weight::SemiBold, alpha), tw - 12.0 * s)?;
             Self::at(&tile.label, x + (tw - lw) / 2.0, ty + th - lh - 9.0 * s)?;
             tile.sub.SetSize(zero)?;
             // The hotspot's arrow shows its network, password and devices.
@@ -1078,7 +1080,7 @@ impl ControlCenter {
         let w = self.width - 2.0 * pad;
         let title = if p.wrong { Text::WrongPassword } else { Text::PasswordFor };
         let label = format!("{} {}", tr(lang, title), p.ssid);
-        let (_, lh) = self.text(&self.prompt_label, &label, Style(TEXT_FONT, 11.5, Weight::SemiBold, 230), w)?;
+        let (_, lh) = self.text(&self.prompt_label, &label, Style(TEXT_FONT, CAPTION, Weight::SemiBold, STRONG), w)?;
         Self::at(&self.prompt_label, pad + 2.0 * s, y + 2.0 * s)?;
         let bh = 32.0 * s;
         let by = y + lh + 8.0 * s;
@@ -1089,7 +1091,7 @@ impl ControlCenter {
             ("•".repeat(p.typed.chars().count()), 235)
         };
         let (_, th) =
-            self.text(&self.prompt_text, &shown, Style(TEXT_FONT, 12.5, Weight::Regular, alpha), w - 20.0 * s)?;
+            self.text(&self.prompt_text, &shown, Style(TEXT_FONT, BODY, Weight::Regular, alpha), w - 20.0 * s)?;
         Self::at(&self.prompt_text, pad + 10.0 * s, by + (bh - th) / 2.0)?;
         Ok(())
     }

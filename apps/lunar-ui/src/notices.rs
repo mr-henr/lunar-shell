@@ -8,6 +8,7 @@
 //! Like the widgets panel, it keeps a pool of visuals and redraws the whole
 //! content cheaply on every change.
 
+use crate::text::{BODY, CAPTION, CARD_RADIUS, FAINT, HEADING, PANEL_RADIUS, SMALL_RADIUS, SOFT, STRONG};
 use lunar_core::i18n::{tr, Lang, Text};
 use lunar_core::notices::{group, Group, Notice};
 use shell_win::notifications::Toast;
@@ -182,7 +183,7 @@ impl NoticePanel {
         ui_kit::backdrop::enable(hwnd);
         let win = comp.attach(hwnd)?;
         let c = &comp.compositor;
-        let style = GlassStyle { corner_radius: 18.0, tint: DESIGNED_TINT, edge_light: 0.3 };
+        let style = GlassStyle { corner_radius: PANEL_RADIUS, tint: DESIGNED_TINT, edge_light: 0.3 };
         let glass = Glass::new(c, &style, &c.CreateImplicitAnimationCollection()?)?;
         win.root.Children()?.InsertAtTop(&glass.visual)?;
         let layer = || -> Result<ContainerVisual> {
@@ -363,7 +364,7 @@ impl NoticePanel {
         self.scroll = self.scroll.clamp(0.0, (self.height - self.window_h).max(0.0));
         let x = work.right - margin - w;
         let top = work.top + (8.0 * s) as i32;
-        crate::motion::shape(self.hwnd, (0, 0), (w, h), 18.0 * s);
+        crate::motion::shape(self.hwnd, (0, 0), (w, h), PANEL_RADIUS * s);
         unsafe {
             let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, top, w, h, SWP_NOACTIVATE);
         }
@@ -487,7 +488,7 @@ impl NoticePanel {
         y += self.footer(pad, y, inner)?;
 
         self.height = y + self.scroll + pad;
-        self.glass.set_corner_radius(18.0 * s)?;
+        self.glass.set_corner_radius(PANEL_RADIUS * s)?;
         self.pool.end()
     }
 
@@ -496,12 +497,12 @@ impl NoticePanel {
         let s = self.scale;
         let h = 30.0 * s;
         let lang = self.lang;
-        let title = Style(TEXT_FONT, 16.0, Weight::SemiBold, 255);
+        let title = Style(TEXT_FONT, HEADING, Weight::SemiBold, STRONG);
         let (tw, th) =
             self.text(tr(lang, Text::Notifications), title, w * 0.6, x + 2.0 * s, y + (h - 0.0) / 2.0 - 11.0 * s)?;
         let count = self.list.as_ref().map_or(0, |l| l.len());
         if count > 0 {
-            let small = Style(TEXT_FONT, 11.0, Weight::SemiBold, 255);
+            let small = Style(TEXT_FONT, CAPTION, Weight::SemiBold, STRONG);
             let label = count.to_string();
             let (cw, ch) = self.measure(&label, small, 60.0 * s)?;
             let pw = (cw + 12.0 * s).max(20.0 * s);
@@ -532,7 +533,7 @@ impl NoticePanel {
         self.hits.push((moon_x, y, b, b, Hit::Quiet));
         right = moon_x - 8.0 * s;
         if count > 0 {
-            let style = Style(TEXT_FONT, 12.0, Weight::SemiBold, 230);
+            let style = Style(TEXT_FONT, BODY, Weight::SemiBold, STRONG);
             let label = tr(lang, Text::ClearAll);
             let (lw, lh) = self.measure(label, style, w * 0.4)?;
             let bw = lw + 20.0 * s;
@@ -549,11 +550,11 @@ impl NoticePanel {
     fn empty(&mut self, x: f32, y: f32, w: f32, line: &str) -> Result<f32> {
         let s = self.scale;
         let h = 120.0 * s;
-        self.rect(x, y, w, h, 14.0 * s, crate::theme::ink(10))?;
+        self.rect(x, y, w, h, CARD_RADIUS * s, crate::theme::ink(10))?;
         let glyph = Style(ICON_FONT, 28.0, Weight::Regular, 150);
         let (gw, gh) = self.measure(&GLYPH_BELL.to_string(), glyph, w)?;
         self.text(&GLYPH_BELL.to_string(), glyph, w, x + (w - gw) / 2.0, y + 30.0 * s)?;
-        let style = Style(TEXT_FONT, 13.0, Weight::Regular, 170);
+        let style = Style(TEXT_FONT, BODY, Weight::Regular, SOFT);
         let (lw, _) = self.measure(line, style, w - 24.0 * s)?;
         self.text(line, style, w - 24.0 * s, x + (w - lw) / 2.0, y + 30.0 * s + gh + 12.0 * s)?;
         Ok(h)
@@ -570,7 +571,7 @@ impl NoticePanel {
         // once the rows are laid out, so the rectangle is taken first and
         // sized at the end.
         let card_at = self.pool.used_rects;
-        self.rect(x, y, w, 1.0, 14.0 * s, crate::theme::ink(14))?;
+        self.rect(x, y, w, 1.0, CARD_RADIUS * s, crate::theme::ink(14))?;
 
         // Header row.
         let mut cy = y + p;
@@ -610,7 +611,7 @@ impl NoticePanel {
         )?;
         self.hits.push((close_x, cy - 1.0 * s, close, close, Hit::ClearGroup(gi)));
         let now = shell_win::notifications::now_ticks();
-        let time = Style(TEXT_FONT, 11.0, Weight::Regular, 140);
+        let time = Style(TEXT_FONT, CAPTION, Weight::Regular, FAINT);
         let when = if g.newest > 0 { ago(lang, minutes(now, g.newest)) } else { String::new() };
         let (ww, _) = self.measure(&when, time, 80.0 * s)?;
         let when_x = close_x - 6.0 * s - ww;
@@ -618,7 +619,7 @@ impl NoticePanel {
             self.text(&when, time, 80.0 * s, when_x, cy + 2.0 * s)?;
         }
         let name = if first.app_name.is_empty() { first.title.clone() } else { first.app_name.clone() };
-        let name_style = Style(TEXT_FONT, 12.0, Weight::SemiBold, 210);
+        let name_style = Style(TEXT_FONT, BODY, Weight::SemiBold, STRONG);
         let count = if g.items.len() > 1 { format!("{name}  ·  {}", g.items.len()) } else { name };
         self.text(&count, name_style, (when_x - tx - 8.0 * s).max(20.0 * s), tx, cy + 1.0 * s)?;
         cy += icon + 8.0 * s;
@@ -643,9 +644,9 @@ impl NoticePanel {
             let row = 28.0 * s;
             let hovered = self.hover == Some(Hit::Fold(gi));
             if hovered {
-                self.rect(x + 4.0 * s, cy, w - 8.0 * s, row, 10.0 * s, crate::theme::ink(22))?;
+                self.rect(x + 4.0 * s, cy, w - 8.0 * s, row, SMALL_RADIUS * s, crate::theme::ink(22))?;
             }
-            let style = Style(TEXT_FONT, 12.0, Weight::SemiBold, 200);
+            let style = Style(TEXT_FONT, BODY, Weight::SemiBold, STRONG);
             let (lw, lh) = self.measure(&label, style, w)?;
             let lx = x + (w - lw) / 2.0;
             self.text(&label, style, w, lx, cy + (row - lh) / 2.0)?;
@@ -677,23 +678,23 @@ impl NoticePanel {
         // The hover band is drawn first so it sits under the text.
         let band_at = self.pool.used_rects;
         if hovered {
-            self.rect(x + 4.0 * s, y, w - 8.0 * s, 1.0, 10.0 * s, crate::theme::ink(18))?;
+            self.rect(x + 4.0 * s, y, w - 8.0 * s, 1.0, SMALL_RADIUS * s, crate::theme::ink(18))?;
         }
         let mut cy = top;
         let title = if t.title.is_empty() { t.app_name.clone() } else { t.title.clone() };
-        let title_style = Style(TEXT_FONT, 13.0, Weight::SemiBold, 255);
+        let title_style = Style(TEXT_FONT, BODY, Weight::SemiBold, STRONG);
         let (_, th) = self.text(&title, title_style, text_w, x + p, cy)?;
         cy += th + 2.0 * s;
         let body = t.body.trim();
         if !body.is_empty() {
-            let style = Style(TEXT_FONT, 12.5, Weight::Regular, 190);
+            let style = Style(TEXT_FONT, BODY, Weight::Regular, SOFT);
             let (_, bh) = self.text_box(body, style, text_w, Some(BODY_LINES_H * s), x + p, cy)?;
             cy += bh;
         }
         // In a group each notification tells its own time under the text.
         if grouped && t.created > 0 {
             let now = shell_win::notifications::now_ticks();
-            let style = Style(TEXT_FONT, 10.5, Weight::Regular, 130);
+            let style = Style(TEXT_FONT, CAPTION, Weight::Regular, FAINT);
             let (_, wh) = self.text(&ago(lang, minutes(now, t.created)), style, text_w, x + p, cy + 2.0 * s)?;
             cy += wh + 2.0 * s;
         }
@@ -722,12 +723,12 @@ impl NoticePanel {
         let h = 32.0 * s;
         let hovered = self.hover == Some(Hit::Settings);
         if hovered {
-            self.rect(x, y, w, h, 10.0 * s, crate::theme::ink(18))?;
+            self.rect(x, y, w, h, SMALL_RADIUS * s, crate::theme::ink(18))?;
         }
         let glyph = Style(ICON_FONT, 12.0, Weight::Regular, 190);
         let (gw, gh) = self.measure(&GLYPH_SETTINGS.to_string(), glyph, 30.0 * s)?;
         self.text(&GLYPH_SETTINGS.to_string(), glyph, 30.0 * s, x + 10.0 * s, y + (h - gh) / 2.0)?;
-        let style = Style(TEXT_FONT, 12.0, Weight::Regular, 200);
+        let style = Style(TEXT_FONT, BODY, Weight::Regular, STRONG);
         let label = tr(self.lang, Text::NotificationSettings);
         let (_, lh) = self.measure(label, style, w)?;
         self.text(label, style, w, x + 10.0 * s + gw + 10.0 * s, y + (h - lh) / 2.0)?;

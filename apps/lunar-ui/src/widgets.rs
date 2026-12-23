@@ -13,6 +13,9 @@
 
 mod central;
 
+use crate::text::{
+    BODY, CAPTION, CARD_RADIUS, DISPLAY, FAINT, HEADING, PANEL_RADIUS, SMALL_RADIUS, SOFT, STRONG, TITLE,
+};
 use lunar_core::config::{self, WidgetsConfig};
 use lunar_core::i18n::{tr, Lang, Text};
 use lunar_core::widget_layout::{rows, Layout, PageKind, Profile, Row, WidgetKind, WidgetSize};
@@ -426,7 +429,7 @@ impl Widgets {
         ui_kit::backdrop::enable(hwnd);
         let win = comp.attach(hwnd)?;
         let c = &comp.compositor;
-        let style = GlassStyle { corner_radius: 18.0, tint: DESIGNED_TINT, edge_light: 0.3 };
+        let style = GlassStyle { corner_radius: PANEL_RADIUS, tint: DESIGNED_TINT, edge_light: 0.3 };
         let glass = Glass::new(c, &style, &c.CreateImplicitAnimationCollection()?)?;
         win.root.Children()?.InsertAtTop(&glass.visual)?;
         let layer = || -> Result<ContainerVisual> {
@@ -903,7 +906,7 @@ impl Widgets {
         if self.central() {
             central::RADIUS
         } else {
-            18.0
+            PANEL_RADIUS
         }
     }
 
@@ -2028,7 +2031,7 @@ impl Widgets {
                 y = self.render_page(pad, y, inner)?;
                 if self.editing {
                     y += self.add_card(pad, y, inner)? + gap;
-                    let style = Style(TEXT_FONT, 10.5, Weight::Regular, 140);
+                    let style = Style(TEXT_FONT, CAPTION, Weight::Regular, FAINT);
                     let (_, kh) =
                         self.text_box(tr(self.lang, Text::WidgetKeys), style, inner, Some(60.0 * s), pad, y)?;
                     y += kh + gap;
@@ -2094,12 +2097,12 @@ impl Widgets {
         if self.editing {
             let target = self.drop_at == Some(i) && self.drag.is_some_and(|d| d != i);
             let tint = if target { crate::theme::accent(90) } else { crate::theme::ink(18) };
-            self.rect(x, y, w, h, 14.0 * s, tint)?;
+            self.rect(x, y, w, h, CARD_RADIUS * s, tint)?;
             self.hits.push((x, y, x + w, y + h, Hit::Slot(i)));
             let d = 24.0 * s;
             // Remove, at the top left.
             self.rect(x + 6.0 * s, y + 6.0 * s, d, d, d / 2.0, argb(235, 220, 60, 60))?;
-            let minus = Style(TEXT_FONT, 15.0, Weight::SemiBold, 255);
+            let minus = Style(TEXT_FONT, HEADING, Weight::SemiBold, STRONG);
             let (mw, mh) = self.measure("−", minus, d)?;
             self.text("−", minus, d, x + 6.0 * s + (d - mw) / 2.0, y + 6.0 * s + (d - mh) / 2.0)?;
             self.hits.push((x, y, x + d + 12.0 * s, y + d + 12.0 * s, Hit::Remove(i)));
@@ -2112,7 +2115,7 @@ impl Widgets {
                     tr(self.lang, size_text(size)).to_string()
                 };
                 let label = label.as_str();
-                let style = Style(TEXT_FONT, 11.0, Weight::SemiBold, 240);
+                let style = Style(TEXT_FONT, CAPTION, Weight::SemiBold, STRONG);
                 let (lw, lh) = self.measure(label, style, w)?;
                 let bw = lw + 16.0 * s;
                 let bx = x + w - bw - 6.0 * s;
@@ -2165,7 +2168,7 @@ impl Widgets {
         let h = 28.0 * s;
         // The edit button.
         let label = tr(lang, if self.editing { Text::Done } else { Text::Edit });
-        let style = Style(TEXT_FONT, 12.0, Weight::SemiBold, 235);
+        let style = Style(TEXT_FONT, BODY, Weight::SemiBold, STRONG);
         let (lw, lh) = self.measure(label, style, inner)?;
         let bw = lw + 22.0 * s;
         let bx = x + inner - bw;
@@ -2196,7 +2199,7 @@ impl Widgets {
         // When the names do not fit, only the open tab keeps its own.
         let mut total = if self.editing { h } else { 0.0 };
         for (name, _) in &pages {
-            let bold = Style(TEXT_FONT, 12.0, Weight::SemiBold, 235);
+            let bold = Style(TEXT_FONT, BODY, Weight::SemiBold, STRONG);
             total += self.measure(name, bold, 140.0 * s)?.0 + 26.0 * s;
         }
         let names = total <= room - x;
@@ -2209,8 +2212,8 @@ impl Widgets {
                 _ => glyph.to_string(),
             };
             let style = match (current, names) {
-                (true, _) => Style(TEXT_FONT, 12.0, Weight::SemiBold, 235),
-                (_, true) => Style(TEXT_FONT, 12.0, Weight::Regular, 235),
+                (true, _) => Style(TEXT_FONT, BODY, Weight::SemiBold, STRONG),
+                (_, true) => Style(TEXT_FONT, BODY, Weight::Regular, STRONG),
                 _ => Style(ICON_FONT, 13.0, Weight::Regular, 215),
             };
             let (tw, th) = self.measure(&shown, style, 140.0 * s)?;
@@ -2226,7 +2229,7 @@ impl Widgets {
         }
         if self.editing && tx + h <= room {
             self.rect(tx, y, h, h, h / 2.0, crate::theme::ink(26))?;
-            let plus = Style(TEXT_FONT, 14.0, Weight::SemiBold, 230);
+            let plus = Style(TEXT_FONT, HEADING, Weight::SemiBold, STRONG);
             let (pw, ph) = self.measure("+", plus, h)?;
             self.text("+", plus, h, tx + (h - pw) / 2.0, y + (h - ph) / 2.0)?;
             self.hits.push((tx, y, tx + h, y + h, Hit::AddPage));
@@ -2240,7 +2243,7 @@ impl Widgets {
         let p = CARD_PAD * s;
         let lang = self.lang;
         let h = p + 20.0 * s + 8.0 * s + 28.0 * s + p;
-        self.rect(x, y, w, h, 14.0 * s, crate::theme::accent(40))?;
+        self.rect(x, y, w, h, CARD_RADIUS * s, crate::theme::accent(40))?;
         self.header(tr(lang, Text::PickProfile), x + p, y + p, w - 2.0 * p)?;
         let mut bx = x + p;
         let by = y + p + 28.0 * s;
@@ -2248,7 +2251,7 @@ impl Widgets {
         let labels = [Text::ProfileProductivity, Text::ProfileMinimal, Text::ProfileMedia, Text::KeepLayout];
         for (k, text) in labels.into_iter().enumerate() {
             let label = tr(lang, text);
-            let style = Style(TEXT_FONT, 11.5, Weight::SemiBold, 235);
+            let style = Style(TEXT_FONT, CAPTION, Weight::SemiBold, STRONG);
             let (lw, lh) = self.measure(label, style, w)?;
             let bw = lw + 18.0 * s;
             if bx + bw > x + w - p {
@@ -2268,9 +2271,9 @@ impl Widgets {
     fn add_card(&mut self, x: f32, y: f32, w: f32) -> Result<f32> {
         let s = self.scale;
         let h = 44.0 * s;
-        self.rect(x, y, w, h, 14.0 * s, crate::theme::ink(22))?;
+        self.rect(x, y, w, h, CARD_RADIUS * s, crate::theme::ink(22))?;
         let label = format!("+  {}", tr(self.lang, Text::AddWidget));
-        let style = Style(TEXT_FONT, 12.5, Weight::SemiBold, 235);
+        let style = Style(TEXT_FONT, BODY, Weight::SemiBold, STRONG);
         let (lw, lh) = self.measure(&label, style, w)?;
         self.text(&label, style, w, x + (w - lw) / 2.0, y + (h - lh) / 2.0)?;
         self.hits.push((x, y, x + w, y + h, Hit::AddWidget));
@@ -2287,7 +2290,7 @@ impl Widgets {
         if let Some(glyph) = self.title_icon.filter(|_| !self.editing) {
             self.text(&glyph.to_string(), Style(ICON_FONT, 13.0, Weight::Regular, 215), icon, x, y + 3.0 * s)?;
         }
-        let style = Style(TEXT_FONT, 13.0, Weight::SemiBold, 235);
+        let style = Style(TEXT_FONT, BODY, Weight::SemiBold, STRONG);
         let (_, h) = self.text(label, style, (max - icon).max(1.0), x + icon, y)?;
         Ok(h)
     }
@@ -2299,7 +2302,7 @@ impl Widgets {
         if text.is_empty() || self.compact || self.editing {
             return Ok(0.0);
         }
-        let style = Style(TEXT_FONT, 11.0, Weight::Regular, 165);
+        let style = Style(TEXT_FONT, CAPTION, Weight::Regular, SOFT);
         let (w, _) = self.measure(text, style, max)?;
         self.text(text, style, max, right - w, y + 1.5 * self.scale)?;
         Ok(w)
@@ -2325,7 +2328,7 @@ impl Widgets {
         let h = FIELD_H * s;
         let focused = self.field == which;
         let bg = if focused { crate::theme::ink(40) } else { crate::theme::ink(20) };
-        self.rect(x, y, w, h, 8.0 * s, bg)?;
+        self.rect(x, y, w, h, SMALL_RADIUS * s, bg)?;
         if focused {
             // Accent underline marks the field being typed in.
             self.rect(x + 8.0 * s, y + h - 2.0 * s, w - 16.0 * s, 2.0 * s, 1.0 * s, accent())?;
@@ -2336,7 +2339,7 @@ impl Widgets {
             (format!("{}{CARET}", self.input), 240)
         };
         let max = w - 20.0 * s;
-        let style = Style(TEXT_FONT, 12.5, Weight::Regular, alpha);
+        let style = Style(TEXT_FONT, BODY, Weight::Regular, alpha);
         let th = 17.0 * s;
         self.text(&text, style, max, x + 10.0 * s, y + (h - th) / 2.0 - 1.0 * s)?;
         self.hits.push((x, y, x + w, y + h, hit));
@@ -2356,7 +2359,7 @@ impl Widgets {
             if let Some(err) = self.weather_error {
                 self.text(
                     tr(lang, err),
-                    Style(TEXT_FONT, 11.0, Weight::Regular, 190),
+                    Style(TEXT_FONT, CAPTION, Weight::Regular, SOFT),
                     max,
                     x + p,
                     y + h - p - 16.0 * s,
@@ -2368,7 +2371,7 @@ impl Widgets {
         self.header(WidgetKind::Weather.name(lang), x + p, y + p, max)?;
         let top = y + p + 24.0 * s;
         let Some(place) = self.data.place.clone() else {
-            let style = Style(TEXT_FONT, 12.0, Weight::Regular, 180);
+            let style = Style(TEXT_FONT, BODY, Weight::Regular, SOFT);
             self.text_box(tr(lang, Text::ChooseCity), style, max, Some(60.0 * s), x + p, top)?;
             return Ok(());
         };
@@ -2377,21 +2380,21 @@ impl Widgets {
                 let (emoji, desc) = describe(wx.code, wx.is_day, lang);
                 let (ew, _) =
                     self.text(emoji, Style(EMOJI_FONT, 20.0, Weight::Regular, 255), max, x + p, top + 3.0 * s)?;
-                let big = Style(TEXT_FONT, 25.0, Weight::SemiBold, 245);
+                let big = Style(TEXT_FONT, DISPLAY, Weight::SemiBold, STRONG);
                 let temp = format!("{:.0}°", wx.temperature);
                 let (_, th) = self.text(&temp, big, max - ew, x + p + ew + 8.0 * s, top - 3.0 * s)?;
                 let ty = top + th - 2.0 * s;
-                let (_, dh) = self.text(desc, Style(TEXT_FONT, 12.0, Weight::Regular, 215), max, x + p, ty)?;
+                let (_, dh) = self.text(desc, Style(TEXT_FONT, BODY, Weight::Regular, STRONG), max, x + p, ty)?;
                 let range = format!("↑{:.0}°  ↓{:.0}°", wx.high, wx.low);
-                self.text(&range, Style(TEXT_FONT, 11.0, Weight::Regular, 175), max, x + p, ty + dh)?;
+                self.text(&range, Style(TEXT_FONT, CAPTION, Weight::Regular, SOFT), max, x + p, ty + dh)?;
             }
             None => {
                 let msg = self.weather_error.map_or("…", |e| tr(lang, e));
-                self.text(msg, Style(TEXT_FONT, 12.0, Weight::Regular, 190), max, x + p, top)?;
+                self.text(msg, Style(TEXT_FONT, BODY, Weight::Regular, SOFT), max, x + p, top)?;
             }
         }
         let city = place.name.split(',').next().unwrap_or(&place.name).trim().to_string();
-        self.text(&city, Style(TEXT_FONT, 11.0, Weight::Regular, 150), max, x + p, y + h - p - 13.0 * s)?;
+        self.text(&city, Style(TEXT_FONT, CAPTION, Weight::Regular, FAINT), max, x + p, y + h - p - 13.0 * s)?;
         Ok(())
     }
 
@@ -2430,7 +2433,7 @@ impl Widgets {
         let col = (w - 2.0 * p) / 7.0;
         let top = y + p + head;
         for (i, letter) in initials.iter().enumerate() {
-            let style = Style(TEXT_FONT, 11.0, Weight::SemiBold, 150);
+            let style = Style(TEXT_FONT, CAPTION, Weight::SemiBold, FAINT);
             let (lw, _) = self.measure(letter, style, col)?;
             self.text(letter, style, col, x + p + col * (i as f32 + 0.5) - lw / 2.0, top)?;
         }
@@ -2448,7 +2451,7 @@ impl Widgets {
                     self.rect(cx - dd / 2.0, cy - 2.0 * s, dd, dd, dd / 2.0, crate::theme::active(235))?;
                 }
                 let _on = crate::theme::over_accent(today);
-                let alpha = if c == 0 || c == 6 { 170 } else { 225 };
+                let alpha = if c == 0 || c == 6 { SOFT } else { STRONG };
                 let weight = if today { Weight::SemiBold } else { Weight::Regular };
                 let style = Style(TEXT_FONT, 11.5, weight, if today { 255 } else { alpha });
                 let label = day.to_string();
@@ -2478,7 +2481,7 @@ impl Widgets {
             let d = 22.0 * s;
             let bx = x + w - p - d;
             self.rect(bx, y + p - 2.0 * s, d, d, d / 2.0, crate::theme::ink(22))?;
-            let style = Style(TEXT_FONT, 14.0, Weight::SemiBold, 220);
+            let style = Style(TEXT_FONT, HEADING, Weight::SemiBold, STRONG);
             let (gw, gh) = self.measure("+", style, d)?;
             self.text("+", style, d, bx + (d - gw) / 2.0, y + p - 2.0 * s + (d - gh) / 2.0)?;
             self.hits.push((bx, y + p - 2.0 * s, bx + d, y + p - 2.0 * s + d, Hit::AddClock));
@@ -2489,12 +2492,12 @@ impl Widgets {
             self.field(Field::Clock, placeholder, x + p - 4.0 * s, ty, max + 8.0 * s, Hit::AddClock)?;
             ty += FIELD_H * s + 8.0 * s;
             if let Some(err) = self.clock_error {
-                let style = Style(TEXT_FONT, 11.0, Weight::Regular, 190);
+                let style = Style(TEXT_FONT, CAPTION, Weight::Regular, SOFT);
                 let (_, eh) = self.text(tr(lang, err), style, max, x + p, ty - 6.0 * s)?;
                 ty += eh;
             }
         } else if clocks.is_empty() {
-            let style = Style(TEXT_FONT, 12.0, Weight::Regular, 170);
+            let style = Style(TEXT_FONT, BODY, Weight::Regular, SOFT);
             self.text(tr(lang, Text::AddClock), style, max, x + p, ty)?;
             self.hits.push((x, y, x + w, y + h, Hit::AddClock));
             return Ok(h);
@@ -2505,10 +2508,10 @@ impl Widgets {
             let (hh, mm) = c.time(utc);
             let time = format!("{hh:02}:{mm:02}");
             let diff = c.difference(local);
-            self.text(&city, Style(TEXT_FONT, 12.5, Weight::Regular, 225), max * 0.55, x + p, ty)?;
-            let big = Style(TEXT_FONT, 13.0, Weight::SemiBold, 240);
+            self.text(&city, Style(TEXT_FONT, BODY, Weight::Regular, STRONG), max * 0.55, x + p, ty)?;
+            let big = Style(TEXT_FONT, BODY, Weight::SemiBold, STRONG);
             let (tw, _) = self.measure(&time, big, max)?;
-            let small = Style(TEXT_FONT, 11.0, Weight::Regular, 150);
+            let small = Style(TEXT_FONT, CAPTION, Weight::Regular, FAINT);
             let (dw, _) = self.measure(&diff, small, max)?;
             let right = x + w - p;
             self.text(&time, big, max, right - tw, ty - 1.0 * s)?;
@@ -2534,7 +2537,7 @@ impl Widgets {
         self.header(WidgetKind::Devices.name(self.lang), x + p, y + p, max)?;
         let mut ty = y + p + self.head(26.0);
         if devices.is_empty() {
-            let style = Style(TEXT_FONT, 12.0, Weight::Regular, 170);
+            let style = Style(TEXT_FONT, BODY, Weight::Regular, SOFT);
             self.text(tr(self.lang, Text::NoDevices), style, max, x + p, ty)?;
             return Ok(h);
         }
@@ -2542,7 +2545,7 @@ impl Widgets {
         let bar_w = if w < 260.0 * s { 34.0 * s } else { 70.0 * s };
         for d in devices {
             let pct = format!("{}%", d.percent);
-            let style = Style(TEXT_FONT, 12.0, Weight::SemiBold, 235);
+            let style = Style(TEXT_FONT, BODY, Weight::SemiBold, STRONG);
             let (pw, _) = self.measure(&pct, style, max)?;
             let right = x + w - p;
             self.text(&pct, style, max, right - pw, ty)?;
@@ -2553,7 +2556,7 @@ impl Widgets {
             let color = if d.percent <= 20 { argb(255, 232, 64, 64) } else { crate::theme::ink(230) };
             self.rect(bx, by, fill, 5.0 * s, 2.5 * s, color)?;
             let name_max = bx - (x + p) - 10.0 * s;
-            self.text(&d.name, Style(TEXT_FONT, 12.5, Weight::Regular, 225), name_max, x + p, ty)?;
+            self.text(&d.name, Style(TEXT_FONT, BODY, Weight::Regular, STRONG), name_max, x + p, ty)?;
             ty += row;
         }
         Ok(h)
@@ -2591,7 +2594,7 @@ impl Widgets {
             self.rect(x, y, w, h, 14.0 * s, card_color())?;
             self.header(WidgetKind::Photos.name(lang), x + p, y + p, w - 2.0 * p)?;
             let msg = if self.data.photo_folder.is_empty() { Text::ChoosePhotoFolder } else { Text::NoPhotos };
-            let style = Style(TEXT_FONT, 12.0, Weight::Regular, 170);
+            let style = Style(TEXT_FONT, BODY, Weight::Regular, SOFT);
             self.text(tr(lang, msg), style, w - 2.0 * p, x + p, y + p + head)?;
             self.hits.push((x, y, x + w, y + h, Hit::Photo));
             return Ok(h);
@@ -2717,16 +2720,17 @@ impl Widgets {
         } else {
             card_color()
         };
-        self.rect(x, y, w, h, 14.0 * s, tint)?;
+        self.rect(x, y, w, h, CARD_RADIUS * s, tint)?;
         let max = w - 2.0 * p;
         let phase = phase_text(self.pomodoro.phase);
         self.header(tr(lang, phase), x + p, y + p, max * 0.7)?;
         let count = format!("{} {}", self.data.pomodoros_on(&sysinfo::today()), tr(lang, Text::Today));
-        let style = Style(TEXT_FONT, 11.0, Weight::Regular, 180);
+        let style = Style(TEXT_FONT, CAPTION, Weight::Regular, SOFT);
         let (cw, _) = self.measure(&count, style, max)?;
         self.text(&count, style, max, x + w - p - cw, y + p)?;
         let time = clock(self.pomodoro.remaining(now));
-        let (_, th) = self.text(&time, Style(TEXT_FONT, 30.0, Weight::SemiBold, 245), max, x + p, y + p + 18.0 * s)?;
+        let (_, th) =
+            self.text(&time, Style(TEXT_FONT, DISPLAY, Weight::SemiBold, STRONG), max, x + p, y + p + 18.0 * s)?;
         // Progress.
         let by = y + p + 22.0 * s + th;
         let bw = max;
@@ -2746,7 +2750,7 @@ impl Widgets {
             let bx = x + p + i as f32 * (d + 8.0 * s);
             let color = if primary { crate::theme::ink(230) } else { crate::theme::ink(30) };
             self.rect(bx, bt, d, d, d / 2.0, color)?;
-            let alpha = 240;
+            let alpha = STRONG;
             let style = if primary {
                 Style(ICON_FONT, 12.0, Weight::Regular, alpha)
             } else {
@@ -2808,7 +2812,7 @@ impl Widgets {
         let max = w - 2.0 * p;
         self.header(WidgetKind::Tasks.name(self.lang), x + p, y + p, max / 2.0)?;
         if self.data.tasks.iter().any(|t| t.done) && !self.compact && !self.editing {
-            let style = Style(TEXT_FONT, 11.0, Weight::Regular, 160);
+            let style = Style(TEXT_FONT, CAPTION, Weight::Regular, FAINT);
             let label = tr(lang, Text::ClearDone);
             let (lw, lh) = self.measure(label, style, max / 2.0)?;
             let lx = x + w - p - lw;
@@ -2827,7 +2831,7 @@ impl Widgets {
         for t in tasks {
             let row = ROW_H * s;
             let glyph = if t.done { GLYPH_CHECKED } else { GLYPH_BOX };
-            let alpha = if t.done { 120 } else { 235 };
+            let alpha = if t.done { FAINT } else { STRONG };
             let gs = Style(ICON_FONT, 14.0, Weight::Regular, alpha);
             let (_, gh) =
                 self.text(&glyph.to_string(), gs, 20.0 * s, x + p, ry + (row - 14.0 * s * 1.25) / 2.0 + 2.0 * s)?;
@@ -2852,7 +2856,7 @@ impl Widgets {
                     let (_, m, d) = lunar_core::reminders::civil_from_days(due);
                     format!("{d:02}/{m:02}")
                 };
-                let ds = Style(TEXT_FONT, 10.5, Weight::SemiBold, 220);
+                let ds = Style(TEXT_FONT, CAPTION, Weight::SemiBold, STRONG);
                 let (dw, dh) = self.measure(&label, ds, max / 3.0)?;
                 let dx = x + w - p - dw - 12.0 * s;
                 let dy = ry + (row - dh - 4.0 * s) / 2.0;
@@ -2861,7 +2865,7 @@ impl Widgets {
                 self.text(&label, ds, max / 3.0, dx + 6.0 * s, dy + 2.0 * s)?;
                 text_max -= dw + 18.0 * s;
             }
-            let ts = Style(TEXT_FONT, 12.5, Weight::Regular, alpha);
+            let ts = Style(TEXT_FONT, BODY, Weight::Regular, alpha);
             self.text(&t.text, ts, text_max, text_x, ry + (row - 17.0 * s) / 2.0)?;
             self.hits.push((x, ry, x + w, ry + row, Hit::Task(t.id)));
             ry += row;
@@ -2869,7 +2873,7 @@ impl Widgets {
         if more > 0 {
             self.text(
                 &format!("+{more}"),
-                Style(TEXT_FONT, 11.0, Weight::Regular, 150),
+                Style(TEXT_FONT, CAPTION, Weight::Regular, FAINT),
                 max,
                 x + p + 26.0 * s,
                 ry + 2.0 * s,
@@ -2898,13 +2902,13 @@ impl Widgets {
         } else {
             (note, 225)
         };
-        let style = Style(TEXT_FONT, 12.5, Weight::Regular, alpha);
+        let style = Style(TEXT_FONT, BODY, Weight::Regular, alpha);
         // Measure first (off-screen) to size the card.
         let (_, bh) = self.text_box(&text, style, max, Some(body_max), -10_000.0, -10_000.0)?;
         let body_h = bh.max(body_min);
         let h = self.tall(p + self.head(28.0) + body_h + p);
         let color = if focused { crate::theme::ink(26) } else { card_color() };
-        self.rect(x, y, w, h, 14.0 * s, color)?;
+        self.rect(x, y, w, h, CARD_RADIUS * s, color)?;
         if focused {
             self.rect(x + p, y + h - 3.0 * s, w - 2.0 * p, 2.0 * s, 1.0 * s, accent())?;
         }
@@ -2927,7 +2931,7 @@ impl Widgets {
             self.text("\u{E76C}", gs, bw, bx + 6.0 * s, top + 5.0 * s)?;
             self.hits.push((bx, top, bx + bw, top + bw, Hit::NoteNext));
             let label = format!("{}/{count}", self.data.note_index.min(count - 1) + 1);
-            let ls = Style(TEXT_FONT, 11.0, Weight::Regular, 170);
+            let ls = Style(TEXT_FONT, CAPTION, Weight::Regular, SOFT);
             let (lw, _) = self.measure(&label, ls, 60.0 * s)?;
             bx -= lw + 4.0 * s;
             self.text(&label, ls, 60.0 * s, bx, top + 3.0 * s)?;
@@ -2964,7 +2968,7 @@ impl Widgets {
             };
             let total = self.data.cards_in(col).count();
             let head = format!("{} · {total}", tr(lang, label));
-            self.text(&head, Style(TEXT_FONT, 11.0, Weight::SemiBold, 180), col_w, cx, cy)?;
+            self.text(&head, Style(TEXT_FONT, CAPTION, Weight::SemiBold, SOFT), col_w, cx, cy)?;
             let cards: Vec<_> = self.data.cards_in(col).take(MAX_CARDS).cloned().collect();
             let mut ry = cy + 20.0 * s;
             for c in cards {
@@ -2973,11 +2977,11 @@ impl Widgets {
                     Column::Doing => crate::theme::accent(70),
                     Column::Done => argb(50, 87, 200, 140),
                 };
-                self.rect(cx, ry, col_w, card_h, 8.0 * s, color)?;
-                let alpha = if col == Column::Done { 160 } else { 235 };
+                self.rect(cx, ry, col_w, card_h, SMALL_RADIUS * s, color)?;
+                let alpha = if col == Column::Done { FAINT } else { STRONG };
                 self.text(
                     &c.text,
-                    Style(TEXT_FONT, 11.5, Weight::Regular, alpha),
+                    Style(TEXT_FONT, CAPTION, Weight::Regular, alpha),
                     col_w - 14.0 * s,
                     cx + 7.0 * s,
                     ry + (card_h - 16.0 * s) / 2.0,
@@ -2988,7 +2992,7 @@ impl Widgets {
             if total > MAX_CARDS {
                 self.text(
                     &format!("+{}", total - MAX_CARDS),
-                    Style(TEXT_FONT, 11.0, Weight::Regular, 150),
+                    Style(TEXT_FONT, CAPTION, Weight::Regular, FAINT),
                     col_w,
                     cx + 4.0 * s,
                     ry,
@@ -2996,7 +3000,7 @@ impl Widgets {
             }
         }
         let hint_y = y + h - p - 14.0 * s;
-        self.text(tr(lang, Text::BoardHint), Style(TEXT_FONT, 10.0, Weight::Regular, 120), max, x + p, hint_y)?;
+        self.text(tr(lang, Text::BoardHint), Style(TEXT_FONT, CAPTION, Weight::Regular, FAINT), max, x + p, hint_y)?;
         Ok(h)
     }
 
@@ -3068,8 +3072,8 @@ impl Widgets {
         self.header(WidgetKind::System.name(self.lang), x + p, y + p, max)?;
         let mut ry = y + p + self.head(26.0);
         let label_w = if w < 260.0 * s { 38.0 * s } else { 52.0 * s };
-        let label = Style(TEXT_FONT, 11.5, Weight::Regular, 190);
-        let value = Style(TEXT_FONT, 11.5, Weight::SemiBold, 235);
+        let label = Style(TEXT_FONT, CAPTION, Weight::Regular, SOFT);
+        let value = Style(TEXT_FONT, CAPTION, Weight::SemiBold, STRONG);
         for (name, pct) in rows {
             self.text(name, label, label_w, x + p, ry)?;
             let text = pct.map_or("—".to_string(), |v| format!("{v}%"));
@@ -3091,7 +3095,7 @@ impl Widgets {
             // CPU over the last samples, as thin bars, oldest at the left.
             ry += 4.0 * s;
             let sh = 40.0 * s;
-            self.rect(x + p, ry, max, sh, 6.0 * s, crate::theme::ink(14))?;
+            self.rect(x + p, ry, max, sh, SMALL_RADIUS * s, crate::theme::ink(14))?;
             let n = SYSTEM_SAMPLES as f32;
             let bar = max / n;
             let start = SYSTEM_SAMPLES - self.samples.len();
@@ -3105,7 +3109,7 @@ impl Widgets {
             }
             ry += sh + 8.0 * s;
             let net = format!("↓ {}   ↑ {}", rate(last.down), rate(last.up));
-            self.text(&net, Style(TEXT_FONT, 11.5, Weight::Regular, 200), max, x + p, ry)?;
+            self.text(&net, Style(TEXT_FONT, CAPTION, Weight::Regular, STRONG), max, x + p, ry)?;
         }
         Ok(h)
     }
@@ -3152,7 +3156,7 @@ impl Widgets {
             top += 8.0 * s;
         }
         if targets.is_empty() {
-            let style = Style(TEXT_FONT, 12.0, Weight::Regular, 170);
+            let style = Style(TEXT_FONT, BODY, Weight::Regular, SOFT);
             self.text(tr(lang, Text::NoShortcuts), style, max, x + p, top)?;
             top += empty_h;
         }
@@ -3171,7 +3175,7 @@ impl Widgets {
                     sprite.SetOffset(Vector3 { x: ix.round(), y: cy.round(), z: 0.0 })?;
                 }
                 None => {
-                    self.rect(ix, cy, icon, icon, 8.0 * s, crate::theme::ink(30))?;
+                    self.rect(ix, cy, icon, icon, SMALL_RADIUS * s, crate::theme::ink(30))?;
                     let glyph = if is_site(target) { '\u{E774}' } else { '\u{E8B7}' };
                     let gs = Style(ICON_FONT, 16.0, Weight::Regular, 230);
                     let g = glyph.to_string();
@@ -3180,7 +3184,7 @@ impl Widgets {
                 }
             }
             let name = shortcut_name(target);
-            let ns = Style(TEXT_FONT, 10.5, Weight::Regular, 210);
+            let ns = Style(TEXT_FONT, CAPTION, Weight::Regular, STRONG);
             let (nw, _) = self.measure(&name, ns, slot_w - 4.0 * s)?;
             self.text(&name, ns, slot_w - 4.0 * s, cx + (slot_w - nw) / 2.0, cy + icon + 4.0 * s)?;
             self.hits.push((cx, cy - 2.0 * s, cx + slot_w, cy + cell_h - 4.0 * s, Hit::Shortcut(k)));
@@ -3190,7 +3194,7 @@ impl Widgets {
             let (cx, cy) = (cell_x(k), cell_y(k));
             let ix = cx + (slot_w - icon) / 2.0;
             self.rect(ix, cy, icon, icon, icon / 2.0, crate::theme::ink(24))?;
-            let plus = Style(TEXT_FONT, 18.0, Weight::Regular, 220);
+            let plus = Style(TEXT_FONT, TITLE, Weight::Regular, STRONG);
             let (pw, ph) = self.measure("+", plus, icon)?;
             self.text("+", plus, icon, ix + (icon - pw) / 2.0, cy + (icon - ph) / 2.0 - 1.0 * s)?;
             self.hits.push((cx, cy - 2.0 * s, cx + slot_w, cy + cell_h - 4.0 * s, Hit::AddShortcut));
@@ -3225,13 +3229,13 @@ impl Widgets {
         let placeholder = tr(lang, Text::ReminderPlaceholder);
         ry += self.field(Field::Reminder, placeholder, x + p - 4.0 * s, ry, max + 8.0 * s, Hit::ReminderField)?;
         if hint {
-            let style = Style(TEXT_FONT, 10.5, Weight::Regular, 190);
+            let style = Style(TEXT_FONT, CAPTION, Weight::Regular, SOFT);
             self.text(tr(lang, Text::ReminderHint), style, max, x + p, ry + 4.0 * s)?;
             ry += 20.0 * s;
         }
         ry += 6.0 * s;
         if list.is_empty() {
-            let style = Style(TEXT_FONT, 12.0, Weight::Regular, 150);
+            let style = Style(TEXT_FONT, BODY, Weight::Regular, FAINT);
             self.text(tr(lang, Text::NoReminders), style, max, x + p, ry)?;
             return Ok(h);
         }
@@ -3245,14 +3249,14 @@ impl Widgets {
             } else {
                 lunar_core::reminders::when_text(r.at, false, now, tr(lang, Text::Tomorrow))
             };
-            let alpha = if r.fired { 120 } else { 235 };
-            let ws = Style(TEXT_FONT, 11.5, Weight::SemiBold, if r.fired { 120 } else { 200 });
+            let alpha = if r.fired { FAINT } else { STRONG };
+            let ws = Style(TEXT_FONT, CAPTION, Weight::SemiBold, if r.fired { FAINT } else { STRONG });
             let (ww, _) = self.measure(&when, ws, max / 2.0)?;
             self.text(&when, ws, max / 2.0, x + w - p - ww, ry + (row - 16.0 * s) / 2.0)?;
             let gs = Style(ICON_FONT, 12.0, Weight::Regular, alpha);
             let glyph = if r.all_day { '\u{E787}' } else { '\u{EA8F}' };
             self.text(&glyph.to_string(), gs, 18.0 * s, x + p, ry + (row - 15.0 * s) / 2.0 + 1.0 * s)?;
-            let ts = Style(TEXT_FONT, 12.5, Weight::Regular, alpha);
+            let ts = Style(TEXT_FONT, BODY, Weight::Regular, alpha);
             self.text(&r.text, ts, max - ww - 34.0 * s, x + p + 22.0 * s, ry + (row - 17.0 * s) / 2.0)?;
             self.hits.push((x, ry, x + w, ry + row, Hit::Reminder(r.id)));
             ry += row;
@@ -3279,7 +3283,7 @@ impl Widgets {
         self.header(WidgetKind::Clipboard.name(lang), x + p, y + p, title)?;
         let ry = y + p + self.head(26.0);
         if clips.is_empty() {
-            let style = Style(TEXT_FONT, 12.0, Weight::Regular, 150);
+            let style = Style(TEXT_FONT, BODY, Weight::Regular, FAINT);
             self.text(tr(lang, Text::NoClips), style, max, x + p, ry)?;
             return Ok(h);
         }
@@ -3292,17 +3296,24 @@ impl Widgets {
             let (cx, cy) = (x + p + (col_w + gap) * (i % cols) as f32, ry + row * (i / cols) as f32);
             let line: String =
                 clip.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").chars().take(120).collect();
-            self.rect(cx - 4.0 * s, cy + 1.0 * s, col_w + 8.0 * s, row - 4.0 * s, 6.0 * s, crate::theme::ink(14))?;
+            self.rect(
+                cx - 4.0 * s,
+                cy + 1.0 * s,
+                col_w + 8.0 * s,
+                row - 4.0 * s,
+                SMALL_RADIUS * s,
+                crate::theme::ink(14),
+            )?;
             let mut text_max = col_w - 8.0 * s;
             if self.clip_copied == Some(i) {
-                let cs = Style(TEXT_FONT, 10.5, Weight::SemiBold, 220);
+                let cs = Style(TEXT_FONT, CAPTION, Weight::SemiBold, STRONG);
                 let label = tr(lang, Text::Copied);
                 let (cw, _) = self.measure(label, cs, col_w / 2.0)?;
                 let at = cx + col_w - cw;
                 self.text(label, cs, col_w / 2.0, at, cy + (row - 18.0 * s) / 2.0 + 1.0 * s)?;
                 text_max -= cw + 8.0 * s;
             }
-            let ts = Style(TEXT_FONT, 12.0, Weight::Regular, 225);
+            let ts = Style(TEXT_FONT, BODY, Weight::Regular, STRONG);
             self.text(&line, ts, text_max, cx + 2.0 * s, cy + (row - 18.0 * s) / 2.0)?;
             self.hits.push((cx - 4.0 * s, cy, cx + col_w + 4.0 * s, cy + row, Hit::Clip(i)));
         }
@@ -3420,8 +3431,14 @@ impl Widgets {
         self.header(WidgetKind::Media.name(lang), x + p, y + p, max)?;
         let Some(media) = self.media.clone() else {
             let top = y + p + head;
-            self.text(tr(lang, Text::NothingPlaying), Style(TEXT_FONT, 12.5, Weight::SemiBold, 200), max, x + p, top)?;
-            let hint = Style(TEXT_FONT, 11.0, Weight::Regular, 150);
+            self.text(
+                tr(lang, Text::NothingPlaying),
+                Style(TEXT_FONT, BODY, Weight::SemiBold, STRONG),
+                max,
+                x + p,
+                top,
+            )?;
+            let hint = Style(TEXT_FONT, CAPTION, Weight::Regular, FAINT);
             self.text_box(tr(lang, Text::NothingPlayingHint), hint, max, Some(40.0 * s), x + p, top + 20.0 * s)?;
             return Ok(h);
         };
@@ -3438,7 +3455,7 @@ impl Widgets {
             });
         }
         let (ax, ay) = (x + p, y + p + head);
-        self.rect(ax, ay, art, art, 10.0 * s, crate::theme::ink(30))?;
+        self.rect(ax, ay, art, art, SMALL_RADIUS * s, crate::theme::ink(30))?;
         match self.media_art.clone() {
             Some((_, brush)) => {
                 let sprite = self.pool.sprite(&self.comp)?;
@@ -3456,10 +3473,10 @@ impl Widgets {
         let tx = ax + art + 12.0 * s;
         let text_w = x + w - p - tx;
         let mut ty = ay;
-        let (_, th) = self.text(&media.title, Style(TEXT_FONT, 13.0, Weight::SemiBold, 240), text_w, tx, ty)?;
+        let (_, th) = self.text(&media.title, Style(TEXT_FONT, BODY, Weight::SemiBold, STRONG), text_w, tx, ty)?;
         ty += th;
         if !media.artist.is_empty() {
-            let (_, ah) = self.text(&media.artist, Style(TEXT_FONT, 11.5, Weight::Regular, 180), text_w, tx, ty)?;
+            let (_, ah) = self.text(&media.artist, Style(TEXT_FONT, CAPTION, Weight::Regular, SOFT), text_w, tx, ty)?;
             ty += ah;
         }
         let icon = (16.0 * s).round();
@@ -3473,7 +3490,7 @@ impl Widgets {
             sprite.SetOffset(Vector3 { x: tx.round(), y: ty.round(), z: 0.0 })?;
             nx += icon + 6.0 * s;
         }
-        let ns = Style(TEXT_FONT, 10.5, Weight::Regular, 160);
+        let ns = Style(TEXT_FONT, CAPTION, Weight::Regular, FAINT);
         let (nw, nh) = self.text(&name, ns, (x + w - p - nx).max(1.0), nx, ty + 1.0 * s)?;
         self.hits.push((tx, ty - 2.0 * s, nx + nw + 4.0 * s, ty + icon.max(nh) + 2.0 * s, Hit::MediaSource));
 
@@ -3490,7 +3507,7 @@ impl Widgets {
             self.media_bar = (lx, lw);
             self.hits.push((lx, bar_y - 8.0 * s, lx + lw, bar_y + 12.0 * s, Hit::MediaSeek));
             if wide {
-                let ts = Style(TEXT_FONT, 10.0, Weight::Regular, 150);
+                let ts = Style(TEXT_FONT, CAPTION, Weight::Regular, FAINT);
                 let left = clock(media.position_now());
                 let right = clock(media.duration_ms);
                 let (rw, _) = self.measure(&right, ts, lw)?;
@@ -3580,7 +3597,7 @@ impl Widgets {
         let max = w - 2.0 * p;
         let typing = self.field == Field::CalendarUrl || self.data.calendar_url.is_empty();
         if typing {
-            let hint = Style(TEXT_FONT, 10.5, Weight::Regular, 170);
+            let hint = Style(TEXT_FONT, CAPTION, Weight::Regular, SOFT);
             let (_, hh) = self.text_box(tr(lang, Text::AgendaHint), hint, max, Some(80.0 * s), -10_000.0, -10_000.0)?;
             let err_h = if self.agenda_error.is_some() { 18.0 * s } else { 0.0 };
             let h = self.tall(p + self.head(26.0) + FIELD_H * s + 8.0 * s + hh + err_h + p);
@@ -3591,7 +3608,7 @@ impl Widgets {
             ty += self.field(Field::CalendarUrl, placeholder, x + p - 4.0 * s, ty, max + 8.0 * s, Hit::AgendaField)?;
             ty += 8.0 * s;
             if let Some(err) = self.agenda_error {
-                let style = Style(TEXT_FONT, 11.0, Weight::Regular, 200);
+                let style = Style(TEXT_FONT, CAPTION, Weight::Regular, STRONG);
                 self.text(tr(lang, err), style, max, x + p, ty)?;
                 ty += err_h;
             }
@@ -3608,12 +3625,12 @@ impl Widgets {
         self.header(WidgetKind::Agenda.name(self.lang), x + p, y + p, max)?;
         let mut ry = y + p + self.head(26.0);
         if let Some(err) = self.agenda_error {
-            let style = Style(TEXT_FONT, 11.0, Weight::Regular, 190);
+            let style = Style(TEXT_FONT, CAPTION, Weight::Regular, SOFT);
             self.text(tr(lang, err), style, max, x + p, ry)?;
             ry += err_h;
         }
         if events.is_empty() {
-            let style = Style(TEXT_FONT, 12.0, Weight::Regular, 150);
+            let style = Style(TEXT_FONT, BODY, Weight::Regular, FAINT);
             let text = if self.agenda_at.is_some() { Text::AgendaEmpty } else { Text::Loading };
             self.text(tr(lang, text), style, max, x + p, ry)?;
             return Ok(h);
@@ -3643,12 +3660,12 @@ impl Widgets {
             };
             let when = format!("{date}{time}");
             let running = e.start <= lunar_core::reminders::minutes(now) && e.end > lunar_core::reminders::minutes(now);
-            let ws = Style(TEXT_FONT, 11.5, Weight::SemiBold, if running { 255 } else { 190 });
+            let ws = Style(TEXT_FONT, CAPTION, Weight::SemiBold, if running { STRONG } else { SOFT });
             self.text(&when, ws, when_w - 6.0 * s, x + p, ry + (row - 16.0 * s) / 2.0)?;
             if running {
                 self.rect(x + p - 8.0 * s, ry + 6.0 * s, 3.0 * s, row - 12.0 * s, 1.5 * s, accent())?;
             }
-            let ts = Style(TEXT_FONT, 12.5, Weight::Regular, 230);
+            let ts = Style(TEXT_FONT, BODY, Weight::Regular, STRONG);
             self.text(&e.title, ts, max - when_w, x + p + when_w, ry + (row - 17.0 * s) / 2.0)?;
             ry += row;
         }

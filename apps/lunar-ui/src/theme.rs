@@ -1,6 +1,7 @@
 //! The theme in effect: accent, glass, ink and motion, resolved from
 //! `[theme]` and the Windows preferences (see `lunar_core::theme::resolve`).
 
+use crate::text::STRONG;
 use lunar_core::config::{ThemeConfig, ThemeLook};
 use lunar_core::theme::{resolve, wants_dark_text, Look, System, CORONA, DEFAULT_ACCENT, MOONLIGHT};
 use std::cell::{Cell, RefCell};
@@ -121,7 +122,8 @@ pub fn accent(alpha: u8) -> Color {
 /// on light glass; inside [`over_accent`], whichever reads on the accent.
 pub fn ink(alpha: u8) -> Color {
     if let Some(c) = OVER_ACCENT.with(|o| o.get()) {
-        return argb(alpha, c.R, c.G, c.B);
+        // An accent leaves less contrast to spare than glass: text is solid.
+        return argb(if alpha >= STRONG { 255 } else { alpha }, c.R, c.G, c.B);
     }
     ui_kit::ink::color(alpha)
 }

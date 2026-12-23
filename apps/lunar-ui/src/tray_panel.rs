@@ -4,6 +4,7 @@
 //! says what the drawer is. Changes apply at once; the panel stays open.
 
 use crate::canvas::{Canvas, Style};
+use crate::text::{BODY, HEADING, PANEL_RADIUS, SOFT, STRONG};
 use lunar_core::i18n::Lang;
 use lunar_core::tray_drawer::Place;
 use shell_win::windows_list;
@@ -95,7 +96,7 @@ impl TrayPanel {
         ui_kit::backdrop::enable(hwnd);
         let win = comp.attach(hwnd)?;
         let c = &comp.compositor;
-        let style = GlassStyle { corner_radius: 16.0, tint: DESIGNED_TINT, edge_light: 0.3 };
+        let style = GlassStyle { corner_radius: PANEL_RADIUS, tint: DESIGNED_TINT, edge_light: 0.3 };
         let glass = Glass::new(c, &style, &c.CreateImplicitAnimationCollection()?)?;
         win.root.Children()?.InsertAtTop(&glass.visual)?;
         let canvas = Canvas::new(comp.clone(), &win)?;
@@ -212,7 +213,7 @@ impl TrayPanel {
         self.scroll = self.scroll.clamp(0.0, (self.height - self.window_h).max(0.0));
         let x = (self.anchor - w).clamp(work.left + margin, work.right - margin - w);
         let top = work.top + (8.0 * s) as i32;
-        crate::motion::shape(self.hwnd, (0, 0), (w, h), 16.0 * s);
+        crate::motion::shape(self.hwnd, (0, 0), (w, h), PANEL_RADIUS * s);
         unsafe {
             let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, top, w, h, SWP_NOACTIVATE);
         }
@@ -241,7 +242,7 @@ impl TrayPanel {
         // Title and what it is about.
         let (_, th) = self.canvas.text(
             words(lang, "Tray icons", "Ícones da bandeja"),
-            Style(TEXT_FONT, 15.0, Weight::SemiBold, 255),
+            Style(TEXT_FONT, HEADING, Weight::SemiBold, STRONG),
             inner,
             pad,
             y,
@@ -258,7 +259,7 @@ impl TrayPanel {
         };
         let (_, eh) = self.canvas.text_box(
             explain,
-            Style(TEXT_FONT, 12.0, Weight::Regular, 170),
+            Style(TEXT_FONT, BODY, Weight::Regular, SOFT),
             inner,
             Some(60.0 * s),
             pad,
@@ -276,7 +277,7 @@ impl TrayPanel {
         if entries.is_empty() {
             let (_, h) = self.canvas.text(
                 words(lang, "No app has a tray icon right now.", "Nenhum app tem ícone na bandeja agora."),
-                Style(TEXT_FONT, 12.5, Weight::Regular, 170),
+                Style(TEXT_FONT, BODY, Weight::Regular, SOFT),
                 inner,
                 pad,
                 y,
@@ -298,7 +299,7 @@ impl TrayPanel {
                 }
             }
             let name_x = pad + 4.0 * s + icon + 12.0 * s;
-            let name_style = Style(TEXT_FONT, 13.0, Weight::Regular, 240);
+            let name_style = Style(TEXT_FONT, BODY, Weight::Regular, STRONG);
             let (_, nh) = self.canvas.measure(&e.name, name_style, seg_x - name_x - 10.0 * s)?;
             self.canvas.text(&e.name, name_style, seg_x - name_x - 10.0 * s, name_x, y + (row - nh) / 2.0)?;
             // The switch: a track with the chosen part lit.
@@ -329,7 +330,7 @@ impl TrayPanel {
                     )?;
                 }
                 let _on = crate::theme::over_accent(chosen);
-                let alpha = if chosen { 255 } else { 190 };
+                let alpha = if chosen { STRONG } else { SOFT };
                 let g = Style(ICON_FONT, 10.0, Weight::Regular, alpha);
                 let t = Style(TEXT_FONT, 11.5, if chosen { Weight::SemiBold } else { Weight::Regular }, alpha);
                 let (gw, gh) = self.canvas.measure(&glyph.to_string(), g, seg_w)?;
@@ -349,7 +350,7 @@ impl TrayPanel {
         y += 8.0 * s;
         let row = 36.0 * s;
         let label = words(lang, "Use the drawer", "Usar a gaveta");
-        let t = Style(TEXT_FONT, 12.5, Weight::Regular, 220);
+        let t = Style(TEXT_FONT, BODY, Weight::Regular, STRONG);
         let (_, lh) = self.canvas.measure(label, t, inner)?;
         self.canvas.text(label, t, inner, pad + 4.0 * s, y + (row - lh) / 2.0)?;
         let (tw, th2) = (40.0 * s, 20.0 * s);
@@ -366,7 +367,7 @@ impl TrayPanel {
         y += row;
 
         self.height = y + self.scroll + pad - 4.0 * s;
-        self.glass.set_corner_radius(16.0 * s)?;
+        self.glass.set_corner_radius(PANEL_RADIUS * s)?;
         self.canvas.end()
     }
 

@@ -14,6 +14,9 @@
 //! the menu never writes the settings file itself. Like the launcher it
 //! takes the focus and closes as soon as another window has it.
 
+use crate::text::{
+    BODY, CAPTION, CARD_RADIUS, DISPLAY, FAINT, HEADING, PANEL_RADIUS, SMALL_RADIUS, SOFT, STRONG, TITLE,
+};
 use lunar_core::config::{StartCollection, StartConfig, StartStyle, ThemeLook, COLLECTION_COLORS};
 use lunar_core::i18n::{tr, Lang, Text};
 use lunar_core::start::{
@@ -103,7 +106,7 @@ const GLYPH_SESSION: char = '\u{E77B}';
 const GLYPH_RECENT: char = '\u{E81C}';
 const GLYPH_CHEVRON: char = '\u{E70D}';
 const PAD: f32 = 26.0;
-const RADIUS: f32 = 22.0;
+const RADIUS: f32 = PANEL_RADIUS;
 const SEARCH_H: f32 = 46.0;
 const CARD_GAP: f32 = 14.0;
 const TILE: f32 = 44.0;
@@ -904,7 +907,7 @@ impl StartMenu {
             self.rect(x, y, side, side, side / 2.0, crate::theme::active(255))?;
             let color = crate::theme::on_active();
             let initial: String = self.user.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
-            let img = self.image(&initial, TEXT_FONT, 14.0, Weight::SemiBold, color, side)?;
+            let img = self.image(&initial, TEXT_FONT, HEADING, Weight::SemiBold, color, side)?;
             self.put(&img, x + (side - img.1) / 2.0, y + (side - img.2) / 2.0)?;
         }
         if self.hover == Some(Hit::Avatar) {
@@ -998,7 +1001,7 @@ impl StartMenu {
         let s = self.scale;
         let sh = SEARCH_H * s;
         let (r, g, b) = crate::theme::accent_rgb();
-        self.rect(x, y, w, sh, 14.0 * s, crate::theme::ink(14))?;
+        self.rect(x, y, w, sh, CARD_RADIUS * s, crate::theme::ink(14))?;
         // A thin accent outline.
         let line = (1.0 * s).max(1.0);
         self.rect(x, y + sh - line * 2.0, w, line * 2.0, line, argb(150, r, g, b))?;
@@ -1007,13 +1010,13 @@ impl StartMenu {
         let label = tr(self.lang, Text::StartSearch).to_string();
         let hints = tr(self.lang, Text::CommandHints);
         let right = if w > 420.0 * s {
-            let img = self.ink(hints, 11.0, Weight::Regular, 120, w / 2.0)?;
+            let img = self.ink(hints, CAPTION, Weight::Regular, FAINT, w / 2.0)?;
             self.put(&img, x + w - img.1 - 16.0 * s, y + (sh - img.2) / 2.0)?;
             img.1 + 24.0 * s
         } else {
             0.0
         };
-        let img = self.ink(&label, 14.0, Weight::Regular, 135, w - 60.0 * s - right)?;
+        let img = self.ink(&label, HEADING, Weight::Regular, FAINT, w - 60.0 * s - right)?;
         self.put(&img, x + 44.0 * s, y + (sh - img.2) / 2.0)
     }
 
@@ -1021,10 +1024,10 @@ impl StartMenu {
     fn link(&mut self, text: &str, right: f32, y: f32, hit: Hit) -> Result<f32> {
         let s = self.scale;
         let color = crate::theme::link();
-        let img = self.image(text, TEXT_FONT, 12.5, Weight::SemiBold, color, 300.0 * s)?;
+        let img = self.image(text, TEXT_FONT, BODY, Weight::SemiBold, color, 300.0 * s)?;
         let (bw, bh) = (img.1 + 16.0 * s, 26.0 * s);
         let bx = right - bw;
-        self.hover_fill(bx, y, bw, bh, hit, 8.0 * s)?;
+        self.hover_fill(bx, y, bw, bh, hit, SMALL_RADIUS * s)?;
         self.put(&img, bx + 8.0 * s, y + (bh - img.2) / 2.0)?;
         Ok(bw)
     }
@@ -1046,7 +1049,7 @@ impl StartMenu {
         y += (SEARCH_H + 18.0) * s;
         let title = if self.all { Text::AllApps } else { Text::YourCollections };
         let img =
-            self.image(tr(self.lang, title), DISPLAY_FONT, 17.0, Weight::SemiBold, crate::theme::ink(245), inner)?;
+            self.image(tr(self.lang, title), DISPLAY_FONT, TITLE, Weight::SemiBold, crate::theme::ink(STRONG), inner)?;
         self.put(&img, x, y + (26.0 * s - img.2) / 2.0)?;
         if self.all {
             self.link(tr(self.lang, Text::Collections), x + inner, y, Hit::Back)?;
@@ -1074,30 +1077,39 @@ impl StartMenu {
         let moon = 64.0 * s;
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         self.moon(moon_phase(now as i64), x, y, moon)?;
-        let clock =
-            self.image(&sysinfo::time_text(false), DISPLAY_FONT, 38.0, Weight::SemiBold, crate::theme::ink(250), side)?;
+        let clock = self.image(
+            &sysinfo::time_text(false),
+            DISPLAY_FONT,
+            DISPLAY,
+            Weight::SemiBold,
+            crate::theme::ink(STRONG),
+            side,
+        )?;
         let tx = x + moon + 16.0 * s;
         let (picture, locale) =
             if self.lang == Lang::PtBr { ("dddd, d 'de' MMMM", "pt-BR") } else { ("dddd, MMMM d", "en-US") };
-        let date = self.ink(&sysinfo::date_with(picture, locale), 12.5, Weight::Regular, 150, side - tx - 16.0 * s)?;
+        let date =
+            self.ink(&sysinfo::date_with(picture, locale), BODY, Weight::Regular, FAINT, side - tx - 16.0 * s)?;
         let block = clock.2 + date.2;
         self.put(&clock, tx, y + (moon - block) / 2.0)?;
         self.put(&date, tx, y + (moon - block) / 2.0 + clock.2)?;
         y += moon + 22.0 * s;
         let (_, _, _, hour, _) = sysinfo::local_now();
         let hello = format!("{}, {}", tr(self.lang, greeting(u32::from(hour))), self.user);
-        let img = self.image(&hello, DISPLAY_FONT, 19.0, Weight::SemiBold, crate::theme::ink(240), side - 2.0 * x)?;
+        let img =
+            self.image(&hello, DISPLAY_FONT, TITLE, Weight::SemiBold, crate::theme::ink(STRONG), side - 2.0 * x)?;
         self.put(&img, x, y)?;
         y += img.2 + 22.0 * s;
 
         let footer = h - (30.0 + BUTTON) * s;
         if self.cfg.recommended {
             let label = tr(self.lang, Text::Continue).to_uppercase();
-            let img = self.ink(&label, 10.5, Weight::SemiBold, 130, side)?;
+            let img = self.ink(&label, CAPTION, Weight::SemiBold, FAINT, side)?;
             self.put(&img, x, y)?;
             y += img.2 + 10.0 * s;
             if self.recent.is_empty() {
-                let hint = self.ink(tr(self.lang, Text::NoRecommended), 12.0, Weight::Regular, 130, side - 2.0 * x)?;
+                let hint =
+                    self.ink(tr(self.lang, Text::NoRecommended), BODY, Weight::Regular, FAINT, side - 2.0 * x)?;
                 self.put(&hint, x, y)?;
             }
             let rh = 48.0 * s;
@@ -1118,24 +1130,24 @@ impl StartMenu {
         let px = side - x - b;
         self.hover_fill(px, footer, b, b, Hit::Power, 10.0 * s)?;
         if self.hover != Some(Hit::Power) {
-            self.rect(px, footer, b, b, 10.0 * s, crate::theme::ink(12))?;
+            self.rect(px, footer, b, b, SMALL_RADIUS * s, crate::theme::ink(12))?;
         }
         self.glyph(GLYPH_POWER, 15.0, 230, px, footer, b)?;
         let lx = px - b - 8.0 * s;
         self.hover_fill(lx, footer, b, b, Hit::Lock, 10.0 * s)?;
         if self.hover != Some(Hit::Lock) {
-            self.rect(lx, footer, b, b, 10.0 * s, crate::theme::ink(12))?;
+            self.rect(lx, footer, b, b, SMALL_RADIUS * s, crate::theme::ink(12))?;
         }
         self.glyph(GLYPH_LOCK, 15.0, 230, lx, footer, b)?;
         let user = self.user.clone();
-        let img = self.ink(&user, 13.0, Weight::SemiBold, 230, lx - x - avatar - 20.0 * s)?;
+        let img = self.ink(&user, BODY, Weight::SemiBold, STRONG, lx - x - avatar - 20.0 * s)?;
         self.put(&img, x + avatar + 10.0 * s, footer + (avatar - img.2) / 2.0)
     }
 
     /// A recent file: icon, name and folder.
     fn recent_row(&mut self, path: &str, x: f32, y: f32, w: f32, h: f32, hit: Hit) -> Result<()> {
         let s = self.scale;
-        self.hover_fill(x, y, w, h, hit, 10.0 * s)?;
+        self.hover_fill(x, y, w, h, hit, SMALL_RADIUS * s)?;
         let icon = 28.0 * s;
         self.put_icon(path, x + 8.0 * s, y + (h - icon) / 2.0, icon)?;
         let p = Path::new(path);
@@ -1144,8 +1156,8 @@ impl StartMenu {
             p.parent().and_then(|d| d.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let tx = x + 8.0 * s + icon + 10.0 * s;
         let max = x + w - tx - 8.0 * s;
-        let a = self.ink(&name, 12.5, Weight::Regular, 235, max)?;
-        let b = self.ink(&folder, 11.0, Weight::Regular, 135, max)?;
+        let a = self.ink(&name, BODY, Weight::Regular, STRONG, max)?;
+        let b = self.ink(&folder, CAPTION, Weight::Regular, FAINT, max)?;
         let ty = y + (h - a.2 - b.2) / 2.0;
         self.put(&a, tx, ty)?;
         self.put(&b, tx, ty + a.2)
@@ -1221,7 +1233,7 @@ impl StartMenu {
 
     fn card(&mut self, c: usize, x: f32, y: f32, w: f32, h: f32) -> Result<()> {
         let s = self.scale;
-        self.rect(x, y, w, h, 16.0 * s, crate::theme::ink(10))?;
+        self.rect(x, y, w, h, CARD_RADIUS * s, crate::theme::ink(10))?;
         let col = self.shown[c].clone();
         // Title: a dot in the collection's color, the name, the count.
         let ty = y + 14.0 * s;
@@ -1233,9 +1245,9 @@ impl StartMenu {
             Some((e, text)) if *e == c => format!("{text}|"),
             _ => col.name.clone(),
         };
-        let img = self.ink(&name, 13.0, Weight::SemiBold, 240, w - 90.0 * s)?;
+        let img = self.ink(&name, BODY, Weight::SemiBold, STRONG, w - 90.0 * s)?;
         self.put(&img, x + 32.0 * s, ty + (th - img.2) / 2.0)?;
-        let count = self.ink(&col.apps.len().to_string(), 11.0, Weight::Regular, 120, 60.0 * s)?;
+        let count = self.ink(&col.apps.len().to_string(), CAPTION, Weight::Regular, FAINT, 60.0 * s)?;
         self.put(&count, x + w - 16.0 * s - count.1, ty + (th - count.2) / 2.0)?;
         let body = ty + th + 12.0 * s;
         // Dropping anywhere on the card puts the app at its end.
@@ -1268,13 +1280,13 @@ impl StartMenu {
             if more > 0 {
                 let rest = col.apps.len() - shown;
                 self.rect(ix, body, icon, icon, icon * 0.3, crate::theme::ink(22))?;
-                let n = self.ink(&format!("+{rest}"), 11.0, Weight::SemiBold, 210, icon)?;
+                let n = self.ink(&format!("+{rest}"), CAPTION, Weight::SemiBold, STRONG, icon)?;
                 self.put(&n, ix + (icon - n.1) / 2.0, body + (icon - n.2) / 2.0)?;
             }
             return Ok(());
         }
         if col.apps.is_empty() {
-            let hint = self.ink(tr(self.lang, Text::EmptyCollection), 11.0, Weight::Regular, 125, w - 32.0 * s)?;
+            let hint = self.ink(tr(self.lang, Text::EmptyCollection), CAPTION, Weight::Regular, FAINT, w - 32.0 * s)?;
             self.put(&hint, x + 16.0 * s, body + 4.0 * s)?;
             return Ok(());
         }
@@ -1296,9 +1308,9 @@ impl StartMenu {
                 10.0 * s,
             )?;
             self.rect(cx + (cell - tile) / 2.0, body, tile, tile, tile * 0.3, crate::theme::ink(22))?;
-            let n = self.ink(&format!("+{}", col.apps.len() - take), 13.0, Weight::SemiBold, 215, tile)?;
+            let n = self.ink(&format!("+{}", col.apps.len() - take), BODY, Weight::SemiBold, STRONG, tile)?;
             self.put(&n, cx + (cell - n.1) / 2.0, body + (tile - n.2) / 2.0)?;
-            let label = self.ink(tr(self.lang, Text::ShowAll), 10.5, Weight::Regular, 170, cell - 6.0 * s)?;
+            let label = self.ink(tr(self.lang, Text::ShowAll), CAPTION, Weight::Regular, SOFT, cell - 6.0 * s)?;
             self.put(&label, cx + (cell - label.1) / 2.0, body + tile + 5.0 * s)?;
         }
         for (i, app) in col.apps.iter().enumerate().take(take) {
@@ -1316,7 +1328,7 @@ impl StartMenu {
             let dragged = self.drag.as_ref().is_some_and(|d| d.from == Some((c, app.at)));
             if !dragged {
                 self.put_icon(&app.target, cx + (cell - tile) / 2.0, cy, tile)?;
-                let img = self.ink(&app.name, 10.5, Weight::Regular, 215, cell - 6.0 * s)?;
+                let img = self.ink(&app.name, CAPTION, Weight::Regular, STRONG, cell - 6.0 * s)?;
                 self.put(&img, cx + (cell - img.1) / 2.0, cy + tile + 5.0 * s)?;
             }
             // Left half: before this app; right half: after it.
@@ -1340,7 +1352,7 @@ impl StartMenu {
     fn render_letters(&mut self, x: f32, y: f32, w: f32) -> Result<()> {
         let s = self.scale;
         let label = tr(self.lang, Text::JumpToLetter).to_uppercase();
-        let img = self.ink(&label, 10.0, Weight::SemiBold, 125, w)?;
+        let img = self.ink(&label, CAPTION, Weight::SemiBold, FAINT, w)?;
         self.put(&img, x, y)?;
         let letters: Vec<char> = std::iter::once('#').chain('A'..='Z').collect();
         let gap = 3.0 * s;
@@ -1350,9 +1362,9 @@ impl StartMenu {
         for (i, ch) in letters.into_iter().enumerate() {
             let bx = x + i as f32 * (bw + gap);
             let fill = if self.hover == Some(Hit::Letter(ch)) { 34 } else { 10 };
-            self.rect(bx, by, bw, bh, 6.0 * s, crate::theme::ink(fill))?;
+            self.rect(bx, by, bw, bh, SMALL_RADIUS * s, crate::theme::ink(fill))?;
             self.hit_box(bx, by, bw, bh, Hit::Letter(ch));
-            let t = self.ink(&ch.to_string(), 11.0, Weight::Regular, 200, bw)?;
+            let t = self.ink(&ch.to_string(), CAPTION, Weight::Regular, STRONG, bw)?;
             self.put(&t, bx + (bw - t.1) / 2.0, by + (bh - t.2) / 2.0)?;
         }
         Ok(())
@@ -1479,9 +1491,9 @@ impl StartMenu {
         let s = self.scale;
         let side = 24.0 * s;
         let (bx, by) = (x + 4.0 * s, y + (LINE_APP * s - 2.0 * s - side) / 2.0);
-        self.rect(bx, by, side, side, 7.0 * s, crate::theme::active(150))?;
+        self.rect(bx, by, side, side, SMALL_RADIUS * s, crate::theme::active(150))?;
         let color = crate::theme::on_active();
-        let img = self.image(&letter.to_string(), TEXT_FONT, 12.5, Weight::SemiBold, color, side)?;
+        let img = self.image(&letter.to_string(), TEXT_FONT, BODY, Weight::SemiBold, color, side)?;
         self.put(&img, bx + (side - img.1) / 2.0, by + (side - img.2) / 2.0)
     }
 
@@ -1499,13 +1511,13 @@ impl StartMenu {
         hit: Hit,
     ) -> Result<()> {
         let s = self.scale;
-        self.hover_fill(x, y, w, h, hit, 10.0 * s)?;
+        self.hover_fill(x, y, w, h, hit, SMALL_RADIUS * s)?;
         self.put_icon(target, x + 10.0 * s, y + (h - icon) / 2.0, icon)?;
         let tx = x + 10.0 * s + icon + 12.0 * s;
-        let img = self.ink(name, 13.0, Weight::Regular, 238, w - (tx - x) - 10.0 * s)?;
+        let img = self.ink(name, BODY, Weight::Regular, STRONG, w - (tx - x) - 10.0 * s)?;
         match note {
             Some(n) => {
-                let b = self.ink(n, 11.0, Weight::Regular, 130, w - (tx - x) - 10.0 * s)?;
+                let b = self.ink(n, CAPTION, Weight::Regular, FAINT, w - (tx - x) - 10.0 * s)?;
                 let ty = y + (h - img.2 - b.2) / 2.0;
                 self.put(&img, tx, ty)?;
                 self.put(&b, tx, ty + img.2)
@@ -1575,10 +1587,10 @@ impl StartMenu {
                     // The corona around the tab's moon says it.
                     ThemeLook::Eclipse => crate::theme::ink(12),
                 };
-                self.rect(6.0 * s, y, rail - 12.0 * s, tab_h - 4.0 * s, 12.0 * s, fill)?;
+                self.rect(6.0 * s, y, rail - 12.0 * s, tab_h - 4.0 * s, CARD_RADIUS * s, fill)?;
                 self.hit_box(6.0 * s, y, rail - 12.0 * s, tab_h - 4.0 * s, hit);
             } else {
-                self.hover_fill(6.0 * s, y, rail - 12.0 * s, tab_h - 4.0 * s, hit, 12.0 * s)?;
+                self.hover_fill(6.0 * s, y, rail - 12.0 * s, tab_h - 4.0 * s, hit, CARD_RADIUS * s)?;
             }
             let moon = 26.0 * s;
             let picture = match crate::theme::style() {
@@ -1588,7 +1600,7 @@ impl StartMenu {
             };
             self.moon_picture(picture, (rail - moon) / 2.0, y + 6.0 * s, moon)?;
             let over = crate::theme::over_accent(on);
-            let img = self.ink(&name, 9.5, Weight::Regular, if on { 245 } else { 190 }, rail - 10.0 * s)?;
+            let img = self.ink(&name, CAPTION, Weight::Regular, if on { STRONG } else { SOFT }, rail - 10.0 * s)?;
             drop(over);
             self.put(&img, (rail - img.1) / 2.0, y + 6.0 * s + moon + 4.0 * s)?;
             y += tab_h;
@@ -1610,7 +1622,8 @@ impl StartMenu {
             (Some((e, text)), Tab::Collection(c)) if *e == c => format!("{text}|"),
             _ => title,
         };
-        let img = self.image(&title, DISPLAY_FONT, 20.0, Weight::SemiBold, crate::theme::ink(245), inner - 40.0 * s)?;
+        let img =
+            self.image(&title, DISPLAY_FONT, TITLE, Weight::SemiBold, crate::theme::ink(STRONG), inner - 40.0 * s)?;
         if let Tab::Collection(c) = self.tab {
             let dot = 9.0 * s;
             self.rect(x + 2.0 * s, y + (img.2 - dot) / 2.0, dot, dot, dot / 2.0, solid(self.shown[c].color, 255))?;
@@ -1635,7 +1648,7 @@ impl StartMenu {
                 ListKind::Recent => tr(self.lang, Text::NoRecommended),
                 _ => tr(self.lang, Text::EmptyCollection),
             };
-            let img = self.ink(text, 12.0, Weight::Regular, 130, inner)?;
+            let img = self.ink(text, BODY, Weight::Regular, FAINT, inner)?;
             self.put(&img, x, y + 6.0 * s)?;
         }
         self.render_list(x - 6.0 * s, y, inner + 6.0 * s, footer - 10.0 * s, kind)?;
@@ -1643,14 +1656,14 @@ impl StartMenu {
         // Lock and power.
         let px = w - 22.0 * s - b;
         for (bx, hit, glyph) in [(px, Hit::Power, GLYPH_POWER), (px - b - 8.0 * s, Hit::Lock, GLYPH_LOCK)] {
-            self.hover_fill(bx, footer, b, b, hit, 10.0 * s)?;
+            self.hover_fill(bx, footer, b, b, hit, SMALL_RADIUS * s)?;
             if self.hover != Some(hit) {
-                self.rect(bx, footer, b, b, 10.0 * s, crate::theme::ink(12))?;
+                self.rect(bx, footer, b, b, SMALL_RADIUS * s, crate::theme::ink(12))?;
             }
             self.glyph(glyph, 15.0, 230, bx, footer, b)?;
         }
         let user = self.user.clone();
-        let img = self.ink(&user, 12.5, Weight::SemiBold, 200, inner / 2.0)?;
+        let img = self.ink(&user, BODY, Weight::SemiBold, STRONG, inner / 2.0)?;
         self.put(&img, x, footer + (b - img.2) / 2.0)
     }
 
@@ -1671,24 +1684,24 @@ impl StartMenu {
         let ax = w - pad - avatar;
         self.put_avatar(ax, top + (bar - avatar) / 2.0, avatar)?;
         let user = self.user.clone();
-        let name = self.ink(&user, 14.0, Weight::Regular, 235, 220.0 * s)?;
+        let name = self.ink(&user, HEADING, Weight::Regular, STRONG, 220.0 * s)?;
         let nx = ax - 12.0 * s - name.1;
         self.put(&name, nx, top + (bar - name.2) / 2.0)?;
         let sx = pad + bar + 8.0 * s;
         let sw = (nx - 24.0 * s - sx).max(120.0 * s);
         self.hover_fill(sx, top, sw, bar, Hit::Search, 10.0 * s)?;
         self.glyph(GLYPH_SEARCH, 13.0, 190, sx + 4.0 * s, top, bar - 4.0 * s)?;
-        let hint = self.ink(tr(self.lang, Text::SearchShort), 13.0, Weight::Regular, 170, sw - bar)?;
+        let hint = self.ink(tr(self.lang, Text::SearchShort), BODY, Weight::Regular, SOFT, sw - bar)?;
         self.put(&hint, sx + bar, top + (bar - hint.2) / 2.0)?;
 
         // Bottom: apps or places, then the power actions.
         let foot = h - 10.0 * s - bar;
         let mut x = pad - 4.0 * s;
         for (places, glyph, text) in [(false, GLYPH_APPS, Text::Applications), (true, GLYPH_PLACES, Text::Places)] {
-            let label = self.ink(tr(self.lang, text), 13.0, Weight::Regular, 230, 200.0 * s)?;
+            let label = self.ink(tr(self.lang, text), BODY, Weight::Regular, STRONG, 200.0 * s)?;
             let bw = label.1 + bar + 10.0 * s;
             if self.places == places {
-                self.rect(x, foot, bw, bar, 9.0 * s, crate::theme::ink(16))?;
+                self.rect(x, foot, bw, bar, SMALL_RADIUS * s, crate::theme::ink(16))?;
                 self.hit_box(x, foot, bw, bar, Hit::Mode(places));
             } else {
                 self.hover_fill(x, foot, bw, bar, Hit::Mode(places), 9.0 * s)?;
@@ -1698,7 +1711,7 @@ impl StartMenu {
             x += bw + 6.0 * s;
         }
         let mut right = w - pad + 4.0 * s;
-        let session = self.ink(tr(self.lang, Text::Session), 13.0, Weight::Regular, 230, 200.0 * s)?;
+        let session = self.ink(tr(self.lang, Text::Session), BODY, Weight::Regular, STRONG, 200.0 * s)?;
         let chevron = 18.0 * s;
         let bw = session.1 + bar + chevron + 6.0 * s;
         right -= bw;
@@ -1713,7 +1726,7 @@ impl StartMenu {
                 Action::Restart => (GLYPH_RESTART, Text::Restart),
                 _ => (GLYPH_POWER, Text::ShutDown),
             };
-            let label = self.ink(tr(self.lang, text), 13.0, Weight::Regular, 230, 200.0 * s)?;
+            let label = self.ink(tr(self.lang, text), BODY, Weight::Regular, STRONG, 200.0 * s)?;
             let bw = label.1 + bar + 6.0 * s;
             right -= bw + 4.0 * s;
             if right < x + 8.0 * s {
@@ -1753,10 +1766,10 @@ impl StartMenu {
             }
             let hit = Hit::Tab(tab);
             if self.tab == tab && !self.places {
-                self.rect(lx, y, side, row - 4.0 * s, 8.0 * s, crate::theme::ink(18))?;
+                self.rect(lx, y, side, row - 4.0 * s, SMALL_RADIUS * s, crate::theme::ink(18))?;
                 self.hit_box(lx, y, side, row - 4.0 * s, hit);
             } else {
-                self.hover_fill(lx, y, side, row - 4.0 * s, hit, 8.0 * s)?;
+                self.hover_fill(lx, y, side, row - 4.0 * s, hit, SMALL_RADIUS * s)?;
             }
             let mark = 22.0 * s;
             match tab {
@@ -1784,7 +1797,7 @@ impl StartMenu {
                 (Some((e, text)), Tab::Collection(c)) if *e == c => format!("{text}|"),
                 _ => name,
             };
-            let img = self.ink(&name, 13.5, Weight::Regular, 235, side - mark - 24.0 * s)?;
+            let img = self.ink(&name, HEADING, Weight::Regular, STRONG, side - mark - 24.0 * s)?;
             self.put(&img, lx + 14.0 * s + mark, y + (row - 4.0 * s - img.2) / 2.0)?;
             y += row;
         }
@@ -1803,7 +1816,7 @@ impl StartMenu {
             Tab::Collection(c) if c < self.shown.len() => self.bismuth_grid(c, cx, body, cw, bottom),
             Tab::Recent => {
                 if self.recent.is_empty() {
-                    let img = self.ink(tr(self.lang, Text::NoRecommended), 12.0, Weight::Regular, 140, cw)?;
+                    let img = self.ink(tr(self.lang, Text::NoRecommended), BODY, Weight::Regular, FAINT, cw)?;
                     self.put(&img, cx + 8.0 * s, body + 8.0 * s)?;
                 }
                 self.render_list(cx, body, cw - 12.0 * s, bottom, ListKind::Recent)
@@ -1817,7 +1830,7 @@ impl StartMenu {
         let s = self.scale;
         let col = self.shown[c].clone();
         if col.apps.is_empty() {
-            let img = self.ink(tr(self.lang, Text::EmptyCollection), 12.0, Weight::Regular, 140, w)?;
+            let img = self.ink(tr(self.lang, Text::EmptyCollection), BODY, Weight::Regular, FAINT, w)?;
             self.put(&img, x + 8.0 * s, top + 8.0 * s)?;
             self.drops.push(DropZone {
                 area: (x, top, w, bottom - top),
@@ -1856,7 +1869,7 @@ impl StartMenu {
             }
             let (target, name) = (app.target.clone(), app.name.clone());
             self.put_icon(&target, tx + (cell_w - icon) / 2.0, ty + 14.0 * s, icon)?;
-            let img = self.ink(&name, 12.5, Weight::Regular, 230, cell_w - 12.0 * s)?;
+            let img = self.ink(&name, BODY, Weight::Regular, STRONG, cell_w - 12.0 * s)?;
             self.put(&img, tx + (cell_w - img.1) / 2.0, ty + 14.0 * s + icon + 8.0 * s)?;
         }
         // Past the last tile: appended at the end.
@@ -1892,15 +1905,15 @@ impl StartMenu {
             let ty = top + (i / BISMUTH_COLS) as f32 * cell_h;
             self.hover_fill(tx + 2.0 * s, ty, cell_w - 4.0 * s, cell_h - 6.0 * s, Hit::Place(i), 8.0 * s)?;
             self.put_icon(target, tx + (cell_w - icon) / 2.0, ty + 12.0 * s, icon)?;
-            let img = self.ink(tr(self.lang, *text), 12.5, Weight::Regular, 230, cell_w - 12.0 * s)?;
+            let img = self.ink(tr(self.lang, *text), BODY, Weight::Regular, STRONG, cell_w - 12.0 * s)?;
             self.put(&img, tx + (cell_w - img.1) / 2.0, ty + 12.0 * s + icon + 8.0 * s)?;
         }
         let mut y = top + PLACES.len().div_ceil(BISMUTH_COLS) as f32 * cell_h + 8.0 * s;
-        let title = self.ink(&tr(self.lang, Text::Continue).to_uppercase(), 10.5, Weight::SemiBold, 150, w)?;
+        let title = self.ink(&tr(self.lang, Text::Continue).to_uppercase(), CAPTION, Weight::SemiBold, FAINT, w)?;
         self.put(&title, x + 8.0 * s, y)?;
         y += title.2 + 6.0 * s;
         if self.recent.is_empty() {
-            let img = self.ink(tr(self.lang, Text::NoRecommended), 12.0, Weight::Regular, 140, w)?;
+            let img = self.ink(tr(self.lang, Text::NoRecommended), BODY, Weight::Regular, FAINT, w)?;
             return self.put(&img, x + 8.0 * s, y + 4.0 * s);
         }
         let rh = 44.0 * s;

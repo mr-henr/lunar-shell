@@ -5,6 +5,7 @@
 //! handed back to the UI thread with a posted message, so typing never waits
 //! for the disk.
 
+use crate::text::{BODY, CAPTION, FAINT, HEADING, SOFT, STRONG, TITLE};
 use lunar_core::calc;
 use lunar_core::clipboard::{age, ClipContent, ClipHistory};
 use lunar_core::config::{self, ClipboardConfig, LauncherConfig};
@@ -859,7 +860,7 @@ impl Launcher {
         let glyph = |ch: char| -> Option<Icon> {
             let style = TextStyle {
                 font: ICON_FONT,
-                size: 20.0 * s,
+                size: TITLE * s,
                 weight: Weight::Regular,
                 color: crate::theme::ink(235),
                 max_width: 64.0 * s,
@@ -947,7 +948,7 @@ impl Launcher {
         } else {
             (self.query.clone(), 245)
         };
-        let (qw, qh) = self.text(&self.v.query.clone(), &shown, 19.0, Weight::Regular, alpha, max_text)?;
+        let (qw, qh) = self.text(&self.v.query.clone(), &shown, TITLE, Weight::Regular, alpha, max_text)?;
         let qy = pad + (SEARCH_H * s - qh) / 2.0;
         at(&self.v.query, text_x, qy)?;
         let caret_h = 22.0 * s;
@@ -967,7 +968,8 @@ impl Launcher {
             };
             let active = i == self.chip;
             let (pill, sprite) = &self.v.chips[i];
-            let (tw, th) = self.text(sprite, label, 12.5, Weight::SemiBold, if active { 245 } else { 175 }, w / 3.0)?;
+            let (tw, th) =
+                self.text(sprite, label, BODY, Weight::SemiBold, if active { STRONG } else { SOFT }, w / 3.0)?;
             let cw = tw + 24.0 * s;
             pill.set_color(&c, crate::theme::ink(if active { 64 } else { 16 }))?;
             pill.set_rect(x, chip_y, cw, chip_h, chip_h / 2.0)?;
@@ -1016,8 +1018,8 @@ impl Launcher {
                 }
                 None => icon_sprite.SetIsVisible(false)?,
             }
-            let (_, nh) = self.text(&name, &item.name, 14.0, Weight::Regular, 245, max_name)?;
-            let (_, sh) = self.text(&subtitle, &item.subtitle, 11.5, Weight::Regular, 140, max_name)?;
+            let (_, nh) = self.text(&name, &item.name, HEADING, Weight::Regular, STRONG, max_name)?;
+            let (_, sh) = self.text(&subtitle, &item.subtitle, CAPTION, Weight::Regular, FAINT, max_name)?;
             let top = y + (row_h - nh - sh) / 2.0;
             at(&name, name_x, top)?;
             at(&subtitle, name_x, top + nh)?;
@@ -1026,8 +1028,14 @@ impl Launcher {
         let no_results = results.is_empty() && !self.query.trim().is_empty();
         self.v.empty.SetIsVisible(no_results)?;
         if no_results {
-            let (_, eh) =
-                self.text(&self.v.empty.clone(), tr(self.lang, Text::NoResults), 13.0, Weight::Regular, 140, max_name)?;
+            let (_, eh) = self.text(
+                &self.v.empty.clone(),
+                tr(self.lang, Text::NoResults),
+                BODY,
+                Weight::Regular,
+                FAINT,
+                max_name,
+            )?;
             at(&self.v.empty, name_x, self.rows_top + (row_h - eh) / 2.0)?;
         }
 
@@ -1533,7 +1541,7 @@ impl Launcher {
                 }
                 let style = TextStyle {
                     font: ICON_FONT,
-                    size: 20.0 * s,
+                    size: TITLE * s,
                     weight: Weight::Regular,
                     color: crate::theme::ink(235),
                     max_width: 64.0 * s,

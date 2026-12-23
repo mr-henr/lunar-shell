@@ -3,6 +3,7 @@
 //! dragging, a pane of glass behind the window shows where it will go. Then
 //! the switcher offers the other windows for the part still empty.
 
+use crate::text::CARD_RADIUS;
 use lunar_core::snap::{self, Area, Arrow, Step, Zone};
 use shell_win::monitors;
 use shell_win::snap as win;
@@ -33,7 +34,7 @@ const EDGE: f32 = 6.0;
 const BORDER: f32 = 9.0;
 /// Space between the pane of glass and the zone's edges.
 const INSET: i32 = 8;
-const RADIUS: f32 = 14.0;
+const RADIUS: f32 = CARD_RADIUS;
 
 struct Drag {
     window: isize,
