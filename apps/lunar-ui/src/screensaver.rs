@@ -39,7 +39,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WA_INACTIVE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_KEYDOWN,
     WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_POINTERDOWN, WM_POWERBROADCAST, WM_RBUTTONDOWN,
     WM_SETCURSOR, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_TIMER, WNDCLASSW, WS_CHILD, WS_EX_NOREDIRECTIONBITMAP,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::UI::Composition::{CompositionSurfaceBrush, ContainerVisual, SpriteVisual};
 
@@ -213,7 +213,16 @@ fn open(cfg: Config, parent: Option<HWND>, ahead: f64) -> Result<()> {
             unsafe { GetClientRect(p, &mut r)? };
             ((0, 0, r.right, r.bottom), WS_CHILD, WS_EX_NOREDIRECTIONBITMAP)
         }
-        None => (whole_screen(), WS_POPUP, WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW),
+        None => (whole_screen(), WS_POPUP, WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST),
+    };
+    // Windows with an owner stay out of the dock and of Alt + Tab. A tool
+    // window would too, but the dock would not see it as full screen.
+    let owner = match parent {
+        Some(p) => p,
+        None => unsafe {
+            let hidden = WINDOW_EX_STYLE(0);
+            CreateWindowExW(hidden, w!("STATIC"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(instance.into()), None)?
+        },
     };
     let hwnd = unsafe {
         CreateWindowExW(
@@ -225,7 +234,7 @@ fn open(cfg: Config, parent: Option<HWND>, ahead: f64) -> Result<()> {
             y,
             w,
             h,
-            parent,
+            Some(owner),
             None,
             Some(instance.into()),
             None,
@@ -421,7 +430,11 @@ impl Saver {
                     ],
                 )?;
                 let (w, h) = self.pixels(CORONA_SIZE);
-                let px = shell_win::picture::cover(CORONA, w, h).unwrap_or_else(|| vec![0; (w * h * 4) as usize]);
+                let mut px = shell_win::picture::cover(CORONA, w, h).unwrap_or_else(|| vec![0; (w * h * 4) as usize]);
+                if self.place.w > w as f32 + 2.0 {
+                    // A wider screen shows where the picture ends.
+                    scene::fade_sides(&mut px, w, w / 6);
+                }
                 let corona = self.sprite(&self.surface(&px, w, h)?, CORONA_SIZE)?;
                 let sun = self.disc(
                     39.4,

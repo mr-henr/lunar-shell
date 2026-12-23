@@ -169,6 +169,22 @@ pub fn cut_out(picture: &mut [u8], mask: &[u8]) {
     }
 }
 
+/// Darkens an opaque BGRA picture `width` pixels wide to black over its
+/// first and last `edge` columns.
+pub fn fade_sides(picture: &mut [u8], width: u32, edge: u32) {
+    let (width, edge) = (width.max(1) as usize, edge.max(1) as usize);
+    for row in picture.chunks_exact_mut(width * 4) {
+        for (x, px) in row.chunks_exact_mut(4).enumerate() {
+            let near = x.min(width - 1 - x);
+            if near < edge {
+                for v in &mut px[..3] {
+                    *v = (usize::from(*v) * near / edge) as u8;
+                }
+            }
+        }
+    }
+}
+
 /// `count` stars as (x, y, diameter, opacity): places are shares of the
 /// screen, diameters percentages of its height. Always the same sky.
 pub fn stars(count: usize) -> Vec<(f32, f32, f32, f32)> {
@@ -326,6 +342,15 @@ mod tests {
         let mut px = vec![9, 200, 30, 255, 50, 60, 70, 255];
         cut_out(&mut px, &[100, 100, 100, 255, 0, 0, 0, 255]);
         assert_eq!(px, [9, 100, 30, 100, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn sides_fade_to_black_and_the_middle_stays() {
+        let mut px = [200, 200, 200, 255].repeat(20);
+        fade_sides(&mut px, 10, 4);
+        let light: Vec<u8> = px[..40].chunks_exact(4).map(|p| p[0]).collect();
+        assert_eq!(light, [0, 50, 100, 150, 200, 200, 150, 100, 50, 0]);
+        assert!(px.chunks_exact(4).all(|p| p[3] == 255) && px[..40] == px[40..]);
     }
 
     #[test]

@@ -13,6 +13,7 @@ beside them.
 import argparse
 import contextlib
 import ctypes
+import hashlib
 import json
 import os
 import re
@@ -1526,8 +1527,9 @@ def saver_style():
     found = []
 
     def measure(p):
-        a = cpu_seconds(p)
+        a, first = cpu_seconds(p), grab()
         time.sleep(8)
+        expect(changed(first, grab(), 4) > 0, "nothing moved in 8 s")
         used = (cpu_seconds(p) - a) / 8 * 100
         out = subprocess.run(
             ["powershell", "-NoProfile", "-Command", f"(Get-Process -Id {p.pid}).PrivateMemorySize64"],
@@ -1626,16 +1628,12 @@ needs_pc("screensaver.on_battery", "precisa de um notebook na bateria", [True, F
 
 
 def lock_picture():
-    """The lock screen's picture as Windows gives it: where from, and a hash."""
-    script = r"""
-Add-Type -AssemblyName System.Runtime.WindowsRuntime
-$null = [Windows.System.UserProfile.LockScreen,Windows.System.UserProfile,ContentType=WindowsRuntime]
-$s = [Windows.System.UserProfile.LockScreen]::GetImageStream()
-$n = [System.IO.WindowsRuntimeStreamExtensions]::AsStreamForRead($s)
-"$([Windows.System.UserProfile.LockScreen]::OriginalImageFile)|$((Get-FileHash -InputStream $n -Algorithm MD5).Hash)"
-"""
-    r = subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True, text=True)
-    return r.stdout.strip() or r.stderr.strip()[:300]
+    """The file of the lock screen's picture, as Windows tells, and its hash."""
+    ask = "[Windows.System.UserProfile.LockScreen,Windows.System.UserProfile,ContentType=WindowsRuntime]::OriginalImageFile.LocalPath"
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", ask], capture_output=True, text=True)
+    path = Path(r.stdout.strip())
+    expect(path.is_file(), f"Windows tells no picture: {r.stdout} {r.stderr[:300]}")
+    return f"{path}|{hashlib.md5(path.read_bytes()).hexdigest()}"
 
 
 @check("lockscreen.picture")
