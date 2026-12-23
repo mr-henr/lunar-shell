@@ -8,6 +8,7 @@ pub mod calc;
 pub mod clipboard;
 pub mod config;
 pub mod convert;
+pub mod desktops;
 pub mod diagnostics;
 pub mod display;
 pub mod eject;

@@ -17,6 +17,7 @@ pub mod clipboard;
 pub mod controls;
 pub mod convert;
 pub mod desktop;
+pub mod desktops;
 pub mod dialogs;
 pub mod drag;
 pub mod dragdrop;

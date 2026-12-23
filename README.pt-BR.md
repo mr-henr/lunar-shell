@@ -56,6 +56,7 @@ implementadas; veja o [roadmap](docs/roadmap.md).
 | Menu Iniciar do Lunar (opcional, na tecla Windows e no botão da dock), visual Órbita, Fases ou Bismuth, com cor de vidro própria: coleções que você cria, nomeia, colore, organiza arrastando e compacta, foto de perfil, todos os apps por letra, arquivos recentes, a lua do dia, bloquear e energia | Implementado |
 | Launcher na tecla Windows: apps, ferramentas do Windows (Gerenciamento de Disco, Gerenciador de Dispositivos, Serviços…), configurações, pastas, arquivos, arquivos recentes, calculadora, pesquisa na web, filtros por tipo e exclusões; atalho extra opcional | Pronto |
 | Alternador de janelas no Alt + Tab, com miniaturas ao vivo por último uso | Implementado, a validar em hardware |
+| Visão de tarefas no Win + Tab: janelas abertas e áreas de trabalho virtuais (ir, criar, fechar) | Implementado, a validar em hardware |
 | Executar no Win + R (argumentos, pastas, endereços, como administrador, comandos já usados) e menu rápido no Win + X | Implementado, a validar em hardware |
 | Ilha dinâmica: o que está tocando em qualquer app, controles de mídia, volume e brilho (no lugar do indicador original do Windows 10) | Pronto |
 | Bateria do notebook como uma lua na barra superior: a parte iluminada é a carga, crescente na tomada e minguante na bateria, com avisos na ilha ao ligar ou tirar o carregador, com carga cheia e baixa | Implementado, ainda sem teste em notebook |

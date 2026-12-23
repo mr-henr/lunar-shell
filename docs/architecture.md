@@ -466,6 +466,12 @@ The hook leaves Alt+Tab to Windows while the UI thread is inside a menu
 keeps the keys of elevated windows from the hook. A timer goes to the chosen
 window if Alt went up unseen.
 
+Win+Tab opens the same panel as a task view. This one takes the focus, so
+its keys are ordinary messages, and closes when it loses it.
+`shell_win::desktops` reads the virtual desktops from the registry and drives
+them with Windows' own shortcuts (Ctrl+Win+arrows, D and F4): the COM
+interfaces that do it are private and change with each Windows build.
+
 ## Run box and quick menu
 
 `lunar_core::run` splits a typed line into what to open and its arguments

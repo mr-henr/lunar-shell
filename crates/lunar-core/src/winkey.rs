@@ -20,6 +20,8 @@ pub const WIN_P: usize = 3;
 pub const WIN_R: usize = 4;
 /// What to report: Win+X was pressed.
 pub const WIN_X: usize = 5;
+/// What to report: Win+Tab was pressed.
+pub const WIN_TAB: usize = 6;
 
 /// What the hook takes over from Windows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -36,6 +38,8 @@ pub struct Capture {
     pub win_r: bool,
     /// Win+X (instead of Windows' quick link menu).
     pub win_x: bool,
+    /// Win+Tab (instead of Windows' task view).
+    pub win_tab: bool,
     /// Alt+Tab (instead of Windows' switcher; see [`crate::switcher`]).
     pub alt_tab: bool,
 }
@@ -89,6 +93,7 @@ impl WinKey {
                 k if k == u16::from(b'P') && capture.win_p => Some(WIN_P),
                 k if k == u16::from(b'R') && capture.win_r => Some(WIN_R),
                 k if k == u16::from(b'X') && capture.win_x => Some(WIN_X),
+                crate::switcher::VK_TAB if capture.win_tab => Some(WIN_TAB),
                 _ => None,
             };
             return match kind {
@@ -126,8 +131,16 @@ impl WinKey {
 mod tests {
     use super::*;
 
-    const ALL: Capture =
-        Capture { win_tap: true, win_v: true, win_w: true, win_p: true, win_r: true, win_x: true, alt_tab: false };
+    const ALL: Capture = Capture {
+        win_tap: true,
+        win_v: true,
+        win_w: true,
+        win_p: true,
+        win_r: true,
+        win_x: true,
+        win_tab: true,
+        alt_tab: false,
+    };
     const V: u16 = b'V' as u16;
     const W: u16 = b'W' as u16;
     const E: u16 = b'E' as u16;
@@ -153,10 +166,12 @@ mod tests {
     }
 
     #[test]
-    fn win_r_and_win_x_are_taken_one_by_one() {
-        for (letter, code, without) in
-            [(b'R', WIN_R, Capture { win_r: false, ..ALL }), (b'X', WIN_X, Capture { win_x: false, ..ALL })]
-        {
+    fn each_shortcut_is_taken_on_its_own() {
+        for (letter, code, without) in [
+            (b'R', WIN_R, Capture { win_r: false, ..ALL }),
+            (b'\t', WIN_TAB, Capture { win_tab: false, ..ALL }),
+            (b'X', WIN_X, Capture { win_x: false, ..ALL }),
+        ] {
             let vk = u16::from(letter);
             let mut k = WinKey::default();
             down(&mut k, VK_LWIN, ALL);

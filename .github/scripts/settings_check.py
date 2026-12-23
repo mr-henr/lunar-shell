@@ -11,6 +11,7 @@ beside them.
 """
 
 import argparse
+import contextlib
 import ctypes
 import json
 import os
@@ -38,7 +39,8 @@ MAP = LOGS / "settings-map.txt"
 COMMAND = LOGS / "check-command.txt"
 
 SIDE, SECTION_TOP, SECTION_H = 216, 102, 38
-VK = dict(win=0x5B, ctrl=0x11, down=0x28, enter=0x0D, esc=0x1B, v=0x56, w=0x57, r=0x52, x=0x58)
+VK = dict(win=0x5B, ctrl=0x11, tab=0x09, enter=0x0D, esc=0x1B, delete=0x2E, r=0x52, v=0x56, w=0x57, x=0x58)
+VK |= dict(left=0x25, up=0x26, right=0x27, down=0x28)
 
 OUT = Path("out")
 PROC = None
@@ -1584,24 +1586,45 @@ def win_key():
     return "a tecla Windows abre cada uma das quatro escolhas"
 
 
-@check("shell.alt_tab")
-def alt_tab():
+def front():
+    buf = ctypes.create_unicode_buffer(200)
+    u32.GetWindowTextW(u32.GetForegroundWindow(), buf, 200)
+    return buf.value
+
+
+def bring(title):
+    h = u32.FindWindowW(None, title)
+    x, y, right, _ = bounds(h)
+    click((x + right) // 2, y + 12)
+    expect(wait(lambda: front() == title, 4), f"{title} did not come to the front ({front()!r})")
+
+
+@contextlib.contextmanager
+def two_windows():
+    """Two plain windows, lunar-one and lunar-two."""
     script = (
         "import sys, tkinter as t; r=t.Tk(); r.title(sys.argv[1]); r.configure(bg=sys.argv[2]);"
         "r.geometry(sys.argv[3]); r.after(300,r.focus_force); r.mainloop()"
     )
+    apps = [
+        subprocess.Popen([sys.executable, "-c", script, title, color, place])
+        for title, color, place in (
+            ("lunar-one", "#2BB673", "520x320+80+120"),
+            ("lunar-two", "#4C8DFF", "620x300+700+420"),
+        )
+    ]
+    try:
+        for title in ("lunar-one", "lunar-two"):
+            expect(wait(lambda t=title: u32.FindWindowW(None, t), 10), f"{title} did not open")
+        time.sleep(1)
+        yield
+    finally:
+        for p in apps:
+            p.kill()
 
-    def front():
-        buf = ctypes.create_unicode_buffer(200)
-        u32.GetWindowTextW(u32.GetForegroundWindow(), buf, 200)
-        return buf.value
 
-    def bring(title):
-        h = u32.FindWindowW(None, title)
-        x, y, right, _ = bounds(h)
-        click((x + right) // 2, y + 12)
-        expect(wait(lambda: front() == title, 4), f"{title} did not come to the front ({front()!r})")
-
+@check("shell.alt_tab")
+def alt_tab():
     def switch(hold, *more):
         """Alt+Tab from one window; whether the switcher showed, and the
         window in front afterwards."""
@@ -1623,17 +1646,7 @@ def alt_tab():
         expect(not visible(lunar("Switcher")), "the switcher stayed open")
         return shown, front()
 
-    apps = [
-        subprocess.Popen([sys.executable, "-c", script, title, color, place])
-        for title, color, place in (
-            ("lunar-one", "#2BB673", "520x320+80+120"),
-            ("lunar-two", "#4C8DFF", "620x300+700+420"),
-        )
-    ]
-    try:
-        for title in ("lunar-one", "lunar-two"):
-            expect(wait(lambda t=title: u32.FindWindowW(None, t), 10), f"{title} did not open")
-        time.sleep(1)
+    with two_windows():
         choose("shell.alt_tab", True)
         got = {
             "held": switch(1.2),
@@ -1643,14 +1656,73 @@ def alt_tab():
         choose("shell.alt_tab", False)
         got["off"] = switch(1.2)
         choose("shell.alt_tab", True)
-    finally:
-        for p in apps:
-            p.kill()
     expect(got["held"] == (True, "lunar-one"), f"Alt+Tab, held: {got}")
     expect(got["quick"] == (False, "lunar-one"), f"a quick Alt+Tab: {got}")
     expect(got["Esc"] == (False, "lunar-two"), f"Esc stays: {got}")
     expect(got["off"][0] is False, f"with the option off: {got}")
     return "Alt+Tab abre o do Lunar e troca de janela; Esc desiste; desligado, fica o do Windows"
+
+
+@check("shell.win_tab")
+def win_tab():
+    panel = lunar("Switcher")
+
+    def view(label):
+        key("win", "tab")
+        shown = bool(wait(lambda: visible(panel), 3))
+        time.sleep(1)
+        look("shell.win_tab", label, whole())
+        return shown
+
+    def desktops():
+        path = r"Software\Microsoft\Windows\CurrentVersion\Explorer\VirtualDesktops"
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as k:
+                return max(1, len(winreg.QueryValueEx(k, "VirtualDesktopIDs")[0]) // 16)
+        except OSError:
+            return 1
+
+    with two_windows():
+        choose("shell.win_tab", True)
+        bring("lunar-one")
+        bring("lunar-two")
+        expect(view("Lunar"), "Win+Tab did not open Lunar's task view")
+        key("esc")
+        time.sleep(1)
+        expect(not visible(panel) and front() == "lunar-two", f"Esc: {front()!r} in front")
+        view("again")
+        key("right")
+        key("enter")
+        time.sleep(1)
+        expect(not visible(panel) and front() == "lunar-one", f"the next window: {front()!r} in front")
+        before = desktops()
+        view("new desktop")
+        key("up")
+        key("left")
+        time.sleep(0.3)
+        look("shell.win_tab", "button chosen", whole())
+        key("enter")
+        made = wait(lambda: desktops() == before + 1, 5)
+        time.sleep(1.5)
+        view("second desktop")
+        key("up")
+        key("delete")
+        closed = wait(lambda: desktops() == before, 5)
+        time.sleep(1.5)
+        settings_open()
+        choose("shell.win_tab", False)
+        key("win", "tab")
+        time.sleep(2.5)
+        off = visible(panel)
+        look("shell.win_tab", "Windows", whole())
+        key("esc")
+        time.sleep(1)
+        settings_open()
+        choose("shell.win_tab", True)
+    expect(made, f"no new desktop: {before} before, {desktops()} now")
+    expect(closed, "the new desktop did not close")
+    expect(not off, "Lunar's task view opened with the option off")
+    return "Win + Tab mostra as janelas e as áreas de trabalho, cria e fecha uma; desligado, fica o do Windows"
 
 
 @check("shell.win_r")

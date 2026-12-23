@@ -56,6 +56,7 @@ see the [roadmap](docs/roadmap.md).
 | Lunar Start menu (optional, on the Windows key and the dock button), Orbit, Phases or Bismuth look, with its own glass color: collections you create, name, color, arrange by dragging and compact, a profile picture, all apps by letter, recent files, the moon of the day, lock and power | Implemented |
 | Launcher on the Windows key: apps, Windows tools (Disk Management, Device Manager, Services…), settings, folders, files, recent files, calculator, web search, type filters and exclusions; optional extra hotkey | Implemented |
 | Window switcher on Alt + Tab, with live previews by last use | Implemented, to be validated on hardware |
+| Task view on Win + Tab: open windows and virtual desktops (go to, create, close) | Implemented, to be validated on hardware |
 | Run box on Win + R (arguments, folders, addresses, as administrator, past commands) and quick menu on Win + X | Implemented, to be validated on hardware |
 | Dynamic island: now playing from any app, media controls, volume and brightness (in place of Windows 10's own indicator) | Implemented |
 | Laptop battery as a moon in the top bar: the lit part is the charge, waxing while plugged in and waning on battery, with plug, unplug, full and low moments in the island | Implemented, not yet tested on a laptop |
