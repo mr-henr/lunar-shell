@@ -43,7 +43,8 @@ foreach ($n in 'File Explorer', 'Visual Studio Code', 'Discord') {
     if ($a) { Start-Process "shell:AppsFolder\$($a.AppID)" }
 }
 Start-Sleep 25
-(New-Object -ComObject Shell.Application).MinimizeAll()
+Add-Type -Namespace Native -Name Win -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindowAsync(System.IntPtr h, int cmd);'
+Get-Process Code, Discord, explorer -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 | ForEach-Object { [Native.Win]::ShowWindowAsync($_.MainWindowHandle, 6) | Out-Null }
 Start-Sleep 4
 Get-Process | Where-Object MainWindowTitle | ForEach-Object { Write-Host "WIN $($_.Path) | $($_.MainWindowTitle)" }
 Shot 'open'

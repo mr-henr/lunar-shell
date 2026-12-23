@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { build: before, ref: 67a6b28ab875384974657246b744bb08fa8539ea }
+          - { build: before, ref: 1955aef2a67585dfad80ef91b6d17dda43b838b1 }
           - { build: after, ref: fix/dock-one-icon-per-app }
     steps:
       - uses: actions/checkout@v4
