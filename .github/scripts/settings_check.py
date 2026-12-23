@@ -703,7 +703,7 @@ def topbar():
 
 
 visual("topbar.background", [False, True], bar, 0.02)
-for part in ("left", "center", "right", "clock_with"):
+for part in ("left", "center", "right", "clock_with", "tray_items"):
 
     def order(name="topbar." + part):
         pictures = [look(name, "antes", bar())]
@@ -919,6 +919,7 @@ def lyrics():
 
 
 CHECKS["island.lyrics"] = (with_player(lyrics), {})
+needs_pc("island.show_battery", "precisa de um notebook com bateria", [False, True])
 
 
 def toast():
