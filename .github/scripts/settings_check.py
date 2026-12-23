@@ -1833,7 +1833,7 @@ def snapping():
 
 @check("shell.desktop_menu")
 def desktop_menu():
-    left, top, right, _ = work_area()
+    left, top, right, bottom = work_area()
     empty = (right - 120, top + 200)
     menu, native = lunar("Menu"), "#32768"
 
@@ -1849,6 +1849,9 @@ def desktop_menu():
 
     def choose_row(downs, inner):
         """Opens a page of the menu and picks one of its rows (after "back")."""
+        # Off the menu, or the row under the pointer would be chosen.
+        move(right - 200, bottom - 60)
+        time.sleep(0.3)
         for _ in range(downs):
             key("down")
         key("enter")
@@ -1882,7 +1885,14 @@ def desktop_menu():
     choose_row(1, 2)
     key("enter")
     time.sleep(1)
-    got["twice"] = right_click(empty) and right_click((empty[0] - 60, empty[1] + 90))
+    right_click(empty)
+    # While the first menu is open, outside of it.
+    move(right - 100, bottom - 160)
+    u32.mouse_event(0x08, 0, 0, 0, 0)
+    u32.mouse_event(0x10, 0, 0, 0, 0)
+    time.sleep(2)
+    got["twice"] = "Lunar" if visible(menu) and bounds(window(menu))[3] > bottom - 200 else "none"
+    look("shell.desktop_menu", "twice", whole())
     key("esc")
     got["icon"] = right_click((left + 38, top + 40))
     look("shell.desktop_menu", "on an icon", whole())
