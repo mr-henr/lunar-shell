@@ -545,6 +545,19 @@ pub struct ShellConfig {
     /// Hide the native taskbar while Lunar runs.
     pub hide_taskbar: bool,
     pub win_key: WinKeyAction,
+    /// Alt+Tab opens Lunar's window switcher instead of Windows' one.
+    pub alt_tab: bool,
+    /// Win+Tab opens Lunar's task view instead of Windows' one.
+    pub win_tab: bool,
+    /// Win+R opens Lunar's run box instead of Windows' one.
+    pub win_r: bool,
+    /// Win+X opens Lunar's quick menu instead of Windows' one.
+    pub win_x: bool,
+    /// Dragging a window to an edge and Win+arrows use Lunar's snapping
+    /// instead of Windows' one.
+    pub snap: bool,
+    /// A right click on the desktop opens Lunar's menu instead of Windows'.
+    pub desktop_menu: bool,
     /// Interface language: "auto", "en" or "pt-BR".
     pub language: LanguageSetting,
     /// Monitor for the dock, top bar and island: 0 is the primary one,
@@ -567,6 +580,12 @@ impl Default for ShellConfig {
         Self {
             hide_taskbar: true,
             win_key: WinKeyAction::Launcher,
+            alt_tab: true,
+            win_tab: true,
+            win_r: true,
+            win_x: true,
+            snap: true,
+            desktop_menu: true,
             language: LanguageSetting::Auto,
             display: 0,
             respect_do_not_disturb: true,
@@ -1819,6 +1838,11 @@ pub fn config_path() -> PathBuf {
 /// Launcher usage history, next to the settings file.
 pub fn history_path() -> PathBuf {
     config_dir().join("launcher_history.toml")
+}
+
+/// The commands run with Win+R. Local for the same reason as the clipboard.
+pub fn run_history_path() -> PathBuf {
+    clipboard_path().with_file_name("run_history.toml")
 }
 
 /// `%LOCALAPPDATA%\Lunar\clipboard.toml`: saved clipboard items. Kept with

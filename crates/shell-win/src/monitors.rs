@@ -44,6 +44,14 @@ pub fn list() -> Vec<Monitor> {
     handles.into_iter().filter_map(info).collect()
 }
 
+/// The monitor at a point of the screen.
+pub fn at(x: i32, y: i32) -> Option<Monitor> {
+    list().into_iter().find(|m| {
+        let r = m.rect;
+        (r.left..r.right).contains(&x) && (r.top..r.bottom).contains(&y)
+    })
+}
+
 fn info(handle: HMONITOR) -> Option<Monitor> {
     let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
     unsafe { GetMonitorInfoW(handle, &mut mi) }.as_bool().then_some(Monitor {

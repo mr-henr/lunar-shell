@@ -688,6 +688,25 @@ pub const SECTIONS: &[Section] = &[
                     ("none", w("Nothing", "Nada")),
                 ],
             ),
+            toggle(
+                "shell.alt_tab",
+                w("Lunar window switcher (Alt + Tab)", "Alternador de janelas do Lunar (Alt + Tab)"),
+            )
+            .about(w("Off, Alt + Tab opens Windows' own.", "Desligado, o Alt + Tab abre o do Windows.")),
+            toggle("shell.win_tab", w("Lunar task view (Win + Tab)", "Visão de tarefas do Lunar (Win + Tab)"))
+                .about(w("Off, Win + Tab opens Windows' own.", "Desligado, o Win + Tab abre a do Windows.")),
+            toggle("shell.snap", w("Lunar window snapping", "Encaixe de janelas do Lunar")).about(w(
+                "Drag a window to an edge, or press Win + arrows. Off, Windows' own does it.",
+                "Arraste uma janela até a borda ou use Win + setas. Desligado, fica o do Windows.",
+            )),
+            toggle("shell.win_r", w("Lunar run box (Win + R)", "Executar do Lunar (Win + R)"))
+                .about(w("Off, Win + R opens Windows' own.", "Desligado, o Win + R abre o do Windows.")),
+            toggle("shell.win_x", w("Lunar quick menu (Win + X)", "Menu rápido do Lunar (Win + X)"))
+                .about(w("Off, Win + X opens Windows' own.", "Desligado, o Win + X abre o do Windows.")),
+            toggle("shell.desktop_menu", w("Lunar desktop menu", "Menu da área de trabalho do Lunar")).about(w(
+                "A right click on the desktop. Windows' own stays one click away.",
+                "Clique direito na área de trabalho. O do Windows fica a um clique.",
+            )),
             integer("shell.display", w("Monitor", "Monitor"), 0.0, 6.0, 1.0).show(Show::Monitor).about(w(
                 "Which monitor shows the dock and the top bar.",
                 "Em qual monitor ficam a dock e a barra superior.",
@@ -930,6 +949,12 @@ mod tests {
         "shell.respect_do_not_disturb",
         "shell.game_mode",
         "shell.win_key",
+        "shell.alt_tab",
+        "shell.win_tab",
+        "shell.snap",
+        "shell.win_r",
+        "shell.win_x",
+        "shell.desktop_menu",
         "shell.display",
         "theme.follow_windows",
         "theme.solid",

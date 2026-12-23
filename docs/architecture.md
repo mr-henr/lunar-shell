@@ -452,7 +452,11 @@ plays, and no timer otherwise. Its sizes are pure functions in
   (`/api/get`, falling back to `/api/search`) over WinHTTP with an
   identifying User-Agent. LRC parsing and line lookup are pure and unit
   tested. While open, a 150 ms timer moves the bar and redraws text only
-  when the second or the sung line changes.
+  when the second or the sung line changes. When the exact record has no
+  timing, `pick_synced` looks for a timed one of the same song and length.
+  Failing that, `estimate` maps the position to a row by the share of the
+  text above it, `Reading` adds the reader's own scrolling, and the card
+  slides a page of seven reused sprites.
 - **Volume** (`shell_win::audio`). `IAudioEndpointVolume` on the default
   playback device, with an `IAudioEndpointVolumeCallback` that posts every
   change (from any app or the keyboard) to the island. An `IMMNotificationClient` reopens it when another device becomes the
@@ -526,6 +530,64 @@ Sound settings use (there is no public call); app volumes are the audio
 sessions (`IAudioSessionManager2`, `ISimpleAudioVolume`) of the default
 output, named by the executable's file description.
 
+## Window switcher
+
+`lunar_core::switcher` decides what the keyboard hook takes (`AltTab`), the
+order of the windows and the grid of cards; `apps/lunar-ui/src/switcher.rs`
+draws them, with one DWM thumbnail per window. The panel never takes the
+focus: every key of an open switcher comes from the hook, and Alt going up
+goes to the chosen window. The first Tab sends the same mask key as the
+Windows key, so the app that saw Alt go down does not open its menu.
+
+The order is by last use, noted from the foreground window as the shell hook
+reports changes; the z-order would always put topmost windows first. The
+panel shows after 90 ms, so a quick Alt+Tab only switches.
+
+The hook leaves Alt+Tab to Windows while the UI thread is inside a menu
+(`keyboard::set_ready`), since the message would be lost, and Windows itself
+keeps the keys of elevated windows from the hook. A timer goes to the chosen
+window if Alt went up unseen.
+
+Win+Tab opens the same panel as a task view. This one takes the focus, so
+its keys are ordinary messages, and closes when it loses it.
+`shell_win::desktops` reads the virtual desktops from the registry and drives
+them with Windows' own shortcuts (Ctrl+Win+arrows, D and F4): the COM
+interfaces that do it are private and change with each Windows build.
+
+## Window snapping
+
+`lunar_core::snap` has the zones, what the pointer and Win+arrows ask for and
+which zone is left to fill. `shell_win::snap` hears drags through WinEvents
+(`EVENT_SYSTEM_MOVESIZESTART` and `END`), moves windows so that their visible
+frame, not their invisible borders, fills a zone, and turns Windows' own
+snapping of dragged windows off with `SPI_SETDOCKMOVING`. That is never
+saved, so it lasts until Lunar closes (or gives the shell back after a crash)
+or the user signs out. `apps/lunar-ui/src/snap.rs` follows the pointer with a
+timer during a drag only, shows the pane of glass behind the window and
+remembers the size each window had. The offer of the other windows is the
+task view's panel, inside the empty zone.
+
+## Run box and quick menu
+
+`lunar_core::run` splits a typed line into what to open and its arguments
+(quotes, unquoted paths with spaces, addresses) and keeps the past commands.
+The run box is the launcher with only `Kind::Run` rows and no prefixes, since
+`F:\` is a drive there; `launch::run` passes the line to `ShellExecuteW`,
+which finds programs by name as Windows' own box does.
+
+`apps/lunar-ui/src/quick_menu.rs` is the Win+X menu: a table of links shown
+with `menu::show`. Both keys come from the keyboard hook like Win+V.
+
+## Desktop menu
+
+`shell_win::mouse_hook` is the only low-level mouse hook, on its own thread,
+shared by the converter's Ctrl+drag and the desktop's right clicks.
+`desktop_click` takes a right click on the desktop before Explorer sees it.
+The UI thread then asks accessibility what is under the pointer; on an icon
+the click is sent again, marked as Lunar's, and Explorer answers it. The menu
+(`apps/lunar-ui/src/desktop_menu.rs`) works through Explorer's own view of
+the desktop, `IFolderView2` (`shell_win::desktop_view`).
+
 ## Launcher
 
 ```text
@@ -550,7 +612,7 @@ Windows key tap ─► keyboard hook ─► WM_APP+1 ─► App ─► Launcher:
 - **Ranking.** `nucleo-matcher` scores the query against names and keywords,
   plus a weight per kind (apps before settings, folders and files), a prefix
   bonus, and a history boost that grows with the log of the launch count.
-- **Filters.** A query prefix (`a:`, `s:`, `p:`, `f:`, `v:`, `=`, `w:`) or a
+- **Filters.** A query prefix (`a:`, `s:`, `p:`, `f:`, `v:`, `=`, `w:`, `>`) or a
   chip restricts the search to one kind; otherwise `default_kinds` applies.
 - **Recent files.** Each time the launcher opens, a worker thread reads the
   newest shortcuts in the user's Recent items folder (`shell_win::recent`,

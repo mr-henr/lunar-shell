@@ -12,7 +12,7 @@ use std::time::Instant;
 /// Ticks once a second on the dock window.
 pub const TIMER_SMOKE: usize = 42;
 /// Seconds of steps before the idle measurement starts.
-const STEPS_END: u32 = 47;
+const STEPS_END: u32 = 49;
 /// The same with `--music`, a run of its own for the island around a clock
 /// in the middle of the bar.
 const MUSIC_END: u32 = 38;
@@ -66,6 +66,9 @@ pub enum Step {
     /// No music: the stopwatch has the island, then nothing.
     StopwatchOn,
     StopwatchOff,
+    /// The window switcher, as Alt+Tab opens it.
+    ShowSwitcher,
+    HideSwitcher,
     StartIdle,
     Finish,
 }
@@ -159,6 +162,8 @@ impl Smoke {
             BATTERY_LOW => Step::BatteryLow,
             SHOW_POWER => Step::ShowPower,
             POWER_PICKED => Step::PowerPicked,
+            46 => Step::ShowSwitcher,
+            48 => Step::HideSwitcher,
             STEPS_END => Step::StartIdle,
             t if t >= self.seconds => Step::Finish,
             _ => Step::Nothing,
@@ -247,6 +252,8 @@ fn command() -> Step {
         "start-hide" => Step::HideStart,
         "notify" => Step::Notify,
         "notify-app" => Step::NotifyApp,
+        "switcher" => Step::ShowSwitcher,
+        "switcher-hide" => Step::HideSwitcher,
         "finish" => Step::Finish,
         other => {
             log::warn!("settings check: unknown command {other:?}");

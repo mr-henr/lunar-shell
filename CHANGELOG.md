@@ -14,7 +14,14 @@ All notable changes to this project are documented here. The format follows
 - The first time, the widgets panel asks what you want to see (your day, work and study, the PC, music and photos) and sets up the tabs. A panel you had already arranged can stay as it is, or be kept in a tab of its own.
 - Every widget has an icon and a name, and an empty one takes a single line that says what it is for, with the button that sets it up.
 - The widgets gallery says what each widget does, in groups, with a search that understands other words ("battery", "pomodoro", "spotify").
+- Songs whose lyrics have no timing can be read in the media card: up to five lines that move along with the song's estimated position, and the mouse wheel over them adjusts it. No line is highlighted, since the position is approximate. Before, only the first line showed.
 - The island shows the screen brightness when its keys change it on a laptop, and shows the volume and the brightness over full-screen apps too. Settings > Top bar and island > "Volume and brightness" turns both off (`[island] show_volume`).
+- Lunar's own window switcher on Alt + Tab: a live picture of each window with its icon and title, by last use. A quick Alt + Tab goes to the previous window without showing it; Shift, the arrows and the mouse choose, Delete closes a window and Esc stays. Settings > General turns it off and gives Windows' back (`[shell] alt_tab`).
+- Lunar's own task view on Win + Tab: the open windows as live pictures and a button for each virtual desktop, to go to it, make a new one or close one. Settings > General gives Windows' back (`[shell] win_tab`).
+- Lunar's own window snapping: drag a window to an edge or a corner, with a pane of glass showing where it goes, or use Win + arrows; the other windows are offered for the empty part. Settings > General gives Windows' back (`[shell] snap`).
+- Lunar's own run box on Win + R: programs with arguments, folders, documents and addresses, `%VARIABLES%`, as administrator with Ctrl + Shift + Enter, and the commands run before. A name Windows cannot open says so and stays to be fixed. The launcher does the same with the `>` prefix.
+- Lunar's own quick menu on Win + X, with Windows' tools, a terminal, Task Manager and the power options. Settings > General gives Windows' own back for each (`[shell] win_r`, `win_x`).
+- Lunar's own menu for a right click on the desktop: icon size, arrangement and order, refresh, paste, new folder or text document, terminal and settings. "More options" opens Windows' own, and Settings > General gives it back for good (`[shell] desktop_menu`).
 - Windows' administration tools in the launcher and in the Start menu's "All apps": Disk Management, Device Manager, Services, Event Viewer, Registry Editor, Programs and Features and about 30 more, found by name in English or Portuguese, by synonyms or by file name (`diskmgmt.msc`).
 - Hold dragged files over an open app on the dock for half a second and its window comes forward, even when minimized, so the files can be dropped in it. Dropping files between icons still pins them.
 - Pair Bluetooth devices without leaving Lunar: the Bluetooth list has "Pair a device", a live list of the devices in range, with the code to compare or type when the device asks for one. "Remove a device" unpairs one, and each paired device shows an icon for its kind.
@@ -382,13 +389,16 @@ All notable changes to this project are documented here. The format follows
 ### Changed
 
 - The brightness left the top bar: it is in the control center, and existing settings lose the `brightness` item once. It can be added again in Settings > Top bar.
+- The media card's pin is a button that is always there: it lights up under the mouse, says what a click does, fills with the accent while the card is pinned, and one click pins or releases it. Double-clicking the card still does the same.
 - The top bar shows other apps' tray icons by default (`[topbar] tray_icons = true`), now that they are read from Explorer's tray and clicks reach the apps. Turn it off in Settings > Top bar and island.
 
 ### Fixed
 
+- The dock's first button said "Power" under the mouse while a click opened the Start menu. It now says "Start menu", and "Power" only when it opens the power options.
 - An app pinned to the dock from the Start menu, such as Visual Studio Code or Discord, got a second icon while it was open. Lunar now finds the program behind each pin, so any app and its windows share one icon, also after the app updates itself into a new folder.
 - Dock badges of an app pinned from the Start menu could count another app's notifications when both ids start with the same company name.
 - A click on a notification, in the island or in the notification center, leads to what it is about: the browser tab, the conversation or the page, as Windows' own banner does. Before, Lunar only opened the app again, which gave browsers a new window. An app that gives Windows no way to pass the click on has its open window brought forward instead.
+- Lyrics: when LRCLIB's exact record has no timing, a timed record of the same song and length is used if there is one; search results about other songs are left out; and lyrics saved without timing are asked for again after three days.
 - On Windows 10 the volume showed twice, in the island and in Windows' own indicator. Lunar now keeps Windows' one hidden and gives it back when it exits.
 - The island follows the volume of the new device when headphones or a speaker become the default output.
 - The brightness item showed nothing on laptops: Windows refused Lunar's request for the built-in screen's brightness. The log now says once whether a screen reports its brightness.

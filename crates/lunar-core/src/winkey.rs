@@ -2,8 +2,8 @@
 //! the key sequences can be unit tested on any OS.
 //!
 //! A lone tap of the Windows key opens Lunar's launcher instead of Start;
-//! Win+V and Win+W open Lunar's clipboard history and widgets instead of the
-//! Windows ones. Every other Win+<key> shortcut reaches Windows unchanged.
+//! Win+V, Win+W, Win+R and Win+X open Lunar's clipboard history, widgets,
+//! run box and quick menu instead of the Windows ones. Every other Win+<key> shortcut reaches Windows unchanged.
 
 pub const VK_LWIN: u16 = 0x5B;
 pub const VK_RWIN: u16 = 0x5C;
@@ -16,6 +16,15 @@ pub const WIN_V: usize = 1;
 pub const WIN_W: usize = 2;
 /// What to report: Win+P was pressed.
 pub const WIN_P: usize = 3;
+/// What to report: Win+R was pressed.
+pub const WIN_R: usize = 4;
+/// What to report: Win+X was pressed.
+pub const WIN_X: usize = 5;
+/// What to report: Win+Tab was pressed.
+pub const WIN_TAB: usize = 6;
+/// What to report: Win and an arrow, in the order of their key codes (left,
+/// up, right, down).
+pub const WIN_ARROWS: std::ops::Range<usize> = 7..11;
 
 /// What the hook takes over from Windows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -28,6 +37,17 @@ pub struct Capture {
     pub win_w: bool,
     /// Win+P (Windows' own menu does not open while its taskbar is hidden).
     pub win_p: bool,
+    /// Win+R (instead of Windows' run box).
+    pub win_r: bool,
+    /// Win+X (instead of Windows' quick link menu).
+    pub win_x: bool,
+    /// Win+Tab (instead of Windows' task view).
+    pub win_tab: bool,
+    /// Win+arrows (instead of Windows' snapping). The hook leaves them alone
+    /// with Ctrl (virtual desktops) or Shift (monitors) down.
+    pub win_arrows: bool,
+    /// Alt+Tab (instead of Windows' switcher; see [`crate::switcher`]).
+    pub alt_tab: bool,
 }
 
 /// What the hook does with one key event.
@@ -35,7 +55,7 @@ pub struct Capture {
 pub struct Decision {
     /// Keep the event from Windows.
     pub swallow: bool,
-    /// Report this to Lunar ([`WIN_TAP`], [`WIN_V`] or [`WIN_W`]).
+    /// Report this to Lunar ([`WIN_TAP`], [`WIN_V`], ...).
     pub notify: Option<usize>,
     /// Send the mask key first, so Windows does not open Start on release.
     pub mask: bool,
@@ -77,6 +97,10 @@ impl WinKey {
                 k if k == u16::from(b'V') && capture.win_v => Some(WIN_V),
                 k if k == u16::from(b'W') && capture.win_w => Some(WIN_W),
                 k if k == u16::from(b'P') && capture.win_p => Some(WIN_P),
+                k if k == u16::from(b'R') && capture.win_r => Some(WIN_R),
+                k if k == u16::from(b'X') && capture.win_x => Some(WIN_X),
+                crate::switcher::VK_TAB if capture.win_tab => Some(WIN_TAB),
+                0x25..=0x28 if capture.win_arrows => Some(WIN_ARROWS.start + usize::from(vk - 0x25)),
                 _ => None,
             };
             return match kind {
@@ -114,7 +138,17 @@ impl WinKey {
 mod tests {
     use super::*;
 
-    const ALL: Capture = Capture { win_tap: true, win_v: true, win_w: true, win_p: true };
+    const ALL: Capture = Capture {
+        win_tap: true,
+        win_v: true,
+        win_w: true,
+        win_p: true,
+        win_r: true,
+        win_x: true,
+        win_tab: true,
+        win_arrows: true,
+        alt_tab: false,
+    };
     const V: u16 = b'V' as u16;
     const W: u16 = b'W' as u16;
     const E: u16 = b'E' as u16;
@@ -137,6 +171,28 @@ mod tests {
         let mut k = WinKey::default();
         down(&mut k, VK_LWIN, none);
         assert_eq!(down(&mut k, p, none), Decision::default());
+    }
+
+    #[test]
+    fn each_shortcut_is_taken_on_its_own() {
+        for (letter, code, without) in [
+            (b'R', WIN_R, Capture { win_r: false, ..ALL }),
+            (b'\t', WIN_TAB, Capture { win_tab: false, ..ALL }),
+            (0x25, WIN_ARROWS.start, Capture { win_arrows: false, ..ALL }),
+            (0x28, WIN_ARROWS.end - 1, Capture { win_arrows: false, ..ALL }),
+            (b'X', WIN_X, Capture { win_x: false, ..ALL }),
+        ] {
+            let vk = u16::from(letter);
+            let mut k = WinKey::default();
+            down(&mut k, VK_LWIN, ALL);
+            assert_eq!(down(&mut k, vk, ALL), Decision { swallow: true, notify: Some(code), mask: false });
+            assert!(up(&mut k, vk, ALL).swallow);
+            // Neither Start nor the launcher opens when Win goes up.
+            assert_eq!(up(&mut k, VK_LWIN, ALL), Decision { swallow: false, notify: None, mask: true });
+            let mut k = WinKey::default();
+            down(&mut k, VK_LWIN, without);
+            assert_eq!(down(&mut k, vk, without), Decision::default());
+        }
     }
 
     #[test]

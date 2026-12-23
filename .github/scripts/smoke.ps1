@@ -82,6 +82,7 @@ $wanted = [ordered]@{
     'MusicPaused'  = '8f-music-paused'
     'MusicLive'    = '8g-music-live'
     'StopwatchOn'  = '8h-stopwatch'
+    'ShowSwitcher' = '6j-switcher'
     'StartIdle'    = '7-idle'
 }
 

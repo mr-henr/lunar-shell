@@ -21,6 +21,8 @@ mod clock_pill;
 #[cfg(windows)]
 mod control;
 #[cfg(windows)]
+mod desktop_menu;
+#[cfg(windows)]
 mod diagnostics;
 #[cfg(windows)]
 mod dock;
@@ -38,6 +40,8 @@ mod pairing;
 mod previews;
 mod projection;
 #[cfg(windows)]
+mod quick_menu;
+#[cfg(windows)]
 mod radial;
 #[cfg(windows)]
 mod satellite;
@@ -46,9 +50,13 @@ mod settings_art;
 #[cfg(windows)]
 mod smoke;
 #[cfg(windows)]
+mod snap;
+#[cfg(windows)]
 mod stack_panel;
 #[cfg(windows)]
 mod start;
+#[cfg(windows)]
+mod switcher;
 #[cfg(windows)]
 mod theme;
 mod tip;
@@ -70,6 +78,7 @@ mod window;
 fn give_back() {
     shell_win::taskbar::restore();
     shell_win::flyout::restore();
+    shell_win::snap::restore();
 }
 
 #[cfg(windows)]

@@ -387,7 +387,7 @@ fn group_icon(size: u32, icons: &[shell_win::icons::IconPixels], plate: (u8, u8,
 }
 
 /// An app's icon pixels, from its path (or `shell:` name).
-fn app_pixels(path: &str) -> Option<shell_win::icons::IconPixels> {
+pub(crate) fn app_pixels(path: &str) -> Option<shell_win::icons::IconPixels> {
     let shell_item = path.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("shell:"));
     if shell_item {
         icons::for_shell_item(path, 64)
@@ -791,6 +791,11 @@ impl Dock {
             win_v: self.cfg.clipboard.enabled && self.cfg.clipboard.win_v,
             win_w: self.cfg.widgets.enabled && self.cfg.widgets.win_w,
             win_p: self.cfg.shell.hide_taskbar,
+            win_r: self.cfg.shell.win_r,
+            win_tab: self.cfg.shell.win_tab,
+            win_arrows: self.cfg.shell.snap && shell_win::snap::wanted(),
+            win_x: self.cfg.shell.win_x,
+            alt_tab: self.cfg.shell.alt_tab,
         };
         if capture != keyboard::Capture::default() {
             keyboard::install(self.hwnd, WM_WINKEY, capture)?;
@@ -1285,7 +1290,7 @@ impl Dock {
         // The power button leads the dock, before the pins.
         let power = match (self.cfg.dock.power_button, power_old) {
             (true, Some(mut it)) => {
-                it.name = tr(self.lang, Text::PowerButton).to_string();
+                it.name = self.power_name();
                 // Luar's moon moves on to the next phase, checked with the
                 // clock the dock already looks at.
                 let phase = moon_phase_now();
@@ -1302,7 +1307,7 @@ impl Dock {
                     key: POWER_KEY.to_string(),
                     path: String::new(),
                     args: None,
-                    name: tr(self.lang, Text::PowerButton).to_string(),
+                    name: self.power_name(),
                     pinned: true,
                     hwnd: None,
                 })
@@ -2807,6 +2812,15 @@ impl Dock {
             DockPosition::Left => (rc.left + (self.gap + reach).round() as i32, rc.top + center),
             DockPosition::Right => (rc.left + (t - reach).round() as i32, rc.top + center),
         })
+    }
+
+    /// The name over the Windows button: what a click on it opens.
+    fn power_name(&self) -> String {
+        let text = match self.cfg.shell.win_key {
+            WinKeyAction::Menu => Text::StartMenu,
+            _ => Text::PowerButton,
+        };
+        tr(self.lang, text).to_string()
     }
 
     /// The Windows button: the Lunar Start menu when the Windows key opens

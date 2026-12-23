@@ -55,12 +55,17 @@ see the [roadmap](docs/roadmap.md).
 | Clock of your own: weekday, day, month, year, spelled out or short, 12 or 24 hours, seconds, or a date format of your own; now playing in the top bar, the widgets or both | Implemented |
 | Lunar Start menu (optional, on the Windows key and the dock button), Orbit, Phases or Bismuth look, with its own glass color: collections you create, name, color, arrange by dragging and compact, a profile picture, all apps by letter, recent files, the moon of the day, lock and power | Implemented |
 | Launcher on the Windows key: apps, Windows tools (Disk Management, Device Manager, Services…), settings, folders, files, recent files, calculator, web search, type filters and exclusions; optional extra hotkey | Implemented |
+| Window switcher on Alt + Tab, with live previews by last use | Implemented, to be validated on hardware |
+| Task view on Win + Tab: open windows and virtual desktops (go to, create, close) | Implemented, to be validated on hardware |
+| Window snapping by dragging to an edge or with Win + arrows, offering the other windows for the empty part | Implemented, to be validated on hardware |
+| Run box on Win + R (arguments, folders, addresses, as administrator, past commands) and quick menu on Win + X | Implemented, to be validated on hardware |
+| Desktop menu: icon size and order, refresh, paste, new items, settings; Windows' own one click away | Implemented, to be validated on hardware |
 | Dynamic island: now playing from any app, media controls, volume and brightness (in place of Windows 10's own indicator) | Implemented |
 | Island around a centered clock: the clock stays put, a ring shows how much of the song has played | Implemented |
 | Laptop battery as a moon in the top bar: the lit part is the charge, waxing while plugged in and waning on battery, with plug, unplug, full and low moments in the island | Implemented |
 | Power modes in the battery's menu: High performance, Performance, Balanced and Power saver, also on laptops where Windows lists only the Balanced plan | Implemented, not yet tested on a laptop |
 | Island activities: file shelf (drop files on the bar, drag them out later), stopwatch, next reminder | Implemented |
-| Media card: progress bar with seeking, synced lyrics (LRCLIB), video thumbnails, double-click to pin | Implemented |
+| Media card: progress bar with seeking, synced lyrics (LRCLIB) or, without timing, lyrics to scroll, video thumbnails, a button to pin it open | Implemented |
 | Integrated with Windows: light or dark mode, accent, transparency, animation effects and high contrast followed live | Implemented |
 | Smart dock hiding: hides only while a window overlaps it | Implemented |
 | Respects Do Not Disturb; game mode yields the CPU to full-screen games | Implemented |
@@ -170,6 +175,7 @@ Tap the **Windows key** to open the launcher, type, and press **Enter**.
 | --- | --- |
 | `a:` `s:` `p:` `f:` prefix | Search only apps, settings, folders or files |
 | `=` prefix, or any expression like `12*(3+4)` | Calculator; Enter copies the result |
+| `>` prefix, or Win + R | Runs a command, with its arguments |
 | Up / Down, Page Up / Page Down | Move the selection |
 | Tab / Shift + Tab | Switch the type filter (All, Apps, Settings, Folders, Files) |
 | Shift + Enter | Show a file or folder in Explorer |

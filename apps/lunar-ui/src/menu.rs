@@ -25,8 +25,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_ESCAPE, VK_LEFT, V
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow, GetMessageW, KillTimer,
     LoadCursorW, PostMessageW, RegisterClassW, SetTimer, SetWindowPos, ShowWindow, TranslateMessage, HWND_TOPMOST,
-    IDC_ARROW, MSG, SWP_NOACTIVATE, SW_SHOW, WINDOW_EX_STYLE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
-    WM_MOUSEMOVE, WM_NCLBUTTONDOWN, WM_NULL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_TIMER, WNDCLASSW,
+    IDC_ARROW, MSG, SWP_NOACTIVATE, SW_SHOW, WINDOW_EX_STYLE, WM_CLOSE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_NCLBUTTONDOWN, WM_NULL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_TIMER, WNDCLASSW,
     WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::UI::Composition::{CompositionBrush, ContainerVisual, SpriteVisual};
@@ -702,6 +702,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     s.pick_or_back(hit);
                 }
             });
+            return LRESULT(0);
+        }
+        // A right click on the desktop, which Windows never sees.
+        WM_CLOSE => {
+            with(|s| s.done(None));
             return LRESULT(0);
         }
         WM_TIMER if wparam.0 == TIMER_FOCUS => {

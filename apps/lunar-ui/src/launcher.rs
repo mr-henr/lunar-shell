@@ -12,9 +12,11 @@ use lunar_core::files::{self, FileIndex};
 use lunar_core::i18n::{tr, Lang, Text};
 use lunar_core::launcher::{
     app_keywords, is_excluded, is_web_url, parse_query, query_words, search, search_by, settings_entries,
-    web_search_url, Entry, History, Kind, LUNAR_DIAGNOSTICS, LUNAR_SETTINGS,
+    web_search_url, Entry, History, Kind, Query, LUNAR_DIAGNOSTICS, LUNAR_SETTINGS,
 };
+use lunar_core::run::{self, Recent};
 use shell_win::clipboard::{Captured, WM_CLIPBOARDUPDATE};
+use shell_win::launch::Started;
 use shell_win::{apps, clipboard, icons, launch, recent, windows_list};
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -71,6 +73,7 @@ const GLYPH_SEARCH: char = '\u{E721}';
 const GLYPH_SETTINGS: char = '\u{E713}';
 const GLYPH_CALC: char = '\u{E8EF}';
 const GLYPH_WEB: char = '\u{E774}';
+const GLYPH_RUN: char = '\u{E756}';
 
 // Layout in device-independent pixels; multiplied by the DPI scale.
 const PAD: f32 = 12.0;
@@ -84,6 +87,8 @@ const ICON: f32 = 28.0;
 const CHIPS: [Option<Kind>; 6] =
     [None, Some(Kind::Apps), Some(Kind::Settings), Some(Kind::Folders), Some(Kind::Files), Some(Kind::Clipboard)];
 const CLIPBOARD_CHIP: usize = 5;
+/// Win+R: no chip of the row is on, and only commands are listed.
+const RUN_CHIP: usize = CHIPS.len();
 /// Delay between giving the focus back and pressing Ctrl+V.
 const TIMER_PASTE: usize = 21;
 const PASTE_DELAY_MS: u32 = 90;
@@ -197,6 +202,10 @@ pub struct Launcher {
     recent: Vec<Entry>,
     recent_loading: bool,
     history: History,
+    /// The commands run with Win+R.
+    runs: Recent,
+    /// The command Windows could not open, until the text changes.
+    run_failed: Option<String>,
     icons: HashMap<String, Option<Icon>>,
     chip_zones: Vec<(f32, f32, f32, f32)>,
     rows_top: f32,
@@ -258,6 +267,8 @@ impl Launcher {
             recent: Vec::new(),
             recent_loading: false,
             history: History::load(&config::history_path()),
+            runs: Recent::load(&config::run_history_path()),
+            run_failed: None,
             icons: HashMap::new(),
             chip_zones: Vec::new(),
             rows_top: 0.0,
@@ -370,6 +381,15 @@ impl Launcher {
         }
     }
 
+    /// Opens the run box (Win+R), or closes it if it is open.
+    pub fn toggle_run(&mut self) {
+        if self.visible && self.chip == RUN_CHIP {
+            self.hide();
+        } else {
+            self.show_with(RUN_CHIP);
+        }
+    }
+
     pub fn show(&mut self) {
         self.show_with(0);
     }
@@ -392,6 +412,7 @@ impl Launcher {
         self.query.clear();
         self.high_surrogate = None;
         self.chip = chip;
+        self.run_failed = None;
         self.selected = 0;
         self.load_apps();
         self.load_files();
@@ -617,12 +638,79 @@ impl Launcher {
         })
     }
 
-    fn update_results(&mut self) {
-        let mut q = parse_query(&self.query);
-        if q.kind.is_none() {
-            q.kind = CHIPS[self.chip];
+    /// What is typed and the kind it searches, from its prefix or the active
+    /// chip. The run box has no prefixes: `F:\` is a drive there.
+    fn parsed(&self) -> Query {
+        if self.chip == RUN_CHIP {
+            return Query { kind: Some(Kind::Run), text: self.query.trim().to_string() };
         }
+        let mut q = parse_query(&self.query);
+        q.kind = q.kind.or(CHIPS[self.chip]);
+        q
+    }
+
+    /// What is typed, to run, and the commands run before.
+    fn run_results(&self, typed: &str, limit: usize) -> Vec<ResultItem> {
+        self.runs
+            .rows(typed, limit)
+            .into_iter()
+            .enumerate()
+            .map(|(i, line)| {
+                let hint = if self.run_failed.as_ref() == Some(&line) {
+                    Text::RunNotFound
+                } else if i == 0 && !typed.is_empty() {
+                    Text::RunCommand
+                } else {
+                    Text::RunBefore
+                };
+                ResultItem {
+                    kind: Kind::Run,
+                    name: line.clone(),
+                    subtitle: tr(self.lang, hint).to_string(),
+                    target: line,
+                    clip: None,
+                }
+            })
+            .collect()
+    }
+
+    /// Runs a typed line. The panel stays, saying so, when Windows cannot
+    /// open it.
+    fn run_line(&mut self, line: &str, admin: bool) {
+        let typed = expand_env(line);
+        let Some(command) = run::parse(&typed, |p| std::path::Path::new(p).exists()) else { return };
+        // Declining the administrator prompt takes the focus for a moment.
+        self.in_menu = true;
+        let started = launch::run(&command.file, command.args.as_deref(), admin, launch::home().as_deref());
+        self.in_menu = false;
+        match started {
+            Started::Yes => {
+                self.runs.record(line);
+                self.runs.save(&config::run_history_path());
+                self.hide();
+            }
+            Started::Declined | Started::No => {
+                self.run_failed = (started == Started::No).then(|| line.to_string());
+                self.update_results();
+                self.render();
+                windows_list::force_foreground(self.hwnd);
+            }
+        }
+    }
+
+    /// The command of the selected row, in the run box.
+    fn selected_run(&self) -> Option<String> {
+        self.results.get(self.selected).filter(|r| r.kind == Kind::Run).map(|r| r.target.clone())
+    }
+
+    fn update_results(&mut self) {
+        let q = self.parsed();
         let limit = self.cfg.max_results;
+        if q.kind == Some(Kind::Run) {
+            self.results = self.run_results(&q.text, limit);
+            self.selected = self.selected.min(self.results.len().saturating_sub(1));
+            return;
+        }
         if q.kind == Some(Kind::Clipboard) {
             self.results = self.clipboard_results(&q.text, limit);
             self.selected = self.selected.min(self.results.len().saturating_sub(1));
@@ -749,6 +837,7 @@ impl Launcher {
             Kind::Settings => "#settings".into(),
             Kind::Calculator => "#calc".into(),
             Kind::Web => "#web".into(),
+            Kind::Run => "#run".into(),
             Kind::Folders => "#folder".into(),
             Kind::Files => {
                 let ext = item.target.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
@@ -782,6 +871,7 @@ impl Launcher {
             Kind::Clipboard => None,
             Kind::Calculator => glyph(GLYPH_CALC),
             Kind::Web => glyph(GLYPH_WEB),
+            Kind::Run => glyph(GLYPH_RUN),
             Kind::Apps => icons::for_shell_item(&item.target, 64)
                 .or_else(|| icons::for_path(&item.target))
                 .and_then(|p| g.image_brush(p.width, p.height, &p.bgra, px).ok().map(Icon::Image)),
@@ -847,8 +937,11 @@ impl Launcher {
 
         let text_x = pad + 46.0 * s;
         let max_text = w - text_x - pad - 16.0 * s;
-        let placeholder =
-            if self.chip == CLIPBOARD_CHIP { Text::ClipboardPlaceholder } else { Text::SearchPlaceholder };
+        let placeholder = match self.chip {
+            CLIPBOARD_CHIP => Text::ClipboardPlaceholder,
+            RUN_CHIP => Text::RunPlaceholder,
+            _ => Text::SearchPlaceholder,
+        };
         let (shown, alpha) = if self.query.is_empty() {
             (tr(self.lang, placeholder).to_string(), 110)
         } else {
@@ -964,6 +1057,7 @@ impl Launcher {
 
     fn set_query(&mut self, query: String) {
         self.query = query;
+        self.run_failed = None;
         self.selected = 0;
         if !self.query.is_empty() && self.files.len() > DEBOUNCE_ABOVE && !self.showing_clipboard() {
             // Show the typed text now; the results follow when typing pauses.
@@ -1043,7 +1137,9 @@ impl Launcher {
     }
 
     fn cycle_chip(&mut self, delta: isize) {
-        self.chip = (self.chip as isize + delta).rem_euclid(CHIPS.len() as isize) as usize;
+        // From the run box, to the first or the last chip.
+        let from = if self.chip == RUN_CHIP && delta > 0 { -1 } else { self.chip as isize };
+        self.chip = (from + delta).rem_euclid(CHIPS.len() as isize) as usize;
         self.selected = 0;
         self.update_results();
         self.render();
@@ -1081,6 +1177,12 @@ impl Launcher {
                 self.selected = 0;
                 self.render();
             }
+            // In the run box, Tab writes the selected command, to change it.
+            k if k == VK_TAB.0 && !shift && self.selected_run().is_some_and(|r| r != self.query.trim()) => {
+                let command = self.selected_run().unwrap_or_default();
+                let prefix = if self.chip == RUN_CHIP { "" } else { Kind::Run.prefix() };
+                self.set_query(format!("{prefix}{command}"));
+            }
             k if k == VK_TAB.0 => self.cycle_chip(if shift { -1 } else { 1 }),
             // The menu key, or Shift+F10: the selected result's menu.
             k if k == 0x5D || (k == 0x79 && shift) => {
@@ -1095,6 +1197,19 @@ impl Launcher {
                     self.save_clipboard();
                     self.update_results();
                     self.render();
+                }
+            }
+            k if k == VK_DELETE.0 && self.selected_run().is_some() => {
+                if let Some(command) = self.selected_run() {
+                    self.runs.remove(&command);
+                    self.runs.save(&config::run_history_path());
+                    self.update_results();
+                    self.render();
+                }
+            }
+            k if k == VK_RETURN.0 && ctrl && shift && self.selected_run().is_some() => {
+                if let Some(command) = self.selected_run() {
+                    self.run_line(&command, true);
                 }
             }
             k if k == b'P' as u16 && ctrl && self.selected_clip().is_some() => {
@@ -1125,6 +1240,10 @@ impl Launcher {
             self.restore_clip(id, !reveal);
             return;
         }
+        if item.kind == Kind::Run {
+            self.run_line(&item.target, false);
+            return;
+        }
         self.hide();
         if item.target == LUNAR_SETTINGS {
             self.settings_requested = true;
@@ -1146,6 +1265,7 @@ impl Launcher {
                 }
                 return;
             }
+            Kind::Run => unreachable!("handled above"),
             Kind::Files | Kind::Folders if reveal => launch::show_in_folder(&item.target),
             _ => launch::open(&item.target, None),
         };
@@ -1366,8 +1486,7 @@ impl Launcher {
     }
 
     fn showing_clipboard(&self) -> bool {
-        let q = parse_query(&self.query);
-        q.kind.or(CHIPS[self.chip]) == Some(Kind::Clipboard)
+        self.parsed().kind == Some(Kind::Clipboard)
     }
 
     fn save_clipboard(&self) {

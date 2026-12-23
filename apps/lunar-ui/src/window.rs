@@ -15,7 +15,9 @@ use crate::notices::NoticePanel;
 use crate::previews::Previews;
 use crate::radial::Radial;
 use crate::settings::SettingsWindow;
+use crate::snap::Snap;
 use crate::start::StartMenu;
+use crate::switcher::Switcher;
 use crate::topbar::TopBar;
 use crate::widgets::Widgets;
 use lunar_core::config::{self, Config, WinKeyAction};
@@ -58,6 +60,11 @@ const CLASS_PREVIEWS: PCWSTR = w!("LunarShell.Previews");
 const CLASS_NOTICES: PCWSTR = w!("LunarShell.Notices");
 const CLASS_TRAY_PANEL: PCWSTR = w!("LunarShell.TrayIcons");
 const CLASS_STACK: PCWSTR = w!("LunarShell.Stack");
+const CLASS_SWITCHER: PCWSTR = w!("LunarShell.Switcher");
+/// A right click on the desktop; `wparam` counts the tries while a menu closes.
+const WM_DESKTOP_MENU: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 91;
+const MENU_RETRIES: usize = 20;
+const CLASS_SNAP: PCWSTR = w!("LunarShell.Snap");
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
@@ -263,6 +270,8 @@ struct App {
     radial: Option<Radial>,
     widgets: Widgets,
     previews: Previews,
+    switcher: Switcher,
+    snap: Snap,
     /// The notification center under the bell.
     notices: NoticePanel,
     /// Where each tray icon goes, from the drawer arrow's right click.
@@ -362,6 +371,10 @@ impl App {
             bar.handle(msg, wparam, lparam)
         } else if hwnd == self.previews.hwnd() {
             self.previews.handle(msg, wparam, lparam)
+        } else if hwnd == self.switcher.hwnd() {
+            self.switcher.handle(msg, wparam, lparam)
+        } else if hwnd == self.snap.hwnd() {
+            self.snap.handle(msg, wparam, lparam)
         } else if hwnd == self.widgets.hwnd() {
             if display {
                 self.widgets.on_display_change();
@@ -452,11 +465,39 @@ impl App {
                 }
             }
             WM_WINKEY => {
-                if wparam.0 == shell_win::keyboard::WIN_V {
+                if let Some(action) = lunar_core::switcher::Action::from_code(wparam.0) {
+                    self.previews.hide();
+                    self.switcher.on_action(action);
+                } else if wparam.0 == shell_win::keyboard::WIN_V {
                     self.widgets.hide();
                     self.launcher.toggle_clipboard();
                 } else if wparam.0 == shell_win::keyboard::WIN_W {
                     self.toggle_widgets();
+                } else if shell_win::keyboard::WIN_ARROWS.contains(&wparam.0) {
+                    use lunar_core::snap::Arrow;
+                    // Offering windows for the empty part took the focus.
+                    self.switcher.cancel();
+                    let arrows = [Arrow::Left, Arrow::Up, Arrow::Right, Arrow::Down];
+                    self.snap.on_arrow(arrows[wparam.0 - shell_win::keyboard::WIN_ARROWS.start]);
+                } else if wparam.0 == shell_win::keyboard::WIN_TAB {
+                    self.previews.hide();
+                    self.start.hide();
+                    self.widgets.hide();
+                    self.launcher.hide();
+                    self.switcher.toggle_view(resolve_lang(&self.cfg));
+                } else if wparam.0 == shell_win::keyboard::WIN_R {
+                    self.start.hide();
+                    self.widgets.hide();
+                    self.launcher.toggle_run();
+                } else if wparam.0 == shell_win::keyboard::WIN_X {
+                    self.start.hide();
+                    self.widgets.hide();
+                    self.launcher.hide();
+                    match crate::quick_menu::show(&self.comp, resolve_lang(&self.cfg)) {
+                        Some(crate::quick_menu::Request::Search) => self.launcher.show(),
+                        Some(crate::quick_menu::Request::Run) => self.launcher.toggle_run(),
+                        None => {}
+                    }
                 } else if wparam.0 == shell_win::keyboard::WIN_P {
                     if crate::projection::show(&self.comp, resolve_lang(&self.cfg)) {
                         // Windows sends no display message when the new
@@ -470,6 +511,19 @@ impl App {
                     self.launcher.toggle();
                 } else if self.cfg.shell.win_key == WinKeyAction::Menu {
                     self.toggle_start();
+                }
+            }
+            WM_DESKTOP_MENU => {
+                let at = windows::Win32::Foundation::POINT {
+                    x: i32::from((lparam.0 & 0xFFFF) as u16 as i16),
+                    y: i32::from(((lparam.0 >> 16) & 0xFFFF) as u16 as i16),
+                };
+                let owner = d.hwnd();
+                self.start.hide();
+                self.widgets.hide();
+                self.launcher.hide();
+                if crate::desktop_menu::show(&self.comp, owner, at, resolve_lang(&self.cfg)) {
+                    self.settings.show(Some(self.dock.footprint()));
                 }
             }
             WM_APPBAR => d.on_appbar_notify(wparam.0 as u32, lparam),
@@ -505,6 +559,15 @@ impl App {
     /// Work that follows any message: settings changed by a surface, and
     /// hiding the top bar with the dock while a full-screen app runs.
     fn after_message(&mut self) {
+        self.switcher.note_front();
+        if let Some((window, zone, work)) = self.switcher.take_choice() {
+            let window = HWND(window as *mut _);
+            let before = shell_win::snap::normal_bounds(window);
+            self.snap.place(window, zone, work, before);
+        }
+        if let Some(fill) = self.snap.take_fill() {
+            self.switcher.offer(fill, resolve_lang(&self.cfg));
+        }
         self.dock.set_own_cover(self.settings.open_rect());
         if self.dock.take_reload_request() | self.settings.take_changed() | crate::theme::take_changed() {
             self.reload();
@@ -1148,6 +1211,8 @@ impl App {
             }
             // Closes by itself during a smoke run.
             Step::ShowPairing => self.pair_from("Smoke test headphones".into()),
+            Step::ShowSwitcher => self.switcher.show_for_test(),
+            Step::HideSwitcher => self.switcher.close(),
             Step::PlugIn | Step::BatteryLow => self.check_battery(),
             // Closes by itself during a smoke run.
             Step::ShowPower => {
@@ -1330,6 +1395,8 @@ impl App {
         } else if !running {
             self.wallpaper = start_wallpaper();
         }
+        self.snap.set_enabled(cfg.shell.snap);
+        watch_desktop_clicks(cfg.shell.desktop_menu);
         self.launcher.apply_config(cfg.launcher.clone(), cfg.clipboard.clone(), lang);
         self.start.apply_config(cfg.start.clone(), lang);
         self.controls.set_lang(lang);
@@ -1399,6 +1466,15 @@ impl App {
         unsafe {
             let _ = DestroyWindow(self.previews.hwnd());
         }
+        self.switcher.close();
+        unsafe {
+            let _ = DestroyWindow(self.switcher.hwnd());
+        }
+        watch_desktop_clicks(false);
+        self.snap.shutdown();
+        unsafe {
+            let _ = DestroyWindow(self.snap.hwnd());
+        }
         self.widgets.shutdown();
         unsafe {
             let _ = DestroyWindow(self.widgets.hwnd());
@@ -1421,6 +1497,15 @@ impl App {
             let _ = DestroyWindow(self.start.hwnd());
         }
         self.dock.shutdown();
+    }
+}
+
+/// Takes right clicks on the desktop, or leaves them to Windows.
+fn watch_desktop_clicks(on: bool) {
+    if on {
+        shell_win::desktop_click::start(HWND(DOCK_HWND.with(|h| h.get()) as *mut _), WM_DESKTOP_MENU);
+    } else {
+        shell_win::desktop_click::stop();
     }
 }
 
@@ -1483,8 +1568,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     }
     // While the app is busy in a modal loop (a menu opened from the dock)
     // messages land here undelivered; the frame clock re-sends a lost tick.
-    if let Some(Some(result)) = with_app(|app| app.dispatch(hwnd, msg, wparam, lparam)) {
-        return result;
+    match with_app(|app| app.dispatch(hwnd, msg, wparam, lparam)) {
+        Some(Some(result)) => return result,
+        // The click closed a menu that is still going away: ask again.
+        None if msg == WM_DESKTOP_MENU && wparam.0 < MENU_RETRIES => {
+            let (target, tries) = (hwnd.0 as isize, wparam.0 + 1);
+            std::thread::spawn(move || unsafe {
+                std::thread::sleep(std::time::Duration::from_millis(30));
+                let _ = PostMessageW(Some(HWND(target as *mut _)), WM_DESKTOP_MENU, WPARAM(tries), lparam);
+            });
+            return LRESULT(0);
+        }
+        _ => {}
     }
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
 }
@@ -1542,6 +1637,8 @@ pub fn run() -> Result<i32> {
         CLASS_NOTICES,
         CLASS_TRAY_PANEL,
         CLASS_STACK,
+        CLASS_SWITCHER,
+        CLASS_SNAP,
         CLASS_SETTINGS,
     ] {
         register_class(class)?;
@@ -1601,6 +1698,16 @@ pub fn run() -> Result<i32> {
 
     let previews_hwnd = create_window(CLASS_PREVIEWS, w!("Lunar Window Previews"), surface_style())?;
     let previews = Previews::new(previews_hwnd, comp.clone())?;
+    let switcher_hwnd = create_window(CLASS_SWITCHER, w!("Lunar Window Switcher"), surface_style())?;
+    let switcher = Switcher::new(switcher_hwnd, comp.clone())?;
+    // Not topmost: it shows right behind the window being dragged.
+    let snap_ex = WINDOW_EX_STYLE(WS_EX_NOREDIRECTIONBITMAP.0 | WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0);
+    let snap_hwnd = create_window(CLASS_SNAP, w!("Lunar Snap Preview"), snap_ex)?;
+    let snap = Snap::new(snap_hwnd, &comp, cfg.shell.snap)?;
+    // Inside a menu the app is busy and would miss the key.
+    shell_win::keyboard::set_ready(|| APP.with(|a| a.try_borrow_mut().is_ok()));
+
+    watch_desktop_clicks(cfg.shell.desktop_menu);
 
     let app = App {
         comp,
@@ -1617,6 +1724,8 @@ pub fn run() -> Result<i32> {
         radial,
         widgets,
         previews,
+        switcher,
+        snap,
         notices,
         tray_panel,
         stack,

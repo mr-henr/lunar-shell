@@ -11,6 +11,7 @@ beside them.
 """
 
 import argparse
+import contextlib
 import ctypes
 import json
 import os
@@ -38,7 +39,8 @@ MAP = LOGS / "settings-map.txt"
 COMMAND = LOGS / "check-command.txt"
 
 SIDE, SECTION_TOP, SECTION_H = 216, 102, 38
-VK = dict(win=0x5B, ctrl=0x11, down=0x28, enter=0x0D, esc=0x1B, space=0x20, v=0x56, w=0x57)
+VK = dict(win=0x5B, ctrl=0x11, tab=0x09, enter=0x0D, esc=0x1B, space=0x20, delete=0x2E, r=0x52, v=0x56, w=0x57, x=0x58)
+VK |= dict(left=0x25, up=0x26, right=0x27, down=0x28)
 
 OUT = Path("out")
 PROC = None
@@ -846,9 +848,13 @@ def island_on():
     return "a janela da ilha some e volta"
 
 
-def player():
+SONG = ("Bohemian Rhapsody", "Queen", "A Night at the Opera")
+
+
+def player(song=SONG):
     """Edge playing a tone with a song's name, as Windows sees any player."""
     page = OUT / "song.html"
+    title, artist, album = song
     page.write_text(
         """<title>Song</title><audio id=a loop></audio><script>
 const n=44100*20,b=new ArrayBuffer(44+n*2),v=new DataView(b),t=(o,s)=>[...s].forEach((c,i)=>v.setUint8(o+i,c.charCodeAt(0)));
@@ -856,8 +862,11 @@ t(0,'RIFF');v.setUint32(4,36+n*2,1);t(8,'WAVEfmt ');v.setUint32(16,16,1);v.setUi
 v.setUint32(24,44100,1);v.setUint32(28,88200,1);v.setUint16(32,2,1);v.setUint16(34,16,1);t(36,'data');v.setUint32(40,n*2,1);
 for(let i=0;i<n;i++)v.setInt16(44+i*2,Math.sin(i/20)*3000,1);
 a.src=URL.createObjectURL(new Blob([b],{type:'audio/wav'}));
-navigator.mediaSession.metadata=new MediaMetadata({title:'Bohemian Rhapsody',artist:'Queen',album:'A Night at the Opera'});
-a.play();</script>""",
+navigator.mediaSession.metadata=new MediaMetadata({title:'TITLE',artist:'ARTIST',album:'ALBUM'});
+a.play();</script>"""
+        .replace("TITLE", title)
+        .replace("ARTIST", artist)
+        .replace("ALBUM", album),
         "utf-8",
     )
     edge = Path(os.environ["ProgramFiles(x86)"]) / r"Microsoft\Edge\Application\msedge.exe"
@@ -876,9 +885,9 @@ a.play();</script>""",
     return p
 
 
-def with_player(f):
+def with_player(f, song=SONG):
     def run():
-        p = player()
+        p = player(song)
         try:
             settings_open()
             return f()
@@ -969,7 +978,77 @@ def lyrics():
     return "o botão e a letra só aparecem com a opção ligada"
 
 
-CHECKS["island.lyrics"] = (with_player(lyrics), {})
+UNTIMED = ("Letra De Teste", "Banda Lunar", "")
+
+
+def untimed_lyrics():
+    """Puts lyrics without timing in Lunar's cache, as LRCLIB would send them."""
+    h = 0xCBF29CE484222325
+    # The player's sound lasts 20 s; lengths are kept in steps of 5 s.
+    for b in f"{UNTIMED[0]}\x01{UNTIMED[1]}\x01".lower().replace(" ", "").encode():
+        h = (h ^ b) * 0x100000001B3 % 2**64
+    h ^= 20 // 5
+    folder = Path(os.environ["LOCALAPPDATA"]) / "Lunar" / "lyrics"
+    folder.mkdir(parents=True, exist_ok=True)
+    verses = [f"Verso {i} da letra de teste" + (", comprido o bastante para ocupar duas linhas" if i % 4 == 0 else "")
+              + ("\n" if i % 6 == 0 else "") for i in range(1, 31)]
+    (folder / f"{h:016x}.lrc").write_text("#lunar:plain\n" + "\n".join(verses), "utf-8", newline="\n")
+
+
+def reading():
+    """Lyrics without timing scroll, and one click pins or releases the card."""
+    w, _ = screen_size()
+    mid = w // 2
+
+    def card(label):
+        # A sheet of captures for each look.
+        return look(f"island.lyrics-{label.split()[0]}", label, grab((mid - 200, 0, mid + 200, 360)))
+
+    for theme in ("classic", "luar", "eclipse"):
+        prepare(theme__look=theme)
+        park()
+        time.sleep(1.5)
+        closed = card(f"{theme} fechado")
+        move(mid, 14)
+        time.sleep(2.5)
+        opened = card(f"{theme} sem sincronia")
+        expect(changed(closed, opened) > 0.03, "the card did not open")
+        move(mid, 220)
+        for _ in range(4):
+            wheel(-1)
+            time.sleep(0.15)
+        time.sleep(0.6)
+        rows = (0, 178, 400, 285)
+        expect(changed(opened.crop(rows), card(f"{theme} rolado").crop(rows)) > 0.005, "the lyrics did not scroll")
+        pin = (mid + 167, 26)
+        move(*pin)
+        time.sleep(0.6)
+        corner = (350, 5, 385, 45)
+        hover = card(f"{theme} mouse no fixar")
+        expect(changed(opened.crop(corner), hover.crop(corner)) > 0.02, "the pin does not light up under the mouse")
+        click(*pin)
+        time.sleep(0.6)
+        pinned = card(f"{theme} fixado")
+        expect(changed(hover.crop(corner), pinned.crop(corner)) > 0.05, "the pin looks the same after a click")
+        park()
+        time.sleep(1.8)
+        kept = card(f"{theme} fixado sem mouse")
+        expect(changed(closed, kept) > 0.03, "one click on the pin did not keep the card open")
+        click(*pin)
+        park()
+        time.sleep(1.8)
+        gone = card(f"{theme} solto")
+        expect(changed(closed, gone) < 0.03, "one click on the pin did not release the card")
+
+
+def all_lyrics():
+    said = with_player(lyrics)()
+    untimed_lyrics()
+    with_player(reading, UNTIMED)()
+    return said + "; sem sincronização ela rola, e um clique no alfinete fixa ou solta o cartão"
+
+
+CHECKS["island.lyrics"] = (all_lyrics, {})
 needs_pc("island.show_battery", "precisa de um notebook com bateria", [False, True])
 
 
@@ -1726,6 +1805,418 @@ def win_key():
     return "a tecla Windows abre cada uma das quatro escolhas"
 
 
+def front():
+    buf = ctypes.create_unicode_buffer(200)
+    u32.GetWindowTextW(u32.GetForegroundWindow(), buf, 200)
+    return buf.value
+
+
+def bring(title):
+    # The settings window may cover its title bar: no click. An empty mouse
+    # event lets this process choose the window in front.
+    u32.mouse_event(1, 0, 0, 0, 0)
+    u32.SwitchToThisWindow(u32.FindWindowW(None, title), True)
+    expect(wait(lambda: front() == title, 4), f"{title} did not come to the front ({front()!r})")
+
+
+@contextlib.contextmanager
+def two_windows():
+    """Two plain windows, lunar-one and lunar-two."""
+    script = (
+        "import sys, tkinter as t; r=t.Tk(); r.title(sys.argv[1]); r.configure(bg=sys.argv[2]);"
+        "r.geometry(sys.argv[3]); r.after(300,r.focus_force); r.mainloop()"
+    )
+    apps = [
+        subprocess.Popen([sys.executable, "-c", script, title, color, place])
+        for title, color, place in (
+            ("lunar-one", "#2BB673", "520x320+80+120"),
+            ("lunar-two", "#4C8DFF", "620x300+700+420"),
+        )
+    ]
+    try:
+        for title in ("lunar-one", "lunar-two"):
+            expect(wait(lambda t=title: u32.FindWindowW(None, t), 10), f"{title} did not open")
+        time.sleep(1)
+        yield
+    finally:
+        for p in apps:
+            p.kill()
+
+
+@check("shell.alt_tab")
+def alt_tab():
+    def switch(hold, *more):
+        """Alt+Tab from one window; whether the switcher showed, and the
+        window in front afterwards."""
+        bring("lunar-one")
+        bring("lunar-two")
+        u32.keybd_event(0x12, 0, 0, 0)
+        try:
+            for code in (0x09, *more):
+                u32.keybd_event(code, 0, 0, 0)
+                u32.keybd_event(code, 0, 2, 0)
+                time.sleep(0.05)
+            time.sleep(hold)
+            shown = visible(lunar("Switcher"))
+            if hold > 0.5:
+                look("shell.alt_tab", "Lunar" if shown else "Windows", whole())
+        finally:
+            u32.keybd_event(0x12, 0, 2, 0)
+        time.sleep(1)
+        expect(not visible(lunar("Switcher")), "the switcher stayed open")
+        return shown, front()
+
+    with two_windows():
+        choose("shell.alt_tab", True)
+        got = {
+            "held": switch(1.2),
+            "quick": switch(0.0),
+            "Esc": switch(0.6, 0x1B),
+        }
+        choose("shell.alt_tab", False)
+        got["off"] = switch(1.2)
+        choose("shell.alt_tab", True)
+    expect(got["held"] == (True, "lunar-one"), f"Alt+Tab, held: {got}")
+    expect(got["quick"] == (False, "lunar-one"), f"a quick Alt+Tab: {got}")
+    expect(got["Esc"] == (False, "lunar-two"), f"Esc stays: {got}")
+    expect(got["off"][0] is False, f"with the option off: {got}")
+    return "Alt+Tab abre o do Lunar e troca de janela; Esc desiste; desligado, fica o do Windows"
+
+
+@check("shell.win_tab")
+def win_tab():
+    panel = lunar("Switcher")
+
+    def view(label):
+        key("win", "tab")
+        shown = bool(wait(lambda: visible(panel), 3))
+        time.sleep(1)
+        look("shell.win_tab", label, whole())
+        return shown
+
+    def desktops():
+        path = r"Software\Microsoft\Windows\CurrentVersion\Explorer\VirtualDesktops"
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as k:
+                return max(1, len(winreg.QueryValueEx(k, "VirtualDesktopIDs")[0]) // 16)
+        except OSError:
+            return 1
+
+    with two_windows():
+        choose("shell.win_tab", True)
+        bring("lunar-one")
+        bring("lunar-two")
+        expect(view("Lunar"), "Win+Tab did not open Lunar's task view")
+        key("esc")
+        time.sleep(1)
+        expect(not visible(panel) and front() == "lunar-two", f"Esc: {front()!r} in front")
+        view("again")
+        key("right")
+        key("enter")
+        time.sleep(1)
+        expect(not visible(panel) and front() == "lunar-one", f"the next window: {front()!r} in front")
+        before = desktops()
+        view("new desktop")
+        key("up")
+        key("left")
+        time.sleep(0.3)
+        look("shell.win_tab", "button chosen", whole())
+        key("enter")
+        made = wait(lambda: desktops() == before + 1, 5)
+        time.sleep(1.5)
+        view("second desktop")
+        key("up")
+        key("delete")
+        closed = wait(lambda: desktops() == before, 5)
+        time.sleep(1.5)
+        settings_open()
+        choose("shell.win_tab", False)
+        key("win", "tab")
+        time.sleep(2.5)
+        off = visible(panel)
+        look("shell.win_tab", "Windows", whole())
+        key("esc")
+        time.sleep(1)
+        settings_open()
+        choose("shell.win_tab", True)
+    expect(made, f"no new desktop: {before} before, {desktops()} now")
+    expect(closed, "the new desktop did not close")
+    expect(not off, "Lunar's task view opened with the option off")
+    return "Win + Tab mostra as janelas e as áreas de trabalho, cria e fecha uma; desligado, fica o do Windows"
+
+
+def frame(title):
+    """The part of a window that shows (DWM's extended frame)."""
+    h = u32.FindWindowW(None, title)
+    r = wintypes.RECT()
+    ctypes.windll.dwmapi.DwmGetWindowAttribute(h, 9, ctypes.byref(r), ctypes.sizeof(r))
+    return r.left, r.top, r.right, r.bottom
+
+
+@check("shell.snap")
+def snapping():
+    left, top, right, bottom = work_area()
+    middle, center = (left + right) // 2, (top + bottom) // 2
+    offer = lunar("Switcher")
+
+    def size(title):
+        f = frame(title)
+        return f[2] - f[0], f[3] - f[1]
+
+    def fills(title, want):
+        ok = wait(lambda: all(abs(a - b) <= 2 for a, b in zip(frame(title), want)), 4)
+        expect(ok, f"{title} is at {frame(title)}, not at {want}")
+
+    def drag(title, to, label):
+        """Drags a window by its title bar; whether Lunar's pane showed."""
+        x, y, r, _ = frame(title)
+        x, y = (x + r) // 2, y + 12
+        move(x, y)
+        time.sleep(0.2)
+        button(True)
+        for i in range(1, 21):
+            move(x + (to[0] - x) * i // 20, y + (to[1] - y) * i // 20)
+            time.sleep(0.03)
+        time.sleep(0.6)
+        pane = visible(lunar("Snap"))
+        look("shell.snap", label, whole())
+        button(False)
+        time.sleep(1.2)
+        return pane
+
+    def windows_own():
+        on = wintypes.BOOL()
+        u32.SystemParametersInfoW(0x90, 0, ctypes.byref(on), 0)
+        return bool(on.value)
+
+    # Lunar follows Windows' "show what I can snap next to it", which the
+    # runners' Windows may have off.
+    advanced = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, advanced) as k:
+        try:
+            print("SnapAssist:", winreg.QueryValueEx(k, "SnapAssist"))
+        except OSError:
+            print("SnapAssist: not set")
+        winreg.SetValueEx(k, "SnapAssist", 0, winreg.REG_DWORD, 1)
+
+    with two_windows():
+        choose("shell.snap", True)
+        expect(not windows_own(), "Windows' own snapping stayed on")
+        # The click on the settings brings their window forward once more.
+        time.sleep(1)
+        bring("lunar-two")
+        time.sleep(0.5)
+        bring("lunar-one")
+        before = size("lunar-one")
+        key("win", "left")
+        fills("lunar-one", (left, top, middle, bottom))
+        offered = wait(lambda: visible(offer), 3)
+        time.sleep(0.8)
+        look("shell.snap", "offer", whole())
+        expect(offered, "no windows were offered for the other half")
+        key("enter")
+        fills("lunar-two", (middle, top, right, bottom))
+        time.sleep(0.8)
+        look("shell.snap", "halves", whole())
+        bring("lunar-one")
+        key("win", "up")
+        fills("lunar-one", (left, top, middle, center))
+        key("esc")
+        time.sleep(0.5)
+        pane = drag("lunar-one", (middle, center), "dragged away")
+        expect(not pane, "the pane of glass showed in the middle of the screen")
+        expect(size("lunar-one") == before, f"dragged away: {size('lunar-one')}, before {before}")
+        expect(drag("lunar-one", (screen_size()[0] - 1, center), "right edge"), "no pane at the edge")
+        fills("lunar-one", (middle, top, right, bottom))
+        key("esc")
+        time.sleep(0.5)
+        drag("lunar-one", (middle, 0), "top edge")
+        h = u32.FindWindowW(None, "lunar-one")
+        expect(u32.IsZoomed(h), "the top edge did not maximize")
+        key("win", "down")
+        time.sleep(1)
+        expect(not u32.IsZoomed(h) and size("lunar-one") == before, "Win+Down did not restore it")
+        # The two windows cover the settings by now.
+        bring("Lunar Settings")
+        choose("shell.snap", False)
+        expect(windows_own(), "Windows' own snapping did not come back")
+        bring("lunar-one")
+        key("win", "left")
+        time.sleep(2)
+        off = visible(offer)
+        look("shell.snap", "Windows", whole())
+        key("esc")
+        bring("Lunar Settings")
+        choose("shell.snap", True)
+    expect(not off, "Lunar offered windows with the option off")
+    return "arrastar até a borda e Win + setas encaixam; o Lunar oferece as outras janelas; desligado, fica o do Windows"
+
+
+@check("shell.desktop_menu")
+def desktop_menu():
+    left, top, right, bottom = work_area()
+    empty = (right - 120, top + 200)
+    menu, native = lunar("Menu"), "#32768"
+
+    def windows_menu(at):
+        """Windows 11 draws its menu in a window of its own kind: whatever
+        now covers the desktop beside the pointer."""
+        if visible(native):
+            return True
+        for side in (-30, 30):
+            h = u32.WindowFromPoint(wintypes.POINT(at[0] + side, at[1] + 40))
+            name = ctypes.create_unicode_buffer(100)
+            u32.GetClassNameW(u32.GetAncestor(h, 2), name, 100)
+            if name.value not in ("Progman", "WorkerW"):
+                return True
+        return False
+
+    def right_click(at):
+        """Which menu a right click opens there."""
+        move(*at)
+        time.sleep(0.3)
+        u32.mouse_event(0x08, 0, 0, 0, 0)
+        u32.mouse_event(0x10, 0, 0, 0, 0)
+        wait(lambda: visible(menu) or windows_menu(at), 4)
+        time.sleep(0.8)
+        return "Lunar" if visible(menu) else "Windows" if windows_menu(at) else "none"
+
+    def choose_row(downs, inner):
+        """Opens a page of the menu and picks one of its rows (after "back")."""
+        # Off the menu, or the row under the pointer would be chosen.
+        move(right - 200, bottom - 60)
+        time.sleep(0.3)
+        for _ in range(downs):
+            key("down")
+        key("enter")
+        time.sleep(0.4)
+        for _ in range(inner + 1):
+            key("down")
+
+    copy_text("lunar")
+    desktop = Path(os.environ["USERPROFILE"]) / "Desktop"
+    before = set(desktop.iterdir())
+    choose("shell.desktop_menu", True)
+    got = {"empty": right_click(empty)}
+    look("shell.desktop_menu", "Lunar", whole())
+    # View, Sort by, Refresh and, with no files copied, New.
+    choose_row(4, 1)
+    look("shell.desktop_menu", "New", whole())
+    key("enter")
+    made = wait(lambda: set(desktop.iterdir()) - before, 5)
+    time.sleep(2)
+    look("shell.desktop_menu", "new folder", whole())
+    key("esc")
+    for path in made or ():
+        path.rmdir()
+    right_click(empty)
+    choose_row(1, 1)
+    look("shell.desktop_menu", "View", whole())
+    key("enter")
+    time.sleep(2)
+    look("shell.desktop_menu", "large icons", whole())
+    right_click(empty)
+    choose_row(1, 2)
+    key("enter")
+    time.sleep(1)
+    right_click(empty)
+    # While the first menu is open, outside of it.
+    move(right - 100, bottom - 160)
+    u32.mouse_event(0x08, 0, 0, 0, 0)
+    u32.mouse_event(0x10, 0, 0, 0, 0)
+    time.sleep(2)
+    got["twice"] = "Lunar" if visible(menu) and bounds(window(menu))[3] > bottom - 200 else "none"
+    look("shell.desktop_menu", "twice", whole())
+    key("esc")
+    got["icon"] = right_click((left + 38, top + 40))
+    look("shell.desktop_menu", "on an icon", whole())
+    key("esc")
+    choose("shell.desktop_menu", False)
+    got["off"] = right_click(empty)
+    look("shell.desktop_menu", "Windows", whole())
+    key("esc")
+    settings_open()
+    choose("shell.desktop_menu", True)
+    expect(got == {"empty": "Lunar", "twice": "Lunar", "icon": "Windows", "off": "Windows"}, f"menus opened: {got}")
+    expect(made, "New > Folder made no folder")
+    return "o clique direito na área de trabalho abre o menu do Lunar; num ícone, e desligado, o do Windows"
+
+
+@check("shell.win_r")
+def win_r():
+    panel = lunar("Launcher")
+
+    def run(line):
+        """Types a line in Lunar's run box; whether the box stayed open."""
+        key("win", "r")
+        expect(wait(lambda: visible(panel), 3), "Win+R did not open Lunar's run box")
+        time.sleep(0.8)
+        h = window(panel)
+        for ch in line:
+            u32.PostMessageW(h, 0x0102, ord(ch), 0)
+            time.sleep(0.04)
+        time.sleep(0.6)
+        look("shell.win_r", line, whole())
+        key("enter")
+        time.sleep(2.5)
+        return visible(panel)
+
+    choose("shell.win_r", True)
+    folder = OUT.resolve() / "run box"
+    folder.mkdir(exist_ok=True)
+    made = folder / "made.txt"
+    stayed = run(f'cmd /c echo lunar> "{made}"')
+    expect(made.exists() and not stayed, f"a command with arguments: made {made.exists()}, box open {stayed}")
+    expect(run("lunar-does-not-exist"), "the box closed on a name Windows cannot open")
+    look("shell.win_r", "not found", whole())
+    command("launcher-hide", 0.5)
+    history = Path(os.environ["LOCALAPPDATA"]) / "Lunar" / "run_history.toml"
+    kept = history.read_text(encoding="utf-8")
+    expect("made.txt" in kept and "does-not-exist" not in kept, f"commands remembered: {kept}")
+    settings_open()
+    choose("shell.win_r", False)
+    key("win", "r")
+    time.sleep(2)
+    off = visible(panel)
+    look("shell.win_r", "Windows", whole())
+    key("esc")
+    command("launcher-hide", 0.5)
+    settings_open()
+    choose("shell.win_r", True)
+    expect(not off, "Lunar's run box opened with the option off")
+    return "Win + R roda o que se digita, avisa quando não existe; desligado, fica o do Windows"
+
+
+@check("shell.win_x")
+def win_x():
+    menu = lunar("Menu")
+    got = {}
+    for on in (False, True):
+        choose("shell.win_x", on)
+        park()
+        key("win", "x")
+        got[on] = bool(wait(lambda: visible(menu), 2.5))
+        time.sleep(1)
+        look("shell.win_x", "Lunar" if on else "Windows", whole())
+        if on:
+            # The first entry, Apps and Features, opens Windows' settings.
+            key("down")
+            time.sleep(0.3)
+            key("enter")
+            opened = wait(lambda: u32.FindWindowW("ApplicationFrameWindow", None), 12)
+            time.sleep(1.5)
+            look("shell.win_x", "first entry", whole())
+            expect(not visible(menu), "the menu stayed open")
+            subprocess.run(["taskkill", "/f", "/im", "SystemSettings.exe"], capture_output=True)
+        else:
+            key("esc")
+            key("esc")
+        settings_open()
+    expect(got == {False: False, True: True}, f"Win+X opened Lunar's menu: {got}")
+    expect(opened, "Apps and Features did not open")
+    return "Win + X abre o menu do Lunar e a escolha funciona; desligado, fica o do Windows"
+
+
 @check("shell.display")
 def display():
     press("shell.display", "step", "+")
@@ -1895,7 +2386,10 @@ def main():
                 detail, status = f"{type(e).__name__}: {e}", "failed"
             if status != "failed":
                 break
-        sheet(name)
+            if attempt == 1:
+                print(f"{name}: first attempt: {detail}", flush=True)
+        for shots in [n for n in SHOTS if n == name or n.startswith(name + "-")]:
+            sheet(shots)
         RESULTS[name] = {"status": status, "detail": detail, "attempts": attempt}
         print(f"{status:7} {name:34} {detail} [{time.time() - began:.0f} s]", flush=True)
         (OUT / "results.json").write_text(json.dumps(RESULTS, indent=1, ensure_ascii=False), "utf-8")

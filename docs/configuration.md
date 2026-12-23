@@ -26,6 +26,12 @@ version 1 files get `dock.reserve_space = false` and `shell.win_key =
 | `start_with_windows` | bool | `false` | Start Lunar when you sign in to Windows. Lunar registers a Task Scheduler task, "Lunar Shell", that runs at your sign-in with no delay, so the Windows taskbar does not show first; where tasks are not allowed it falls back to the `LunarShell` value of the current user's `Run` key (which the installer's "Start with Windows" option writes, and which Windows starts a few seconds later). The setting always shows whether either is in place |
 | `hide_taskbar` | bool | `true` | Hide the native taskbar while Lunar runs. Windows opens its Win+P menu (how to use more than one screen) from the taskbar, so while it is hidden Lunar answers Win+P with its own menu: PC screen only, Duplicate, Extend or Second screen only, with a check on the mode in use |
 | `win_key` | `"launcher"` \| `"menu"` \| `"start"` \| `"none"` | `"launcher"` | What tapping the Windows key does: open the Lunar launcher, the Lunar Start menu (see `[start]`), the native Start menu, or nothing. With `"menu"` the dock's Windows button opens the Lunar Start menu as well. `Win + <key>` shortcuts always keep working |
+| `alt_tab` | bool | `true` | Alt + Tab opens Lunar's window switcher instead of Windows' one. Windows' switcher still answers while a window run as administrator is in front (Windows keeps its keys from Lunar) and while a Lunar menu is open. Ctrl + Alt + Tab stays with Windows |
+| `win_tab` | bool | `true` | Win + Tab opens Lunar's task view instead of Windows' one: the open windows, by last use, and a button for each virtual desktop. Click a desktop to go to it, or "New desktop" to make one; middle click or Delete closes the chosen window or desktop (its windows go to the one beside it). Windows gives other programs no way to move windows between desktops, so for that turn this off; the three-finger touchpad gesture also still opens Windows' own |
+| `snap` | bool | `true` | Lunar snaps windows instead of Windows: drag one to the left or right edge for half the screen, to a corner for a quarter, to the top to maximize; a pane of glass shows where it will go. Win + arrows do the same (Win + Down restores, then minimizes). The other windows are then offered for the empty part. A window dragged away gets its earlier size back. Windows' own settings are respected: with snapping, or the suggestion of windows beside it, turned off in Settings > System > Multitasking, Lunar does not do it either. A window run as administrator cannot be moved by Lunar: Win + arrows on it are still Windows' own, and dragging it does not snap |
+| `win_r` | bool | `true` | Win + R opens Lunar's run box instead of Windows' one. It runs programs with arguments, folders, documents, `shell:` places and web addresses, expands `%VARIABLES%` and starts programs in your user folder. Ctrl + Shift + Enter runs as administrator, Tab writes the selected command to change it, Delete forgets it. The last 26 commands that worked are kept on this PC, in `%LOCALAPPDATA%\Lunar\run_history.toml` |
+| `win_x` | bool | `true` | Win + X opens Lunar's quick menu instead of Windows' one: Device Manager, Disk Management, a terminal (Windows Terminal when installed, else PowerShell), Task Manager, the power options and the other quick links |
+| `desktop_menu` | bool | `true` | A right click on the empty desktop opens Lunar's menu instead of Windows' one: icon size, arrangement and order, refresh, paste, new folder or text document, terminal, display settings, personalization and Lunar's settings. "More options (Windows)" opens Windows' own, with what other programs add to it. Icons and the keyboard's menu key keep Windows' menu |
 | `language` | `"auto"` \| `"en"` \| `"pt-BR"` | `"auto"` | Interface language. `auto` follows the Windows display language |
 | `display` | integer | `0` | Monitor for the dock, top bar and island. `0` is the primary monitor; `1`, `2`, ... count monitors from left to right (then top to bottom), so when the primary monitor is the leftmost, `1` is the primary too and `2` is the one to its right. A monitor that is not connected falls back to the primary one |
 | `respect_do_not_disturb` | bool | `true` | Hold notifications from other apps in the island while Windows' Do Not Disturb, presentation mode or a full-screen game is on. They stay in the Windows notification center. Lunar's own notices (a finished conversion, a timer) still show. Do Not Disturb is detected on Windows 11; on Windows 10, Focus Assist is detected only through its full-screen and presentation rules |
@@ -102,7 +108,7 @@ turned off or Lunar quits, the normal Windows wallpaper is repainted.
 | `autohide` | bool | `false` | | Always slide the dock off screen when the pointer leaves, even on a clear desktop; touching the screen edge, also while dragging files, brings it back. Screen space is never reserved while it is on. Takes precedence over `hide_when_covered` |
 | `autohide_delay_ms` | integer | `700` | 0 to 5000 | Wait after the pointer leaves before hiding |
 | `this_display_only` | bool | `false` | | Show only windows on the dock's monitor. Apps whose windows are all on other monitors leave the dock; pinned apps stay without the running dot. The dock updates when a window is dragged to another monitor |
-| `power_button` | bool | `true` | A button at the start of the dock (a tile in the accent color) that opens the power options: lock, sign out, sleep, hibernate (where Windows allows them), restart and shut down |
+| `power_button` | bool | `true` | A button at the start of the dock (a tile in the accent color) that opens the Lunar Start menu when `[shell] win_key = "menu"`, and otherwise the power options: lock, sign out, sleep, hibernate (where Windows allows them), restart and shut down. Its label names what it opens |
 | `badges` | bool | `true` | A red count on an app's icon for its notifications in the action center. Needs notification access, like the island's notifications |
 | `icon_style` | string | `"normal"` | App icons in their own colors (`normal`), in shades of the accent (`tinted`) or in grey (`mono`). The recolored icons are made once when the dock loads them |
 | `trash` | bool | `true` | The Recycle Bin at the end of the dock: its icon shows whether it is empty, a click opens it, files dropped on it go to it, and its menu empties it (with Windows' confirmation) |
@@ -219,7 +225,9 @@ brings the playing app to the front.
 The media card shows the artwork (a 16:9 thumbnail for videos), title,
 artist, a progress bar with elapsed and remaining time (click it to seek)
 and, with `lyrics`, the line being sung in bold with the next one dimmed.
-Double-click the card to pin it open; double-click again to release it.
+The pin in the corner keeps the card open when the mouse leaves: it is filled
+while the card is pinned, and one click pins or releases it. Double-clicking
+an empty part of the card does the same.
 
 **Lyrics** come from [LRCLIB](https://lrclib.net), a free, community-run
 database that needs no account or key. They are looked up only when the
@@ -232,8 +240,13 @@ card opens, once per song, and kept in `%LOCALAPPDATA%\Lunar\lyrics`
 - Timing follows the position the player reports to Windows. Most players
   report it; a few report none, and then the card shows no progress bar
   and the lyrics cannot follow the song.
-- Songs missing from LRCLIB, or present only without timing, show a
-  message (or the first plain line) instead of synced lines.
+- Songs missing from LRCLIB show a message.
+- Songs present only without timing show up to five lines to read. They move
+  along with an estimate (how far the song is, against how long the text is),
+  so no line is marked as the one being sung. The mouse wheel over the lyrics
+  adjusts the position, and they go on from there; elsewhere on the card it
+  still changes the volume. LRCLIB is asked again after three days, in case
+  someone added the timing.
 - Video subtitles are not available: Windows media controls do not expose
   them, so the card shows the thumbnail and, when LRCLIB has the song,
   its lyrics.
@@ -350,7 +363,7 @@ opens.
 | `corner_radius` | number | `16` | Panel corner radius |
 
 Query prefixes: `a:` apps, `s:` settings, `p:` folders, `f:` files, `v:`
-clipboard history, `=` calculator, `w:` web search only. Example that keeps files out of normal searches and indexes a
+clipboard history, `=` calculator, `w:` web search only, `>` run a command (as in Win + R). Example that keeps files out of normal searches and indexes a
 projects folder:
 
 ```toml

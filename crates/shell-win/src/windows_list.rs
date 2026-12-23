@@ -151,6 +151,15 @@ fn belongs_on_dock(hwnd: HWND) -> bool {
 
 /// App windows, from the most recent (top of the z-order) to the oldest.
 pub fn enumerate() -> Vec<AppWindow> {
+    list(false)
+}
+
+/// Like [`enumerate`], with Lunar's own app windows (the settings) too.
+pub fn enumerate_all() -> Vec<AppWindow> {
+    list(true)
+}
+
+fn list(own: bool) -> Vec<AppWindow> {
     unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
         let out = unsafe { &mut *(lparam.0 as *mut Vec<HWND>) };
         out.push(hwnd);
@@ -167,7 +176,8 @@ pub fn enumerate() -> Vec<AppWindow> {
         .filter_map(|h| {
             let mut pid = 0u32;
             unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
-            if pid == me {
+            let app = unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) } as u32 & WS_EX_APPWINDOW.0 != 0;
+            if pid == me && !(own && app) {
                 return None;
             }
             let exe = exe_path_of(h).unwrap_or_default();
@@ -244,6 +254,17 @@ pub fn activate(hwnd: HWND) {
             if ok { "came to the front" } else { "still refused" },
             exe_path_of(hwnd).unwrap_or_default().rsplit('\\').next().unwrap_or("?")
         );
+    }
+}
+
+/// Lets the next [`activate`] bring a window to the front although the keys
+/// went to another app: Windows allows it to the process that sent the last
+/// input, here an empty mouse event that moves nothing.
+pub fn allow_foreground() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_MOUSE};
+    let empty = INPUT { r#type: INPUT_MOUSE, ..Default::default() };
+    unsafe {
+        SendInput(&[empty], size_of::<INPUT>() as i32);
     }
 }
 

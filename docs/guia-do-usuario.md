@@ -112,7 +112,9 @@ A pílula no centro da barra.
 - **Mídia:** mostra o que toca em qualquer app (Spotify, navegador,
   players). Passe o mouse para o cartão com capa, progresso, letras
   sincronizadas e controles. Role a roda do mouse sobre ela para mudar
-  o volume. Duplo clique fixa o cartão aberto.
+  o volume. O alfinete no canto mantém o cartão aberto, e outro
+  clique solta. Letras sem sincronização acompanham a música de forma
+  aproximada: role a roda sobre elas para ajustar.
 - **Ao redor do relógio:** com o relógio no centro da barra, a ilha dá a
   volta nele e o relógio não sai do lugar. O anel mostra quanto da música
   já tocou, e o nome aparece por 4 segundos quando a música troca. Passe
@@ -264,7 +266,13 @@ O botão na direita da barra superior.
 | Atalho | O que faz |
 | --- | --- |
 | Windows | Busca (ou menu Iniciar do Lunar) |
+| Alt + Tab | Trocar de janela: Shift ou as setas para andar, Delete fecha uma, Esc desiste |
+| Win + Tab | Todas as janelas e áreas de trabalho: setas e Enter, ou clique; Delete fecha |
+| Win + setas | Encaixar a janela em metade ou um quarto da tela, maximizar, restaurar, minimizar. Arrastar até a borda também funciona |
 | Win + V | Histórico da área de transferência |
+| Win + R | Executar um programa, pasta, documento ou site; Ctrl + Shift + Enter como administrador |
+| Win + X | Menu rápido: ferramentas do Windows, terminal e opções de energia |
+| Clique direito na área de trabalho | Menu do Lunar: tamanho e ordem dos ícones, atualizar, colar, novo, configurações. "Mais opções" abre o do Windows |
 | Win + W | Widgets |
 | Win + P | Modo das telas |
 | Win + Esc | Liga ou desliga o Lunar |
