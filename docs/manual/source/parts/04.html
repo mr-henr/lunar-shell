@@ -1,0 +1,234 @@
+<section class="chapter" data-n="9">
+<div class="chap-head"><div class="glyph"></div><div class="num">Capítulo 9</div><h1>Launcher e área de transferência</h1><p>Toque na tecla Windows, digite e tecle Enter: apps, arquivos, contas, web e tudo o que você copiou.</p></div>
+
+<div class="row">
+  <figure><img src="img/launcher-pt.jpg"><figcaption><b>Escuro.</b> Busca “note” com filtros por tipo.</figcaption></figure>
+  <figure><img src="img/launcher-light.jpg"><figcaption><b>Claro.</b> A última linha pesquisa na web.</figcaption></figure>
+</div>
+
+<h2>Buscar</h2>
+<ol class="steps">
+  <li>Toque na tecla <span class="kbd">Win</span> (ou no atalho extra que você definir).</li>
+  <li>Digite parte do nome: “note”, “wi-fi”, “relatório”.</li>
+  <li>Use as setas para escolher e tecle <span class="kbd">Enter</span>.</li>
+</ol>
+<p>O launcher encontra <strong>apps</strong>, <strong>configurações do Windows</strong>, <strong>pastas</strong>, <strong>arquivos</strong>, <strong>arquivos recentes</strong> e itens da <strong>área de transferência</strong>. O que você abre com frequência sobe no ranking. Com a caixa vazia, ele mostra seus apps mais usados e os arquivos abertos recentemente.</p>
+
+<h2>Teclas e prefixos</h2>
+<table class="keys">
+  <thead><tr><th>Digite ou pressione</th><th>Resultado</th></tr></thead>
+  <tbody>
+    <tr><td><code>a:</code> <code>s:</code> <code>p:</code> <code>f:</code></td><td>Busca só apps, configurações, pastas ou arquivos.</td></tr>
+    <tr><td><code>v:</code></td><td>Busca no histórico da área de transferência.</td></tr>
+    <tr><td><code>w:</code></td><td>Só pesquisa na web.</td></tr>
+    <tr><td><code>=</code> ou uma conta como <code>12*(3+4)</code></td><td>Calculadora. <span class="kbd">Enter</span> copia o resultado.</td></tr>
+    <tr><td><span class="kbd">↑</span> <span class="kbd">↓</span> · <span class="kbd">PgUp</span> <span class="kbd">PgDn</span></td><td>Move a seleção.</td></tr>
+    <tr><td><span class="kbd">Tab</span> / <span class="kbd">Shift</span>+<span class="kbd">Tab</span></td><td>Troca o filtro: Tudo, Apps, Configurações, Pastas, Arquivos, Área de transferência.</td></tr>
+    <tr><td><span class="kbd">Shift</span>+<span class="kbd">Enter</span></td><td>Mostra o arquivo ou a pasta no Explorador.</td></tr>
+    <tr><td><span class="kbd">Esc</span></td><td>Limpa a busca; de novo, fecha e devolve o foco à janela anterior.</td></tr>
+  </tbody>
+</table>
+
+<h2>Menu de clique direito nos resultados</h2>
+<p>Clique com o botão direito num resultado (ou pressione a tecla de menu no selecionado). Aparecem só os comandos que fazem sentido para ele:</p>
+<div class="cards three">
+  <div class="card"><h4>Abrir</h4><p>O mesmo que Enter.</p></div>
+  <div class="card"><h4>Executar como administrador</h4><p>Programas, atalhos e scripts. O Windows pede confirmação.</p></div>
+  <div class="card"><h4>Abrir local do arquivo</h4><p>Abre a pasta com o item selecionado.</p></div>
+  <div class="card"><h4>Fixar na dock</h4><p>Ou “Desafixar da dock”, se já estiver lá.</p></div>
+  <div class="card"><h4>Copiar caminho</h4><p>Copia o caminho completo do arquivo.</p></div>
+  <div class="card"><h4>Desinstalar…</h4><p>Para apps: abre os apps instalados do Windows.</p></div>
+</div>
+<div class="callout note"><span class="t">Apps da Store</span>Apps da Microsoft Store não têm um arquivo próprio, então oferecem apenas Abrir, Fixar e Desinstalar.</div>
+
+<h2>Personalizar o launcher</h2>
+<p class="where">Configurações › Launcher e área de transferência</p>
+<ul>
+  <li><strong>Linha de busca na web</strong>: oferece pesquisar o texto na web como última linha.</li>
+  <li><strong>Arquivos recentes</strong>: mostra e prioriza arquivos abertos há pouco.</li>
+  <li><strong>Resultados exibidos</strong>: de 1 a 20 linhas (padrão 8).</li>
+</ul>
+<p>No <code>config.toml</code>, seção <code>[launcher]</code>, há ainda:</p>
+<table>
+  <thead><tr><th>Chave</th><th>Para que serve</th></tr></thead>
+  <tbody>
+    <tr><td><code>hotkey</code></td><td>Atalho extra para abrir o launcher, por exemplo <code>"Alt+Space"</code> ou <code>"Ctrl+Shift+K"</code>.</td></tr>
+    <tr><td><code>search_url</code></td><td>O buscador da web. Ex.: <code>"https://duckduckgo.com/?q={query}"</code>.</td></tr>
+    <tr><td><code>default_kinds</code></td><td>Tipos buscados sem prefixo. Um tipo removido continua acessível pelo prefixo.</td></tr>
+    <tr><td><code>file_roots</code></td><td>Pastas indexadas. Vazio usa Área de Trabalho, Documentos, Downloads, Imagens, Músicas, Vídeos e OneDrive.</td></tr>
+    <tr><td><code>exclude_dirs</code>, <code>exclude_extensions</code></td><td>Pastas e extensões ignoradas na indexação.</td></tr>
+  </tbody>
+</table>
+<div class="callout example"><span class="t">Exemplo: indexar uma pasta de projetos e tirar arquivos da busca comum</span>
+<pre><span class="h">[launcher]</span>
+default_kinds = [<span class="s">"apps"</span>, <span class="s">"settings"</span>, <span class="s">"folders"</span>, <span class="s">"calculator"</span>]
+file_roots    = [<span class="s">'%USERPROFILE%\Documents'</span>, <span class="s">'D:\Projetos'</span>]
+hotkey        = <span class="s">"Alt+Space"</span>
+search_url    = <span class="s">"https://duckduckgo.com/?q={query}"</span></pre>
+Com isso, arquivos só aparecem quando você digita <code>f:</code> antes do nome.</div>
+
+<h2>Histórico da área de transferência</h2>
+<p>O Lunar guarda o que você copia em qualquer app: textos, imagens e arquivos. Pressione <span class="kbd">Win</span>+<span class="kbd">V</span> para abrir o histórico no launcher (no lugar do histórico do Windows).</p>
+<table class="keys">
+  <thead><tr><th>Tecla</th><th>Ação</th></tr></thead>
+  <tbody>
+    <tr><td><span class="kbd">Enter</span></td><td>Cola o item no app que estava na frente.</td></tr>
+    <tr><td><span class="kbd">Shift</span>+<span class="kbd">Enter</span></td><td>Só copia, sem colar.</td></tr>
+    <tr><td><span class="kbd">Ctrl</span>+<span class="kbd">P</span></td><td>Fixa ou desafixa. Itens fixados ficam no topo e nunca são descartados.</td></tr>
+    <tr><td><span class="kbd">Delete</span></td><td>Apaga o item.</td></tr>
+  </tbody>
+</table>
+<p>Opções em <span class="where" style="margin:0">Launcher e área de transferência › Área de transferência</span>: <strong>Histórico</strong> (liga/desliga), <strong>Abrir com Win + V</strong>, <strong>Guardar imagens</strong> (as 12 mais novas, só na memória) e <strong>Manter após reiniciar</strong>.</p>
+<div class="callout note"><span class="t">Privacidade</span>Conteúdo que gerenciadores de senha e outros apps marcam como privado não é gravado. O histórico só vai para o disco se “Manter após reiniciar” estiver ligado (itens fixados são sempre mantidos).</div>
+</section>
+
+<section class="chapter" data-n="10">
+<div class="chap-head"><div class="glyph"></div><div class="num">Capítulo 10</div><h1>Menu Iniciar do Lunar</h1><p>Três visuais, coleções de apps que você monta e organiza arrastando.</p></div>
+
+<h2>Ativar o menu</h2>
+<p>O botão Windows da dock abre o menu Iniciar do Lunar. Para que a <strong>tecla</strong> Windows também abra o menu (em vez do launcher), escolha <span class="where" style="margin:0">Geral › A tecla Windows abre › Iniciar do Lunar</span>. Digitar qualquer coisa com o menu aberto leva o texto para o launcher.</p>
+<p>O menu nasce do botão Windows quando a dock está embaixo, e desliza a partir da dock quando ela está numa lateral.</p>
+
+<h2>Os três visuais</h2>
+<p class="where">Configurações › Menu Iniciar › Visual</p>
+<figure><img src="img/start-orbit.jpg"><figcaption><b>Órbita</b> (padrão): a lua na fase do dia, relógio, saudação e arquivos recentes à esquerda; busca e coleções em cartões à direita. Captura com o Windows em inglês.</figcaption></figure>
+<div class="row">
+  <figure><img src="img/start-phases.jpg"><figcaption><b>Fases</b>: compacto. Cada coleção é uma fase da lua no trilho à esquerda.</figcaption></figure>
+  <figure><img src="img/start-phases-all.jpg"><figcaption><b>Fases › Tudo</b>: todos os apps por letra.</figcaption></figure>
+</div>
+<figure><img src="img/start-bismuth.jpg"><figcaption><b>Bismuth</b>, aqui com uma cor de vidro própria: grade de apps, coleções à direita, Aplicativos ou Locais embaixo, e Reiniciar, Desligar e Sessão.</figcaption></figure>
+
+<table>
+  <thead><tr><th>Visual</th><th>Melhor para</th><th>Destaques</th></tr></thead>
+  <tbody>
+    <tr><td>Órbita</td><td>Quem gosta de um painel amplo</td><td>Coleções em cartões de 3 apps (“+N” mostra o resto), trilho de letras em Todos os apps, Continuar, bloquear e energia.</td></tr>
+    <tr><td>Fases</td><td>Um menu compacto</td><td>Uma fase da lua por coleção, mais Tudo e Continuar; lista dos apps da coleção escolhida.</td></tr>
+    <tr><td>Bismuth</td><td>Visual de grade, estilo KDE</td><td>Engrenagem (configurações do Lunar), busca e usuário no topo; grade de 4 colunas; Locais com Documentos, Downloads, Imagens, Músicas, Vídeos, Este Computador e Lixeira.</td></tr>
+  </tbody>
+</table>
+
+<h2>Coleções</h2>
+<p>Coleções são grupos de apps com nome e cor. O Lunar começa com <strong>Favoritos</strong> e <strong>Ferramentas</strong>. Tudo é organizado no próprio menu:</p>
+<h3>Arrastando (botão esquerdo)</h3>
+<ul>
+  <li>Arraste um app para outro lugar da coleção, para outra coleção (um cartão ou uma fase do trilho), de “Todos os apps” para uma coleção, ou <strong>para a dock</strong> para fixá-lo.</li>
+  <li>Uma barrinha mostra onde ele vai cair; <span class="kbd">Esc</span> cancela.</li>
+</ul>
+<h3>Com o botão direito</h3>
+<table>
+  <thead><tr><th>Sobre</th><th>Comandos</th></tr></thead>
+  <tbody>
+    <tr><td>Um app numa coleção</td><td>Mover para o início, para a esquerda ou direita, Mover para outra coleção ou uma nova, Tirar da coleção, Fixar na dock.</td></tr>
+    <tr><td>O título de uma coleção</td><td>Renomear (clicar no título também; <span class="kbd">Enter</span> confirma, <span class="kbd">Esc</span> desiste), Compactar ou Expandir (Órbita), Cor, Mover para antes ou depois, Excluir coleção (os apps continuam instalados).</td></tr>
+    <tr><td>Um app em Todos os apps</td><td>Adicionar a uma coleção ou a uma nova, Fixar na dock.</td></tr>
+    <tr><td>“+ Nova coleção”</td><td>Cria uma coleção e já deixa você digitar o nome.</td></tr>
+  </tbody>
+</table>
+<div class="callout tip"><span class="t">Coleção compacta</span>No visual Órbita, uma coleção compactada vira uma linha de ícones pequenos, como uma pasta, e abre com um clique.</div>
+
+<h2>Outras opções do menu</h2>
+<table>
+  <thead><tr><th>Opção</th><th>O que faz</th></tr></thead>
+  <tbody>
+    <tr><td>Cor do vidro</td><td>Do tema, Grafite, Meia-noite, Carmim, Ameixa, Floresta ou Café. Uma cor própria vence a do tema.</td></tr>
+    <tr><td>Opacidade do vidro (cor própria)</td><td>Quão sólida fica a cor própria.</td></tr>
+    <tr><td>Arquivos recentes (Continuar)</td><td>Mostra os arquivos abertos recentemente. Botão direito abre o local do arquivo.</td></tr>
+    <tr><td>Mostrar a dock junto com o menu</td><td>Mantém a dock visível com o menu aberto, mesmo se ela estiver escondida.</td></tr>
+    <tr><td>Foto de perfil</td><td>Clique na foto no menu para escolher uma imagem, ou para voltar à foto da conta do Windows.</td></tr>
+  </tbody>
+</table>
+</section>
+
+<section class="chapter" data-n="11">
+<div class="chap-head"><div class="glyph"></div><div class="num">Capítulo 11</div><h1>Widgets</h1><p>Um painel de cartões úteis em páginas, que você monta, redimensiona e pode até deixar na área de trabalho.</p></div>
+
+<div class="row">
+  <figure style="flex:.9"><img src="img/widgets.jpg"></figure>
+  <div style="flex:1.2">
+    <h3 style="margin-top:0">Abrir o painel</h3>
+    <p>Pressione <span class="kbd">Win</span>+<span class="kbd">W</span> ou clique no botão de widgets, à esquerda da barra superior. Clicar no relógio abre os widgets já no calendário.</p>
+    <h3>Primeiro uso: conjuntos prontos</h3>
+    <p>Um cartão oferece três conjuntos: <strong>Produtividade</strong>, <strong>Mínimo</strong> e <strong>Mídia</strong>. Ou escolha <strong>Manter assim</strong> para começar do que já está na tela.</p>
+    <h3>Páginas</h3>
+    <p>Os widgets ficam numa grade de duas colunas, em <strong>páginas</strong> (abas no topo). O <strong>+</strong> adiciona uma página; botão direito numa aba renomeia ou exclui.</p>
+  </div>
+</div>
+
+<h2>Modo de edição</h2>
+<p>Clique em <strong>Editar</strong> (o lápis no canto superior direito) ou pressione <span class="kbd">Ctrl</span>+<span class="kbd">E</span>.</p>
+<div class="diagram">
+<svg viewBox="0 0 640 140" xmlns="http://www.w3.org/2000/svg" font-family="Inter" font-size="11">
+  <g transform="translate(20 10)">
+    <rect width="180" height="110" rx="8" fill="#1A1E30"/>
+    <rect x="8" y="8" width="78" height="44" rx="6" fill="#3A4170"/><rect x="94" y="8" width="78" height="44" rx="6" fill="#3A4170"/>
+    <rect x="8" y="58" width="164" height="44" rx="6" fill="#4B55A0"/>
+    <text x="47" y="34" text-anchor="middle" fill="#fff" font-weight="700">P</text><text x="133" y="34" text-anchor="middle" fill="#fff" font-weight="700">P</text><text x="90" y="84" text-anchor="middle" fill="#fff" font-weight="700">M</text>
+  </g>
+  <g transform="translate(230 10)">
+    <rect width="180" height="110" rx="8" fill="#1A1E30"/>
+    <rect x="8" y="8" width="164" height="94" rx="6" fill="#5B6CFF"/><text x="90" y="60" text-anchor="middle" fill="#fff" font-weight="700">G</text>
+  </g>
+  <g transform="translate(440 10)">
+    <rect width="180" height="110" rx="8" fill="#1A1E30"/>
+    <rect x="18" y="16" width="148" height="66" rx="6" fill="#2B3156"/><rect x="13" y="12" width="154" height="66" rx="6" fill="#3A4170"/><rect x="8" y="8" width="164" height="66" rx="6" fill="#4B55A0"/>
+    <circle cx="80" cy="92" r="3" fill="#fff"/><circle cx="90" cy="92" r="3" fill="#6C76A8"/><circle cx="100" cy="92" r="3" fill="#6C76A8"/>
+    <text x="90" y="46" text-anchor="middle" fill="#fff" font-weight="700">Pilha</text>
+  </g>
+  <g fill="#5B6380" text-anchor="middle" font-size="10"><text x="110" y="136">Pequenos fazem par lado a lado; médio ocupa a linha</text><text x="320" y="136">Grande: a linha toda, mais alto</text><text x="530" y="136">Pilha: um por vez, roda do mouse troca</text></g>
+</svg>
+</div>
+<ul>
+  <li><strong>Arraste</strong> os widgets para mudar de lugar.</li>
+  <li><strong>−</strong> remove um widget; <strong>Adicionar widget</strong> abre a galeria.</li>
+  <li><strong>P</strong>, <strong>M</strong> ou <strong>G</strong> mudam o tamanho.</li>
+  <li>Botão direito em modo de edição: <strong>Empilhar com o próximo</strong> cria uma pilha (um widget por vez, com pontinhos embaixo; a roda do mouse troca). <strong>Separar a pilha</strong> desfaz.</li>
+  <li>O botão de <strong>paleta</strong> ao lado de Concluir escolhe a cor do painel (do tema, Grafite, Meia-noite, Ameixa, Floresta, Café), se ele abre à esquerda ou à direita, e se os widgets ficam fixos na área de trabalho.</li>
+</ul>
+<p>Fora do modo de edição, o botão direito num widget abre as configurações dele (cidade e unidades do clima, tempos do foco, intervalo das fotos), o tamanho, <strong>Compacto (sem título)</strong> e Remover.</p>
+
+<h2>Os widgets</h2>
+<table>
+  <thead><tr><th>Widget</th><th>Como usar</th></tr></thead>
+  <tbody>
+    <tr><td>Clima</td><td>Clique para escolher a cidade. O médio mostra as próximas horas. Dados do Open-Meteo, sem conta.</td></tr>
+    <tr><td>Foco (pomodoro)</td><td>Iniciar/pausar, zerar e pular. Um aviso aparece na ilha ao fim de cada fase, e a contagem aparece na barra superior.</td></tr>
+    <tr><td>Tarefas</td><td>Digite e tecle Enter. Um dia escrito junto (“hoje”, “amanhã”, “25/12”) vira o prazo, em vermelho se atrasar. Botão direito marca como importante (estrela) ou exclui. Atrasadas são lembradas uma vez por dia, a partir das 9h.</td></tr>
+    <tr><td>Nota</td><td>Várias notas, trocadas pelas setas (<strong>+</strong> cria). Linhas com “- ” viram marcadores. <span class="kbd">Ctrl</span>+<span class="kbd">Enter</span> ou <span class="kbd">Esc</span> termina.</td></tr>
+    <tr><td>Quadro (kanban)</td><td>Enter adiciona em <em>A fazer</em>; clique avança o cartão, botão direito volta, clique em <em>Feito</em> apaga.</td></tr>
+    <tr><td>Lembretes</td><td>Uma linha como “ligar Ana 15:30”, “dentista amanhã 9h”, “em 20 min” ou “viagem 25/12” (só a data vira contagem: “faltam 12 dias”).</td></tr>
+    <tr><td>Calendário</td><td>Mês atual, com setas para navegar.</td></tr>
+    <tr><td>Relógios mundiais</td><td>Digite uma cidade e Enter.</td></tr>
+    <tr><td>Fotos</td><td>Escolha uma pasta; troca a foto a cada intervalo.</td></tr>
+    <tr><td>Aparelhos</td><td>Bateria de fones, mouses e outros aparelhos Bluetooth.</td></tr>
+    <tr><td>Sistema</td><td>CPU, memória, GPU e disco; o médio adiciona histórico de CPU e velocidade da rede.</td></tr>
+    <tr><td>Atalhos</td><td>Apps, arquivos, pastas e sites numa grade. <strong>+</strong> adiciona, botão direito remove.</td></tr>
+    <tr><td>Área de transferência</td><td>Os últimos textos copiados; um clique copia de novo.</td></tr>
+    <tr><td>Música</td><td>Capa, título, artista, o app de origem, linha do tempo clicável e controles.</td></tr>
+    <tr><td>Agenda</td><td>Os próximos 14 dias de um calendário Google ou Outlook, pelo endereço secreto iCal.</td></tr>
+  </tbody>
+</table>
+
+<div class="callout example"><span class="t">Exemplo: ligar sua agenda do Google</span>
+<ol class="steps" style="margin:1mm 0 0">
+  <li>No Google Agenda, abra <em>Configurações › (sua agenda) › Endereço secreto no formato iCal</em> e copie o endereço. No Outlook: <em>Configurações › Calendário › Calendários compartilhados › Publicar um calendário › ICS</em>.</li>
+  <li>Adicione o widget <strong>Agenda</strong>, cole o endereço e tecle <span class="kbd">Enter</span>.</li>
+  <li>Para ver o próximo compromisso na barra, adicione o item <strong>Próximo compromisso</strong> (capítulo 5).</li>
+</ol>
+O endereço funciona como uma senha: fica só no seu PC e nunca vai para os logs. Botão direito no widget atualiza, troca ou esquece o endereço.</div>
+
+<h2>Widgets na área de trabalho</h2>
+<p>Ligue <span class="where" style="margin:0">Widgets e conversor › Fixar na área de trabalho</span> (ou pela paleta no modo de edição). Os widgets ficam atrás das janelas, como parte do papel de parede. Arraste qualquer parte vazia para posicioná-los: perto de uma borda, da barra ou da dock, eles se encaixam. <strong>Voltar ao lugar padrão</strong> os devolve à direita.</p>
+
+<h2>Atalhos do painel</h2>
+<table class="keys">
+  <thead><tr><th>Tecla</th><th>Ação</th></tr></thead>
+  <tbody>
+    <tr><td><span class="kbd">Ctrl</span>+<span class="kbd">1</span> a <span class="kbd">9</span></td><td>Abre a página correspondente.</td></tr>
+    <tr><td><span class="kbd">Ctrl</span>+<span class="kbd">T</span></td><td>Vai para o campo de tarefas.</td></tr>
+    <tr><td><span class="kbd">Ctrl</span>+<span class="kbd">F</span></td><td>Inicia ou pausa o foco.</td></tr>
+    <tr><td><span class="kbd">Ctrl</span>+<span class="kbd">E</span></td><td>Liga ou desliga o modo de edição.</td></tr>
+    <tr><td><span class="kbd">Esc</span></td><td>Sai da galeria, depois do modo de edição, depois fecha.</td></tr>
+  </tbody>
+</table>
+<p>Digitar sem nada selecionado adiciona uma tarefa. Tempos do pomodoro (foco, pausa curta e longa, sessões até a pausa longa, iniciar a próxima fase sozinho) e Fahrenheit ficam no menu do widget de foco e de clima, ou na seção <code>[widgets]</code> do arquivo.</p>
+</section>

@@ -1,0 +1,180 @@
+<section class="chapter" data-n="4">
+<div class="chap-head"><div class="glyph"></div><div class="num">Capítulo 4</div><h1>A Dock</h1><p>Seus apps fixados e abertos, pastas, grupos e pequenos widgets, numa barra de vidro que você molda como quiser.</p></div>
+
+<div class="row">
+  <figure style="flex:2.6"><img src="img/dock-bottom.jpg"><figcaption><b>Dock embaixo</b>, flutuante e arredondada (padrão).</figcaption></figure>
+  <figure style="flex:.5"><img src="img/dock-left.jpg" style="max-height:52mm"><figcaption><b>À esquerda.</b></figcaption></figure>
+</div>
+
+<h2>Usar a dock no dia a dia</h2>
+<table>
+  <thead><tr><th>Gesto</th><th>Resultado</th></tr></thead>
+  <tbody>
+    <tr><td>Clique num app fechado</td><td>Abre o app.</td></tr>
+    <tr><td>Clique num app aberto</td><td>Traz a janela para a frente; com várias janelas, alterna entre elas.</td></tr>
+    <tr><td>Passar o mouse</td><td>Mostra o nome do app e, após um instante, <strong>miniaturas ao vivo</strong> das janelas. Clique numa miniatura para ir até ela, ou no <strong>×</strong> do cartão para fechar a janela.</td></tr>
+    <tr><td>Botão direito num app</td><td>Nova janela, Fechar janela, Fechar todas as janelas, Fixar ou Desafixar da dock, Adicionar ao grupo.</td></tr>
+    <tr><td>Arrastar um ícone</td><td>Reordena. Arraste para fora da dock para desafixar.</td></tr>
+    <tr><td>Soltar um programa ou arquivo do Explorador</td><td>Fixa na dock.</td></tr>
+    <tr><td>Botão direito num espaço vazio</td><td>Menu da dock: Configurações…, Editar configurações, Recarregar, adicionar espaço, separador, relógio e widgets, Sair do Lunar.</td></tr>
+  </tbody>
+</table>
+<p>Embaixo de cada app aberto aparece um <strong>indicador</strong>: um ponto (maior para o app em foco) ou um traço. Uma linha fina separa os apps fixados dos que só estão abertos.</p>
+
+<h2>O botão Windows e as opções de energia</h2>
+<p>O primeiro ícone da dock é um bloco na cor de destaque. Com o menu Iniciar do Lunar ativo, ele abre o menu (capítulo 10); caso contrário, abre as <strong>opções de energia</strong>: Bloquear, Sair, Suspender, Hibernar (quando o Windows permite), Reiniciar e Desligar.</p>
+<p class="where">Configurações › Dock › Botão Windows com opções de energia</p>
+
+<h2>A Lixeira</h2>
+<p>No fim da dock fica a Lixeira. O ícone mostra se ela está vazia ou cheia. Clique para abrir, solte arquivos sobre ela para apagá-los e use o botão direito para <strong>Esvaziar Lixeira</strong> (o Windows pede confirmação).</p>
+
+<h2>Contador de notificações</h2>
+<p>Um número vermelho no ícone indica quantas notificações daquele app estão esperando na central do Windows. Usa o mesmo acesso às notificações da ilha.</p>
+
+<h2>Pilhas de pastas</h2>
+<p>Arraste uma pasta do Explorador para a dock. Ela vira uma <strong>pilha</strong>, como no macOS: ao clicar, abre um painel de vidro ao lado do ícone com os itens mais novos em ícones grandes (imagens mostram miniatura).</p>
+<ul>
+  <li>Clique num item para abri-lo; botão direito oferece <strong>Mostrar na pasta</strong>.</li>
+  <li>O cabeçalho ordena por <strong>data</strong> ou por <strong>nome</strong> e abre a pasta no Explorador.</li>
+  <li>Até 120 itens, rolando com a roda do mouse.</li>
+  <li>Clique do meio no ícone da pilha abre a pasta direto.</li>
+</ul>
+
+<h2>Grupos de apps</h2>
+<p>Um grupo guarda vários apps sob um único ícone, que mostra até quatro deles em miniatura. O clique abre uma pequena dock só com eles.</p>
+<div class="callout example"><span class="t">Exemplo: um grupo “Jogos”</span>
+<ol class="steps" style="margin:1mm 0 0">
+  <li>Clique com o botão direito no Steam, na dock, e escolha <strong>Adicionar ao grupo › Novo grupo</strong>.</li>
+  <li>Faça o mesmo com outros lançadores e escolha o grupo criado.</li>
+  <li>Para renomear, edite o nome do grupo no <code>config.toml</code> (por padrão “Grupo 1”, “Grupo 2”…).</li>
+  <li>No painel do grupo, botão direito num app oferece <strong>Tirar do grupo</strong>; <strong>Desfazer grupo</strong> devolve todos à dock.</li>
+</ol></div>
+
+<h2>Espaços, separadores e mini widgets</h2>
+<p>Pelo botão direito na dock você organiza os ícones em blocos, como num painel do KDE:</p>
+<div class="cards three">
+  <div class="card"><h4>Adicionar espaço</h4><p>Um vão vazio entre ícones.</p></div>
+  <div class="card"><h4>Adicionar separador</h4><p>Uma linha fina para dividir grupos de apps.</p></div>
+  <div class="card"><h4>Adicionar relógio</h4><p>Data e hora dentro da dock.</p></div>
+  <div class="card"><h4>Widget de clima</h4><p>Emoji do tempo e temperatura atual.</p></div>
+  <div class="card"><h4>Widget de foco</h4><p>Um tomate e a contagem do pomodoro em andamento.</p></div>
+  <div class="card"><h4>Remover</h4><p>Arraste para fora ou use <strong>Remover da dock</strong>.</p></div>
+</div>
+<p>O novo bloco aparece depois do ícone em que você clicou e depois se move como qualquer ícone fixado. Clicar no clima ou no foco abre o painel de widgets.</p>
+
+<h2>Personalizar a aparência</h2>
+<p class="where">Configurações › Dock › Aparência</p>
+
+<h3>Posição, posicionamento e formato</h3>
+<div class="diagram">
+<svg viewBox="0 0 640 150" xmlns="http://www.w3.org/2000/svg" font-family="Inter" font-size="11">
+  <defs><linearGradient id="wp" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3B4DB8"/><stop offset="1" stop-color="#7A3E9E"/></linearGradient></defs>
+  <g>
+    <rect x="10" y="10" width="140" height="95" rx="6" fill="url(#wp)"/><rect x="45" y="84" width="70" height="14" rx="5" fill="#15182A"/>
+    <text x="80" y="125" text-anchor="middle" fill="#1C2133" font-weight="700">Flutuante</text><text x="80" y="140" text-anchor="middle" fill="#5B6380">afastada da borda</text>
+  </g>
+  <g transform="translate(160 0)">
+    <rect x="10" y="10" width="140" height="95" rx="6" fill="url(#wp)"/><path d="M45 91 h70 v14 h-70z" fill="#15182A"/><path d="M45 105 v-9 a5 5 0 0 1 5 -5" fill="none"/>
+    <text x="80" y="125" text-anchor="middle" fill="#1C2133" font-weight="700">Colada</text><text x="80" y="140" text-anchor="middle" fill="#5B6380">encostada na borda</text>
+  </g>
+  <g transform="translate(320 0)">
+    <rect x="10" y="10" width="140" height="95" rx="6" fill="url(#wp)"/><rect x="14" y="88" width="132" height="13" rx="4" fill="#15182A"/><rect x="62" y="90" width="36" height="9" rx="2" fill="#5B6CFF"/>
+    <text x="80" y="125" text-anchor="middle" fill="#1C2133" font-weight="700">Largura toda</text><text x="80" y="140" text-anchor="middle" fill="#5B6380">como uma barra de tarefas</text>
+  </g>
+  <g transform="translate(480 0)">
+    <rect x="10" y="10" width="140" height="95" rx="6" fill="url(#wp)"/><rect x="15" y="30" width="14" height="55" rx="5" fill="#15182A"/><rect x="131" y="30" width="14" height="55" rx="5" fill="#15182A" opacity=".35"/>
+    <text x="80" y="125" text-anchor="middle" fill="#1C2133" font-weight="700">Esquerda / direita</text><text x="80" y="140" text-anchor="middle" fill="#5B6380">dock vertical</text>
+  </g>
+</svg>
+<svg viewBox="0 0 640 70" xmlns="http://www.w3.org/2000/svg" font-family="Inter" font-size="11" style="margin-top:8px">
+  <rect x="40" y="10" width="140" height="30" rx="15" fill="#15182A"/><text x="110" y="60" text-anchor="middle" font-weight="700" fill="#1C2133">Pílula</text>
+  <rect x="250" y="10" width="140" height="30" rx="8" fill="#15182A"/><text x="320" y="60" text-anchor="middle" font-weight="700" fill="#1C2133">Arredondado (padrão)</text>
+  <rect x="460" y="10" width="140" height="30" rx="0" fill="#15182A"/><text x="530" y="60" text-anchor="middle" font-weight="700" fill="#1C2133">Quadrado</text>
+</svg>
+<div class="cap">Posicionamento e formato do vidro da dock.</div>
+</div>
+
+<table>
+  <thead><tr><th>Opção</th><th>Escolhas</th><th>Chave</th></tr></thead>
+  <tbody>
+    <tr><td>Posição</td><td>Embaixo, Esquerda, Direita</td><td><code>position</code></td></tr>
+    <tr><td>Tamanho</td><td>De 0,5× a 2× (ícones, espaçamento e cantos crescem juntos)</td><td><code>scale</code></td></tr>
+    <tr><td>Posicionamento</td><td>Flutuante ou Colada à borda</td><td><code>mode</code></td></tr>
+    <tr><td>Formato</td><td>Pílula, Arredondado, Quadrado</td><td><code>shape</code></td></tr>
+    <tr><td>Barra na largura toda</td><td>O vidro ocupa a borda inteira; ícones continuam centralizados</td><td><code>stretch</code></td></tr>
+    <tr><td>Layout</td><td>Lunar, Windows 10, Win 10 centralizado, Windows 11</td><td><code>layout</code></td></tr>
+  </tbody>
+</table>
+
+<h3>Layouts</h3>
+<div class="diagram">
+<svg viewBox="0 0 640 128" xmlns="http://www.w3.org/2000/svg" font-family="Inter" font-size="11">
+  <g fill="#15182A">
+    <rect x="10" y="10" width="300" height="22" rx="4" fill="#DDE1F0"/><rect x="100" y="12" width="120" height="18" rx="6"/>
+    <rect x="330" y="10" width="300" height="22" rx="4"/>
+    <rect x="10" y="74" width="300" height="22" rx="4"/>
+    <rect x="330" y="74" width="300" height="22" rx="4"/>
+  </g>
+  <g fill="#7A8BFF">
+    <rect x="106" y="15" width="12" height="12" rx="2" fill="#2F6FE0"/><rect x="122" y="15" width="12" height="12" rx="2"/><rect x="138" y="15" width="12" height="12" rx="2"/><rect x="154" y="15" width="12" height="12" rx="2"/><rect x="170" y="15" width="12" height="12" rx="2"/><rect x="186" y="15" width="12" height="12" rx="2"/><rect x="202" y="15" width="12" height="12" rx="2"/>
+    <rect x="334" y="15" width="12" height="12" rx="2" fill="#2F6FE0"/><rect x="352" y="15" width="12" height="12" rx="2"/><rect x="368" y="15" width="12" height="12" rx="2"/><rect x="384" y="15" width="12" height="12" rx="2"/><rect x="400" y="15" width="12" height="12" rx="2"/>
+    <rect x="14" y="79" width="12" height="12" rx="2" fill="#2F6FE0"/><rect x="124" y="79" width="12" height="12" rx="2"/><rect x="140" y="79" width="12" height="12" rx="2"/><rect x="156" y="79" width="12" height="12" rx="2"/><rect x="172" y="79" width="12" height="12" rx="2"/>
+    <rect x="436" y="79" width="12" height="12" rx="2" fill="#2F6FE0"/><rect x="452" y="79" width="12" height="12" rx="2"/><rect x="468" y="79" width="12" height="12" rx="2"/><rect x="484" y="79" width="12" height="12" rx="2"/><rect x="500" y="79" width="12" height="12" rx="2"/>
+  </g>
+  <g fill="#1C2133" font-weight="700" text-anchor="middle">
+    <text x="160" y="50">Lunar</text><text x="480" y="50">Windows 10</text><text x="160" y="114">Win 10 centralizado</text><text x="480" y="114">Windows 11</text>
+  </g>
+  <g fill="#5B6380" text-anchor="middle" font-size="9.5">
+    <text x="160" y="62">dock centralizada</text><text x="480" y="62">botão e apps no início</text><text x="160" y="126">botão no início, apps no centro</text><text x="480" y="126">botão e apps juntos no centro</text>
+  </g>
+</svg>
+<div class="cap">Os layouts do Windows sempre ocupam a borda inteira. O botão azul é o botão Windows.</div>
+</div>
+<figure><img src="img/dock-win11.jpg"><figcaption><b>Layout “Win 10 centralizado”</b> no modo claro: botão Windows no início e apps no centro.</figcaption></figure>
+
+<h3>Efeito ao passar o mouse</h3>
+<div class="diagram">
+<svg viewBox="0 0 640 112" xmlns="http://www.w3.org/2000/svg" font-family="Inter" font-size="11">
+  <g fill="#7A8BFF">
+    <!-- magnify -->
+    <rect x="8" y="58" width="14" height="14" rx="3"/><rect x="25" y="49" width="20" height="20" rx="4"/><rect x="48" y="40" width="28" height="28" rx="5" fill="#5B6CFF"/><rect x="79" y="49" width="20" height="20" rx="4"/><rect x="102" y="58" width="14" height="14" rx="3"/>
+    <!-- subtle -->
+    <g transform="translate(130 0)"><rect x="8" y="56" width="16" height="16" rx="3"/><rect x="27" y="53" width="19" height="19" rx="3"/><rect x="49" y="50" width="22" height="22" rx="4" fill="#5B6CFF"/><rect x="74" y="53" width="19" height="19" rx="3"/><rect x="96" y="56" width="16" height="16" rx="3"/></g>
+    <!-- lift -->
+    <g transform="translate(260 0)"><rect x="10" y="56" width="16" height="16" rx="3"/><rect x="30" y="56" width="16" height="16" rx="3"/><rect x="50" y="44" width="16" height="16" rx="3" fill="#5B6CFF"/><rect x="70" y="56" width="16" height="16" rx="3"/><rect x="90" y="56" width="16" height="16" rx="3"/></g>
+    <!-- glow -->
+    <g transform="translate(390 0)"><circle cx="58" cy="64" r="16" fill="#B9C2FF" opacity=".7"/><rect x="10" y="56" width="16" height="16" rx="3"/><rect x="30" y="56" width="16" height="16" rx="3"/><rect x="50" y="56" width="16" height="16" rx="3" fill="#5B6CFF"/><rect x="70" y="56" width="16" height="16" rx="3"/><rect x="90" y="56" width="16" height="16" rx="3"/></g>
+    <!-- windows -->
+    <g transform="translate(520 0)"><rect x="45" y="51" width="26" height="26" rx="5" fill="#C9CEE6"/><rect x="10" y="56" width="16" height="16" rx="3"/><rect x="30" y="56" width="16" height="16" rx="3"/><rect x="50" y="56" width="16" height="16" rx="3" fill="#5B6CFF"/><rect x="70" y="56" width="16" height="16" rx="3"/><rect x="90" y="56" width="16" height="16" rx="3"/></g>
+  </g>
+  <g fill="#1C2133" font-weight="700" text-anchor="middle"><text x="62" y="96">Ampliar</text><text x="190" y="96">Sutil</text><text x="318" y="96">Erguer</text><text x="448" y="96">Brilho</text><text x="578" y="96">Windows</text></g>
+  <g fill="#5B6380" text-anchor="middle" font-size="9.5"><text x="62" y="109">estilo macOS</text><text x="190" y="109">só o ícone e vizinhos</text><text x="318" y="109">sobe o ícone</text><text x="448" y="109">luz atrás do ícone</text><text x="578" y="109">placa sob o ícone</text></g>
+  <text x="320" y="20" text-anchor="middle" fill="#5B6380" font-size="10">O ícone em destaque é o que está sob o cursor. “Nenhum” desliga o efeito.</text>
+</svg>
+</div>
+<p>Com <strong>Ampliar</strong>, o controle <strong>Ampliação</strong> define o tamanho do ícone sob o cursor (de 1× a 3×; o padrão é 1,6×).</p>
+
+<h3>Cores dos ícones e indicador</h3>
+<ul>
+  <li><strong>Cores dos ícones</strong>: <em>Cores do app</em> (originais), <em>Tons do destaque</em> (todos os ícones tingidos na cor de destaque) ou <em>Cinza</em>. Combine “Tons do destaque” com a cor vinda do papel de parede (capítulo 12) para uma dock que combina com o fundo. <span class="small">(<code>icon_style</code>)</span></li>
+  <li><strong>Apps abertos</strong>: <em>Ponto</em> ou <em>Traço</em> (o traço do app em foco fica mais longo e na cor de destaque). <span class="small">(<code>indicator</code>)</span></li>
+</ul>
+
+<h2>Comportamento</h2>
+<p class="where">Configurações › Dock › Comportamento</p>
+<table>
+  <thead><tr><th>Opção</th><th>O que faz</th></tr></thead>
+  <tbody>
+    <tr><td>Esconder quando uma janela cobrir</td><td><strong>Ocultação inteligente</strong> (padrão). A dock fica visível na área de trabalho limpa e só desliza para fora quando uma janela a sobrepõe. Encostar o mouse na borda traz de volta.</td></tr>
+    <tr><td>Sempre esconder automaticamente</td><td>A dock some sempre que o mouse sai dela, mesmo sem janelas. Tem prioridade sobre a opção anterior.</td></tr>
+    <tr><td>Reservar espaço na tela</td><td>Janelas maximizadas param antes da dock. Desligado, a dock flutua sobre as janelas.</td></tr>
+    <tr><td>Nome do app ao passar o mouse</td><td>Mostra o nome ao lado do ícone.</td></tr>
+    <tr><td>Miniaturas das janelas</td><td>Prévias ao vivo das janelas ao passar o mouse.</td></tr>
+    <tr><td>Separador</td><td>Linha fina entre apps fixados e apps só abertos.</td></tr>
+    <tr><td>Só janelas deste monitor</td><td>Com vários monitores, mostra apenas os apps com janelas no monitor da dock.</td></tr>
+    <tr><td>Lixeira no fim</td><td>Mostra ou esconde a Lixeira.</td></tr>
+    <tr><td>Contador de notificações nos ícones</td><td>O número vermelho nos ícones.</td></tr>
+  </tbody>
+</table>
+<div class="callout tip"><span class="t">Ajuste fino</span>No <code>config.toml</code> há controles extras: tempo antes de esconder (<code>autohide_delay_ms</code>), atraso das miniaturas (<code>preview_delay_ms</code>), fechar janela com clique do meio na miniatura (<code>preview_middle_click_close</code>), cor e opacidade do vidro (<code>tint</code>, <code>tint_opacity</code>), brilho da borda (<code>edge_light</code>) e duração das animações (<code>animation_ms</code>).</div>
+</section>
