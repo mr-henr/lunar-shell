@@ -168,6 +168,9 @@ The button on the right of the top bar.
 
 ## Notifications
 
+- **Click a notification** to go to what it is about: the browser tab,
+  the conversation or the page. A few apps have no way to receive the
+  click from outside; then their window comes forward, or the app opens.
 - When Windows notices a new Bluetooth device nearby, the notification on
   the island has a **Pair** button. Lunar pairs the device it names; when
   it cannot tell which one it is, it shows the list to choose from.

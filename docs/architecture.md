@@ -125,6 +125,36 @@ listener for the whole list when it opens, groups it with
 `lunar_core::notices::group`, and asks again only when the per-app counts
 change while it is open. Icons and text images are dropped when it closes.
 
+## Notification clicks
+
+`UserNotificationListener` gives a notification's text, but not where it
+leads, and has no call to click it. `shell_win::activation` does what Windows
+does on a click:
+
+1. It reads the notification's `launch` and `activationType` from Windows'
+   own database (`%LOCALAPPDATA%\Microsoft\Windows\Notifications\wpndatabase.db`),
+   read-only, with the SQLite that ships in Windows (`winsqlite3.dll`). The
+   service also remembers the latest arrivals in memory, for when Windows
+   takes one back while the island shows it. A sender's name can differ from
+   its app's id (Edge sends as `MSEdge` from a package); then the title must
+   match too. The text is never logged.
+2. It finds the app's callback (`INotificationActivationCallback`): in the
+   package's manifest, under `Software\Classes\AppUserModelId\<app>`, or in
+   the Start menu shortcut (`System.AppUserModel.ToastActivatorCLSID`).
+3. `lunar_core::notices::route` picks the way:
+
+| The notification | The click |
+|---|---|
+| `protocol` with an address | opens the address |
+| The app has a callback (browsers, most desktop apps) | calls it with `launch` |
+| A UWP app without one | starts it with `launch`; whether it opens the exact page is up to the app |
+| No callback, or no longer in the database | brings the app's last used window forward, or opens the app |
+
+The last row covers apps that only listen while they run, through an event of
+the notification object: only Windows can raise it. The notification is
+removed 3 seconds after the click, because browsers read one that is gone as
+closed and drop its click.
+
 ## Tray icons
 
 `shell_win::tray` creates a window of class `Shell_TrayWnd`, kept topmost
