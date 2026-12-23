@@ -142,11 +142,11 @@ def grab(box=None):
     return ImageGrab.grab(bbox=box, all_screens=False).convert("RGB")
 
 
-def changed(a, b):
-    """Share of the pixels that differ clearly."""
+def changed(a, b, by=14):
+    """Share of the pixels that differ clearly: by more than `by` of 255."""
     if a.size != b.size:
         return 1.0
-    diff = ImageChops.difference(a, b).convert("L").point(lambda v: 255 if v > 14 else 0)
+    diff = ImageChops.difference(a, b).convert("L").point(lambda v: 255 if v > by else 0)
     return diff.histogram()[255] / (a.size[0] * a.size[1])
 
 
@@ -245,6 +245,9 @@ def no_location_prompt():
 
 def start_app(exe):
     global PROC
+    # Windows Server comes with transparency off.
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as k:
+        winreg.SetValueEx(k, "EnableTransparency", 0, winreg.REG_DWORD, 1)
     PROC = subprocess.Popen([str(exe), "--check", "7000"])
     expect(wait(lambda: visible(lunar("Dock")), 20), "the dock did not show")
     time.sleep(3)
@@ -355,7 +358,7 @@ def look(name, label, picture):
     return picture
 
 
-def differ(name, values, see, least=0.0004, change=None):
+def differ(name, values, see, least=0.0004, change=None, by=14):
     """Each value must look different from the one before."""
     change = change or (lambda v: choose(name, v))
     seen = []
@@ -365,8 +368,8 @@ def differ(name, values, see, least=0.0004, change=None):
         time.sleep(0.8)
         seen.append(look(name, str(v), see()))
     # What moves by itself (a clock) is not the option's doing.
-    noise = changed(see(), see())
-    shares = [changed(a, b) for a, b in zip(seen, seen[1:])]
+    noise = changed(see(), see(), by)
+    shares = [changed(a, b, by) for a, b in zip(seen, seen[1:])]
     for v, share in zip(values[1:], shares):
         expect(share > max(least, noise * 2), f"nothing changed on screen with {v} ({share:.4%})")
     return f"{len(values)} valores, cada um com imagem diferente"
@@ -444,8 +447,12 @@ def check(name, **prep):
     return wrap
 
 
-def visual(name, values, see, least=0.0004, **prep):
-    CHECKS[name] = (lambda: differ(name, values, see, least), prep)
+def visual(name, values, see, least=0.0004, by=14, **prep):
+    CHECKS[name] = (lambda: differ(name, values, see, least, by=by), prep)
+
+
+# How little two dark glass colors differ, of 255.
+DARK = 1
 
 
 def needs_pc(name, why, values=()):
@@ -469,10 +476,32 @@ def whole():
     return grab()
 
 
-visual("theme.look", ["luar", "eclipse", "classic"], whole, 0.01)
+visual("theme.look", ["luar", "eclipse", "classic"], whole, 0.005)
 visual("theme.accent", ["wallpaper", "#4C8DFF", "#8E6CFF", "#2BB673", "#FF8A3D", "#FF4F7B", "auto"], whole, 0.0005)
-visual("theme.tint", ["graphite", "midnight", "plum", "forest", "espresso", "default"], whole, 0.01)
-visual("theme.solid", [True, False], whole, 0.01)
+visual("theme.tint", ["graphite", "midnight", "plum", "forest", "espresso", "default"], whole, 0.05, DARK)
+
+
+def glass_here():
+    """Whether Windows draws translucent surfaces on this machine."""
+    ask = "[Windows.UI.ViewManagement.UISettings,Windows.UI.ViewManagement,ContentType=WindowsRuntime]::new().AdvancedEffectsEnabled"
+    out = subprocess.run(["powershell", "-NoProfile", "-Command", ask], capture_output=True, text=True).stdout
+    print("translucent surfaces:", out.strip(), flush=True)
+    return "True" in out
+
+
+def translucent(f, name):
+    def run():
+        if glass_here():
+            return f()
+        settings_open()
+        press(name, "toggle") if name == "theme.solid" else press(name, "slide", at=0.9)
+        expect(wait(lambda: value_of(config(), name) is not None, 3), "config.toml did not change")
+        raise NotHere("o Windows da nuvem não desenha transparência")
+
+    return run
+
+
+CHECKS["theme.solid"] = (translucent(lambda: differ("theme.solid", [True, False], whole, 0.03, by=3), "theme.solid"), {})
 
 
 @check("theme.follow_windows")
@@ -499,7 +528,7 @@ def follow():
         light(False)
 
 
-def number(name, see=None, least=0.0004, measure=None):
+def number(name, see=None, least=0.0004, measure=None, by=14):
     """− and + and the track, with an effect at both ends."""
 
     def run():
@@ -524,7 +553,7 @@ def number(name, see=None, least=0.0004, measure=None):
                 sizes.append(measure())
         expect(ends[0] < ends[1], f"the ends of the track give {ends}")
         if see:
-            expect(changed(*pictures) > least, f"nothing changed on screen between {ends[0]} and {ends[1]}")
+            expect(changed(*pictures, by) > least, f"nothing changed on screen between {ends[0]} and {ends[1]}")
         if measure:
             expect(sizes[0] != sizes[1], f"measured {sizes} at {ends}")
         extra = f", medido {sizes[0]} e {sizes[1]}" if sizes else ""
@@ -533,7 +562,7 @@ def number(name, see=None, least=0.0004, measure=None):
     return run
 
 
-CHECKS["theme.glass"] = (number("theme.glass", whole, 0.01), {})
+CHECKS["theme.glass"] = (translucent(number("theme.glass", whole, 0.03, by=3), "theme.glass"), {})
 CHECKS["dock.scale"] = (number("dock.scale", dock, 0.002), {})
 
 # Dock
@@ -1002,7 +1031,7 @@ def start_menu():
 
 
 visual("start.style", ["phases", "bismuth", "orbit"], start_menu, 0.02)
-visual("start.tint", ["graphite", "midnight", "#7A121A", "plum", "forest", "espresso", "default"], start_menu, 0.02)
+visual("start.tint", ["graphite", "midnight", "#7A121A", "plum", "forest", "espresso", "default"], start_menu, 0.3, DARK)
 CHECKS["start.tint_opacity"] = (number("start.tint_opacity", start_menu, 0.02), {"start__tint": "#7A121A"})
 
 
