@@ -104,6 +104,8 @@ A pílula no centro da barra.
   players). Passe o mouse para o cartão com capa, progresso, letras
   sincronizadas e controles. Role a roda do mouse sobre ela para mudar
   o volume. Duplo clique fixa o cartão aberto.
+- **Volume e brilho:** as teclas mostram o nível na ilha, também sobre
+  apps em tela cheia. No Windows 10, substituem o indicador original.
 - **Notificações:** chegam na ilha. O **×** no canto dispensa sem abrir
   o app.
 - **Bateria:** ao ligar o carregador, a lua passa por cheia; ao tirar,

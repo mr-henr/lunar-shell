@@ -21,6 +21,7 @@ pub mod dialogs;
 pub mod drag;
 pub mod dragdrop;
 pub mod eject;
+pub mod flyout;
 pub mod focus;
 pub mod frames;
 pub mod icons;

@@ -403,8 +403,19 @@ compositor key-frame animations, so a playing track costs no CPU in Lunar.
   when the second or the sung line changes.
 - **Volume** (`shell_win::audio`). `IAudioEndpointVolume` on the default
   playback device, with an `IAudioEndpointVolumeCallback` that posts every
-  change (from any app or the keyboard) to the island.
-
+  change (from any app or the keyboard) to the island. An `IMMNotificationClient` reopens it when another device becomes the
+  default one.
+- **Brightness** (`shell_win::brightness::watch`). A thread waits on WMI's
+  `WmiMonitorBrightnessEvent`, so nothing polls. Changes made while Windows
+  dims or wakes the screen (`GUID_CONSOLE_DISPLAY_STATE`) are not shown.
+- **Windows' own indicator** (`shell_win::flyout`). On Windows 10 one Explorer
+  window (`NativeHWNDHost` with a `DirectUIHWND` child) shows the volume, the
+  brightness and airplane mode. Explorer creates it on the first key and then
+  only shows and hides it, so Lunar minimizes it once and it stays out of
+  sight. A WinEvent hook waits for its creation and is removed after that; the
+  2 s watch tick finds the new one when Explorer restarts. Leaving, a crash
+  and `--restore-taskbar` give it back. Windows 11 22H2 and later draw it in
+  a XAML window whose class Alt+Tab and Snap share, so it is left alone.
 - **Battery** (`lunar_core::battery`, `shell_win::power::battery`). The state
   comes from `GetSystemPowerStatus`, read on `WM_POWERBROADCAST` and every
   2 s with the watch tick. The core crate holds the phase whose lit area

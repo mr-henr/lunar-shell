@@ -9,6 +9,7 @@ All notable changes to this project are documented here. The format follows
 ### Added
 
 - The sun beside the brightness slider in the control center is eclipsed as the screen dims: whole at 100%, a crescent on the way down and a ring of light at 0.
+- The island shows the screen brightness when its keys change it on a laptop, and shows the volume and the brightness over full-screen apps too. Settings > Top bar and island > "Volume and brightness" turns both off (`[island] show_volume`).
 - Windows' administration tools in the launcher and in the Start menu's "All apps": Disk Management, Device Manager, Services, Event Viewer, Registry Editor, Programs and Features and about 30 more, found by name in English or Portuguese, by synonyms or by file name (`diskmgmt.msc`).
 - Hold dragged files over an open app on the dock for half a second and its window comes forward, even when minimized, so the files can be dropped in it. Dropping files between icons still pins them.
 - Pair Bluetooth devices without leaving Lunar: the Bluetooth list has "Pair a device", a live list of the devices in range, with the code to compare or type when the device asks for one. "Remove a device" unpairs one, and each paired device shows an icon for its kind.
@@ -379,6 +380,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- On Windows 10 the volume showed twice, in the island and in Windows' own indicator. Lunar now keeps Windows' one hidden and gives it back when it exits.
+- The island follows the volume of the new device when headphones or a speaker become the default output.
 - The brightness item showed nothing on laptops: Windows refused Lunar's request for the built-in screen's brightness. The log now says once whether a screen reports its brightness.
 - The top bar's app name shows the name the Start menu uses: Store apps such as Calculator no longer read "Application Frame Host", and File Explorer no longer reads "Windows Explorer".
 - The Start menu's profile picture and the Photos widget showed the icon of the file's type instead of the picture when Windows gave no thumbnail for it. Lunar now reads the picture itself, and a chosen photo that cannot be read leaves the Windows account picture.

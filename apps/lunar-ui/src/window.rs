@@ -1149,6 +1149,7 @@ impl App {
         }
         if let Some(island) = self.island.as_mut() {
             island.set_battery(battery);
+            island.sync_flyout();
         }
     }
 
