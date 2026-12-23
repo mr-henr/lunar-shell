@@ -18,7 +18,7 @@ use shell_win::{keyboard, launch, windows_list};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use ui_kit::glass::{Glass, GlassStyle};
-use ui_kit::rounded::{Fill, Rounded};
+use ui_kit::rounded::Rounded;
 use ui_kit::surface::{TextStyle, Weight};
 use ui_kit::{anim, argb, Composition, Vector2, Vector3, WindowRoot};
 use windows::core::Result;
@@ -724,9 +724,7 @@ impl ControlCenter {
         let radius = if tile { CARD_RADIUS } else { SMALL_RADIUS } * s;
         if self.keyed {
             self.hover_plate.visual.SetOpacity(0.0)?;
-            let clear = argb(0, 0, 0, 0);
-            let ring = Fill::Ring { fill: clear, glow: crate::theme::ink(70), core: crate::theme::ink(255) };
-            self.focus_ring.set_fill(c, ring)?;
+            self.focus_ring.set_fill(c, crate::theme::focus_ring())?;
             self.focus_ring.set_rect(x0, y0, x1 - x0, y1 - y0, radius)?;
             return self.focus_ring.visual.SetOpacity(1.0);
         }

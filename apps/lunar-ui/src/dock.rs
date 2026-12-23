@@ -11,6 +11,7 @@ use lunar_core::config::{
 use lunar_core::i18n::{tr, Lang, Text};
 use lunar_core::layout::{self, DockLayout, DockMetrics, DragOutcome, ItemLayout};
 use lunar_core::programs;
+use shell_win::access::{self, Node, Role};
 use shell_win::appbar::{AppBar, Edge};
 use shell_win::dragdrop::{self, DropEvent, DropKind, ACCEPT, REFUSE};
 use shell_win::frames::FrameClock;
@@ -26,7 +27,7 @@ use ui_kit::rounded::Rounded;
 use ui_kit::surface::{TextStyle, Weight};
 use ui_kit::{anim, argb, Composition, Vector2, Vector3, WindowRoot};
 use windows::core::{h, Interface, Result};
-use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{CreateRectRgn, SetWindowRgn};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -1346,6 +1347,60 @@ impl Dock {
         self.metrics.gap = if self.cfg.dock.divider { (split, room) } else { (0, 0.0) };
     }
 
+    /// What a screen reader finds here: one button per icon.
+    fn access_nodes(&self) -> Vec<Node> {
+        let pt = self.lang == Lang::PtBr;
+        let m = self.metrics;
+        let (near, far) = match self.cfg.dock.position {
+            DockPosition::Left => (self.gap, self.gap + self.plate_thickness()),
+            _ => (self.thickness - self.plate_thickness(), self.thickness),
+        };
+        let shown = self.shown_layout();
+        let icons = self.items.iter().zip(&shown.items).filter(|(it, _)| !it.name.is_empty());
+        icons
+            .map(|(it, lay)| {
+                let half = m.icon * lay.scale / 2.0;
+                let (l, t) = self.to_window(lay.center - half, near);
+                let (r, b) = self.to_window(lay.center + half, far);
+                let mut help = match (it.windows.len(), pt) {
+                    (0, _) => String::new(),
+                    (1, true) => "1 janela aberta".to_string(),
+                    (1, false) => "1 window open".to_string(),
+                    (n, true) => format!("{n} janelas abertas"),
+                    (n, false) => format!("{n} windows open"),
+                };
+                if it.attention.get() {
+                    help.push_str(if pt { ", pede atenção" } else { ", asks for attention" });
+                }
+                if let Some(n) = it.badge.as_ref().map(|b| b.count).filter(|n| *n > 0) {
+                    help.push_str(&format!(", {n} {}", if pt { "notificações" } else { "notifications" }));
+                }
+                Node {
+                    id: access::id_of(&it.key),
+                    role: Role::Button,
+                    name: it.name.clone(),
+                    help: help.trim_start_matches(", ").to_string(),
+                    area: (l, t, r, b),
+                    state: false,
+                    focused: false,
+                    hidden: self.hidden > 0.5 || self.fullscreen,
+                }
+            })
+            .collect()
+    }
+
+    /// Answers a screen reader's question (`WM_GETOBJECT`).
+    pub fn answer_reader(&self, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
+        access::answer(self.hwnd, wparam, lparam, "Dock", || self.access_nodes())
+    }
+
+    /// A screen reader pressed the icon with this id.
+    pub fn on_reader_press(&mut self, id: i32) {
+        if let Some(i) = self.items.iter().position(|it| access::id_of(&it.key) == id) {
+            self.press_item(i, false);
+        }
+    }
+
     /// Rebuilds the item list: pinned apps first (in config order), then
     /// running apps that are not pinned (in order of appearance).
     fn sync_items(&mut self) {
@@ -2006,6 +2061,9 @@ impl Dock {
         }
 
         self.update_region();
+        if !self.animating {
+            access::update(self.hwnd, || self.access_nodes());
+        }
         Ok(())
     }
 
@@ -2710,7 +2768,13 @@ impl Dock {
     }
 
     pub fn on_click(&mut self, pt: (i32, i32), middle: bool) {
-        let Some(i) = self.hit(pt) else { return };
+        if let Some(i) = self.hit(pt) {
+            self.press_item(i, middle);
+        }
+    }
+
+    /// What a click on icon `i` does.
+    fn press_item(&mut self, i: usize, middle: bool) {
         let it = &self.items[i];
         if it.key == POWER_KEY {
             self.power_menu();

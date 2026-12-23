@@ -38,9 +38,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, KillTimer, LoadCursorW,
     PostMessageW, PostQuitMessage, RegisterClassW, SetTimer, TranslateMessage, CS_DBLCLKS, ENDSESSION_CLOSEAPP,
     IDC_ARROW, MA_ACTIVATE, MA_NOACTIVATE, MSG, WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY,
-    WM_DEVICECHANGE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION, WM_HOTKEY, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_QUERYENDSESSION, WM_RBUTTONDOWN, WM_RBUTTONUP,
-    WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+    WM_DEVICECHANGE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION, WM_GETOBJECT, WM_HOTKEY, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_QUERYENDSESSION, WM_RBUTTONDOWN,
+    WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
@@ -423,6 +423,8 @@ impl App {
             WM_LBUTTONDOWN => d.on_press(lparam_point(lparam)),
             WM_LBUTTONUP => d.on_release(lparam_point(lparam)),
             WM_CAPTURECHANGED => d.on_capture_lost(),
+            WM_GETOBJECT => return d.answer_reader(wparam, lparam),
+            shell_win::access::WM_ACCESS_INVOKE => d.on_reader_press(wparam.0 as i32),
             WM_DOCK_FRAME => d.on_frame(),
             WM_DOCK_MOVED => d.on_window_moved(),
             WM_DOCK_LAYOUT => d.on_layout_changed(),

@@ -12,6 +12,7 @@ use lunar_core::config::{self, BarItem, BarPart, Config, ThemeLook};
 use lunar_core::i18n::Lang;
 use lunar_core::settings::Value;
 use lunar_core::settings::{self, Control, Row, Show, SECTIONS};
+use shell_win::access::{self, Node, Role};
 use shell_win::{launch, windows_list};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -21,16 +22,17 @@ use ui_kit::surface::Weight;
 use ui_kit::{anim, argb, Composition, Vector2, Vector3, WindowRoot};
 use windows::core::{Result, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME,
-    VK_NEXT, VK_PRIOR, VK_UP,
+    GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_DOWN, VK_END, VK_ESCAPE,
+    VK_HOME, VK_NEXT, VK_PRIOR, VK_RETURN, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, GetWindowRect, IsIconic, KillTimer, SetTimer,
     SetWindowPos, ShowWindow, TrackPopupMenu, HTCAPTION, HWND_NOTOPMOST, MF_GRAYED, MF_STRING, SWP_NOACTIVATE,
-    SW_RESTORE, SW_SHOW, TPM_LEFTALIGN, TPM_RETURNCMD, WM_CAPTURECHANGED, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_TIMER,
+    SW_RESTORE, SW_SHOW, TPM_LEFTALIGN, TPM_RETURNCMD, WM_CAPTURECHANGED, WM_CHAR, WM_GETOBJECT, WM_KEYDOWN,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_TIMER,
 };
 use windows::UI::Composition::{CompositionSurfaceBrush, ContainerVisual};
 
@@ -145,6 +147,11 @@ pub struct SettingsWindow {
     hover_tile: Rounded,
     hover_side: Rounded,
     hovered: Option<Hit>,
+    /// What the Tab key is on, and the line around it: on the page and
+    /// outside it.
+    focus: Option<Hit>,
+    page_ring: Rounded,
+    side_ring: Rounded,
     chrome_hits: Vec<(Area, Hit)>,
     /// In page coordinates.
     page_hits: Vec<(Area, Hit)>,
@@ -188,6 +195,8 @@ impl SettingsWindow {
         let hover_row = Rounded::filled_ink(c, &page, 9)?;
         let hover_tile = Rounded::filled_ink(c, &page, 24)?;
         let body = Canvas::over(comp.clone(), &page)?;
+        let page_ring = Rounded::filled_ink(c, &page, 0)?;
+        let side_ring = Rounded::filled_ink(c, &win.root, 0)?;
         Ok(Self {
             hwnd,
             comp,
@@ -201,6 +210,9 @@ impl SettingsWindow {
             hover_tile,
             hover_side,
             hovered: None,
+            focus: None,
+            page_ring,
+            side_ring,
             chrome_hits: Vec::new(),
             page_hits: Vec::new(),
             rows: Vec::new(),
@@ -257,6 +269,7 @@ impl SettingsWindow {
         self.avail_h = (work.bottom - work.top - 2 * margin).max(240);
         self.scroll = 0.0;
         self.query.clear();
+        self.focus = None;
         let free = dock.map_or(work, |d| beside(work, d, margin));
         // Beside the dock when most of the window fits there: the page
         // scrolls anyway.
@@ -393,6 +406,8 @@ impl SettingsWindow {
             log::warn!("settings render: {e}");
         }
         self.scroll_to(self.scroll, false);
+        self.place_focus();
+        self.announce();
     }
 
     fn style(size: f32, bold: bool, alpha: u8) -> Style {
@@ -1163,6 +1178,144 @@ impl SettingsWindow {
         Ok((out, (x, line)))
     }
 
+    // ---------------------------------------------------- keyboard and reader
+
+    /// What Tab stops at, in reading order, with its area on the window as
+    /// if nothing were scrolled, and whether it is on the page.
+    fn stops(&self) -> Vec<(Area, Hit, bool)> {
+        let s = self.scale;
+        let side = self.chrome_hits.iter().map(|(a, h)| (*a, *h, false));
+        let page =
+            self.page_hits.iter().map(|((x, y, w, h), hit)| ((x + SIDE * s, y + HEADER_H * s, *w, *h), *hit, true));
+        side.chain(page).filter(|(_, h, _)| !matches!(h, Hit::Slide(_))).collect()
+    }
+
+    /// Tab or Shift+Tab: the next thing that can be pressed.
+    fn move_focus(&mut self, back: bool) {
+        let stops = self.stops();
+        let n = stops.len();
+        if n == 0 {
+            return;
+        }
+        let next = match self.focus.and_then(|f| stops.iter().position(|(_, h, _)| *h == f)) {
+            // The page first: the sections have the up and down arrows.
+            None => stops.iter().position(|(_, _, page)| *page).unwrap_or(0),
+            Some(i) if back => (i + n - 1) % n,
+            Some(i) => (i + 1) % n,
+        };
+        let ((_, y, _, h), hit, page) = stops[next];
+        self.focus = Some(hit);
+        if page {
+            let s = self.scale;
+            let (top, bottom) = (y - HEADER_H * s, y - HEADER_H * s + h);
+            let room = 24.0 * s;
+            if top - room < self.scroll {
+                self.scroll_to(top - room, true);
+            } else if bottom + room > self.scroll + self.view_h() {
+                self.scroll_to(bottom + room - self.view_h(), true);
+            }
+        }
+        self.place_focus();
+        self.announce();
+    }
+
+    /// Rings what the Tab key is on.
+    fn place_focus(&self) {
+        let s = self.scale;
+        let find = |hits: &[(Area, Hit)]| hits.iter().find(|(_, h)| Some(*h) == self.focus).map(|(a, _)| *a);
+        let c = &self.comp.compositor;
+        for (ring, area) in [(&self.page_ring, find(&self.page_hits)), (&self.side_ring, find(&self.chrome_hits))] {
+            let _ = ring.visual.SetIsVisible(area.is_some());
+            if let Some((x, y, w, h)) = area {
+                let _ = ring.set_fill(c, crate::theme::focus_ring());
+                let _ = ring.set_rect(x, y, w, h, text::SMALL_RADIUS * s);
+            }
+        }
+    }
+
+    /// What a screen reader finds here.
+    fn access_nodes(&self) -> Vec<Node> {
+        let pt = self.lang == Lang::PtBr;
+        let w = |en: &str, p: &str| if pt { p } else { en }.to_string();
+        let snapshot = settings::snapshot(&self.cfg);
+        let value = |at: At| snapshot.as_ref().and_then(|v| settings::lookup(v, row_of(at).key)).cloned();
+        let label = |at: At| row_of(at).label.get(self.lang).to_string();
+        let view = (HEADER_H * self.scale, HEADER_H * self.scale + self.view_h());
+        self.stops()
+            .into_iter()
+            .map(|((x, y, width, height), hit, page)| {
+                let y = if page { y - self.scroll } else { y };
+                let (mut role, mut state, mut help) = (Role::Button, false, String::new());
+                let name = match hit {
+                    Hit::Section(i) => {
+                        role = Role::Option;
+                        state = i == self.section && self.query.is_empty();
+                        SECTIONS[i].title.get(self.lang).to_string()
+                    }
+                    Hit::Close => w("Close", "Fechar"),
+                    Hit::ClearSearch => w("Clear search", "Limpar busca"),
+                    Hit::OpenFile => w("Open the settings file", "Abrir o arquivo de configurações"),
+                    Hit::Diagnostics => w("Write a diagnostics report", "Gerar relatório de diagnóstico"),
+                    Hit::Toggle(at) => {
+                        role = Role::Toggle;
+                        state = value(at).and_then(|v| v.as_bool()).unwrap_or(false);
+                        help = self.hint_of(row_of(at), snapshot.as_ref()).map(|(h, _)| h).unwrap_or_default();
+                        label(at)
+                    }
+                    Hit::Choice(at, k) => {
+                        role = Role::Option;
+                        match row_of(at).control {
+                            Control::Choice(options) => {
+                                state = value(at).is_some_and(|v| v.as_str() == Some(options[k].0));
+                                format!("{}: {}", label(at), options[k].1.get(self.lang))
+                            }
+                            _ => label(at),
+                        }
+                    }
+                    Hit::Step(at, up) => {
+                        let now = value(at)
+                            .map(|v| settings::show_number(row_of(at).show, &v, self.lang))
+                            .unwrap_or_default();
+                        let what = if up { w("more", "aumentar") } else { w("less", "diminuir") };
+                        format!("{}, {now}: {what}", label(at))
+                    }
+                    Hit::Slide(at) => label(at),
+                    Hit::Reset(at) => format!("{}: {}", label(at), w("back to the default", "voltar ao padrão")),
+                    Hit::Chip(at, k) => {
+                        let item = self.item_names(row_of(at).key).get(k).cloned().unwrap_or_default();
+                        format!("{}: {item}", label(at))
+                    }
+                    Hit::Add(at) => format!("{}: {}", label(at), w("add", "adicionar")),
+                };
+                Node {
+                    id: access::id_of(&format!("{hit:?}")),
+                    role,
+                    name,
+                    help,
+                    area: (x, y, x + width, y + height),
+                    state,
+                    focused: self.focus == Some(hit),
+                    hidden: page && (y + height < view.0 || y > view.1),
+                }
+            })
+            .collect()
+    }
+
+    /// Tells a screen reader, if there is one, what changed.
+    fn announce(&self) {
+        if self.visible {
+            access::update(self.hwnd, || self.access_nodes());
+        }
+    }
+
+    /// Presses what the keyboard or a screen reader chose.
+    fn press(&mut self, hit: Hit) {
+        self.activate(hit);
+        if self.visible {
+            self.render();
+        }
+    }
+
     // ------------------------------------------------------------- input
 
     fn apply(&mut self, key: &str, value: Value) {
@@ -1227,6 +1380,13 @@ impl SettingsWindow {
         let mut cursor = POINT::default();
         unsafe {
             let _ = GetCursorPos(&mut cursor);
+            // From the keyboard, under what it is on.
+            let on = self.stops().into_iter().find(|(_, h, _)| Some(*h) == self.focus);
+            if let Some(((x, y, _, h), _, page)) = on {
+                let y = if page { y - self.scroll } else { y };
+                cursor = POINT { x: x as i32, y: (y + h) as i32 };
+                let _ = ClientToScreen(self.hwnd, &mut cursor);
+            }
             let r = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN, cursor.x, cursor.y, None, self.hwnd, None);
             let _ = DestroyMenu(menu);
             r.0 as usize
@@ -1355,11 +1515,13 @@ impl SettingsWindow {
     fn open_section(&mut self, i: usize) {
         self.section = i;
         self.scroll = 0.0;
+        self.focus = self.focus.filter(|f| *f == Hit::Section(i));
         self.query.clear();
         self.render();
     }
 
     fn on_click(&mut self, x: f32, y: f32) {
+        self.focus = None;
         let Some((_, hit)) = self.hit_at(x, y) else { return };
         self.activate(hit);
         self.render();
@@ -1413,6 +1575,10 @@ impl SettingsWindow {
 
     /// Typing searches every section.
     fn on_char(&mut self, c: u16) {
+        // The space that pressed what Tab is on.
+        if c == u16::from(b' ') && self.focus.is_some() {
+            return;
+        }
         match char::from_u32(c as u32) {
             Some('\u{8}') => {
                 self.query.pop();
@@ -1424,6 +1590,7 @@ impl SettingsWindow {
             }
             _ => return,
         }
+        self.focus = None;
         self.scroll = 0.0;
         self.render();
         self.point_at(None);
@@ -1439,6 +1606,12 @@ impl SettingsWindow {
                 self.render();
             }
             k if k == VK_ESCAPE.0 => self.hide(),
+            k if k == VK_TAB.0 => self.move_focus(unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0),
+            k if (k == VK_RETURN.0 || k == VK_SPACE.0) && self.focus.is_some() => {
+                if let Some(hit) = self.focus {
+                    self.press(hit);
+                }
+            }
             k if k == VK_DOWN.0 => self.open_section((self.section + 1) % n),
             k if k == VK_UP.0 => self.open_section((self.section + n - 1) % n),
             k if k == VK_NEXT.0 => self.scroll_to(self.scroll + page, true),
@@ -1541,6 +1714,18 @@ impl SettingsWindow {
                 let delta = ((wparam.0 >> 16) & 0xFFFF) as u16 as i16;
                 self.scroll_to(self.scroll - delta as f32 / 120.0 * WHEEL * self.scale, true);
                 self.point_at(None);
+            }
+            WM_GETOBJECT => {
+                let name = if self.lang == Lang::PtBr { "Configurações do Lunar" } else { "Lunar settings" };
+                return access::answer(self.hwnd, wparam, lparam, name, || self.access_nodes());
+            }
+            access::WM_ACCESS_INVOKE => {
+                let wanted = wparam.0 as i32;
+                let found = self.stops().into_iter().find(|(_, h, _)| access::id_of(&format!("{h:?}")) == wanted);
+                if let Some((_, hit, _)) = found.filter(|_| self.visible) {
+                    self.focus = Some(hit);
+                    self.press(hit);
+                }
             }
             WM_CHAR => self.on_char(wparam.0 as u16),
             WM_KEYDOWN => {

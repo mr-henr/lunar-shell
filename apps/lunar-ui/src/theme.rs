@@ -176,6 +176,11 @@ pub fn hover(alpha: u8) -> Fill {
     }
 }
 
+/// The line around what the keyboard is on.
+pub fn focus_ring() -> Fill {
+    Fill::Ring { fill: argb(0, 0, 0, 0), glow: ink(70), core: ink(255) }
+}
+
 /// Text on an [`active`] fill: white, or dark on a light accent.
 pub fn on_active() -> Color {
     let look = LOOK.with(|l| l.get());
