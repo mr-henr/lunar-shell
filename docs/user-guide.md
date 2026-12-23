@@ -107,7 +107,8 @@ The pill in the center of the bar.
 - **Media:** shows what is playing in any app (Spotify, browsers,
   players). Hover for the card with artwork, progress, synced lyrics and
   controls. Scroll over it to change the volume. The pin in the corner
-  keeps the card open, and another click releases it. Lyrics without timing
+  keeps the card open and widens it to show more of the lyrics; another
+  click releases it. Lyrics without timing
   follow the song roughly: scroll over them to adjust.
 - **Around the clock:** with the clock in the center of the bar, the island
   goes around it and the clock never moves. The ring shows how much of the

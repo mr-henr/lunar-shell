@@ -112,8 +112,8 @@ A pílula no centro da barra.
 - **Mídia:** mostra o que toca em qualquer app (Spotify, navegador,
   players). Passe o mouse para o cartão com capa, progresso, letras
   sincronizadas e controles. Role a roda do mouse sobre ela para mudar
-  o volume. O alfinete no canto mantém o cartão aberto, e outro
-  clique solta. Letras sem sincronização acompanham a música de forma
+  o volume. O alfinete no canto mantém o cartão aberto e o alarga
+  para mostrar mais da letra; outro clique solta. Letras sem sincronização acompanham a música de forma
   aproximada: role a roda sobre elas para ajustar.
 - **Ao redor do relógio:** com o relógio no centro da barra, a ilha dá a
   volta nele e o relógio não sai do lugar. O anel mostra quanto da música

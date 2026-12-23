@@ -14,6 +14,7 @@ All notable changes to this project are documented here. The format follows
 - The first time, the widgets panel asks what you want to see (your day, work and study, the PC, music and photos) and sets up the tabs. A panel you had already arranged can stay as it is, or be kept in a tab of its own.
 - Every widget has an icon and a name, and an empty one takes a single line that says what it is for, with the button that sets it up.
 - The widgets gallery says what each widget does, in groups, with a search that understands other words ("battery", "pomodoro", "spotify").
+- Pinning the media card widens it, with a page of seven lyric rows beside the controls: synced, the line being sung is bright in the middle of the lines around it.
 - Songs whose lyrics have no timing can be read in the media card: up to five lines that move along with the song's estimated position, and the mouse wheel over them adjusts it. No line is highlighted, since the position is approximate. Before, only the first line showed.
 - The island shows the screen brightness when its keys change it on a laptop, and shows the volume and the brightness over full-screen apps too. Settings > Top bar and island > "Volume and brightness" turns both off (`[island] show_volume`).
 - Lunar's own window switcher on Alt + Tab: a live picture of each window with its icon and title, by last use. A quick Alt + Tab goes to the previous window without showing it; Shift, the arrows and the mouse choose, Delete closes a window and Esc stays. Settings > General turns it off and gives Windows' back (`[shell] alt_tab`).
@@ -394,6 +395,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Long lines of synced lyrics were cut with an ellipsis in the media card. They now wrap and show whole, and the card is as tall as the song's longest lines need, so it does not change size while the song plays.
 - The dock's first button said "Power" under the mouse while a click opened the Start menu. It now says "Start menu", and "Power" only when it opens the power options.
 - An app pinned to the dock from the Start menu, such as Visual Studio Code or Discord, got a second icon while it was open. Lunar now finds the program behind each pin, so any app and its windows share one icon, also after the app updates itself into a new folder.
 - Dock badges of an app pinned from the Start menu could count another app's notifications when both ids start with the same company name.

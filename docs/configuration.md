@@ -227,7 +227,10 @@ artist, a progress bar with elapsed and remaining time (click it to seek)
 and, with `lyrics`, the line being sung in bold with the next one dimmed.
 The pin in the corner keeps the card open when the mouse leaves: it is filled
 while the card is pinned, and one click pins or releases it. Double-clicking
-an empty part of the card does the same.
+an empty part of the card does the same. Pinned, the card widens by up
+to 460 pixels when the song has lyrics, and shows seven rows of them beside
+the controls; on screens without room for that it keeps its width. Long lines
+wrap instead of being cut.
 
 **Lyrics** come from [LRCLIB](https://lrclib.net), a free, community-run
 database that needs no account or key. They are looked up only when the
@@ -307,7 +310,7 @@ activities come back afterwards.
 | `show_battery` | bool | `true` | | Show the battery for 4 seconds when the charger goes in or out, at 100%, and at 20% and 10%. A click on it opens Windows' power settings |
 | `tint` | string | `"#000000"` | `#RRGGBB` | Plate color |
 | `tint_opacity` | number | `0.86` | 0 to 1 | Plate opacity over the blur |
-| `expanded_width` | number | `380` | 300 to 640 | Width of the media card |
+| `expanded_width` | number | `380` | 300 to 640 | Width of the media card, before the lyrics that pinning it adds |
 | `volume_step` | number | `0.02` | 0.005 to 0.2 | Volume change per wheel notch |
 | `lyrics` | bool | `true` | | Synced lyrics from LRCLIB in the media card (the button in the card hides them for the session) |
 | `show_notifications` | bool | `true` | | Show new notifications from other apps (Windows asks once for access; older builds need the registration in the development guide) |
