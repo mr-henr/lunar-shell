@@ -1817,6 +1817,8 @@ def snapping():
         key("win", "down")
         time.sleep(1)
         expect(not u32.IsZoomed(h) and size("lunar-one") == before, "Win+Down did not restore it")
+        # The two windows cover the settings by now.
+        settings_open()
         choose("shell.snap", False)
         expect(windows_own(), "Windows' own snapping did not come back")
         bring("lunar-one")
