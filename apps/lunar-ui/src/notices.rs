@@ -1,7 +1,7 @@
 //! Notification center: drops down from the top bar's bell with every
 //! notification Windows keeps, grouped by app. Each group shows the app's
-//! icon and name; each notification its title, text and time, opens its
-//! app on a click and has its own close button. Long groups fold to three
+//! icon and name; each notification its title, text and time, leads
+//! to what it is about on a click and has its own close button. Long groups fold to three
 //! notifications. Windows 10 does not open its Action Center while its
 //! taskbar is hidden, so this is the only list there is.
 //!
@@ -79,6 +79,8 @@ enum Hit {
 /// What the panel asks the app to do; the island owns the notifications.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
+    /// Go where this notification leads, and clear it.
+    Open(Toast),
     Dismiss(u32),
     ClearAll,
     /// Lunar's own Do Not Disturb, as it should be now.
@@ -779,8 +781,10 @@ impl NoticePanel {
                     shell_win::launch::show_in_folder(path);
                 } else if crate::island::offers_pairing(&t) {
                     self.actions.push(Action::Pair(format!("{}\n{}", t.title, t.body)));
-                } else if !t.app_id.is_empty() {
-                    shell_win::launch::open(&format!("shell:AppsFolder\\{}", t.app_id), None);
+                } else {
+                    self.actions.push(Action::Open(t));
+                    self.hide();
+                    return;
                 }
                 self.actions.push(Action::Dismiss(t.id));
                 self.hide();

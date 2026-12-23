@@ -16,6 +16,7 @@ lunar-core.workspace = true
 windows-core.workspace = true
 windows = { workspace = true, features = [
     "ApplicationModel",
+    "Data_Xml_Dom",
     "Devices",
     "Devices_Bluetooth",
     "Devices_Enumeration",
@@ -59,6 +60,7 @@ windows = { workspace = true, features = [
     "Win32_Media_Audio_Endpoints",
     "Win32_Media_KernelStreaming",
     "Win32_Storage_FileSystem",
+    "Win32_Storage_Packaging_Appx",
     "Win32_Globalization",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
@@ -89,6 +91,7 @@ windows = { workspace = true, features = [
     "Win32_UI_Accessibility",
     "Win32_UI_Controls",
     "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Notifications",
     "Win32_UI_Shell",
     "Win32_UI_Shell_Common",
     "Win32_UI_Shell_PropertiesSystem",

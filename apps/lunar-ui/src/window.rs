@@ -675,6 +675,7 @@ impl App {
                 (open_widgets, ask_notifications) = (false, true);
             }
             bar.set_widgets_button(self.cfg.widgets.enabled);
+            bar.set_panel_open(self.widgets.is_open());
             bar.set_pomodoro(self.widgets.topbar_label());
             // Weather and agenda change slowly: looked at once a second.
             if self.bar_fed.elapsed() >= std::time::Duration::from_secs(1) {
@@ -913,6 +914,11 @@ impl App {
     fn sync_notices(&mut self) {
         for action in self.notices.take_actions() {
             match action {
+                crate::notices::Action::Open(toast) => {
+                    if let Some(island) = &self.island {
+                        island.open_notification(&toast);
+                    }
+                }
                 crate::notices::Action::Dismiss(id) => {
                     if let Some(island) = &self.island {
                         island.dismiss_notification(id);
@@ -1135,9 +1141,14 @@ impl App {
             Step::HideLauncher => self.launcher.hide(),
             Step::ShowSettings => self.settings.show(Some(self.dock.footprint())),
             Step::HideSettings => self.settings.hide(),
-            Step::ShowControls => self.controls.show(),
+            Step::ShowControls => {
+                // The runner's screen has no brightness to show.
+                self.controls.pretend_brightness(45);
+                self.controls.show();
+            }
             Step::HideControls => self.controls.hide(),
             Step::ShowWidgets => self.widgets.show(),
+            Step::SetUpWidgets => self.widgets.answer_first_run(),
             Step::HideWidgets => self.widgets.hide(),
             Step::ShowStart => self.toggle_start(),
             Step::StartAllApps => self.start.show_all_apps(),

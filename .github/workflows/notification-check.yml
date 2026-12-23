@@ -1,0 +1,52 @@
+# Clicks real notifications on the island and checks where each one leads.
+# Runs only when the code behind those clicks changes.
+name: Notification check
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "crates/shell-win/src/activation.rs"
+      - "crates/shell-win/src/notifications.rs"
+      - "crates/lunar-core/src/notices.rs"
+      - ".github/scripts/notification_check.py"
+      - ".github/workflows/notification-check.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Where a click leads (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # The Windows 11 and the Windows 10 desktops.
+        os: [windows-latest, windows-2022]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p shell-win activation
+      - run: cargo build --release -p lunar-ui
+      - run: cargo build -p shell-win --example click_notification
+      - run: pip install pillow tomli-w
+      - name: Click the notifications
+        run: python -X utf8 -u .github/scripts/notification_check.py --exe target/release/lunar-ui.exe --clicker target/debug/examples/click_notification.exe --out notification-check
+      - name: Print the results
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path notification-check/results.md) { Get-Content notification-check/results.md | Tee-Object -Append $env:GITHUB_STEP_SUMMARY }
+          Get-Content "$env:LOCALAPPDATA\Lunar\logs\ui.log" -Tail 100 -ErrorAction SilentlyContinue
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: notification-check-${{ matrix.os }}
+          path: notification-check

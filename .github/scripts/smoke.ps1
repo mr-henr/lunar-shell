@@ -49,7 +49,7 @@ $setup = @{
     # Windows Server has animations off: this one turns them on, as on most PCs.
     'luar-pt'  = @{ Light = 1; Animate = $true; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nlook = `"luar`"`n[start]`nstyle = `"phases`"`n[wallpaper]`nenabled = true`nstyle = `"moon`"`n" }
     'eclipse-pt' = @{ Light = 0; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nlook = `"eclipse`"`naccent = `"#FF6B4A`"`n[start]`nstyle = `"phases`"`n[wallpaper]`nenabled = true`nstyle = `"eclipse`"`n" }
-    'left-pt'  = @{ Light = 0; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nfollow_windows = true`n[start]`nstyle = `"phases`"`n[dock]`nposition = `"left`"`n[topbar]`nleft = [`"clock`", `"disk`"]`nright = [`"stats`", `"clipboard`", `"brightness`", `"tray`", `"quick`", `"notifications`"]`n" }
+    'left-pt'  = @{ Light = 0; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nfollow_windows = true`n[start]`nstyle = `"phases`"`n[dock]`nposition = `"left`"`n[topbar]`nleft = [`"clock`", `"disk`"]`nright = [`"stats`", `"clipboard`", `"tray`", `"quick`", `"notifications`"]`n" }
 }
 
 # Steps worth a picture, and the name of the shot.
@@ -58,6 +58,7 @@ $wanted = [ordered]@{
     'ShowSettings' = '3-settings'
     'ShowControls' = '4-controls'
     'ShowWidgets'  = '5-widgets'
+    'SetUpWidgets' = '5b-widgets-tabs'
     'Notify'       = '6-island'
     'ShowStart'    = '6b-start'
     'StartAllApps' = '6c-start-all'

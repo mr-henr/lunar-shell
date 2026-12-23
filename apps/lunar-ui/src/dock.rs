@@ -9,6 +9,7 @@ use lunar_core::config::{
 };
 use lunar_core::i18n::{tr, Lang, Text};
 use lunar_core::layout::{self, DockLayout, DockMetrics, DragOutcome, ItemLayout};
+use lunar_core::programs;
 use shell_win::appbar::{AppBar, Edge};
 use shell_win::dragdrop::{self, DropEvent, DropKind, ACCEPT, REFUSE};
 use shell_win::frames::FrameClock;
@@ -231,6 +232,8 @@ const POWER_KEY: &str = "lunar:power";
 const TRASH_KEY: &str = "lunar:trash";
 /// The Recycle Bin is asked whether it is empty at most this often.
 const TRASH_POLL: Duration = Duration::from_secs(2);
+/// A shortcut or app whose program was not found is looked up again after this.
+const PIN_RETRY: Duration = Duration::from_secs(30);
 
 /// Today's moon phase, in percent of a cycle.
 fn moon_phase_now() -> u32 {
@@ -533,8 +536,9 @@ pub struct Dock {
     region_ready: Instant,
     /// A drag was cancelled with the button still down: its release is not a click.
     swallow_release: bool,
-    /// Targets of pinned shortcuts, by lowercase shortcut path.
-    link_targets: HashMap<String, Option<String>>,
+    /// The programs each pin starts, by lowercase pin path, and when they
+    /// were looked up.
+    pin_programs: HashMap<String, (Vec<String>, Instant)>,
     /// Magnification strength now, 0 to 1; eases in and out on hover.
     amount: f32,
     /// Last pointer position along the axis, kept while magnification fades.
@@ -632,7 +636,7 @@ impl Dock {
             preview_request: None,
             previews_open: None,
             stack_open: false,
-            link_targets: HashMap::new(),
+            pin_programs: HashMap::new(),
             amount: 0.0,
             last_cursor: None,
             shown_plate: None,
@@ -1149,21 +1153,26 @@ impl Dock {
         let lang = self.lang;
         let windows = windows_list::enumerate();
         let mut groups: Vec<(String, Vec<AppWindow>)> = Vec::new();
-        // Each pin with what it really starts: a shortcut's target, resolved
-        // once per path.
+        // Each pin with the programs it really starts.
         let mut pins: Vec<(String, PinnedApp)> = Vec::new();
         for p in &self.cfg.pinned {
             let key = p.path.to_lowercase();
             pins.push((key.clone(), p.clone()));
-            if key.ends_with(".lnk") {
-                let target = self
-                    .link_targets
-                    .entry(key.clone())
-                    .or_insert_with(|| shell_win::recent::link_target(std::path::Path::new(&p.path)))
-                    .clone();
-                if let Some(path) = target {
-                    pins.push((key, PinnedApp { path, args: None, name: None }));
-                }
+            if p.tile().is_some() {
+                continue;
+            }
+            // An app or shortcut with nothing found is asked again later: at
+            // sign-in the Start menu's apps may not be listed yet.
+            let retry = key.starts_with("shell:") || key.ends_with(".lnk");
+            let known = self
+                .pin_programs
+                .get(&key)
+                .is_some_and(|(found, at)| !retry || !found.is_empty() || at.elapsed() < PIN_RETRY);
+            if !known {
+                self.pin_programs.insert(key.clone(), (apps::programs_of(&p.path), Instant::now()));
+            }
+            for path in &self.pin_programs[&key].0 {
+                pins.push((key.clone(), PinnedApp { path: path.clone(), args: None, name: None }));
             }
         }
         let here = self.cfg.dock.this_display_only.then(|| monitors::of_window(self.hwnd));
@@ -1171,16 +1180,8 @@ impl Dock {
             if here.is_some_and(|m| monitors::of_window(w.handle()) != m) {
                 continue;
             }
-            // Windows of a pinned app group under the pin, even when the
-            // pin is a stub that starts a packaged app elsewhere.
-            // A pin of the window's own app id (a web app, say) wins over a
-            // pin of the program that hosts it.
-            let own = w.app_id.as_deref().and_then(|id| pins.iter().find(|(_, p)| p.matches_window("", Some(id))));
-            let key = match own.or_else(|| pins.iter().find(|(_, p)| p.matches_window(&w.app_key, w.app_id.as_deref())))
-            {
-                Some((key, _)) => key.clone(),
-                None => w.app_key.clone(),
-            };
+            // Windows of a pinned app group under the pin.
+            let key = programs::pin_of_window(&pins, &w.app_key, w.app_id.as_deref()).unwrap_or(&w.app_key).to_string();
             match groups.iter_mut().find(|(k, _)| *k == key) {
                 Some((_, list)) => list.push(w),
                 None => groups.push((key, vec![w])),
@@ -1246,6 +1247,12 @@ impl Dock {
                 }
                 None => {
                     let first = &list[0];
+                    // Tells why an app that looks pinned got a second icon.
+                    log::info!(
+                        "dock: {} is open and not pinned (id {})",
+                        first.exe_path,
+                        first.app_id.as_deref().unwrap_or("none")
+                    );
                     fresh.push(ItemSpec {
                         key: key.clone(),
                         path: first.exe_path.clone(),
@@ -1283,7 +1290,7 @@ impl Dock {
         // The power button leads the dock, before the pins.
         let power = match (self.cfg.dock.power_button, power_old) {
             (true, Some(mut it)) => {
-                it.name = tr(self.lang, Text::PowerButton).to_string();
+                it.name = self.power_name();
                 // Luar's moon moves on to the next phase, checked with the
                 // clock the dock already looks at.
                 let phase = moon_phase_now();
@@ -1300,7 +1307,7 @@ impl Dock {
                     key: POWER_KEY.to_string(),
                     path: String::new(),
                     args: None,
-                    name: tr(self.lang, Text::PowerButton).to_string(),
+                    name: self.power_name(),
                     pinned: true,
                     hwnd: None,
                 })
@@ -2070,8 +2077,9 @@ impl Dock {
                 if it.path.is_empty() {
                     return;
                 }
-                self.cfg.pinned.push(PinnedApp { path: it.path.clone(), args: None, name: Some(it.name.clone()) });
-                order.insert(at, key);
+                let pin = new_pin(it);
+                order.insert(at, pin.path.to_lowercase());
+                self.cfg.pinned.push(pin);
             }
             DragOutcome::MoveRunning { to } => {
                 let item = self.items.remove(p.index);
@@ -2806,6 +2814,15 @@ impl Dock {
         })
     }
 
+    /// The name over the Windows button: what a click on it opens.
+    fn power_name(&self) -> String {
+        let text = match self.cfg.shell.win_key {
+            WinKeyAction::Menu => Text::StartMenu,
+            _ => Text::PowerButton,
+        };
+        tr(self.lang, text).to_string()
+    }
+
     /// The Windows button: the Lunar Start menu when the Windows key opens
     /// it, the power options otherwise.
     fn power_menu(&mut self) {
@@ -2987,11 +3004,7 @@ impl Dock {
     /// that is only running.
     fn pin_of(&self, i: usize) -> PinnedApp {
         let it = &self.items[i];
-        self.pin_index(i).map(|n| self.cfg.pinned[n].clone()).unwrap_or_else(|| PinnedApp {
-            path: it.path.clone(),
-            args: it.args.clone(),
-            name: Some(it.name.clone()),
-        })
+        self.pin_index(i).map(|n| self.cfg.pinned[n].clone()).unwrap_or_else(|| new_pin(it))
     }
 
     /// Pins `path` at the end of the dock, from the launcher. False when
@@ -3030,7 +3043,8 @@ impl Dock {
             let key = it.key.clone();
             self.cfg.pinned.retain(|p| p.path.to_lowercase() != key);
         } else if !it.path.is_empty() {
-            self.cfg.pinned.push(PinnedApp { path: it.path.clone(), args: None, name: Some(it.name.clone()) });
+            let pin = new_pin(it);
+            self.cfg.pinned.push(pin);
         }
         self.save_pins();
     }
@@ -3448,6 +3462,12 @@ fn is_overlay(hwnd: HWND) -> bool {
     };
     let ex = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
     ex & (WS_EX_TRANSPARENT.0 | WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0) != 0
+}
+
+/// The pin for an open app that is not pinned yet.
+fn new_pin(it: &Item) -> PinnedApp {
+    let app_id = it.windows.first().and_then(|w| w.app_id.as_deref());
+    PinnedApp { path: programs::lasting_target(&it.path, app_id), args: None, name: Some(it.name.clone()) }
 }
 
 /// What to call a pinned app with no name in the settings: the program's

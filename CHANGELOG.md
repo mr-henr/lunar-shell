@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- The sun beside the brightness slider in the control center is eclipsed as the screen dims: whole at 100%, a crescent on the way down and a ring of light at 0.
+- The widgets open in a wide panel in the middle of the screen, below the top bar, with the tabs Today, Agenda, Focus, My PC and Media (`[widgets] central`). The clock is highlighted while it is open. The narrow panel at the side stays available in Settings > Widgets and converter, and in the panel's edit mode.
+- The first time, the widgets panel asks what you want to see (your day, work and study, the PC, music and photos) and sets up the tabs. A panel you had already arranged can stay as it is, or be kept in a tab of its own.
+- Every widget has an icon and a name, and an empty one takes a single line that says what it is for, with the button that sets it up.
+- The widgets gallery says what each widget does, in groups, with a search that understands other words ("battery", "pomodoro", "spotify").
+- Songs whose lyrics have no timing can be read in the media card: up to five lines that move along with the song's estimated position, and the mouse wheel over them adjusts it. No line is highlighted, since the position is approximate. Before, only the first line showed.
 - The island shows the screen brightness when its keys change it on a laptop, and shows the volume and the brightness over full-screen apps too. Settings > Top bar and island > "Volume and brightness" turns both off (`[island] show_volume`).
 - Lunar's own window switcher on Alt + Tab: a live picture of each window with its icon and title, by last use. A quick Alt + Tab goes to the previous window without showing it; Shift, the arrows and the mouse choose, Delete closes a window and Esc stays. Settings > General turns it off and gives Windows' back (`[shell] alt_tab`).
 - Lunar's own task view on Win + Tab: the open windows as live pictures and a button for each virtual desktop, to go to it, make a new one or close one. Settings > General gives Windows' back (`[shell] win_tab`).
@@ -25,7 +31,7 @@ All notable changes to this project are documented here. The format follows
 - "Send to the tray" in the right-click menu of the top bar's items (the clipboard, for example): the item waits in the tray drawer, behind the arrow, and "Show on the bar" brings it back. "Remove from the bar" in the same menu takes the item off until it is added again in Settings. The drawer's items are also in Settings > Top bar and island > Lunar items in the drawer (`[topbar] tray_items`).
 - Laptop battery as a moon (`battery` top bar item): the lit share of the disc is the charge. Plugged in, the moon waxes, lit from the right, with a small satellite on its orbit, going around while the battery charges; on battery it wanes, lit from the left; at 20% or less it turns red. Hidden on PCs without a battery. Settings files from earlier versions get the item once, before `quick`.
 - The island shows the battery for a few seconds when the charger goes in (the light passes through a full moon) or out (through an eclipse), at 100%, and at 20% and 10% (`[island] show_battery`).
-- Power modes one click away: the bar's moon opens a menu with the charge, the time left that Windows estimates, and High performance, Performance, Balanced and Power saver, the one in use checked. The island confirms the change. Laptops where Windows lists only the Balanced plan use the positions of Windows' power slider instead, so all four work there too. Plans added by the PC maker are listed by name.
+- Power modes one click away: the bar's moon opens a menu with the charge, the time left that Windows estimates, and High performance, Performance, Balanced and Power saver, the one in use checked. The island confirms the change, and the mode stays when the charger goes in or out. Laptops where Windows lists only the Balanced plan use the positions of Windows' power slider instead, and Performance, which Windows leaves empty on many of them, is a plan that Lunar creates the first time it is picked. Plans added by the PC maker are listed by name.
 - Tray icons in the top bar show their app's name or status under the mouse, and the tray drawer stays open while the mouse is on it.
 - Win+P opens Lunar's own display menu (PC screen only, Duplicate, Extend, Second screen only) while the Windows taskbar is hidden, since Windows' menu does not open then.
 - User guide in English (`docs/user-guide.md`) and Portuguese (`docs/guia-do-usuario.md`).
@@ -381,10 +387,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- The brightness left the top bar: it is in the control center, and existing settings lose the `brightness` item once. It can be added again in Settings > Top bar.
+- The media card's pin is a button that is always there: it lights up under the mouse, says what a click does, fills with the accent while the card is pinned, and one click pins or releases it. Double-clicking the card still does the same.
 - The top bar shows other apps' tray icons by default (`[topbar] tray_icons = true`), now that they are read from Explorer's tray and clicks reach the apps. Turn it off in Settings > Top bar and island.
 
 ### Fixed
 
+- The dock's first button said "Power" under the mouse while a click opened the Start menu. It now says "Start menu", and "Power" only when it opens the power options.
+- An app pinned to the dock from the Start menu, such as Visual Studio Code or Discord, got a second icon while it was open. Lunar now finds the program behind each pin, so any app and its windows share one icon, also after the app updates itself into a new folder.
+- Dock badges of an app pinned from the Start menu could count another app's notifications when both ids start with the same company name.
+- A click on a notification, in the island or in the notification center, leads to what it is about: the browser tab, the conversation or the page, as Windows' own banner does. Before, Lunar only opened the app again, which gave browsers a new window. An app that gives Windows no way to pass the click on has its open window brought forward instead.
+- Lyrics: when LRCLIB's exact record has no timing, a timed record of the same song and length is used if there is one; search results about other songs are left out; and lyrics saved without timing are asked for again after three days.
 - On Windows 10 the volume showed twice, in the island and in Windows' own indicator. Lunar now keeps Windows' one hidden and gives it back when it exits.
 - The island follows the volume of the new device when headphones or a speaker become the default output.
 - The brightness item showed nothing on laptops: Windows refused Lunar's request for the built-in screen's brightness. The log now says once whether a screen reports its brightness.

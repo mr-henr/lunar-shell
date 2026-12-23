@@ -52,7 +52,9 @@ jobs:
       - run: cargo build --release -p lunar-ui
       - run: pip install pillow tomli-w imageio-ffmpeg
       - name: Work the settings window
-        run: python -X utf8 -u .github/scripts/settings_check.py --exe target/release/lunar-ui.exe --out settings-check --only "${{ matrix.only }}"
+        env:
+          ONLY: ${{ matrix.only }}
+        run: python -X utf8 -u .github/scripts/settings_check.py --exe target/release/lunar-ui.exe --out settings-check --only "$env:ONLY"
       - name: Print the results and captures
         if: always()
         shell: pwsh

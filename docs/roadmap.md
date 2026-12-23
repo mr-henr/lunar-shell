@@ -69,3 +69,5 @@ Requested after daily use, to be planned later:
 - Done, to be validated on hardware: "Remove from the bar" in the same menu,
   bar icons on one middle line, and no brightness item on a screen without
   brightness control
+- Done, to be validated on hardware: brightness only in the control center,
+  with a sun that the moon covers as the screen dims

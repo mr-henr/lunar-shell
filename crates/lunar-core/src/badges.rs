@@ -22,14 +22,19 @@ fn stem(path: &str) -> String {
 /// Notifications for the dock item named `name` that starts `path`: the
 /// apps whose display name is the item's name, or whose id contains the
 /// item's executable name (at least 3 letters, to avoid chance matches).
+/// An app of the "All apps" folder is known by its whole id instead.
 pub fn count_for(name: &str, path: &str, counts: &[AppCount]) -> u32 {
     let name = name.trim().to_lowercase();
-    let exe = stem(path);
+    const APPS: &str = "shell:appsfolder\\";
+    let own_id = path.to_lowercase().strip_prefix(APPS).map(String::from);
+    // An id that is a path (`{GUID}\notepad.exe`) still names its program.
+    let exe = if own_id.as_ref().is_some_and(|id| !id.contains('\\')) { String::new() } else { stem(path) };
     counts
         .iter()
         .filter(|c| {
             let id = c.app_id.to_lowercase();
             (!name.is_empty() && c.name.trim().to_lowercase() == name)
+                || own_id.as_ref() == Some(&id)
                 || (exe.len() >= 3 && (stem(&id) == exe || id.split(['!', '.', '_', '\\']).any(|p| p == exe)))
         })
         .map(|c| c.count)
@@ -65,6 +70,9 @@ mod tests {
         assert_eq!(count_for("Microsoft Outlook", r"C:\Office16\outlook.exe", &counts), 5);
         assert_eq!(count_for("Notepad", r"C:\Windows\notepad.exe", &counts), 0);
         assert_eq!(count_for("", "", &counts), 0);
+        // An app pinned from the Start menu: its own id, not any "Microsoft.*".
+        let counts = [c("Code", "Microsoft.VisualStudioCode", 1), c("Teams", "Microsoft.Teams", 4)];
+        assert_eq!(count_for("Visual Studio Code", r"shell:AppsFolder\Microsoft.VisualStudioCode", &counts), 1);
         assert_eq!(label(7), "7");
         assert_eq!(label(150), "99+");
     }

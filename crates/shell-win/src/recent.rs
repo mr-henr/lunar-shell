@@ -66,14 +66,19 @@ fn resolve(link: &IShellLinkW, file: &IPersistFile, lnk: &Path) -> Option<String
     (n > 0).then(|| String::from_utf16_lossy(&buf[..n]))
 }
 
-/// Where shortcut `lnk` points, or None when it has no file target (for
-/// example a Store app shortcut). Works on any COM apartment.
-pub fn link_target(lnk: &Path) -> Option<String> {
+/// Where shortcut `lnk` points and its arguments, or None when it has no
+/// file target (for example a Store app shortcut). Works on any COM
+/// apartment.
+pub fn link_target(lnk: &Path) -> Option<(String, String)> {
     let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
     let target =
         unsafe { CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER) }.ok().and_then(|link| {
             let file = link.cast::<IPersistFile>().ok()?;
-            resolve(&link, &file, lnk)
+            let target = resolve(&link, &file, lnk)?;
+            let mut buf = [0u16; 1024];
+            let _ = unsafe { link.GetArguments(&mut buf) };
+            let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+            Some((target, String::from_utf16_lossy(&buf[..n])))
         });
     if com {
         unsafe { CoUninitialize() };

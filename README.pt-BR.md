@@ -64,7 +64,7 @@ implementadas; veja o [roadmap](docs/roadmap.md).
 | Bateria do notebook como uma lua na barra superior: a parte iluminada é a carga, crescente na tomada e minguante na bateria, com avisos na ilha ao ligar ou tirar o carregador, com carga cheia e baixa | Pronto |
 | Modos de energia no menu da bateria: Alto desempenho, Performance, Equilibrado e Economia de energia, também em notebooks em que o Windows só tem o plano Equilibrado | Implementado, ainda sem teste em notebook |
 | Atividades na ilha: prateleira de arquivos (solte arquivos na barra e arraste-os depois), cronômetro, próximo lembrete | Pronto |
-| Cartão de mídia: barra de progresso com avanço, letras sincronizadas (LRCLIB), miniaturas de vídeo, duplo clique para fixar | Pronto |
+| Cartão de mídia: barra de progresso com avanço, letras sincronizadas (LRCLIB) ou, sem sincronização, letra para rolar, miniaturas de vídeo, botão para fixar aberto | Pronto |
 | Integrado ao Windows: modo claro ou escuro, cor de destaque, transparência, efeitos de animação e alto contraste seguidos ao vivo | Pronto |
 | Dock que se esconde de forma inteligente: só quando uma janela a cobre | Pronto |
 | Respeita o Não incomodar; modo jogo libera a CPU para jogos em tela cheia | Pronto |
@@ -74,7 +74,7 @@ implementadas; veja o [roadmap](docs/roadmap.md).
 | Notificações na ilha dinâmica | Implementado |
 | Histórico da área de transferência no Win + V: textos, imagens e arquivos, busca, fixar e colar | Implementado |
 | Conversor radial de arquivos no Ctrl + arrastar: imagens para PNG, JPG, PDF, ICO, BMP, TIFF; áudio e vídeo para MP3, M4A, WAV, FLAC, MP4, WMV | Implementado |
-| Widgets no Win + W ou na barra superior: páginas, modo de edição com arrastar e tamanhos, pilhas, conjuntos prontos; clima, foco, tarefas com prazo, notas, kanban, calendário, relógios mundiais, fotos, aparelhos, monitor do sistema, atalhos, lembretes, área de transferência, agenda (iCal), música | Implementado |
+| Widgets em um painel central com abas (relógio, Win + W ou barra superior), montado por uma pergunta no primeiro uso, com galeria que explica e busca cada um; modo de edição, pilhas, painel lateral ou na área de trabalho; clima, foco, tarefas com prazo, notas, kanban, calendário, relógios mundiais, fotos, aparelhos, monitor do sistema, atalhos, lembretes, área de transferência, agenda (iCal), música | Implementado |
 | Temas: cor de destaque do Windows ou personalizada, cores de vidro prontas e uma opção de transparência para todas as superfícies | Pronto |
 | Papel de parede animado atrás dos ícones: vídeo decodificado pela GPU, estilos aurora e gradiente desenhados pelo compositor, ou as imagens paradas Lua e Eclipse; pausado quando coberto, bloqueado, na bateria ou na economia de bateria | Pronto |
 | Janela de configurações: as opções mais usadas como desenhos, amostras de cor, chaves e controles deslizantes, com busca, aplicadas na hora | Pronto |

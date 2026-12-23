@@ -587,6 +587,12 @@ pub const SECTIONS: &[Section] = &[
             heading(w("Widgets", "Widgets")),
             toggle("widgets.enabled", w("Widgets", "Widgets")),
             toggle("widgets.win_w", w("Open with Win + W", "Abrir com Win + W")).needs(&[("widgets.enabled", "true")]),
+            toggle("widgets.central", w("Wide panel with tabs", "Painel largo com abas"))
+                .needs(&[("widgets.enabled", "true"), ("widgets.on_desktop", "false")])
+                .about(w(
+                    "It opens in the middle, below the top bar. Off, a narrow panel opens at the side.",
+                    "Abre no meio, embaixo da barra. Desligado, um painel estreito abre na lateral.",
+                )),
             toggle("widgets.on_desktop", w("Keep on the desktop", "Fixar na área de trabalho"))
                 .needs(&[("widgets.enabled", "true")])
                 .about(w(
@@ -1010,6 +1016,7 @@ mod tests {
         "wallpaper.optimize",
         "widgets.enabled",
         "widgets.win_w",
+        "widgets.central",
         "widgets.on_desktop",
         "widgets.fahrenheit",
         "converter.enabled",

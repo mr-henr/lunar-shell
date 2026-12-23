@@ -1,6 +1,7 @@
 //! The notification center's list: notifications grouped by app, newest
 //! group first, and the bookkeeping of Windows' notification banners that
-//! Lunar turns off while its island shows notifications instead.
+//! Lunar turns off while its island shows notifications instead. Also where
+//! a click on a notification leads.
 
 /// What the grouping needs of a notification.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,9 +83,102 @@ pub fn read_record(text: &str) -> Vec<Changed> {
         .collect()
 }
 
+/// How a notification says its click must be answered (`activationType`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LaunchKind {
+    /// The app comes forward and receives the notification's text.
+    Foreground,
+    /// The app answers without showing anything.
+    Background,
+    /// The notification's text is an address (a page, `ms-settings:`...).
+    Protocol,
+}
+
+/// What a notification hands back to its app when clicked: the `launch` and
+/// `activationType` of its `<toast>` element. It names the tab, the
+/// conversation or the page the notification is about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Launch {
+    pub args: String,
+    pub kind: LaunchKind,
+}
+
+impl Launch {
+    pub fn new(args: &str, activation_type: &str) -> Self {
+        let kind = match activation_type.to_ascii_lowercase().as_str() {
+            "protocol" => LaunchKind::Protocol,
+            "background" => LaunchKind::Background,
+            _ => LaunchKind::Foreground,
+        };
+        Self { args: args.to_string(), kind }
+    }
+}
+
+/// How Lunar answers a click on a notification.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Route {
+    /// Open this address.
+    Address(String),
+    /// Hand this text to the app's notification callback, as Windows does.
+    Callback(String),
+    /// Start the Store app with this text.
+    StoreApp(String),
+    /// Bring the app's window forward, or open the app: the notification
+    /// does not say where it leads, or only Windows can tell the app.
+    Window,
+}
+
+/// Picks the [`Route`] of a click. `callback`: the app registered a
+/// notification callback. `store_app`: it is a UWP app, which takes text
+/// when it starts.
+pub fn route(launch: Option<&Launch>, callback: bool, store_app: bool) -> Route {
+    let Some(launch) = launch else { return Route::Window };
+    match launch.kind {
+        LaunchKind::Protocol if is_address(&launch.args) => Route::Address(launch.args.trim().to_string()),
+        LaunchKind::Protocol => Route::Window,
+        // Without text the callback is still told: the app may answer every
+        // click the same way.
+        _ if callback => Route::Callback(launch.args.clone()),
+        LaunchKind::Foreground if store_app && !launch.args.is_empty() => Route::StoreApp(launch.args.clone()),
+        _ => Route::Window,
+    }
+}
+
+/// Whether `text` starts with a scheme (`https:`, `ms-settings:`). One
+/// letter is a drive, so a file path is not an address.
+fn is_address(text: &str) -> bool {
+    text.trim().split_once(':').is_some_and(|(scheme, _)| {
+        scheme.len() > 1
+            && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clicks_go_where_the_notification_leads() {
+        let chat = Launch::new("0|0|Default|0|https://web.whatsapp.com/|p#chat", "");
+        assert_eq!(route(Some(&chat), true, false), Route::Callback(chat.args.clone()));
+        assert_eq!(route(Some(&chat), false, false), Route::Window);
+        assert_eq!(route(None, true, true), Route::Window);
+
+        let page = Launch::new("ms-settings:windowsupdate", "Protocol");
+        assert_eq!(route(Some(&page), true, false), Route::Address(page.args.clone()));
+        for path in [r"C:\Windows\notepad.exe", "notepad.exe", "", "a b:c"] {
+            assert_eq!(route(Some(&Launch::new(path, "protocol")), true, false), Route::Window, "{path}");
+        }
+
+        let store = Launch::new("action=view&id=5", "foreground");
+        assert_eq!(route(Some(&store), false, true), Route::StoreApp(store.args.clone()));
+        assert_eq!(route(Some(&Launch::new("", "")), false, true), Route::Window);
+        assert_eq!(route(Some(&Launch::new("", "")), true, false), Route::Callback(String::new()));
+        // A Store app's background task cannot be started from outside.
+        assert_eq!(route(Some(&Launch::new("x", "background")), false, true), Route::Window);
+        assert_eq!(route(Some(&Launch::new("x", "background")), true, false), Route::Callback("x".into()));
+    }
 
     fn n(app: &str, created: i64) -> Notice {
         Notice { app: app.into(), created }

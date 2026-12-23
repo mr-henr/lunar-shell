@@ -39,7 +39,7 @@ MAP = LOGS / "settings-map.txt"
 COMMAND = LOGS / "check-command.txt"
 
 SIDE, SECTION_TOP, SECTION_H = 216, 102, 38
-VK = dict(win=0x5B, ctrl=0x11, tab=0x09, enter=0x0D, esc=0x1B, delete=0x2E, r=0x52, v=0x56, w=0x57, x=0x58)
+VK = dict(win=0x5B, ctrl=0x11, tab=0x09, enter=0x0D, esc=0x1B, space=0x20, delete=0x2E, r=0x52, v=0x56, w=0x57, x=0x58)
 VK |= dict(left=0x25, up=0x26, right=0x27, down=0x28)
 
 OUT = Path("out")
@@ -119,7 +119,7 @@ def click(x, y):
 
 
 def key(*names):
-    codes = [VK[n] for n in names]
+    codes = [VK.get(n) or ord(n.upper()) for n in names]
     for c in codes:
         u32.keybd_event(c, 0, 0, 0)
         time.sleep(0.04)
@@ -848,9 +848,13 @@ def island_on():
     return "a janela da ilha some e volta"
 
 
-def player():
+SONG = ("Bohemian Rhapsody", "Queen", "A Night at the Opera")
+
+
+def player(song=SONG):
     """Edge playing a tone with a song's name, as Windows sees any player."""
     page = OUT / "song.html"
+    title, artist, album = song
     page.write_text(
         """<title>Song</title><audio id=a loop></audio><script>
 const n=44100*20,b=new ArrayBuffer(44+n*2),v=new DataView(b),t=(o,s)=>[...s].forEach((c,i)=>v.setUint8(o+i,c.charCodeAt(0)));
@@ -858,8 +862,11 @@ t(0,'RIFF');v.setUint32(4,36+n*2,1);t(8,'WAVEfmt ');v.setUint32(16,16,1);v.setUi
 v.setUint32(24,44100,1);v.setUint32(28,88200,1);v.setUint16(32,2,1);v.setUint16(34,16,1);t(36,'data');v.setUint32(40,n*2,1);
 for(let i=0;i<n;i++)v.setInt16(44+i*2,Math.sin(i/20)*3000,1);
 a.src=URL.createObjectURL(new Blob([b],{type:'audio/wav'}));
-navigator.mediaSession.metadata=new MediaMetadata({title:'Bohemian Rhapsody',artist:'Queen',album:'A Night at the Opera'});
-a.play();</script>""",
+navigator.mediaSession.metadata=new MediaMetadata({title:'TITLE',artist:'ARTIST',album:'ALBUM'});
+a.play();</script>"""
+        .replace("TITLE", title)
+        .replace("ARTIST", artist)
+        .replace("ALBUM", album),
         "utf-8",
     )
     edge = Path(os.environ["ProgramFiles(x86)"]) / r"Microsoft\Edge\Application\msedge.exe"
@@ -878,9 +885,9 @@ a.play();</script>""",
     return p
 
 
-def with_player(f):
+def with_player(f, song=SONG):
     def run():
-        p = player()
+        p = player(song)
         try:
             settings_open()
             return f()
@@ -921,7 +928,77 @@ def lyrics():
     return "o botão e a letra só aparecem com a opção ligada"
 
 
-CHECKS["island.lyrics"] = (with_player(lyrics), {})
+UNTIMED = ("Letra De Teste", "Banda Lunar", "")
+
+
+def untimed_lyrics():
+    """Puts lyrics without timing in Lunar's cache, as LRCLIB would send them."""
+    h = 0xCBF29CE484222325
+    # The player's sound lasts 20 s; lengths are kept in steps of 5 s.
+    for b in f"{UNTIMED[0]}\x01{UNTIMED[1]}\x01".lower().replace(" ", "").encode():
+        h = (h ^ b) * 0x100000001B3 % 2**64
+    h ^= 20 // 5
+    folder = Path(os.environ["LOCALAPPDATA"]) / "Lunar" / "lyrics"
+    folder.mkdir(parents=True, exist_ok=True)
+    verses = [f"Verso {i} da letra de teste" + (", comprido o bastante para ocupar duas linhas" if i % 4 == 0 else "")
+              + ("\n" if i % 6 == 0 else "") for i in range(1, 31)]
+    (folder / f"{h:016x}.lrc").write_text("#lunar:plain\n" + "\n".join(verses), "utf-8", newline="\n")
+
+
+def reading():
+    """Lyrics without timing scroll, and one click pins or releases the card."""
+    w, _ = screen_size()
+    mid = w // 2
+
+    def card(label):
+        # A sheet of captures for each look.
+        return look(f"island.lyrics-{label.split()[0]}", label, grab((mid - 200, 0, mid + 200, 360)))
+
+    for theme in ("classic", "luar", "eclipse"):
+        prepare(theme__look=theme)
+        park()
+        time.sleep(1.5)
+        closed = card(f"{theme} fechado")
+        move(mid, 14)
+        time.sleep(2.5)
+        opened = card(f"{theme} sem sincronia")
+        expect(changed(closed, opened) > 0.03, "the card did not open")
+        move(mid, 220)
+        for _ in range(4):
+            wheel(-1)
+            time.sleep(0.15)
+        time.sleep(0.6)
+        rows = (0, 178, 400, 285)
+        expect(changed(opened.crop(rows), card(f"{theme} rolado").crop(rows)) > 0.005, "the lyrics did not scroll")
+        pin = (mid + 167, 26)
+        move(*pin)
+        time.sleep(0.6)
+        corner = (350, 5, 385, 45)
+        hover = card(f"{theme} mouse no fixar")
+        expect(changed(opened.crop(corner), hover.crop(corner)) > 0.02, "the pin does not light up under the mouse")
+        click(*pin)
+        time.sleep(0.6)
+        pinned = card(f"{theme} fixado")
+        expect(changed(hover.crop(corner), pinned.crop(corner)) > 0.05, "the pin looks the same after a click")
+        park()
+        time.sleep(1.8)
+        kept = card(f"{theme} fixado sem mouse")
+        expect(changed(closed, kept) > 0.03, "one click on the pin did not keep the card open")
+        click(*pin)
+        park()
+        time.sleep(1.8)
+        gone = card(f"{theme} solto")
+        expect(changed(closed, gone) < 0.03, "one click on the pin did not release the card")
+
+
+def all_lyrics():
+    said = with_player(lyrics)()
+    untimed_lyrics()
+    with_player(reading, UNTIMED)()
+    return said + "; sem sincronização ela rola, e um clique no alfinete fixa ou solta o cartão"
+
+
+CHECKS["island.lyrics"] = (all_lyrics, {})
 needs_pc("island.show_battery", "precisa de um notebook com bateria", [False, True])
 
 
@@ -1379,6 +1456,97 @@ def win_w():
     return shown, pic
 
 
+# What the widgets hold during the check: the first question is answered,
+# some widgets have something to show and others are still empty.
+MY_WIDGETS = {
+    "place": {"name": "São Paulo", "latitude": -23.55, "longitude": -46.63},
+    "tasks": [
+        {"id": 1, "text": "Enviar relatório", "done": False, "starred": True},
+        {"id": 2, "text": "Pagar internet", "done": False},
+        {"id": 3, "text": "Comprar cabo HDMI", "done": True},
+    ],
+    "notes": [{"id": 4, "text": "Ideias\n- Rever a barra\n- Testar os widgets"}],
+    "cards": [
+        {"id": 5, "text": "Capturas", "column": "todo"},
+        {"id": 6, "text": "Manual", "column": "doing"},
+        {"id": 7, "text": "Atalhos", "column": "done"},
+    ],
+    "layout": {"welcomed": True},
+}
+
+
+@check("widgets.central", theme__look="eclipse", theme__accent="#FF6B4A")
+def central():
+    widths, name = {}, lunar("Widgets")
+    for on in (False, True):
+        choose("widgets.central", on)
+        _, pic = win_w()
+        expect(pic, "Win+W did not open the widgets")
+        look("widgets.central", str(on), pic)
+        widths[on] = pic.size[0]
+    expect(widths[True] > 1.7 * widths[False], f"the panel is not wide: {widths}")
+    def keep(label, file):
+        """A capture for the sheet, also saved in its own size."""
+        picture = look("widgets.central", label, whole() if label == "tela" else grab(bounds(window(name))))
+        picture.save(OUT / f"panel-{file}.jpg", quality=92)
+        return picture
+
+    # Every tab, edit mode and the gallery, as a person opens them.
+    key("win", "w")
+    expect(wait(lambda: visible(name), 2.5), "the panel did not open again")
+    time.sleep(2)
+    seen = []
+    for tab in "12345":
+        key("ctrl", tab)
+        park()
+        time.sleep(1.2)
+        seen.append(keep(f"aba {tab}", tab))
+        if tab == "1":
+            keep("tela", "screen")
+    expect(all(changed(a, b) > 0.01 for a, b in zip(seen, seen[1:])), "two tabs look the same")
+    # The button of an empty widget opens its field.
+    key("ctrl", "2")
+    time.sleep(0.8)
+    x, y, right, _ = bounds(window(name))
+    s = scale()
+    before = grab(bounds(window(name)))
+    click(right - 77 * s, y + 143 * s)
+    for letter in "ana":
+        key(letter)
+    key("space")
+    for letter in "9h":
+        key(letter)
+    key("enter")
+    key("esc")
+    time.sleep(1)
+    expect(changed(before, keep("lembrete", "reminder")) > 0.01, "the reminder was not created")
+    key("ctrl", "1")
+    key("ctrl", "e")
+    time.sleep(1)
+    keep("editar", "edit")
+    key("ctrl", "e")
+    time.sleep(0.6)
+    x, y, right, _ = bounds(window(name))
+    s = scale()
+    click(right - 120 * s, y + 36 * s)
+    time.sleep(1)
+    gallery = keep("galeria", "gallery")
+    for letter in "bateria":
+        key(letter)
+    time.sleep(1)
+    found = keep("busca", "search")
+    expect(changed(gallery, found) > 0.01, "the gallery's search changed nothing")
+    # Enter adds what was found; the tabs are kept from here on, also on
+    # the narrow panel.
+    key("enter")
+    key("esc")
+    time.sleep(1)
+    keep("adicionado", "added")
+    command("widgets-hide", 0.6)
+    settings_open()
+    return "painel largo com cinco abas; desligado, painel estreito na lateral"
+
+
 for part in ("enabled", "win_w"):
 
     def widgets(name="widgets." + part):
@@ -1391,7 +1559,8 @@ for part in ("enabled", "win_w"):
         expect(got == {False: False, True: True}, f"Win+W opened the widgets: {got}")
         return "Win + W abre os widgets só com a opção ligada"
 
-    CHECKS["widgets." + part] = (widgets, {})
+    # The panel in the other lunar look.
+    CHECKS["widgets." + part] = (widgets, {"theme__look": "luar"} if part == "enabled" else {})
 
 
 @check("widgets.on_desktop")
@@ -2136,7 +2305,7 @@ def main():
     ctypes.windll.shell32.ShellExecuteW(None, "open", "powershell", "-c (New-Object -ComObject Shell.Application).MinimizeAll()", None, 0)
     time.sleep(3)
     no_location_prompt()
-    WIDGETS.write_text('[place]\nname = "São Paulo"\nlatitude = -23.55\nlongitude = -46.63\n', "utf-8")
+    WIDGETS.write_text(tomli_w.dumps(MY_WIDGETS), "utf-8")
     exe = Path(args.exe).resolve()
     start_app(exe)
     dismiss_dialogs()
@@ -2169,7 +2338,8 @@ def main():
                 break
             if attempt == 1:
                 print(f"{name}: first attempt: {detail}", flush=True)
-        sheet(name)
+        for shots in [n for n in SHOTS if n == name or n.startswith(name + "-")]:
+            sheet(shots)
         RESULTS[name] = {"status": status, "detail": detail, "attempts": attempt}
         print(f"{status:7} {name:34} {detail} [{time.time() - began:.0f} s]", flush=True)
         (OUT / "results.json").write_text(json.dumps(RESULTS, indent=1, ensure_ascii=False), "utf-8")
