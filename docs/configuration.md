@@ -16,7 +16,8 @@ window opens.
 The top-level `version` key records the settings format. Files written by
 older builds are migrated once at startup and saved again; for example,
 version 1 files get `dock.reserve_space = false` and `shell.win_key =
-"launcher"`, the new defaults.
+"launcher"`, the new defaults, and files before version 5 lose the
+`brightness` item of the bar.
 
 ## `[shell]`
 
@@ -174,7 +175,7 @@ an item left out of every list is hidden:
 | `quick` | The connection in use (cable, Wi-Fi with its signal, a warning without internet) and volume | Lunar control center |
 | `notifications` | Bell, with the number of waiting notifications (a moon during Do Not Disturb) | Lunar's notification list |
 | `battery` | The laptop's battery as a moon, with its percentage: the lit part is the charge, lit from the right with a satellite while plugged in (going around while it charges), from the left on battery, red at 20% or less. Hidden on PCs without a battery | Opens a menu with the charge, the time left, the power modes (High performance, Performance, Balanced, Power saver) and the PC maker's plans, if any |
-| `brightness` | Screen brightness, on laptops and DDC/CI monitors (read every 30 s); hidden while no screen reports it | Lunar control center; scroll to change by 5% |
+| `brightness` | Not on the bar by default. Screen brightness, on laptops and DDC/CI monitors (read every 30 s); hidden while no screen reports it | Lunar control center; scroll to change by 5% |
 | `weather` | The weather where you are (emoji and temperature), from the Weather widget's place | Opens the widgets panel |
 | `agenda` | The calendar event under way ("Agora: Almoço") or the next one within 12 hours ("15:30 Reunião"), from the Agenda widget's calendar | Opens the widgets panel |
 | `clipboard` | Clipboard icon | The newest copied texts; a pick copies it again |
@@ -192,8 +193,8 @@ By default the date and time sit on the right, next to the network and volume
 icons; the center always stays free for the dynamic island. Clicking the stats opens Task
 Manager. Clicking the bell opens Lunar's notification center: the notifications waiting
 in Windows, grouped by app with the app's icon, each with its title, up to
-three lines of text and how long ago it came. A click opens the app and clears
-the notification; the × on a notification or on a group clears it, groups
+three lines of text and how long ago it came. A click goes to what the notification is
+about (see [Notification clicks](architecture.md#notification-clicks)) and clears it; the × on a notification or on a group clears it, groups
 longer than three fold behind "+N more", and the header holds "Clear all" and
 Lunar's Do Not Disturb. Clicking the clock opens the
 widgets with the calendar. The network icon shows the
@@ -277,7 +278,7 @@ way, side by side in one pill:
   next 15 minutes shows with the minutes left ("Dentist · 5 min"); a click
   opens the widgets panel at the Reminders widget with its field ready to type
   in. "New reminder" in the bar's right-click menu does the same, and adds
-  the Reminders widget at the top of the page when the panel has none.
+  the Reminders widget at the top of the tab when the panel has none.
 
 Media and notifications take the island's place while they show, and the
 activities come back afterwards.
@@ -440,19 +441,27 @@ mark as private is not recorded.
 
 ## `[widgets]`
 
-`Win + W` or the button at the left of the top bar opens the widgets panel.
-Widgets sit on a two-column grid in **pages** (tabs at the top; **+** adds a
-page, right click renames or deletes one). On first use a card offers three
-ready-made sets (Productivity, Minimal, Media) or keeps what was on before.
+`Win + W`, the clock or the button at the left of the top bar opens the
+widgets panel: a wide one in the middle of the screen, with the **tabs**
+Today, Agenda, Focus, My PC and Media. On first use it asks what to show
+and sets up the tabs; a panel arranged before can stay as it is, or goes
+into a tab after the new ones.
+
+Widgets sit on a grid of three columns (two on a narrow screen), the cards
+of a row as tall as each other. A widget with nothing to show takes one line
+with what it is for and the button that sets it up. **Add** opens the
+gallery, which describes every widget, in groups and with a search.
 
 **Edit mode** (the pencil at the top right) lets you drag widgets to new
-places, remove them (−), change their size (S, M or L; small widgets pair up
-side by side, medium and large take the whole row) and add more from a
-gallery. Right click on a widget in edit mode stacks it with the next one:
-a **stack** shows one widget at a time, with dots below, and the mouse
-wheel turns them. Outside edit mode, right click on a widget opens its own
-settings (city and units for the weather, focus and break lengths, photo
-interval, size, remove).
+places, remove them (−) and change their width (1 to 3 columns), and add,
+rename (click the open tab) or delete tabs (right click). Right click on a
+widget in edit mode stacks it with the next one: a **stack** shows one
+widget at a time, with dots below, and the mouse wheel turns them. Outside
+edit mode, right click on a widget opens its own settings (city and units
+for the weather, focus and break lengths, photo interval, width, remove).
+
+With `central = false`, and on the desktop, the panel is narrow: a
+two-column grid where widgets are small (half the width), medium or large.
 
 - **Weather**: city and the hours ahead (medium). Data comes from
   [Open-Meteo](https://open-meteo.com) (no account needed).
@@ -469,9 +478,9 @@ interval, size, remove).
 - **Board**: Enter adds a card to *To do*; click moves a card right, right
   click moves it left, and clicking a card in *Done* removes it.
 - **Calendar**, **World clocks**, **Photos** (from a folder) and
-  **Devices** (battery of Bluetooth devices).
-- **System**: CPU, memory, GPU and disk use; medium adds the CPU history
-  and network speed. It reads the counters only while it is on screen.
+  **Device batteries** (Bluetooth devices).
+- **PC performance**: CPU, memory, GPU and disk use, with the CPU history
+  and network speed when there is room. It reads the counters only while it is on screen.
 - **Shortcuts**: apps, files, folders and sites in a grid; **+** adds one,
   right click removes it.
 - **Reminders**: one line such as "call Ana 15:30", "dentist amanhã 9h",
@@ -479,13 +488,13 @@ interval, size, remove).
   left"). A notice appears when one comes due; right click removes it.
 - **Clipboard**: the newest copied texts from the clipboard history; a
   click copies one again.
-- **Music**: what plays in any app that shows in Windows' media controls
+- **Now playing**: what plays in any app that shows in Windows' media controls
   (Spotify, browsers, players): artwork, title, artist, the app it comes
   from (YouTube or YouTube Music when the browser's window says so), a
   timeline to click and the controls. A click on the app name brings it
   forward. It uses the dynamic island's media reader, so the island's
   media must be on (`[island] show_media`).
-- **Agenda**: the next 14 days of a calendar, read from its secret iCal
+- **Upcoming events**: the next 14 days of a calendar, read from its secret iCal
   address, with no sign-in: in Google Calendar, *Settings › (your
   calendar) › Secret address in iCal format*; in Outlook, *Settings ›
   Calendar › Shared calendars › Publish a calendar › ICS*. Paste it into
@@ -497,14 +506,14 @@ interval, size, remove).
 
 In edit mode the palette button next to **Done** picks the panel's color
 (the theme's, or graphite, midnight, plum, forest, espresso), whether the
-panel opens on the left or the right, and whether the widgets stay on the
+panel opens in the middle, on the left or on the right, and whether the widgets stay on the
 desktop. On the desktop, drag any empty part of the widgets (between cards
 or beside the tabs) to place them anywhere; near an edge of the screen,
 the top bar or the dock they snap to it. **Back to the default place**
 returns them to the right. Each widget's right-click menu has **Compact**,
 which drops its title.
 
-Keys while the panel is open: **Ctrl + 1** to **9** open a page,
+Keys while the panel is open: **Ctrl + 1** to **9** open a tab,
 **Ctrl + T** goes to the tasks field (switching to the page that has it),
 **Ctrl + F** starts or pauses the focus timer and **Ctrl + E** turns edit
 mode on or off.
@@ -533,7 +542,8 @@ tasks, notes, cards, shortcuts, reminders and city are saved to
 | `photo_minutes` | number | `10` | 1 to 1440 | Minutes between pictures |
 | `device_batteries` | bool | `true` | | Read once, to fill the first page before a set is chosen; widgets are now added and removed in edit mode |
 | `tint` | string | `"default"` | `default`, `graphite`, `midnight`, `plum`, `forest`, `espresso` or `#RRGGBB` | Glass color of the panel; `default` follows the theme |
-| `side` | string | `"left"` | `left`, `right` | The edge the panel opens from |
+| `central` | bool | `true` | | A wide panel with tabs in the middle of the screen; `false` opens a narrow one at `side` |
+| `side` | string | `"left"` | `left`, `right` | The edge the narrow panel opens from |
 | `desktop_x`, `desktop_y` | integer | none | | On the desktop: where the widgets were dragged to, in pixels from the top left of the work area; leave out to keep them at the right |
 
 ## `[converter]`
@@ -568,7 +578,7 @@ Explorer between its icons.
 
 | Key | Required | Description |
 | --- | --- | --- |
-| `path` | yes | Executable, shortcut or any file Windows can open |
+| `path` | yes | Executable, shortcut, Start menu app (`shell:AppsFolder\<id>`) or any file Windows can open. The app's open windows show under the same icon |
 | `args` | no | Command-line arguments |
 | `name` | no | Display name (defaults to the program's description, else the file name) |
 

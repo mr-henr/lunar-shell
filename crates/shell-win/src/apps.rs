@@ -136,25 +136,61 @@ pub fn file_of(target: &str) -> Option<String> {
         },
         // An id that is a name ("Brave", "com.squirrel.Discord.Discord"):
         // the Start menu shortcut behind it names the program.
-        AppFile::None if !target.contains('!') => link_target(target),
+        AppFile::None if !target.contains('!') => link_target(target).map(|(program, _)| program),
         AppFile::None => None,
     }
     .filter(|p| std::path::Path::new(p).exists())
 }
 
-/// The program a Start menu entry's shortcut points to.
-fn link_target(target: &str) -> Option<String> {
+/// The programs whose windows belong to the dock pin `path`, besides `path`
+/// itself: what a shortcut or an app of the "All apps" folder starts, also
+/// under its real path when a link on disk leads to it. Needs COM.
+pub fn programs_of(path: &str) -> Vec<String> {
+    use lunar_core::programs::started_program;
+    let lower = path.to_lowercase();
+    let explorer = format!("shell:appsfolder\\{}", crate::windows_list::EXPLORER_APP_ID.to_lowercase());
+    let program = if lower.ends_with(".lnk") && !lower.starts_with("shell:") {
+        crate::recent::link_target(std::path::Path::new(path))
+            .and_then(|(target, args)| started_program(&target, &args).or(Some(target)))
+    } else if lower == explorer {
+        std::env::var("SystemRoot").ok().map(|dir| format!("{dir}\\explorer.exe"))
+    } else if lower.starts_with("shell:") {
+        match lunar_core::launcher::app_file(path) {
+            lunar_core::launcher::AppFile::None if !path.contains('!') => {
+                link_target(path).and_then(|(target, args)| started_program(&target, &args))
+            }
+            _ => file_of(path),
+        }
+    } else {
+        None
+    };
+    let mut out: Vec<String> = program.into_iter().collect();
+    // Scoop and others start programs through a junction, while a window
+    // tells the real folder. Network paths could stall: left as they are.
+    let file = out.first().map_or(path, |p| p.as_str());
+    if file.as_bytes().get(1) == Some(&b':') {
+        if let Ok(real) = std::fs::canonicalize(file) {
+            let real = real.to_string_lossy().trim_start_matches(r"\\?\").to_string();
+            if !real.eq_ignore_ascii_case(file) {
+                out.push(real);
+            }
+        }
+    }
+    out
+}
+
+/// The program a Start menu entry's shortcut points to, and its arguments.
+fn link_target(target: &str) -> Option<(String, String)> {
     use windows::core::Interface;
-    use windows::Win32::Storage::EnhancedStorage::PKEY_Link_TargetParsingPath;
+    use windows::Win32::Storage::EnhancedStorage::{PKEY_Link_Arguments, PKEY_Link_TargetParsingPath};
     use windows::Win32::UI::Shell::IShellItem2;
     let path = crate::wide(target);
     unsafe {
         let item: IShellItem = SHCreateItemFromParsingName(PCWSTR(path.as_ptr()), None).ok()?;
         let item: IShellItem2 = item.cast().ok()?;
-        let value = item.GetString(&PKEY_Link_TargetParsingPath).ok()?;
-        let text = value.to_string().ok();
-        CoTaskMemFree(Some(value.0 as *const _));
-        text.filter(|t| !t.is_empty())
+        let program = item.GetString(&PKEY_Link_TargetParsingPath).ok().map(take_string).filter(|t| !t.is_empty())?;
+        let args = item.GetString(&PKEY_Link_Arguments).ok().map(take_string).unwrap_or_default();
+        Some((program, args))
     }
 }
 

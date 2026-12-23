@@ -125,6 +125,36 @@ listener for the whole list when it opens, groups it with
 `lunar_core::notices::group`, and asks again only when the per-app counts
 change while it is open. Icons and text images are dropped when it closes.
 
+## Notification clicks
+
+`UserNotificationListener` gives a notification's text, but not where it
+leads, and has no call to click it. `shell_win::activation` does what Windows
+does on a click:
+
+1. It reads the notification's `launch` and `activationType` from Windows'
+   own database (`%LOCALAPPDATA%\Microsoft\Windows\Notifications\wpndatabase.db`),
+   read-only, with the SQLite that ships in Windows (`winsqlite3.dll`). The
+   service also remembers the latest arrivals in memory, for when Windows
+   takes one back while the island shows it. A sender's name can differ from
+   its app's id (Edge sends as `MSEdge` from a package); then the title must
+   match too. The text is never logged.
+2. It finds the app's callback (`INotificationActivationCallback`): in the
+   package's manifest, under `Software\Classes\AppUserModelId\<app>`, or in
+   the Start menu shortcut (`System.AppUserModel.ToastActivatorCLSID`).
+3. `lunar_core::notices::route` picks the way:
+
+| The notification | The click |
+|---|---|
+| `protocol` with an address | opens the address |
+| The app has a callback (browsers, most desktop apps) | calls it with `launch` |
+| A UWP app without one | starts it with `launch`; whether it opens the exact page is up to the app |
+| No callback, or no longer in the database | brings the app's last used window forward, or opens the app |
+
+The last row covers apps that only listen while they run, through an event of
+the notification object: only Windows can raise it. The notification is
+removed 3 seconds after the click, because browsers read one that is gone as
+closed and drop its click.
+
 ## Tray icons
 
 `shell_win::tray` creates a window of class `Shell_TrayWnd`, kept topmost
@@ -356,6 +386,17 @@ Win32 popup window (WS_EX_NOREDIRECTIONBITMAP)
   there is no gap: a one-shot 500 ms timer brings the app's window forward,
   and the drag goes on into it. Dropping on the icon itself brings the
   window forward at once and reports no effect, so the files stay put.
+- A pin and its windows are one item. A window tells its executable and
+  sometimes an AppUserModelID; a pin may be an executable, a shortcut or an
+  app of the Start menu (`shell:AppsFolder\<id>`). `apps::programs_of` finds
+  the program each pin starts (shortcut target, Squirrel's
+  `--processStart`, the real folder behind a junction), and
+  `lunar_core::programs::pin_of_window` picks the pin: first by the window's
+  own id, then by program, then by the same program in another version's
+  folder. Shortcuts to a web app or to a script do not claim the windows of
+  the browser or interpreter that runs them. A packaged app pinned from its
+  open icon is saved by id, since its folder changes with every update. The
+  log names each open app that matched no pin.
 - The app name under the cursor is drawn by DirectWrite into a cached
   surface and placed beside the magnified icon, away from the screen edge.
   The window is thicker by the label's room (a text line on a bottom dock,
@@ -418,7 +459,8 @@ plays, and no timer otherwise. Its sizes are pure functions in
   default one.
 - **Brightness** (`shell_win::brightness::watch`). A thread waits on WMI's
   `WmiMonitorBrightnessEvent`, so nothing polls. Changes made while Windows
-  dims or wakes the screen (`GUID_CONSOLE_DISPLAY_STATE`) are not shown.
+  dims or wakes the screen (`GUID_CONSOLE_DISPLAY_STATE`), or by Lunar's own
+  slider, are not shown.
 - **Windows' own indicator** (`shell_win::flyout`). On Windows 10 one Explorer
   window (`NativeHWNDHost` with a `DirectUIHWND` child) shows the volume, the
   brightness and airplane mode. Explorer creates it on the first key and then
@@ -440,13 +482,19 @@ plays, and no timer otherwise. Its sizes are pure functions in
   menu of the bar's moon offers four modes. Each one is a *route* in Windows:
   a power plan (`PowerSetActiveScheme`) or, when the PC does not list that
   plan, a position of the power slider over Balanced. Modern Standby laptops
-  allow only Balanced, so there the four modes are Best performance, Better
-  performance, no overlay and Better battery. Where Windows has the High
+  allow only Balanced and plans copied from it, so there High performance,
+  Balanced and Power saver are Best performance, no overlay and Better
+  battery. Better performance is empty on many of them, so Performance is a
+  plan of Lunar's own: a copy of Balanced, made on the first pick, whose
+  processor energy preference is halfway to Best performance. Where Windows has the High
   performance and Power saver plans, those are used and Performance is Best
-  performance over Balanced. Lunar never creates or deletes plans. The
+  performance over Balanced. No other plan is created, changed or deleted. The
   slider's functions (`PowerSetActiveOverlayScheme`,
   `PowerGetEffectiveOverlayScheme`) are not in the SDK: they are looked up at
-  run time, and modes that need them are left out when missing. After a
+  run time, and modes that need them are left out when missing. Windows keeps
+  the slider apart for mains and battery, so the pick is kept in
+  `power-mode.txt` and set again a second after the source changes; a mode
+  changed outside Lunar is left alone. After a
   change the state is read back, and the user is told if Windows did not
   take it. CI sets every mode on a real Windows, with all plans and with
   Balanced alone.
@@ -468,6 +516,9 @@ any polling; an unchanged read posts nothing. Brightness uses WMI
 (`WmiMonitorBrightnessMethods`) for laptop panels and DDC/CI through
 `dxva2` for external monitors; the slider and the bar's
 brightness item are hidden when neither answers.
+The brightness slider's icon is `lunar_core::moon::sun_eclipse`, drawn
+for the level it stands at and only when that changes; a timer eases it to a
+new level and stops there (at once when Windows' animations are off).
 Volume uses the same `IAudioEndpointVolume` as the island, on the UI thread.
 `shell_win::sound` lists the active playback endpoints and switches the
 default one through `IPolicyConfig`, the undocumented interface Windows'
@@ -556,12 +607,19 @@ Windows key tap ─► keyboard hook ─► WM_APP+1 ─► App ─► Launcher:
 ## Widgets panel
 
 - **Surface.** `LunarShell.Widgets`, a focusable popup like the control
-  center, at the top left of the work area. Opened by `Win + W` (taken by
-  the keyboard hook like `Win + V`) or the top bar's widgets button.
+  center. Opened by `Win + W` (taken by the keyboard hook like `Win + V`),
+  the clock or the top bar's widgets button. By default a wide panel with
+  tabs in the middle of the work area (`widgets/central.rs`); the narrow
+  one, at a side or on the desktop, shares its cards (`widgets.rs`).
 - **Model.** `lunar_core::widgets` holds the tasks, note, kanban cards and
   weather place (`WidgetData`, saved atomically to `widgets.toml`), the
   pomodoro state machine (time is passed in, so it is unit tested) and the
   Open-Meteo request and response handling.
+- **Layout.** `lunar_core::widget_layout` keeps pages of slots. For the
+  central panel `grid` places them on up to three columns, and `row_heights`
+  gives the cards of a row one height: each card is first laid out without
+  drawing, then drawn as tall as its row. `lunar_core::widget_catalog` holds
+  each widget's name, icon, description and search words.
 - **Weather.** `shell_win::weather` runs each request on a short-lived
   thread with WinHTTP (system proxy, TLS 1.2 or 1.3), falling back to WinRT's
   `HttpClient`, and posts the parsed result back; a network failure and an

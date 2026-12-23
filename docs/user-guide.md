@@ -66,7 +66,7 @@ This guide shows how to use Lunar day to day. Every option has a name in
 ## Top bar
 
 - **Items:** clock, date, CPU and memory, disk, weather, agenda, world
-  clocks, brightness, Wi-Fi, sound, notifications, tray and more. In
+  clocks, Wi-Fi, sound, notifications, tray and more. In
   Settings > Top bar, arrange the bar in three parts (left,
   center, right) and use each item's menu to move it, remove it or
   **Join the clock**.
@@ -80,16 +80,19 @@ This guide shows how to use Lunar day to day. Every option has a name in
   Power saver, with a check mark on the one in use. Picking one switches
   Windows at once, and the island confirms it. On laptops where Windows
   only has the Balanced plan, the modes are the positions of Windows' own
-  power slider. Windows remembers that slider separately for plugged in and
-  on battery, so the mode can change when the charger goes in or out.
+  power slider, and Performance is a plan that Lunar creates the first time
+  you pick it ("Performance (Lunar)", between Balanced and High
+  performance). To delete it, pick another mode and run
+  `powercfg /delete 4c554e41-5250-4552-8a11-9d3c5e0b7f21`. The mode you pick stays when the charger goes in or out.
 - **Tray:** tray icons live in a drawer that the arrow opens.
   Right-click the arrow to choose Bar, Drawer or Hidden for each app.
 - **Cleaner bar:** right-click one of Lunar's items (the clipboard, for
   example) and pick **Send to the tray** to keep it in the drawer. Right-click
   it there and pick **Show on the bar** to bring it back. **Remove from the
   bar** takes it off; add it again in Settings > Top bar and island.
-- **Brightness:** the item shows only while the screen lets Lunar change its
-  brightness (most laptops, and monitors with DDC/CI on).
+- **Brightness:** it is in the control center. To have it on the bar too,
+  add the item in Settings > Top bar; it shows only while the screen lets
+  Lunar change its brightness (most laptops, and monitors with DDC/CI on).
 - **Safely remove devices:** a USB icon shows while a USB drive or another
   device that needs it is connected. Click it, pick the device and wait for
   **Safe to unplug**. With **Device in use**, close the files and programs
@@ -163,13 +166,17 @@ The button on the right of the top bar.
   devices that need a code typed on the PC are paired in Windows'
   settings, which the same list opens.
 - **Volume and brightness:** drag the sliders; the volume arrow picks
-  the output device and per-app volume.
+  the output device and per-app volume. The sun beside the brightness
+  is eclipsed as the screen dims: whole at 100%, a ring of light at 0.
 - **Quick tiles:** Hotspot, Airplane mode, Do not disturb, Dark mode,
   Keep awake and Screenshot. **Right-click the panel** to choose which
   tiles show; over a tile, you can also move it left or right.
 
 ## Notifications
 
+- **Click a notification** to go to what it is about: the browser tab,
+  the conversation or the page. A few apps have no way to receive the
+  click from outside; then their window comes forward, or the app opens.
 - When Windows notices a new Bluetooth device nearby, the notification on
   the island has a **Pair** button. Lunar pairs the device it names; when
   it cannot tell which one it is, it shows the list to choose from.
@@ -181,15 +188,25 @@ The button on the right of the top bar.
 
 ## Widgets
 
-- **Open:** **Win + W**, the widgets button on the bar, or a click on
-  the clock.
-- **Available:** weather with forecast, calendar, agenda (calendar from
-  its secret iCal address), tasks, note, kanban board, focus
-  (Pomodoro), reminders, world clocks, system, shortcuts, music, photos,
-  Bluetooth devices and clipboard.
-- **Edit:** the edit button lets you drag, remove, resize (small,
-  medium, large), stack and create pages. Right-click a widget for its
+- **Open:** click the clock, press **Win + W** or use the widgets button
+  on the bar. The panel opens in the middle of the screen, below the bar.
+- **First time:** the panel asks what you want to see. Leave marked what
+  is useful to you and click **Set up my panel**. **Skip** shows
+  everything.
+- **Tabs:** **Today** (calendar, weather, upcoming events, tasks and
+  focus), **Agenda** (calendar, events, reminders and world clocks),
+  **Focus** (timer, tasks, notes and board), **My PC** (performance,
+  device batteries, shortcuts and clipboard) and **Media** (what is
+  playing and photos). **Ctrl + 1** to **5** changes tab.
+- **Empty widgets:** they take one line that says what they are for, with
+  the button to start, such as **Choose city** or **Create reminder**.
+- **Add:** the **Add** button opens the gallery, with what each widget
+  does. Search for what you need, such as `battery`.
+- **Edit:** the pencil lets you drag, remove, change the width (1 to 3
+  columns), stack, rename and create tabs. Right-click a widget for its
   options.
+- **Side panel:** in Settings > Widgets and converter, turn off **Wide
+  panel with tabs** to use the narrow one.
 - **Reminders:** type one line, such as `Dentist tomorrow 3pm` or
   `Trip 12/20`.
 

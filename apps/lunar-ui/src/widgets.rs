@@ -1,14 +1,21 @@
-//! Widgets panel: drops down from the left of the top bar (or opens with
-//! Win+W) with the weather, a pomodoro timer, a task list, a quick note and
-//! a small kanban board. Everything typed is saved to `widgets.toml`.
+//! Widgets panel: opens below the top bar (from the clock, the widgets
+//! button or Win+W) with the weather, a pomodoro timer, a task list, notes,
+//! a small kanban board and more. Everything typed is saved to
+//! `widgets.toml`.
+//!
+//! It comes in two shapes that share the cards drawn here: the wide panel
+//! with tabs (`central`), and the narrow one, at a side of the screen or on
+//! the desktop.
 //!
 //! The panel keeps a pool of visuals and reuses them on every render, so it
 //! can redraw the whole content cheaply (the pomodoro clock ticks once per
 //! second while the panel is open).
 
+mod central;
+
 use lunar_core::config::{self, WidgetsConfig};
 use lunar_core::i18n::{tr, Lang, Text};
-use lunar_core::widget_layout::{rows, Layout, Profile, Row, WidgetKind, WidgetSize};
+use lunar_core::widget_layout::{rows, Layout, PageKind, Profile, Row, WidgetKind, WidgetSize};
 use lunar_core::widgets::{
     calendar_names, clock, describe, month_grid, Column, Phase, Pomodoro, PomodoroTimes, Weather, WidgetData,
     MAX_CLOCKS,
@@ -92,7 +99,7 @@ const DESIGNED_TINT: Color = Color { A: 170, R: 20, G: 22, B: 27 };
 
 /// Widgets that can be drawn compact (without their title).
 fn compactable(kind: WidgetKind) -> bool {
-    !matches!(kind, WidgetKind::Weather | WidgetKind::Focus | WidgetKind::Photos | WidgetKind::Calendar)
+    !matches!(kind, WidgetKind::Weather | WidgetKind::Focus | WidgetKind::Calendar)
 }
 
 fn accent() -> Color {
@@ -118,6 +125,8 @@ enum Field {
     Site,
     /// The calendar's secret address, for the Agenda widget.
     CalendarUrl,
+    /// What to look for in the gallery.
+    Search,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,6 +140,16 @@ enum Hit {
     /// Opens the gallery of widgets to add.
     AddWidget,
     CloseGallery,
+    /// The gallery's search, and one of its groups.
+    SearchField,
+    Group(usize),
+    /// The button of an empty widget.
+    Setup(WidgetKind),
+    /// First run: something to see on the panel, on or off, and the two
+    /// ways out of the question.
+    Interest(usize),
+    BuildPanel,
+    KeepPanel,
     Pick(WidgetKind),
     /// Edit mode: removes the shown widget of a slot.
     Remove(usize),
@@ -187,6 +206,8 @@ struct Pool {
     sprites: Vec<SpriteVisual>,
     used_rects: usize,
     used_sprites: usize,
+    /// Cards only work out their size: nothing is drawn.
+    quiet: bool,
 }
 
 impl Pool {
@@ -206,6 +227,9 @@ impl Pool {
     }
 
     fn rect(&mut self, comp: &Composition, (x, y, w, h): (f32, f32, f32, f32), radius: f32, fill: Fill) -> Result<()> {
+        if self.quiet {
+            return Ok(());
+        }
         if self.used_rects == self.rects.len() {
             self.rects.push(Rounded::new(&comp.compositor, &self.rect_layer)?);
         }
@@ -276,8 +300,13 @@ pub struct Widgets {
     next_notice: u32,
     /// Edit mode: widgets can be moved, resized, stacked and removed.
     editing: bool,
-    /// The gallery of widgets to add shows instead of the page.
+    /// The gallery of widgets to add shows instead of the page, with the
+    /// widgets of one group or all of them.
     gallery: bool,
+    group: Option<PageKind>,
+    /// The first question shows instead of the page, with what is marked.
+    welcome: bool,
+    interests: [bool; 4],
     /// Edit mode: the slot being dragged, and where it would drop.
     drag: Option<usize>,
     drop_at: Option<usize>,
@@ -298,6 +327,10 @@ pub struct Widgets {
     reminder_hint: bool,
     /// The widget being drawn is compact: no title.
     compact: bool,
+    /// The icon beside its title, and the least height it may take, so the
+    /// cards of a row end together.
+    title_icon: Option<char>,
+    min_h: f32,
     /// Agenda: the next events, when they were read, and a problem.
     events: Vec<lunar_core::ical::Event>,
     agenda_at: Option<Instant>,
@@ -410,6 +443,7 @@ impl Widgets {
             sprites: Vec::new(),
             used_rects: 0,
             used_sprites: 0,
+            quiet: false,
         };
         let data = WidgetData::load(&config::widgets_path());
         let mut widgets = Self {
@@ -452,6 +486,9 @@ impl Widgets {
             next_notice: u32::MAX - 0x1000,
             editing: false,
             gallery: false,
+            group: None,
+            welcome: false,
+            interests: [true; 4],
             drag: None,
             drop_at: None,
             slot_rects: Vec::new(),
@@ -464,6 +501,8 @@ impl Widgets {
             overdue_told: 0,
             reminder_hint: false,
             compact: false,
+            title_icon: None,
+            min_h: 0.0,
             events: Vec::new(),
             agenda_at: None,
             agenda_busy: false,
@@ -483,8 +522,9 @@ impl Widgets {
         }
         if !widgets.data.layout.chosen {
             // Until a profile is picked or the layout edited, it follows the
-            // widgets that were switched on before pages existed.
-            widgets.data.layout = layout_from(&widgets.cfg, widgets.lang);
+            // widgets that were switched on before pages existed. The
+            // central panel starts with its tabs.
+            widgets.data.layout = widgets.starting_layout();
         }
         widgets.data.layout.sanitize();
         widgets.refresh_weather();
@@ -536,11 +576,19 @@ impl Widgets {
 
     pub fn apply_config(&mut self, cfg: WidgetsConfig, lang: Lang) {
         let units = cfg.fahrenheit != self.cfg.fahrenheit;
+        let was_central = self.central();
         if times(&cfg) != self.pomodoro.times && !self.pomodoro.running() {
             self.pomodoro = Pomodoro::new(times(&cfg));
         }
         self.cfg = cfg;
         self.lang = lang;
+        if self.central() != was_central {
+            self.scroll = 0.0;
+            self.welcome = self.central() && !self.data.layout.welcomed;
+            if !self.data.layout.chosen {
+                self.data.layout = self.starting_layout();
+            }
+        }
         self.texts.clear();
         self.apply_tint();
         if units {
@@ -550,6 +598,7 @@ impl Widgets {
         self.schedule_weather();
         self.schedule_photo();
         if self.visible {
+            self.place();
             self.load_photo();
             self.render();
         }
@@ -673,6 +722,7 @@ impl Widgets {
         }
         self.editing = false;
         self.gallery = false;
+        self.welcome = false;
         let (slot, added) = self.data.layout.bring_forward(WidgetKind::Reminders);
         if added {
             log::info!("widgets: Reminders widget added for a new reminder");
@@ -704,6 +754,9 @@ impl Widgets {
         self.input.clear();
         self.month_offset = 0;
         self.scroll = 0.0;
+        self.gallery = false;
+        self.welcome = self.central() && !self.data.layout.welcomed;
+        self.interests = [true; 4];
         self.place();
         self.load_photo();
         self.render();
@@ -755,6 +808,7 @@ impl Widgets {
             return;
         }
         self.visible = false;
+        self.gallery = false;
         if self.field == Field::Note {
             self.save();
         }
@@ -783,11 +837,17 @@ impl Widgets {
     fn place(&mut self) {
         let dpi = unsafe { GetDpiForWindow(self.hwnd) };
         self.scale = if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 };
-        self.width = (WIDTH * self.scale).round();
+        let mut width = WIDTH;
+        if self.central() {
+            let work = Self::work_area();
+            width = central::WIDTH.min((work.right - work.left) as f32 / self.scale - 20.0).max(WIDTH);
+        }
+        self.width = (width * self.scale).round();
     }
 
     /// Sizes and positions the window to the content height from the last
-    /// render, at the top left of the work area.
+    /// render: in the middle, below the top bar, or for the narrow panel at
+    /// a side.
     fn fit_window(&mut self) {
         let s = self.scale;
         let work = Self::work_area();
@@ -810,6 +870,8 @@ impl Widgets {
                 }
                 _ => work.right - margin - w,
             }
+        } else if self.central() {
+            work.left + (work.right - work.left - w) / 2
         } else if self.cfg.side == lunar_core::config::PanelSide::Right {
             work.right - margin - w
         } else {
@@ -825,7 +887,7 @@ impl Widgets {
             (true, true) => (Some(HWND_NOTOPMOST), SWP_NOACTIVATE | SWP_NOZORDER),
         };
         unsafe {
-            let r = (36.0 * s) as i32;
+            let r = (2.0 * self.radius() * s) as i32;
             let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, r, r);
             SetWindowRgn(self.hwnd, Some(rgn), true);
             if desktop && !self.desktop_front {
@@ -834,6 +896,15 @@ impl Widgets {
                     SetWindowPos(self.hwnd, Some(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
             }
             let _ = SetWindowPos(self.hwnd, after, x, top, w, h, flags);
+        }
+    }
+
+    /// The panel's corner radius, in logical pixels.
+    fn radius(&self) -> f32 {
+        if self.central() {
+            central::RADIUS
+        } else {
+            18.0
         }
     }
 
@@ -1043,11 +1114,14 @@ impl Widgets {
                     self.input.pop();
                 }
             },
+            13 if self.welcome && !self.gallery && !self.editing => self.build_panel(),
             13 => self.commit(),
             // Ctrl+Enter arrives as a line feed: leave the note.
             10 if self.field == Field::Note => self.focus(Field::None),
             9 => {
                 let next = match self.field {
+                    Field::Search => Field::Search,
+                    _ if self.gallery => Field::Search,
                     Field::None
                     | Field::City
                     | Field::Clock
@@ -1064,7 +1138,7 @@ impl Widgets {
             22 => {
                 if let Some(t) = clipboard::get_text(self.hwnd) {
                     if self.field == Field::None {
-                        self.focus(Field::Task);
+                        self.focus(if self.gallery { Field::Search } else { Field::Task });
                     }
                     let t =
                         if self.field == Field::Note { t.replace("\r\n", "\n") } else { t.replace(['\r', '\n'], " ") };
@@ -1073,8 +1147,10 @@ impl Widgets {
             }
             u if u < 32 || u == 127 => return,
             _ => {
-                if self.field == Field::None {
-                    if self.editing || !self.data.layout.page().contains(WidgetKind::Tasks) {
+                if self.field == Field::None && self.gallery {
+                    self.focus(Field::Search);
+                } else if self.field == Field::None {
+                    if self.welcome || self.editing || !self.data.layout.page().contains(WidgetKind::Tasks) {
                         return;
                     }
                     // Typing with nothing selected adds a task.
@@ -1114,6 +1190,15 @@ impl Widgets {
                 let name = self.input.trim().to_string();
                 if !name.is_empty() {
                     weather::find_clock(self.hwnd, WM_WIDGETS_WEATHER, name, self.lang, sysinfo::today());
+                }
+            }
+            // Enter adds the first widget found.
+            Field::Search => {
+                let first = self.found_widgets().into_iter().find(|k| !self.data.layout.page().contains(*k));
+                if let Some(kind) = first.filter(|_| !self.input.trim().is_empty()) {
+                    self.data.layout.add(kind);
+                    self.input.clear();
+                    self.after_layout_change();
                 }
             }
             Field::Note => self.push_text("\n"),
@@ -1165,12 +1250,16 @@ impl Widgets {
 
     fn on_key(&mut self, vk: u16) -> bool {
         if vk == VK_ESCAPE.0 {
-            if self.field == Field::None && (self.gallery || self.editing) {
-                if self.gallery {
-                    self.gallery = false;
+            if self.gallery {
+                // First the search, then the gallery.
+                if self.input.is_empty() {
+                    self.close_gallery();
                 } else {
-                    self.editing = false;
+                    self.input.clear();
                 }
+                self.render();
+            } else if self.field == Field::None && self.editing {
+                self.editing = false;
                 self.render();
             } else if self.field == Field::None {
                 self.hide();
@@ -1192,11 +1281,14 @@ impl Widgets {
     /// Ctrl + 1 to 9 opens a page; Ctrl + T adds a task, Ctrl + F starts
     /// or pauses the focus timer, Ctrl + E turns edit mode on or off.
     fn shortcut_key(&mut self, vk: u16) -> bool {
+        if self.welcome {
+            return false;
+        }
         match vk {
             0x31..=0x39 => {
                 let i = usize::from(vk - 0x31);
                 if i < self.data.layout.pages.len() {
-                    self.focus(Field::None);
+                    self.close_gallery();
                     self.data.layout.current = i;
                     self.save();
                 }
@@ -1266,6 +1358,8 @@ impl Widgets {
             }
         }
         match (hit, right) {
+            (Some(Hit::Setup(kind)), false) => self.set_up(kind),
+            (Some(Hit::SearchField), _) => self.focus(Field::Search),
             (Some(Hit::City), false) => self.focus(Field::City),
             (Some(Hit::PomodoroToggle), false) => {
                 self.pomodoro.toggle(now);
@@ -1400,6 +1494,7 @@ impl Widgets {
 
     /// Pages, edit mode, the gallery and profiles. True when `hit` was one.
     fn layout_click(&mut self, hit: Option<Hit>, right: bool) -> bool {
+        let (central, cols) = (self.central(), self.columns());
         let layout = &mut self.data.layout;
         match (hit, right) {
             (Some(Hit::Appearance), _) => {
@@ -1418,6 +1513,7 @@ impl Widgets {
                     layout.current = i;
                     self.scroll = 0.0;
                     self.focus(Field::None);
+                    self.load_photo();
                 }
             }
             (Some(Hit::PageTab(i)), true) => {
@@ -1429,22 +1525,31 @@ impl Widgets {
                 layout.add_page(&format!("{} {n}", tr(self.lang, Text::NewPage)));
                 self.rename_page();
             }
-            (Some(Hit::AddWidget), _) => {
-                self.gallery = true;
+            (Some(Hit::AddWidget), _) => self.open_gallery(),
+            (Some(Hit::CloseGallery), _) => self.close_gallery(),
+            (Some(Hit::Group(k)), _) => {
+                self.group = k.checked_sub(1).and_then(|k| PageKind::ALL.get(k + 1)).copied();
+                self.input.clear();
                 self.scroll = 0.0;
             }
-            (Some(Hit::CloseGallery), _) => self.gallery = false,
+            // The gallery stays open, to add more than one.
             (Some(Hit::Pick(kind)), _) => {
                 layout.add(kind);
-                self.gallery = false;
                 self.after_layout_change();
             }
+            (Some(Hit::Interest(k)), _) => self.interests[k.min(3)] ^= true,
+            (Some(Hit::BuildPanel), _) => self.build_panel(),
+            (Some(Hit::KeepPanel), _) => self.keep_panel(),
             (Some(Hit::Remove(i)), _) => {
                 layout.remove(i);
                 self.after_layout_change();
             }
             (Some(Hit::Resize(i)), _) => {
-                layout.resize(i);
+                if central {
+                    layout.widen(i, cols);
+                } else {
+                    layout.resize(i);
+                }
                 self.save();
             }
             (Some(Hit::Slot(i)), true) => self.stack_menu(i),
@@ -1479,7 +1584,7 @@ impl Widgets {
     /// Starts typing a new name for the current page.
     fn rename_page(&mut self) {
         self.focus(Field::PageName);
-        self.input = self.data.layout.page().name.clone();
+        self.input = self.data.layout.page().title(self.lang).to_string();
     }
 
     /// A menu at the mouse; returns the chosen id.
@@ -1519,9 +1624,11 @@ impl Widgets {
         entries.push(Entry::Line);
         let desktop = self.cfg.on_desktop;
         if !desktop {
+            let central = self.cfg.central;
             let right = self.cfg.side == lunar_core::config::PanelSide::Right;
-            entries.push(Entry::item(10, check(!right), tr(lang, Text::PanelLeft)));
-            entries.push(Entry::item(11, check(right), tr(lang, Text::PanelRight)));
+            entries.push(Entry::item(14, check(central), tr(lang, Text::PanelCenter)));
+            entries.push(Entry::item(10, check(!central && !right), tr(lang, Text::PanelLeft)));
+            entries.push(Entry::item(11, check(!central && right), tr(lang, Text::PanelRight)));
         }
         entries.push(Entry::item(12, check(desktop), tr(lang, Text::KeepOnDesktop)));
         if desktop && self.cfg.desktop_x.is_some() {
@@ -1530,8 +1637,9 @@ impl Widgets {
         let mut cfg = self.cfg.clone();
         match self.menu_at_cursor(entries) {
             Some(n) if (1..=TINTS.len()).contains(&n) => cfg.tint = TINTS[n - 1].0.to_string(),
-            Some(10) => cfg.side = lunar_core::config::PanelSide::Left,
-            Some(11) => cfg.side = lunar_core::config::PanelSide::Right,
+            Some(10) => (cfg.central, cfg.side) = (false, lunar_core::config::PanelSide::Left),
+            Some(11) => (cfg.central, cfg.side) = (false, lunar_core::config::PanelSide::Right),
+            Some(14) => cfg.central = true,
             Some(12) => cfg.on_desktop = !cfg.on_desktop,
             Some(13) => {
                 cfg.desktop_x = None;
@@ -1615,9 +1723,17 @@ impl Widgets {
         let lang = self.lang;
         let Some(slot) = self.data.layout.page().slots.get(i).cloned() else { return };
         let kind = slot.current();
-        let mut entries = vec![Entry::Header { icon: None, title: tr(lang, kind_text(kind)).to_string(), note: None }];
+        let mut entries = vec![Entry::Header { icon: None, title: kind.name(lang).to_string(), note: None }];
         entries.extend(self.widget_entries(kind));
-        if kind.sizes().len() > 1 {
+        let cols = self.columns();
+        if self.central() {
+            entries.push(Entry::Line);
+            for n in 1..=cols {
+                let glyph = if n == slot.drawn_span(cols) { '\u{E73E}' } else { '\u{E740}' };
+                let label = format!("{}: {}", tr(lang, Text::WidgetWidth), self.columns_text(n));
+                entries.push(Entry::item(SIZE + n - 1, glyph, &label));
+            }
+        } else if kind.sizes().len() > 1 {
             entries.push(Entry::Line);
             for (k, size) in kind.sizes().iter().enumerate() {
                 let glyph = if *size == slot.drawn_size() { '\u{E73E}' } else { '\u{E740}' };
@@ -1634,8 +1750,13 @@ impl Widgets {
         entries.push(Entry::danger(REMOVE, '\u{E74D}', tr(lang, Text::RemoveWidget)));
         match self.menu_at_cursor(entries) {
             Some(n) if (SIZE..SIZE + 3).contains(&n) => {
+                let central = self.central();
                 if let Some(sl) = self.data.layout.page_mut().slots.get_mut(i) {
-                    sl.size = kind.sizes()[n - SIZE];
+                    if central {
+                        sl.span = n - SIZE + 1;
+                    } else {
+                        sl.size = kind.sizes()[n - SIZE];
+                    }
                     self.data.layout.chosen = true;
                 }
                 self.save();
@@ -1654,6 +1775,14 @@ impl Widgets {
             }
             Some(n) => self.widget_command(kind, n),
             None => {}
+        }
+    }
+
+    /// "2 columns".
+    fn columns_text(&self, n: usize) -> String {
+        match n {
+            1 => tr(self.lang, Text::OneColumn).to_string(),
+            _ => tr(self.lang, Text::Columns).replace("{}", &n.to_string()),
         }
     }
 
@@ -1813,6 +1942,7 @@ impl Widgets {
     fn render(&mut self) {
         self.system_timer();
         self.media_timer();
+        self.minute_timer();
         if let Err(e) = self.try_render() {
             log::warn!("widgets: {e}");
         }
@@ -1861,6 +1991,9 @@ impl Widgets {
             self.texts.insert(key.clone(), (img.brush, img.width, img.height));
         }
         let (brush, w, h) = self.texts[&key].clone();
+        if self.pool.quiet {
+            return Ok((w, h));
+        }
         let sprite = self.pool.sprite(&self.comp)?;
         sprite.SetBrush(&brush)?;
         sprite.SetSize(Vector2 { x: w, y: h })?;
@@ -1881,29 +2014,33 @@ impl Widgets {
         self.slot_rects.clear();
         self.pool.begin();
 
-        let mut y = pad - self.scroll;
-        let inner = w - 2.0 * pad;
-        y += self.page_bar(pad, y, inner)? + gap;
-        if self.gallery {
-            y = self.render_gallery(pad, y, inner)?;
+        self.height = if self.central() {
+            self.render_central()?
         } else {
-            if !self.data.layout.chosen && !self.editing {
-                y += self.profile_card(pad, y, inner)? + gap;
+            let mut y = pad - self.scroll;
+            let inner = w - 2.0 * pad;
+            if self.gallery {
+                y = self.render_gallery(pad, y, inner)?;
+            } else {
+                y += self.page_bar(pad, y, inner)? + gap;
+                if !self.data.layout.chosen && !self.editing {
+                    y += self.profile_card(pad, y, inner)? + gap;
+                }
+                y = self.render_page(pad, y, inner)?;
+                if self.editing {
+                    y += self.add_card(pad, y, inner)? + gap;
+                    let style = Style(TEXT_FONT, 10.5, Weight::Regular, 140);
+                    let (_, kh) =
+                        self.text_box(tr(self.lang, Text::WidgetKeys), style, inner, Some(60.0 * s), pad, y)?;
+                    y += kh + gap;
+                }
             }
-            y = self.render_page(pad, y, inner)?;
-            if self.editing {
-                y += self.add_card(pad, y, inner)? + gap;
-                let style = Style(TEXT_FONT, 10.5, Weight::Regular, 140);
-                let (_, kh) = self.text_box(tr(self.lang, Text::WidgetKeys), style, inner, Some(60.0 * s), pad, y)?;
-                y += kh + gap;
-            }
-        }
-
-        self.height = y + self.scroll - gap + pad;
+            y + self.scroll - gap + pad
+        };
         let window_h = if self.window_h > 0.0 { self.window_h.min(self.height) } else { self.height };
         self.glass.set_bounds(0.0, 0.0, w, window_h)?;
         // Glass and window shape share the radius at this display's scale.
-        self.glass.set_corner_radius(18.0 * self.scale)?;
+        self.glass.set_corner_radius(self.radius() * self.scale)?;
         self.pool.end()
     }
 
@@ -1914,32 +2051,32 @@ impl Widgets {
         let half = (inner - gap) / 2.0;
         let slots = self.data.layout.page().slots.clone();
         // Slots drawn, by their index in the page.
-        let shown: Vec<usize> = (0..slots.len())
-            .filter(|&i| self.editing || self.media_here || slots[i].current() != WidgetKind::Media)
-            .collect();
+        let (shown, empty) = self.split_empty();
         let sizes: Vec<WidgetSize> = shown.iter().map(|&i| slots[i].drawn_size()).collect();
         for row in rows(&sizes) {
             match row {
                 Row::Pair(a, b) => {
-                    let ha = self.slot(shown[a], x, y, half)?;
+                    let ha = self.slot(shown[a], x, y, half, sizes[a])?;
                     let hb = match b {
-                        Some(b) => self.slot(shown[b], x + half + gap, y, half)?,
+                        Some(b) => self.slot(shown[b], x + half + gap, y, half, sizes[b])?,
                         None => 0.0,
                     };
                     y += ha.max(hb) + gap;
                 }
-                Row::Wide(i) => y += self.slot(shown[i], x, y, inner)? + gap,
+                Row::Wide(i) => y += self.slot(shown[i], x, y, inner, sizes[i])? + gap,
             }
+        }
+        if !empty.is_empty() {
+            y += self.empty_lines(&empty, x, y, inner)? + gap;
         }
         Ok(y)
     }
 
     /// One slot: its shown widget, the dots of a stack and, while editing,
     /// the buttons to remove and resize it. Returns its height.
-    fn slot(&mut self, i: usize, x: f32, y: f32, w: f32) -> Result<f32> {
+    fn slot(&mut self, i: usize, x: f32, y: f32, w: f32, size: WidgetSize) -> Result<f32> {
         let s = self.scale;
         let Some(slot) = self.data.layout.page().slots.get(i).cloned() else { return Ok(0.0) };
-        let size = slot.drawn_size();
         self.compact = slot.compact && compactable(slot.current());
         let drawn = self.draw_widget(slot.current(), x, y, w, size);
         self.compact = false;
@@ -1968,8 +2105,14 @@ impl Widgets {
             self.text("−", minus, d, x + 6.0 * s + (d - mw) / 2.0, y + 6.0 * s + (d - mh) / 2.0)?;
             self.hits.push((x, y, x + d + 12.0 * s, y + d + 12.0 * s, Hit::Remove(i)));
             // Size, at the top right, when the widget has more than one.
-            if slot.current().sizes().len() > 1 {
-                let label = tr(self.lang, size_text(size));
+            let central = self.central();
+            if central || slot.current().sizes().len() > 1 {
+                let label = if central {
+                    self.columns_text(slot.drawn_span(self.columns()))
+                } else {
+                    tr(self.lang, size_text(size)).to_string()
+                };
+                let label = label.as_str();
                 let style = Style(TEXT_FONT, 11.0, Weight::SemiBold, 240);
                 let (lw, lh) = self.measure(label, style, w)?;
                 let bw = lw + 16.0 * s;
@@ -1986,12 +2129,16 @@ impl Widgets {
     fn draw_widget(&mut self, kind: WidgetKind, x: f32, y: f32, w: f32, size: WidgetSize) -> Result<f32> {
         let s = self.scale;
         let small_h = TOP_H * s;
+        self.title_icon = Some(kind.glyph());
+        let roomy = w >= central::ROOMY * s;
         match kind {
+            WidgetKind::Weather if roomy => self.weather_wide(x, y, w),
             WidgetKind::Weather => {
                 self.weather_card(x, y, w, small_h)?;
-                let more = if size == WidgetSize::Small { 0.0 } else { self.hours_card(x, y + small_h + GAP * s, w)? };
-                Ok(small_h + more)
+                Ok(small_h)
             }
+            WidgetKind::Focus if roomy => self.focus_wide(x, y, w),
+            WidgetKind::Clocks if w >= 560.0 * s => self.clocks_wide(x, y, w),
             WidgetKind::Focus => {
                 self.pomodoro_card(x, y, w, small_h)?;
                 Ok(small_h)
@@ -2040,17 +2187,33 @@ impl Widgets {
             self.hits.push((bx, y, bx + h, y + h, Hit::Appearance));
         }
         // Tabs, when there is more than one page or while editing.
-        let pages: Vec<String> = self.data.layout.pages.iter().map(|p| p.name.clone()).collect();
+        let pages: Vec<(String, char)> =
+            self.data.layout.pages.iter().map(|p| (p.title(lang).to_string(), p.glyph())).collect();
         if pages.len() < 2 && !self.editing {
             return Ok(h);
         }
         let mut tx = x;
         let room = bx - 8.0 * s;
-        for (i, name) in pages.iter().enumerate() {
+        // When the names do not fit, only the open tab keeps its own.
+        let mut total = if self.editing { h } else { 0.0 };
+        for (name, _) in &pages {
+            let bold = Style(TEXT_FONT, 12.0, Weight::SemiBold, 235);
+            total += self.measure(name, bold, 140.0 * s)?.0 + 26.0 * s;
+        }
+        let names = total <= room - x;
+        for (i, (name, glyph)) in pages.iter().enumerate() {
             let current = i == self.data.layout.current;
             let renaming = current && self.field == Field::PageName;
-            let shown = if renaming { format!("{}{CARET}", self.input) } else { name.clone() };
-            let style = Style(TEXT_FONT, 12.0, if current { Weight::SemiBold } else { Weight::Regular }, 235);
+            let shown = match (renaming, names || current) {
+                (true, _) => format!("{}{CARET}", self.input),
+                (_, true) => name.clone(),
+                _ => glyph.to_string(),
+            };
+            let style = match (current, names) {
+                (true, _) => Style(TEXT_FONT, 12.0, Weight::SemiBold, 235),
+                (_, true) => Style(TEXT_FONT, 12.0, Weight::Regular, 235),
+                _ => Style(ICON_FONT, 13.0, Weight::Regular, 215),
+            };
             let (tw, th) = self.measure(&shown, style, 140.0 * s)?;
             let pw = tw + 20.0 * s;
             if tx + pw > room {
@@ -2115,66 +2278,37 @@ impl Widgets {
         Ok(h)
     }
 
-    /// The gallery: every widget not on the page, drawn as it would look,
-    /// with a button to add it. Returns the y below it.
-    fn render_gallery(&mut self, x: f32, mut y: f32, inner: f32) -> Result<f32> {
-        let s = self.scale;
-        let gap = GAP * s;
-        let lang = self.lang;
-        let (_, hh) =
-            self.text(tr(lang, Text::AddWidget), Style(TEXT_FONT, 15.0, Weight::SemiBold, 240), inner, x, y)?;
-        let back = tr(lang, Text::Back);
-        let style = Style(TEXT_FONT, 12.0, Weight::SemiBold, 220);
-        let (bw, bh) = self.measure(back, style, inner)?;
-        self.text(back, style, inner, x + inner - bw, y + 2.0 * s)?;
-        self.hits.push((x + inner - bw - 8.0 * s, y - 4.0 * s, x + inner, y + bh + 6.0 * s, Hit::CloseGallery));
-        y += hh.max(bh) + gap;
-        let page = self.data.layout.page().clone();
-        let kinds: Vec<WidgetKind> = WidgetKind::ALL.into_iter().filter(|k| !page.contains(*k)).collect();
-        if kinds.is_empty() {
-            let style = Style(TEXT_FONT, 12.0, Weight::Regular, 170);
-            let (_, th) = self.text(tr(lang, Text::AllWidgetsAdded), style, inner, x, y)?;
-            return Ok(y + th + gap);
-        }
-        let half = (inner - gap) / 2.0;
-        let sizes: Vec<WidgetSize> = kinds.iter().map(|k| k.default_size()).collect();
-        for row in rows(&sizes) {
-            let cells: Vec<(usize, f32, f32)> = match row {
-                Row::Pair(a, b) => {
-                    let mut v = vec![(a, x, half)];
-                    if let Some(b) = b {
-                        v.push((b, x + half + gap, half));
-                    }
-                    v
-                }
-                Row::Wide(i) => vec![(i, x, inner)],
-            };
-            let mut row_h: f32 = 0.0;
-            for (k, cx, cw) in cells {
-                let kind = kinds[k];
-                let h = self.draw_widget(kind, cx, y, cw, sizes[k])?;
-                // The whole preview adds it; its own buttons do nothing here.
-                self.rect(cx, y, cw, h, 14.0 * s, crate::theme::ink(14))?;
-                let d = 26.0 * s;
-                self.rect(cx + cw - d - 8.0 * s, y + 8.0 * s, d, d, d / 2.0, crate::theme::active(235))?;
-                let _on = crate::theme::over_accent(true);
-                let plus = Style(TEXT_FONT, 15.0, Weight::SemiBold, 255);
-                let (pw, ph) = self.measure("+", plus, d)?;
-                self.text("+", plus, d, cx + cw - d - 8.0 * s + (d - pw) / 2.0, y + 8.0 * s + (d - ph) / 2.0)?;
-                self.hits.push((cx, y, cx + cw, y + h, Hit::Pick(kind)));
-                row_h = row_h.max(h);
-            }
-            y += row_h + gap;
-        }
-        Ok(y)
-    }
-
     fn header(&mut self, label: &str, x: f32, y: f32, max: f32) -> Result<f32> {
         if self.compact {
             return Ok(0.0);
         }
-        let (_, h) = self.text(label, Style(TEXT_FONT, 13.0, Weight::SemiBold, 235), max, x, y)?;
+        let s = self.scale;
+        let icon = if self.title_icon.is_some() { 22.0 * s } else { 0.0 };
+        // While editing, the button that removes the widget takes its place.
+        if let Some(glyph) = self.title_icon.filter(|_| !self.editing) {
+            self.text(&glyph.to_string(), Style(ICON_FONT, 13.0, Weight::Regular, 215), icon, x, y + 3.0 * s)?;
+        }
+        let style = Style(TEXT_FONT, 13.0, Weight::SemiBold, 235);
+        let (_, h) = self.text(label, style, (max - icon).max(1.0), x + icon, y)?;
         Ok(h)
+    }
+
+    /// A short detail in a card's title line, ending at `right`; returns its
+    /// width.
+    fn hint(&mut self, text: &str, right: f32, y: f32, max: f32) -> Result<f32> {
+        // While editing, the button that sizes the widget sits here.
+        if text.is_empty() || self.compact || self.editing {
+            return Ok(0.0);
+        }
+        let style = Style(TEXT_FONT, 11.0, Weight::Regular, 165);
+        let (w, _) = self.measure(text, style, max)?;
+        self.text(text, style, max, right - w, y + 1.5 * self.scale)?;
+        Ok(w)
+    }
+
+    /// A card's height: its own, or that of its row when taller.
+    fn tall(&self, own: f32) -> f32 {
+        own.max(self.min_h)
     }
 
     /// Space for a card's title: `full` logical pixels, or none when compact.
@@ -2217,7 +2351,7 @@ impl Widgets {
         let max = w - 2.0 * p;
         let lang = self.lang;
         if self.field == Field::City {
-            self.header(tr(lang, Text::Weather), x + p, y + p, max)?;
+            self.header(WidgetKind::Weather.name(lang), x + p, y + p, max)?;
             let placeholder = tr(lang, Text::TypeCity);
             self.field(Field::City, placeholder, x + p - 4.0 * s, y + p + 26.0 * s, max + 8.0 * s, Hit::City)?;
             if let Some(err) = self.weather_error {
@@ -2232,73 +2366,34 @@ impl Widgets {
             return Ok(());
         }
         self.hits.push((x, y, x + w, y + h, Hit::City));
+        self.header(WidgetKind::Weather.name(lang), x + p, y + p, max)?;
+        let top = y + p + 24.0 * s;
         let Some(place) = self.data.place.clone() else {
-            self.text("🌤️", Style(EMOJI_FONT, 26.0, Weight::Regular, 255), max, x + p, y + p)?;
-            let style = Style(TEXT_FONT, 12.0, Weight::Regular, 200);
-            self.text_box(tr(lang, Text::ChooseCity), style, max, Some(60.0 * s), x + p, y + p + 46.0 * s)?;
+            let style = Style(TEXT_FONT, 12.0, Weight::Regular, 180);
+            self.text_box(tr(lang, Text::ChooseCity), style, max, Some(60.0 * s), x + p, top)?;
             return Ok(());
         };
         match self.weather.clone() {
             Some(wx) => {
                 let (emoji, desc) = describe(wx.code, wx.is_day, lang);
-                let (ew, eh) = self.text(emoji, Style(EMOJI_FONT, 24.0, Weight::Regular, 255), max, x + p, y + p)?;
+                let (ew, _) =
+                    self.text(emoji, Style(EMOJI_FONT, 20.0, Weight::Regular, 255), max, x + p, top + 3.0 * s)?;
+                let big = Style(TEXT_FONT, 25.0, Weight::SemiBold, 245);
                 let temp = format!("{:.0}°", wx.temperature);
-                let (_, th) = self.text(
-                    &temp,
-                    Style(TEXT_FONT, 28.0, Weight::SemiBold, 245),
-                    max - ew,
-                    x + p + ew + 8.0 * s,
-                    y + p - 4.0 * s,
-                )?;
-                let mut ty = y + p + eh.max(th) + 2.0 * s;
+                let (_, th) = self.text(&temp, big, max - ew, x + p + ew + 8.0 * s, top - 3.0 * s)?;
+                let ty = top + th - 2.0 * s;
                 let (_, dh) = self.text(desc, Style(TEXT_FONT, 12.0, Weight::Regular, 215), max, x + p, ty)?;
-                ty += dh + 1.0 * s;
                 let range = format!("↑{:.0}°  ↓{:.0}°", wx.high, wx.low);
-                self.text(&range, Style(TEXT_FONT, 11.5, Weight::Regular, 175), max, x + p, ty)?;
+                self.text(&range, Style(TEXT_FONT, 11.0, Weight::Regular, 175), max, x + p, ty + dh)?;
             }
             None => {
-                let msg = match self.weather_error {
-                    Some(e) => tr(lang, e).to_string(),
-                    None => "…".to_string(),
-                };
-                self.text("🌡️", Style(EMOJI_FONT, 24.0, Weight::Regular, 255), max, x + p, y + p)?;
-                self.text(&msg, Style(TEXT_FONT, 12.0, Weight::Regular, 190), max, x + p, y + p + 40.0 * s)?;
+                let msg = self.weather_error.map_or("…", |e| tr(lang, e));
+                self.text(msg, Style(TEXT_FONT, 12.0, Weight::Regular, 190), max, x + p, top)?;
             }
         }
         let city = place.name.split(',').next().unwrap_or(&place.name).trim().to_string();
-        self.text(&city, Style(TEXT_FONT, 11.0, Weight::Regular, 150), max, x + p, y + h - p - 15.0 * s)?;
+        self.text(&city, Style(TEXT_FONT, 11.0, Weight::Regular, 150), max, x + p, y + h - p - 13.0 * s)?;
         Ok(())
-    }
-
-    /// The next hours of the forecast in one row; returns the height used
-    /// with the gap below, or 0 when there is no forecast.
-    fn hours_card(&mut self, x: f32, y: f32, w: f32) -> Result<f32> {
-        let hours = match (&self.weather, self.field) {
-            (Some(wx), f) if f != Field::City && !wx.hours.is_empty() => wx.hours.clone(),
-            _ => return Ok(0.0),
-        };
-        let s = self.scale;
-        let p = CARD_PAD * s;
-        let h = 74.0 * s;
-        self.rect(x, y, w, h, 14.0 * s, card_color())?;
-        let col = (w - 2.0 * p) / hours.len() as f32;
-        for (i, hour) in hours.iter().enumerate() {
-            let cx = x + p + col * (i as f32 + 0.5);
-            let label = format!("{}h", hour.hour);
-            let small = Style(TEXT_FONT, 11.0, Weight::Regular, 170);
-            let (lw, _) = self.measure(&label, small, col)?;
-            self.text(&label, small, col, cx - lw / 2.0, y + 8.0 * s)?;
-            let (emoji, _) = describe(hour.code, hour.is_day, self.lang);
-            let icon = Style(EMOJI_FONT, 16.0, Weight::Regular, 255);
-            let (ew, _) = self.measure(emoji, icon, col)?;
-            self.text(emoji, icon, col, cx - ew / 2.0, y + 25.0 * s)?;
-            let temp = format!("{:.0}°", hour.temperature);
-            let bold = Style(TEXT_FONT, 12.5, Weight::SemiBold, 235);
-            let (tw, _) = self.measure(&temp, bold, col)?;
-            self.text(&temp, bold, col, cx - tw / 2.0, y + 50.0 * s)?;
-        }
-        self.hits.push((x, y, x + w, y + h, Hit::City));
-        Ok(h + GAP * s)
     }
 
     /// This month (or the one picked with the arrows) with today marked;
@@ -2310,16 +2405,22 @@ impl Widgets {
         let index = ty as i32 * 12 + (tm as i32 - 1) + self.month_offset;
         let (year, month) = (index.div_euclid(12), index.rem_euclid(12) as u32 + 1);
         let weeks = month_grid(year, month);
-        let row = 22.0 * s;
         let head = 26.0 * s;
-        let h = p + head + row * (weeks.len() as f32 + 1.0) + p - 4.0 * s;
+        let lines = weeks.len() as f32 + 1.0;
+        let fixed = p + head + p - 4.0 * s;
+        // On a taller card the weeks spread out.
+        let row = ((self.min_h - fixed) / lines).clamp(22.0 * s, 40.0 * s);
+        let h = self.tall(fixed + row * lines);
         self.rect(x, y, w, h, 14.0 * s, card_color())?;
         let (name, initials) = calendar_names(month, self.lang);
-        let title = format!("{name} {year}");
-        self.header(&title, x + p, y + p, w / 2.0)?;
+        let mut letters = name.chars();
+        let first: String = letters.next().into_iter().flat_map(char::to_uppercase).collect();
+        let title = format!("{first}{} {year}", letters.as_str());
+        self.header(&title, x + p, y + p, w - 2.0 * p - 52.0 * s)?;
         // Arrows to change month.
         let d = 22.0 * s;
-        for (k, (glyph, step)) in [('\u{E76B}', -1), ('\u{E76C}', 1)].into_iter().enumerate() {
+        let arrows = if self.editing { &[][..] } else { &[('\u{E76B}', -1), ('\u{E76C}', 1)] };
+        for (k, &(glyph, step)) in arrows.iter().enumerate() {
             let bx = x + w - p - d * (2 - k) as f32 - 4.0 * s * (1 - k) as f32;
             self.rect(bx, y + p - 2.0 * s, d, d, d / 2.0, crate::theme::ink(22))?;
             let style = Style(ICON_FONT, 9.5, Weight::Regular, 215);
@@ -2370,11 +2471,11 @@ impl Widgets {
         let error = if typing && self.clock_error.is_some() { 16.0 * s } else { 0.0 };
         let extra = if typing { FIELD_H * s + 8.0 * s + error } else { 0.0 };
         let rows = clocks.len().max(usize::from(!typing)) as f32;
-        let h = p + self.head(22.0) + rows * row + extra + p - 4.0 * s;
+        let h = self.tall(p + self.head(22.0) + rows * row + extra + p - 4.0 * s);
         self.rect(x, y, w, h, 14.0 * s, card_color())?;
         let max = w - 2.0 * p;
-        self.header(tr(lang, Text::WorldClocks), x + p, y + p, max - 30.0 * s)?;
-        if clocks.len() < MAX_CLOCKS {
+        self.header(WidgetKind::Clocks.name(self.lang), x + p, y + p, max - 30.0 * s)?;
+        if clocks.len() < MAX_CLOCKS && !self.editing {
             let d = 22.0 * s;
             let bx = x + w - p - d;
             self.rect(bx, y + p - 2.0 * s, d, d, d / 2.0, crate::theme::ink(22))?;
@@ -2428,10 +2529,10 @@ impl Widgets {
         let devices = self.devices.clone();
         let row = 24.0 * s;
         let rows = devices.len().max(1) as f32;
-        let h = p + self.head(22.0) + rows * row + p - 4.0 * s;
+        let h = self.tall(p + self.head(22.0) + rows * row + p - 4.0 * s);
         self.rect(x, y, w, h, 14.0 * s, card_color())?;
         let max = w - 2.0 * p;
-        self.header(tr(self.lang, Text::Devices), x + p, y + p, max)?;
+        self.header(WidgetKind::Devices.name(self.lang), x + p, y + p, max)?;
         let mut ty = y + p + self.head(26.0);
         if devices.is_empty() {
             let style = Style(TEXT_FONT, 12.0, Weight::Regular, 170);
@@ -2485,35 +2586,45 @@ impl Widgets {
         let s = self.scale;
         let p = CARD_PAD * s;
         let lang = self.lang;
-        self.hits.push((x, y, x + w, y + 0.0, Hit::Photo));
-        if self.data.photo_folder.is_empty() || self.photo.is_none() {
-            let h = 64.0 * s;
+        let head = self.head(26.0);
+        let Some((_, brush, iw, ih)) = self.photo.clone().filter(|_| !self.data.photo_folder.is_empty()) else {
+            let h = self.tall(p + head + 18.0 * s + p);
             self.rect(x, y, w, h, 14.0 * s, card_color())?;
-            self.header(tr(lang, Text::Photos), x + p, y + p - 2.0 * s, w - 2.0 * p)?;
+            self.header(WidgetKind::Photos.name(lang), x + p, y + p, w - 2.0 * p)?;
             let msg = if self.data.photo_folder.is_empty() { Text::ChoosePhotoFolder } else { Text::NoPhotos };
             let style = Style(TEXT_FONT, 12.0, Weight::Regular, 170);
-            self.text(tr(lang, msg), style, w - 2.0 * p, x + p, y + p + 20.0 * s)?;
-            self.hits.pop();
+            self.text(tr(lang, msg), style, w - 2.0 * p, x + p, y + p + head)?;
             self.hits.push((x, y, x + w, y + h, Hit::Photo));
             return Ok(h);
-        }
-        let (_, brush, iw, ih) = self.photo.clone().expect("checked above");
-        // Small is square; otherwise the picture's shape, up to 3:4 tall
-        // (medium) or as tall as wide (large).
-        let h = match size {
-            WidgetSize::Small => w.min(TOP_H * s),
-            WidgetSize::Medium => (w * ih / iw.max(1.0)).clamp(120.0 * s, w * 0.75),
-            WidgetSize::Large => (w * ih / iw.max(1.0)).clamp(180.0 * s, w),
         };
+        // Small is about square; otherwise the picture's shape, up to 3:4
+        // tall (medium) or as tall as wide (large).
+        let max = w - 2.0 * p;
+        let shape = max * ih / iw.max(1.0);
+        let picture = match size {
+            WidgetSize::Small => TOP_H * s - 2.0 * p - head,
+            WidgetSize::Medium => shape.clamp(120.0 * s, max * 0.75),
+            WidgetSize::Large => shape.clamp(160.0 * s, max),
+        };
+        // The wide panel should not need to scroll for a picture.
+        let picture = if self.central() { picture.min(300.0 * s) } else { picture };
+        let h = self.tall(p + head + picture + p);
         self.rect(x, y, w, h, 14.0 * s, card_color())?;
-        let inset = 4.0 * s;
+        let roomy = w >= central::ROOMY * s;
+        self.header(WidgetKind::Photos.name(lang), x + p, y + p, if roomy { max / 2.0 } else { max })?;
+        if roomy {
+            let every = tr(lang, Text::EveryMinutes).replace("{}", &self.cfg.photo_minutes.to_string());
+            self.hint(&every, x + w - p, y + p, max / 2.0)?;
+        }
+        self.hits.push((x, y, x + w, y + h, Hit::Photo));
+        if self.pool.quiet {
+            return Ok(h);
+        }
         let sprite = self.pool.sprite(&self.comp)?;
         brush.SetStretch(windows::UI::Composition::CompositionStretch::UniformToFill)?;
         sprite.SetBrush(&brush)?;
-        sprite.SetSize(Vector2 { x: w - 2.0 * inset, y: h - 2.0 * inset })?;
-        sprite.SetOffset(Vector3 { x: (x + inset).round(), y: (y + inset).round(), z: 0.0 })?;
-        self.hits.pop();
-        self.hits.push((x, y, x + w, y + h, Hit::Photo));
+        sprite.SetSize(Vector2 { x: max, y: h - 2.0 * p - head })?;
+        sprite.SetOffset(Vector3 { x: (x + p).round(), y: (y + p + head).round(), z: 0.0 })?;
         Ok(h)
     }
 
@@ -2549,7 +2660,7 @@ impl Widgets {
         if self.photo.as_ref().is_some_and(|(p, ..)| *p == path) {
             return;
         }
-        let px = (WIDTH * self.scale).round() as i32;
+        let px = (if self.central() { 620.0 } else { WIDTH } * self.scale).round() as i32;
         let loaded = shell_win::icons::thumbnail(&path, px).and_then(|img| {
             self.comp
                 .graphics
@@ -2610,7 +2721,7 @@ impl Widgets {
         self.rect(x, y, w, h, 14.0 * s, tint)?;
         let max = w - 2.0 * p;
         let phase = phase_text(self.pomodoro.phase);
-        self.text(tr(lang, phase), Style(TEXT_FONT, 12.0, Weight::SemiBold, 200), max, x + p, y + p)?;
+        self.header(tr(lang, phase), x + p, y + p, max * 0.7)?;
         let count = format!("{} {}", self.data.pomodoros_on(&sysinfo::today()), tr(lang, Text::Today));
         let style = Style(TEXT_FONT, 11.0, Weight::Regular, 180);
         let (cw, _) = self.measure(&count, style, max)?;
@@ -2691,17 +2802,25 @@ impl Widgets {
         };
         let rows = self.data.tasks.len().min(limit);
         let more = self.data.tasks.len().saturating_sub(limit);
-        let h = p + self.head(28.0) + FIELD_H * s + rows as f32 * ROW_H * s + if more > 0 { 20.0 * s } else { 0.0 } + p;
+        let own =
+            p + self.head(28.0) + FIELD_H * s + rows as f32 * ROW_H * s + if more > 0 { 20.0 * s } else { 0.0 } + p;
+        let h = self.tall(own);
         self.rect(x, y, w, h, 14.0 * s, card_color())?;
         let max = w - 2.0 * p;
-        self.header(tr(lang, Text::Tasks), x + p, y + p, max / 2.0)?;
-        if self.data.tasks.iter().any(|t| t.done) && !self.compact {
+        self.header(WidgetKind::Tasks.name(self.lang), x + p, y + p, max / 2.0)?;
+        if self.data.tasks.iter().any(|t| t.done) && !self.compact && !self.editing {
             let style = Style(TEXT_FONT, 11.0, Weight::Regular, 160);
             let label = tr(lang, Text::ClearDone);
             let (lw, lh) = self.measure(label, style, max / 2.0)?;
             let lx = x + w - p - lw;
             self.text(label, style, max / 2.0, lx, y + p + 2.0 * s)?;
             self.hits.push((lx - 4.0 * s, y + p, lx + lw + 4.0 * s, y + p + lh + 4.0 * s, Hit::ClearDone));
+        } else if !self.data.tasks.is_empty() {
+            let label = match self.data.tasks.len() {
+                1 => tr(lang, Text::OneOpen).to_string(),
+                n => tr(lang, Text::ManyOpen).replace("{}", &n.to_string()),
+            };
+            self.hint(&label, x + w - p, y + p, max / 2.0)?;
         }
         let mut ry = y + p + self.head(28.0);
         ry += self.field(Field::Task, tr(lang, Text::AddTask), x + p - 4.0 * s, ry, max + 8.0 * s, Hit::TaskField)?;
@@ -2784,18 +2903,18 @@ impl Widgets {
         // Measure first (off-screen) to size the card.
         let (_, bh) = self.text_box(&text, style, max, Some(body_max), -10_000.0, -10_000.0)?;
         let body_h = bh.max(body_min);
-        let h = p + self.head(28.0) + body_h + p;
+        let h = self.tall(p + self.head(28.0) + body_h + p);
         let color = if focused { crate::theme::ink(26) } else { card_color() };
         self.rect(x, y, w, h, 14.0 * s, color)?;
         if focused {
             self.rect(x + p, y + h - 3.0 * s, w - 2.0 * p, 2.0 * s, 1.0 * s, accent())?;
         }
-        self.header(tr(lang, Text::Note), x + p, y + p, max)?;
+        self.header(WidgetKind::Note.name(self.lang), x + p, y + p, max)?;
         let by = y + p + self.head(28.0);
         self.text_box(&text, style, max, Some(body_max), x + p, by)?;
         self.hits.push((x, y, x + w, y + h, Hit::Note));
         // At the top right: "‹ 2/3 ›" between notes, and "+" for a new one.
-        let count = if self.compact { 0 } else { self.data.notes.len().max(1) };
+        let count = if self.compact || self.editing { 0 } else { self.data.notes.len().max(1) };
         let gs = Style(ICON_FONT, 10.0, Weight::Regular, 200);
         let bw = 22.0 * s;
         let mut bx = x + w - p - bw;
@@ -2831,9 +2950,9 @@ impl Widgets {
         let rows = Column::ALL.iter().map(|c| self.data.cards_in(*c).count().min(MAX_CARDS)).max().unwrap_or(0);
         let overflow = Column::ALL.iter().any(|c| self.data.cards_in(*c).count() > MAX_CARDS);
         let cols_h = 20.0 * s + rows as f32 * (card_h + 4.0 * s) + if overflow { 18.0 * s } else { 0.0 };
-        let h = p + self.head(28.0) + FIELD_H * s + 10.0 * s + cols_h + 18.0 * s + p;
+        let h = self.tall(p + self.head(28.0) + FIELD_H * s + 10.0 * s + cols_h + 18.0 * s + p);
         self.rect(x, y, w, h, 14.0 * s, card_color())?;
-        self.header(tr(lang, Text::Board), x + p, y + p, max)?;
+        self.header(WidgetKind::Board.name(self.lang), x + p, y + p, max)?;
         let mut cy = y + p + self.head(28.0);
         cy += self.field(Field::Card, tr(lang, Text::AddCard), x + p - 4.0 * s, cy, max + 8.0 * s, Hit::CardField)?;
         cy += 10.0 * s;
@@ -2944,9 +3063,10 @@ impl Widgets {
         ];
         let spark_h = if medium { 40.0 * s + 8.0 * s } else { 0.0 };
         let net_h = if medium { 20.0 * s } else { 0.0 };
-        let h = (p + self.head(26.0) + rows.len() as f32 * row + spark_h + net_h + p - 4.0 * s).max(TOP_H * s);
+        let h =
+            self.tall((p + self.head(26.0) + rows.len() as f32 * row + spark_h + net_h + p - 4.0 * s).max(TOP_H * s));
         self.rect(x, y, w, h, 14.0 * s, card_color())?;
-        self.header(tr(lang, Text::SystemWidget), x + p, y + p, max)?;
+        self.header(WidgetKind::System.name(self.lang), x + p, y + p, max)?;
         let mut ry = y + p + self.head(26.0);
         let label_w = if w < 260.0 * s { 38.0 * s } else { 52.0 * s };
         let label = Style(TEXT_FONT, 11.5, Weight::Regular, 190);
@@ -3022,9 +3142,10 @@ impl Widgets {
         let empty_h = if targets.is_empty() { 20.0 * s } else { 0.0 };
         let typing = self.field == Field::Site;
         let site_h = if typing { FIELD_H * s + 8.0 * s } else { 0.0 };
-        let h = (p + self.head(26.0) + site_h + empty_h + lines as f32 * cell_h + p - 6.0 * s).max(TOP_H * s);
+        let h =
+            self.tall((p + self.head(26.0) + site_h + empty_h + lines as f32 * cell_h + p - 6.0 * s).max(TOP_H * s));
         self.rect(x, y, w, h, 14.0 * s, card_color())?;
-        self.header(tr(lang, Text::ShortcutsWidget), x + p, y + p, max)?;
+        self.header(WidgetKind::Shortcuts.name(self.lang), x + p, y + p, max)?;
         let mut top = y + p + self.head(26.0);
         if typing {
             let placeholder = tr(lang, Text::SitePlaceholder);
@@ -3097,9 +3218,10 @@ impl Widgets {
         let hint = self.reminder_hint && self.field == Field::Reminder;
         let row = ROW_H * s;
         let body = if list.is_empty() { 22.0 * s } else { list.len() as f32 * row };
-        let h = p + self.head(28.0) + FIELD_H * s + if hint { 20.0 * s } else { 0.0 } + 6.0 * s + body + p - 4.0 * s;
+        let own = p + self.head(28.0) + FIELD_H * s + if hint { 20.0 * s } else { 0.0 } + 6.0 * s + body + p - 4.0 * s;
+        let h = self.tall(own);
         self.rect(x, y, w, h, 14.0 * s, card_color())?;
-        self.header(tr(lang, Text::RemindersWidget), x + p, y + p, max)?;
+        self.header(WidgetKind::Reminders.name(self.lang), x + p, y + p, max)?;
         let mut ry = y + p + self.head(28.0);
         let placeholder = tr(lang, Text::ReminderPlaceholder);
         ry += self.field(Field::Reminder, placeholder, x + p - 4.0 * s, ry, max + 8.0 * s, Hit::ReminderField)?;
@@ -3145,35 +3267,45 @@ impl Widgets {
         let p = CARD_PAD * s;
         let lang = self.lang;
         let max = w - 2.0 * p;
+        // Very wide cards show two columns.
+        let cols = if w >= 560.0 * s { 2 } else { 1 };
         let limit = if size == WidgetSize::Small { 3 } else { 6 };
         let clips: Vec<String> = self.clips.iter().take(limit).cloned().collect();
         let row = 26.0 * s;
-        let body = if clips.is_empty() { 22.0 * s } else { clips.len() as f32 * row };
-        let h = (p + self.head(26.0) + body + p - 4.0 * s).max(TOP_H * s);
+        let body = if clips.is_empty() { 22.0 * s } else { clips.len().div_ceil(cols) as f32 * row };
+        let own = p + self.head(26.0) + body + p - 4.0 * s;
+        let h = self.tall(if cols == 1 { own.max(TOP_H * s) } else { own });
         self.rect(x, y, w, h, 14.0 * s, card_color())?;
-        self.header(tr(lang, Text::ClipboardWidget), x + p, y + p, max)?;
-        let mut ry = y + p + self.head(26.0);
+        let title = if w >= central::ROOMY * s { max * 0.6 } else { max };
+        self.header(WidgetKind::Clipboard.name(lang), x + p, y + p, title)?;
+        let ry = y + p + self.head(26.0);
         if clips.is_empty() {
             let style = Style(TEXT_FONT, 12.0, Weight::Regular, 150);
             self.text(tr(lang, Text::NoClips), style, max, x + p, ry)?;
             return Ok(h);
         }
+        if title < max {
+            self.hint(tr(lang, Text::ClickToCopy), x + w - p, y + p, max * 0.4)?;
+        }
+        let gap = 16.0 * s;
+        let col_w = (max - gap * (cols - 1) as f32) / cols as f32;
         for (i, clip) in clips.iter().enumerate() {
+            let (cx, cy) = (x + p + (col_w + gap) * (i % cols) as f32, ry + row * (i / cols) as f32);
             let line: String =
                 clip.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").chars().take(120).collect();
-            self.rect(x + p - 4.0 * s, ry + 1.0 * s, max + 8.0 * s, row - 4.0 * s, 6.0 * s, crate::theme::ink(14))?;
-            let mut text_max = max - 8.0 * s;
+            self.rect(cx - 4.0 * s, cy + 1.0 * s, col_w + 8.0 * s, row - 4.0 * s, 6.0 * s, crate::theme::ink(14))?;
+            let mut text_max = col_w - 8.0 * s;
             if self.clip_copied == Some(i) {
                 let cs = Style(TEXT_FONT, 10.5, Weight::SemiBold, 220);
                 let label = tr(lang, Text::Copied);
-                let (cw, _) = self.measure(label, cs, max / 2.0)?;
-                self.text(label, cs, max / 2.0, x + w - p - cw, ry + (row - 18.0 * s) / 2.0 + 1.0 * s)?;
+                let (cw, _) = self.measure(label, cs, col_w / 2.0)?;
+                let at = cx + col_w - cw;
+                self.text(label, cs, col_w / 2.0, at, cy + (row - 18.0 * s) / 2.0 + 1.0 * s)?;
                 text_max -= cw + 8.0 * s;
             }
             let ts = Style(TEXT_FONT, 12.0, Weight::Regular, 225);
-            self.text(&line, ts, text_max, x + p + 2.0 * s, ry + (row - 18.0 * s) / 2.0)?;
-            self.hits.push((x, ry, x + w, ry + row, Hit::Clip(i)));
-            ry += row;
+            self.text(&line, ts, text_max, cx + 2.0 * s, cy + (row - 18.0 * s) / 2.0)?;
+            self.hits.push((cx - 4.0 * s, cy, cx + col_w + 4.0 * s, cy + row, Hit::Clip(i)));
         }
         Ok(h)
     }
@@ -3283,29 +3415,30 @@ impl Widgets {
         let lang = self.lang;
         let max = w - 2.0 * p;
         let wide = size == WidgetSize::Medium;
-        let h = if wide { 132.0 * s } else { TOP_H * s };
+        let head = self.head(26.0);
+        let h = self.tall(head + if wide { 132.0 * s } else { TOP_H * s });
         self.rect(x, y, w, h, 14.0 * s, card_color())?;
+        self.header(WidgetKind::Media.name(lang), x + p, y + p, max)?;
         let Some(media) = self.media.clone() else {
-            self.header(tr(lang, Text::MediaWidget), x + p, y + p, max)?;
-            let top = y + p + self.head(26.0);
+            let top = y + p + head;
             self.text(tr(lang, Text::NothingPlaying), Style(TEXT_FONT, 12.5, Weight::SemiBold, 200), max, x + p, top)?;
             let hint = Style(TEXT_FONT, 11.0, Weight::Regular, 150);
             self.text_box(tr(lang, Text::NothingPlayingHint), hint, max, Some(40.0 * s), x + p, top + 20.0 * s)?;
             return Ok(h);
         };
         // Artwork, square, cropped from wide video thumbnails.
-        let art = if wide { h - 2.0 * p } else { 52.0 * s };
+        let art = if wide { (h - 2.0 * p - head).min(180.0 * s) } else { 52.0 * s };
         let key = media.artwork.as_ref().map_or(0, |a| a.key);
         if self.media_art.as_ref().is_none_or(|(k, _)| *k != key) {
             self.media_art = media.artwork.as_ref().and_then(|a| {
-                let out_h = (96.0 * s) as u32;
+                let out_h = (180.0 * s) as u32;
                 let out_w = out_h * a.size / a.height.max(1);
                 let brush = self.comp.graphics.image_brush_sized(a.size, a.height, &a.bgra, out_w, out_h).ok()?;
                 let _ = brush.SetStretch(windows::UI::Composition::CompositionStretch::UniformToFill);
                 Some((key, brush))
             });
         }
-        let (ax, ay) = (x + p, y + p);
+        let (ax, ay) = (x + p, y + p + head);
         self.rect(ax, ay, art, art, 10.0 * s, crate::theme::ink(30))?;
         match self.media_art.clone() {
             Some((_, brush)) => {
@@ -3451,9 +3584,9 @@ impl Widgets {
             let hint = Style(TEXT_FONT, 10.5, Weight::Regular, 170);
             let (_, hh) = self.text_box(tr(lang, Text::AgendaHint), hint, max, Some(80.0 * s), -10_000.0, -10_000.0)?;
             let err_h = if self.agenda_error.is_some() { 18.0 * s } else { 0.0 };
-            let h = p + self.head(26.0) + FIELD_H * s + 8.0 * s + hh + err_h + p;
+            let h = self.tall(p + self.head(26.0) + FIELD_H * s + 8.0 * s + hh + err_h + p);
             self.rect(x, y, w, h, 14.0 * s, card_color())?;
-            self.header(tr(lang, Text::AgendaWidget), x + p, y + p, max)?;
+            self.header(WidgetKind::Agenda.name(self.lang), x + p, y + p, max)?;
             let mut ty = y + p + self.head(26.0);
             let placeholder = tr(lang, Text::AgendaPlaceholder);
             ty += self.field(Field::CalendarUrl, placeholder, x + p - 4.0 * s, ty, max + 8.0 * s, Hit::AgendaField)?;
@@ -3471,9 +3604,9 @@ impl Widgets {
         let row = ROW_H * s;
         let body = if events.is_empty() { 22.0 * s } else { events.len() as f32 * row };
         let err_h = if self.agenda_error.is_some() { 18.0 * s } else { 0.0 };
-        let h = (p + self.head(26.0) + err_h + body + p - 4.0 * s).max(TOP_H * s);
+        let h = self.tall((p + self.head(26.0) + err_h + body + p - 4.0 * s).max(TOP_H * s));
         self.rect(x, y, w, h, 14.0 * s, card_color())?;
-        self.header(tr(lang, Text::AgendaWidget), x + p, y + p, max)?;
+        self.header(WidgetKind::Agenda.name(self.lang), x + p, y + p, max)?;
         let mut ry = y + p + self.head(26.0);
         if let Some(err) = self.agenda_error {
             let style = Style(TEXT_FONT, 11.0, Weight::Regular, 190);
@@ -3718,7 +3851,7 @@ impl Widgets {
 
 /// Before pages existed, switches in the settings chose the widgets: the
 /// first layout keeps the same ones, in the same order.
-fn layout_from(cfg: &WidgetsConfig, lang: Lang) -> Layout {
+fn layout_from(cfg: &WidgetsConfig) -> Layout {
     use lunar_core::widget_layout::{Page, Slot};
     let mut slots = vec![Slot::new(WidgetKind::Weather), Slot::new(WidgetKind::Focus)];
     let mut add = |on: bool, kind: WidgetKind| {
@@ -3733,7 +3866,12 @@ fn layout_from(cfg: &WidgetsConfig, lang: Lang) -> Layout {
     add(true, WidgetKind::Tasks);
     add(true, WidgetKind::Note);
     add(true, WidgetKind::Board);
-    Layout { pages: vec![Page { name: tr(lang, Text::PageToday).to_string(), slots }], current: 0, chosen: false }
+    Layout {
+        pages: vec![Page { name: String::new(), kind: Some(PageKind::Today), slots }],
+        current: 0,
+        chosen: false,
+        welcomed: false,
+    }
 }
 
 fn size_text(size: WidgetSize) -> Text {
@@ -3741,26 +3879,6 @@ fn size_text(size: WidgetSize) -> Text {
         WidgetSize::Small => Text::SizeSmall,
         WidgetSize::Medium => Text::SizeMedium,
         WidgetSize::Large => Text::SizeLarge,
-    }
-}
-
-fn kind_text(kind: WidgetKind) -> Text {
-    match kind {
-        WidgetKind::Weather => Text::Weather,
-        WidgetKind::Focus => Text::FocusWidget,
-        WidgetKind::Calendar => Text::CalendarWidget,
-        WidgetKind::Clocks => Text::WorldClocks,
-        WidgetKind::Devices => Text::Devices,
-        WidgetKind::Photos => Text::Photos,
-        WidgetKind::Tasks => Text::Tasks,
-        WidgetKind::Note => Text::Note,
-        WidgetKind::Board => Text::Board,
-        WidgetKind::System => Text::SystemWidget,
-        WidgetKind::Shortcuts => Text::ShortcutsWidget,
-        WidgetKind::Reminders => Text::RemindersWidget,
-        WidgetKind::Clipboard => Text::ClipboardWidget,
-        WidgetKind::Agenda => Text::AgendaWidget,
-        WidgetKind::Media => Text::MediaWidget,
     }
 }
 

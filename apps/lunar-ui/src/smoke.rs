@@ -37,6 +37,8 @@ pub enum Step {
     ShowControls,
     HideControls,
     ShowWidgets,
+    /// Answers the panel's first question, to see its tabs.
+    SetUpWidgets,
     HideWidgets,
     Diagnostics,
     Notify,
@@ -143,6 +145,7 @@ impl Smoke {
             9 => Step::ShowControls,
             11 => Step::HideControls,
             12 => Step::ShowWidgets,
+            13 => Step::SetUpWidgets,
             14 => Step::HideWidgets,
             15 => Step::Diagnostics,
             16 => Step::Notify,

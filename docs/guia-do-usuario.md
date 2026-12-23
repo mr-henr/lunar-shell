@@ -66,7 +66,7 @@ e uma chave no arquivo `%APPDATA%\Lunar\config.toml`, descrita em
 ## Barra superior
 
 - **Itens:** relógio, data, CPU e memória, disco, clima, agenda,
-  relógios mundiais, brilho, Wi-Fi, som, notificações, bandeja e mais.
+  relógios mundiais, Wi-Fi, som, notificações, bandeja e mais.
   Em Configurações > Barra superior, monte a barra em três
   partes (esquerda, centro e direita) e use o menu de cada item para
   mover, tirar ou **Juntar ao relógio**.
@@ -80,9 +80,11 @@ e uma chave no arquivo `%APPDATA%\Lunar\config.toml`, descrita em
   Performance, Equilibrado e Economia de energia, com uma marca no que está
   em uso. Escolher um troca o Windows na hora, e a ilha confirma. Em
   notebooks em que o Windows só tem o plano Equilibrado, os modos são as
-  posições do controle de energia do próprio Windows. O Windows guarda esse
-  controle separado para tomada e bateria, então o modo pode mudar ao ligar
-  ou tirar o carregador.
+  posições do controle de energia do próprio Windows, e Performance é um
+  plano que o Lunar cria na primeira vez que você o escolhe ("Performance
+  (Lunar)", entre o Equilibrado e o Alto desempenho). Para apagá-lo, escolha
+  outro modo e rode `powercfg /delete 4c554e41-5250-4552-8a11-9d3c5e0b7f21`. O modo escolhido
+  continua valendo ao ligar ou tirar o carregador.
 - **Bandeja:** os ícones da bandeja ficam numa gaveta que a seta abre.
   Botão direito na seta escolhe, para cada app, Barra, Gaveta ou
   Escondido.
@@ -91,8 +93,10 @@ e uma chave no arquivo `%APPDATA%\Lunar\config.toml`, descrita em
   para guardá-lo na gaveta. Lá, botão direito e **Mostrar na barra** traz
   o item de volta. **Remover da barra** tira o item de vez; para tê-lo de
   novo, adicione em Configurações > Barra e ilha.
-- **Brilho:** o item só aparece quando a tela deixa o Lunar mudar o brilho
-  (quase todo notebook e monitores com DDC/CI ligado).
+- **Brilho:** fica na central de controle. Para tê-lo também na barra,
+  adicione o item nas configurações da barra; ele só aparece quando a tela
+  deixa o Lunar mudar o brilho (quase todo notebook e monitores com DDC/CI
+  ligado).
 - **Remover com segurança:** um ícone de USB aparece enquanto há um
   pendrive ou outro dispositivo que precise disso. Clique nele, escolha o
   dispositivo e espere o aviso **Pode desconectar**. Se aparecer
@@ -170,7 +174,9 @@ O botão na direita da barra superior.
   Aparelhos antigos, que pedem um código digitado no PC, são
   emparelhados nas configurações do Windows, abertas pela mesma lista.
 - **Volume e brilho:** arraste as barras; a seta do volume escolhe a
-  saída de som e o volume de cada app.
+  saída de som e o volume de cada app. O sol ao lado do
+  brilho entra em eclipse conforme a tela escurece: inteiro em 100%, um
+  anel de luz em 0.
 - **Botões rápidos:** Hotspot, Modo avião, Não perturbe, Modo escuro,
   Manter ativo e Capturar tela. **Botão direito no painel** escolhe
   quais aparecem; sobre um botão, também move para a esquerda ou para a
@@ -178,6 +184,9 @@ O botão na direita da barra superior.
 
 ## Notificações
 
+- **Clique numa notificação** para ir ao assunto dela: a aba do navegador,
+  a conversa ou a página. Alguns apps não têm como receber o clique de
+  fora; neles, a janela vem para a frente, ou o app abre.
 - Quando o Windows percebe um dispositivo Bluetooth novo por perto, a
   notificação na ilha tem o botão **Emparelhar**. O Lunar emparelha o
   dispositivo citado nela; quando não dá para saber qual é, mostra a
@@ -190,15 +199,25 @@ O botão na direita da barra superior.
 
 ## Widgets
 
-- **Abrir:** **Win + W**, o botão de widgets na barra, ou um clique no
-  relógio.
-- **Disponíveis:** clima com previsão, calendário, agenda (calendário
-  pelo endereço iCal secreto), tarefas, nota, quadro kanban, foco
-  (Pomodoro), lembretes, relógios mundiais, sistema, atalhos, música,
-  fotos, aparelhos Bluetooth e área de transferência.
-- **Editar:** o botão de edição permite arrastar, remover, mudar o
-  tamanho (pequeno, médio, grande), empilhar e criar páginas.
-  Botão direito num widget abre as opções dele.
+- **Abrir:** um clique no relógio, **Win + W** ou o botão de widgets na
+  barra. O painel abre no meio da tela, embaixo da barra.
+- **Primeira vez:** o painel pergunta o que você quer ver. Deixe marcado o
+  que serve para você e clique em **Montar meu painel**. **Pular** mostra
+  tudo.
+- **Abas:** **Hoje** (calendário, clima, próximos compromissos, tarefas e
+  foco), **Agenda** (calendário, compromissos, lembretes e relógios
+  mundiais), **Foco** (cronômetro, tarefas, notas e quadro), **Meu PC**
+  (desempenho, bateria dos aparelhos, atalhos e área de transferência) e
+  **Mídia** (o que está tocando e fotos). **Ctrl + 1** a **5** troca de aba.
+- **Widget vazio:** ocupa uma linha, que diz para que ele serve e tem o
+  botão para começar, como **Escolher cidade** ou **Criar lembrete**.
+- **Adicionar:** o botão **Adicionar** abre a galeria, com o que cada
+  widget faz. Dá para buscar pelo que você precisa, como `bateria`.
+- **Editar:** o lápis permite arrastar, remover, mudar a largura (1 a 3
+  colunas), empilhar, renomear e criar abas. Botão direito num widget
+  abre as opções dele.
+- **Painel na lateral:** em Configurações > Widgets e conversor, desligue
+  **Painel largo com abas** para usar o painel estreito.
 - **Lembretes:** digite numa linha, como `Dentista amanhã 15h` ou
   `Viagem 20/12`.
 

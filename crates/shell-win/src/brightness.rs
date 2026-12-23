@@ -3,6 +3,8 @@
 //! slow (tens of milliseconds): use a worker thread with COM initialized.
 
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use windows::core::{w, IUnknown, Param, BSTR};
 use windows::Win32::Devices::Display::{
     DestroyPhysicalMonitors, GetMonitorBrightness, GetNumberOfPhysicalMonitorsFromHMONITOR,
@@ -32,9 +34,25 @@ pub fn get() -> Option<u32> {
 /// Sets every controllable screen to `percent`. Returns false if none.
 pub fn set(percent: u32) -> bool {
     let percent = percent.min(100);
+    // Before and after: the change is told while the call is still running.
+    note_own_change();
     let laptop = wmi_set(percent);
+    note_own_change();
     let external = ddc_set(percent);
     laptop || external
+}
+
+/// When Lunar last changed the brightness itself.
+static OWN_CHANGE: Mutex<Option<Instant>> = Mutex::new(None);
+/// How long after that a change still counts as Lunar's own.
+const OWN_CHANGE_ECHO: Duration = Duration::from_secs(1);
+
+fn note_own_change() {
+    *OWN_CHANGE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+}
+
+fn is_own_change() -> bool {
+    OWN_CHANGE.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|at| at.elapsed() < OWN_CHANGE_ECHO)
 }
 
 // ---------------------------------------------------------------- WMI
@@ -131,7 +149,7 @@ static WATCHER: AtomicIsize = AtomicIsize::new(0);
 static WATCHING: AtomicBool = AtomicBool::new(false);
 
 /// Posts `msg` to `hwnd` whenever the laptop panel's brightness changes, by
-/// its keys or by any app: `wparam` is the new level in percent. PCs without
+/// its keys or by another app: `wparam` is the new level in percent. PCs without
 /// such a panel post nothing.
 ///
 /// WMI pushes the changes to a thread that sleeps in between. It stays for
@@ -202,6 +220,10 @@ fn follow(msg: u32) -> Option<()> {
         let Some(event) = out[0].take() else { return Some(()) };
         let mut value = VARIANT::default();
         if unsafe { event.Get(w!("Brightness"), 0, &mut value, None, None) }.is_err() {
+            continue;
+        }
+        // The slider that Lunar moved already shows the level.
+        if is_own_change() {
             continue;
         }
         let hwnd = WATCHER.load(Ordering::Relaxed);

@@ -85,7 +85,15 @@ reached `config.toml` and that its effect shows (captures that differ,
 windows, the registry, the work area or the log), and puts the default back.
 A new option without a check fails the run. The table goes to the job summary
 and the captures to the artifact. Options that need hardware the runner lacks
-(a second monitor, a battery) are marked `pc`.
+(a second monitor, a battery) are marked `pc`. Started by hand, the workflow takes
+`only`, such as `widgets.`, to check just some options.
+
+**Notification clicks.** The *Notification check* workflow runs when their code
+changes. [`.github/scripts/notification_check.py`](../.github/scripts/notification_check.py)
+has pages in Chrome and Edge send notifications from a background tab, clicks
+them on the island, and checks that the page got the click, its tab came
+forward and no window was added; then it does the same with an app that has no
+callback.
 
 ## Recovering during development
 

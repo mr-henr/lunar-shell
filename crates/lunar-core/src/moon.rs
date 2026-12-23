@@ -102,6 +102,46 @@ pub fn partial(size: u32, shift: f64, light: (u8, u8, u8)) -> Vec<u8> {
     })
 }
 
+/// How far [`sun_eclipse`] reaches from its center, in hundredths of the
+/// icon's side: the moon starts outside the icon proper.
+pub const ECLIPSE_REACH: f64 = 64.0;
+
+/// The brightness icon: a sun in `ink` with the moon passing over it. At
+/// `light` 1 the sun shines whole with long rays; the moon comes in from the
+/// upper right and covers it down to a crescent, and at 0 only the ring of a
+/// total eclipse is left.
+pub fn sun_eclipse(size: u32, light: f64, ink: (u8, u8, u8)) -> Vec<u8> {
+    const SUN: f64 = 23.0;
+    const MOON: f64 = 20.5;
+    const RAY_FROM: f64 = 30.0;
+    const RAY_HALF_WIDTH: f64 = 2.0;
+    let light = light.clamp(0.0, 1.0);
+    let ink = channels(ink);
+    let mix = |a: f64, b: f64, t: f64| a + (b - a) * t;
+    let smooth = |t: f64| t * t * (3.0 - 2.0 * t);
+    // The moon's center, from the sun's.
+    let (mx, my) = (mix(0.0, 46.0, smooth(light)), mix(0.0, -16.0, light));
+    // Seen faintly over the glass, and gone when it leaves the sun alone.
+    let veil = 0.16 * smooth(((1.0 - light) / 0.15).min(1.0));
+    let (ray, ray_ink) = (mix(3.0, 12.0, light), mix(0.55, 1.0, light));
+    let pixel = 2.0 * ECLIPSE_REACH / f64::from(size);
+    // How much of a pixel lies inside an edge `d` away (negative inside).
+    let inside = |d: f64| (0.5 - d / pixel).clamp(0.0, 1.0);
+    paint(size, |x, y| {
+        let (x, y) = (x * ECLIPSE_REACH, y * ECLIPSE_REACH);
+        let sun = inside(x.hypot(y) - SUN);
+        let moon = inside((x - mx).hypot(y - my) - MOON);
+        // Folded onto one ray: they are alike, an eighth of a turn apart.
+        let step = std::f64::consts::FRAC_PI_4;
+        let turn = y.atan2(x);
+        let turn = turn - (turn / step).round() * step;
+        let (along, across) = (x.hypot(y) * turn.cos(), x.hypot(y) * turn.sin());
+        let past = along - along.clamp(RAY_FROM, RAY_FROM + ray);
+        let rays = inside(past.hypot(across) - RAY_HALF_WIDTH) * ray_ink;
+        (ink, (sun * (1.0 - moon)).max(rays).max(moon * veil))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -149,5 +189,33 @@ mod tests {
         assert!(at(&px, 64, 50, 32)[3] < 60, "right is in the shadow");
         let whole = partial(64, 2.5, (243, 221, 208));
         assert_eq!(at(&whole, 64, 50, 32)[3], 255);
+    }
+
+    #[test]
+    fn the_sun_is_eclipsed_as_the_level_falls() {
+        let side = 128;
+        // Light left inside the sun, its middle row and all of it.
+        let lit = |light: f64| {
+            let px = sun_eclipse(side, light, (255, 255, 255));
+            assert!(premultiplied(&px));
+            let inside = |x: &u32, y: &u32| (f64::from(*x) - 63.5).hypot(f64::from(*y) - 63.5) < 22.0;
+            (0..side)
+                .flat_map(|y| (0..side).map(move |x| (x, y)))
+                .filter(|(x, y)| inside(x, y) && at(&px, side, *x, *y)[3] > 128)
+                .count()
+        };
+        let steps: Vec<usize> = (0..=10).map(|n| lit(f64::from(n) / 10.0)).collect();
+        // Around totality the ring's pixels shift a little.
+        assert!(steps.windows(2).all(|w| w[0] <= w[1] + 20), "{steps:?}");
+        assert!(steps[10] > 1400 && steps[0] < steps[10] / 6, "whole at 100%, a ring at 0: {steps:?}");
+        // The ring closes around the moon, which stays faintly visible.
+        let total = sun_eclipse(side, 0.0, (255, 255, 255));
+        for (x, y) in [(63 + 22, 63), (63 - 21, 63), (63, 63 + 22), (63, 63 - 21)] {
+            assert!(at(&total, side, x, y)[3] > 200, "ring at {x},{y}");
+        }
+        assert!((30..60).contains(&at(&total, side, 63, 63)[3]));
+        // The moon comes from the right.
+        let half = sun_eclipse(side, 0.5, (255, 255, 255));
+        assert!(at(&half, side, 63 - 15, 63)[3] == 255 && at(&half, side, 63 + 15, 55)[3] < 60);
     }
 }

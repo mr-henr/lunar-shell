@@ -55,7 +55,7 @@ $setup = @{
     'island-classic' = @{ Light = 0; Music = $true; Config = "[shell]`nlanguage = `"en`"`n[topbar]`ncenter = [`"clock`"]`nright = [`"battery`", `"quick`", `"notifications`"]`n" }
     'island-luar' = @{ Light = 0; Music = $true; Animate = $true; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nlook = `"luar`"`n[topbar]`ncenter = [`"clock`"]`nright = [`"battery`", `"quick`", `"notifications`"]`n[wallpaper]`nenabled = true`nstyle = `"moon`"`n" }
     'island-eclipse' = @{ Light = 0; Music = $true; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nlook = `"eclipse`"`n[topbar]`ncenter = [`"clock`"]`nright = [`"battery`", `"quick`", `"notifications`"]`n[wallpaper]`nenabled = true`nstyle = `"eclipse`"`n" }
-    'left-pt'  = @{ Light = 0; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nfollow_windows = true`n[start]`nstyle = `"phases`"`n[dock]`nposition = `"left`"`n[topbar]`nleft = [`"clock`", `"disk`"]`nright = [`"stats`", `"clipboard`", `"brightness`", `"tray`", `"quick`", `"notifications`"]`n" }
+    'left-pt'  = @{ Light = 0; Config = "[shell]`nlanguage = `"pt-BR`"`n[theme]`nfollow_windows = true`n[start]`nstyle = `"phases`"`n[dock]`nposition = `"left`"`n[topbar]`nleft = [`"clock`", `"disk`"]`nright = [`"stats`", `"clipboard`", `"tray`", `"quick`", `"notifications`"]`n" }
 }
 
 # Steps worth a picture, and the name of the shot.
@@ -64,6 +64,7 @@ $wanted = [ordered]@{
     'ShowSettings' = '3-settings'
     'ShowControls' = '4-controls'
     'ShowWidgets'  = '5-widgets'
+    'SetUpWidgets' = '5b-widgets-tabs'
     'Notify'       = '6-island'
     'ShowStart'    = '6b-start'
     'StartAllApps' = '6c-start-all'

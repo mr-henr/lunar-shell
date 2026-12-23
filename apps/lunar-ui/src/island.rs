@@ -1580,11 +1580,9 @@ impl Island {
                     if offers_pairing(&t) {
                         log::info!("island: pairing from a notification of {}", t.app_id);
                         self.pair_request = Some(format!("{}\n{}", t.title, t.body));
-                    } else if !t.app_id.is_empty() {
-                        launch::open(&format!("shell:AppsFolder\\{}", t.app_id), None);
-                    }
-                    if let Some(n) = &self.notifications {
-                        n.dismiss(t.id);
+                        self.dismiss_notification(t.id);
+                    } else {
+                        self.open_notification(&t);
                     }
                 }
             }
@@ -1792,6 +1790,13 @@ impl Island {
     /// The notifications asked for, once they have arrived.
     pub fn take_listing(&mut self) -> Option<Vec<Toast>> {
         self.listing.take()
+    }
+
+    /// Goes where a notification leads and removes it from the action center.
+    pub fn open_notification(&self, toast: &Toast) {
+        if let Some(n) = &self.notifications {
+            n.open(toast);
+        }
     }
 
     /// Removes one notification from the action center.

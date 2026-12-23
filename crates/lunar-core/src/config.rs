@@ -20,7 +20,7 @@ impl DockPosition {
     }
 }
 
-/// Which edge of the screen the widgets panel opens from.
+/// Which edge of the screen the narrow widgets panel opens from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum PanelSide {
@@ -691,7 +691,10 @@ pub struct WidgetsConfig {
     /// name (`graphite`, `midnight`, `plum`, `forest`, `espresso`) or
     /// `#RRGGBB`.
     pub tint: String,
-    /// The edge the panel opens from.
+    /// A wide panel with tabs, in the middle below the top bar. Off, a
+    /// narrow one opens from the edge in `side`.
+    pub central: bool,
+    /// The edge the narrow panel opens from.
     pub side: PanelSide,
     /// On the desktop: where the widgets were dragged to, in pixels from
     /// the top left of the work area. `None` keeps them at the right.
@@ -870,6 +873,7 @@ impl Default for WidgetsConfig {
             photo_minutes: 10,
             device_batteries: true,
             tint: "default".into(),
+            central: true,
             side: PanelSide::Left,
             desktop_x: None,
             desktop_y: None,
@@ -1626,7 +1630,7 @@ impl Default for Config {
 }
 
 /// Current settings format version. See [`Config::migrate`].
-pub const CONFIG_VERSION: u32 = 4;
+pub const CONFIG_VERSION: u32 = 5;
 
 #[derive(Debug)]
 pub enum ConfigError {
@@ -1721,6 +1725,11 @@ impl Config {
                     None => t.right.insert(0, BarItem::Battery),
                 }
             }
+        }
+        if self.version < 5 {
+            // Version 5 keeps the brightness in the control center: the item
+            // leaves the bar once, and can be added again in Settings.
+            self.topbar.edit(BarItem::Brightness, BarEdit::Remove);
         }
         self.version = CONFIG_VERSION;
         true
@@ -1958,6 +1967,24 @@ mod tests {
         let mut back = Config::from_toml(&cfg.to_toml()).unwrap();
         assert!(!back.migrate());
         assert!(back.topbar.unused().contains(&BarItem::Battery));
+    }
+
+    #[test]
+    fn version_4_files_lose_the_brightness_item_once() {
+        let text = "version = 4\n[topbar]\nright = [\"brightness\", \"battery\", \"quick\"]\n";
+        let mut cfg = Config::from_toml(text).unwrap();
+        assert!(cfg.migrate());
+        assert_eq!(cfg.topbar.right, vec![BarItem::Battery, BarItem::Quick]);
+        // Kept in the tray drawer: out of there too.
+        let text = "version = 4\n[topbar]\nright = [\"tray\"]\ntray_items = [\"brightness\"]\n";
+        let mut cfg = Config::from_toml(text).unwrap();
+        assert!(cfg.migrate());
+        assert!(cfg.topbar.tray_items.is_empty());
+        // Added again by the user: it stays.
+        cfg.topbar.add(BarItem::Brightness, BarPart::Right);
+        let mut back = Config::from_toml(&cfg.to_toml()).unwrap();
+        assert!(!back.migrate());
+        assert!(back.topbar.find(BarItem::Brightness).is_some());
     }
 
     #[test]

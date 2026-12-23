@@ -20,7 +20,8 @@ pub struct AppWindow {
     /// Grouping key: lowercase executable path.
     pub app_key: String,
     pub exe_path: String,
-    /// AppUserModelID the window is grouped under, when it sets one.
+    /// AppUserModelID the window is grouped under: the one it sets, or the
+    /// one of the package its program belongs to.
     pub app_id: Option<String>,
     pub title: String,
     pub minimized: bool,
@@ -86,6 +87,21 @@ pub fn app_id_of(hwnd: HWND) -> Option<String> {
     }
 }
 
+/// The AppUserModelID of a process that runs from a package (a Store app).
+fn packaged_app_id(pid: u32) -> Option<String> {
+    use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
+    let mut buf = [0u16; 256];
+    let mut len = buf.len() as u32;
+    let found = unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let found = GetApplicationUserModelId(process, &mut len, Some(PWSTR(buf.as_mut_ptr())));
+        let _ = CloseHandle(process);
+        found
+    };
+    // The length counts the final NUL.
+    (found.0 == 0 && len > 1).then(|| String::from_utf16_lossy(&buf[..len as usize - 1]))
+}
+
 /// The app's name as the Start menu shows it, for the window `hwnd`; `None`
 /// for the desktop. Store apps run inside ApplicationFrameHost and File
 /// Explorer inside explorer.exe, whose own file descriptions ("Application
@@ -111,7 +127,7 @@ pub fn app_name_of(hwnd: HWND) -> Option<String> {
 }
 
 /// File Explorer's AppUserModelID, which the Start menu names "File Explorer".
-const EXPLORER_APP_ID: &str = "Microsoft.Windows.Explorer";
+pub(crate) const EXPLORER_APP_ID: &str = "Microsoft.Windows.Explorer";
 
 /// Same rules the Windows taskbar uses to decide whether a window gets a button.
 fn belongs_on_dock(hwnd: HWND) -> bool {
@@ -159,7 +175,7 @@ pub fn enumerate() -> Vec<AppWindow> {
             let lower = exe.to_lowercase();
             // UWP apps all run inside ApplicationFrameHost: the window's
             // app id names the app (as "All apps" does), else its title.
-            let app_id = app_id_of(h);
+            let app_id = app_id_of(h).or_else(|| packaged_app_id(pid));
             let (app_key, exe) = if lower.ends_with("applicationframehost.exe") {
                 match app_id.clone() {
                     Some(id) => {

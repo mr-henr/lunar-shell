@@ -800,6 +800,15 @@ pub fn parse_geocode(json: &str) -> Option<Place> {
     })
 }
 
+/// The first hour with rain in the forecast, when it is not raining now.
+pub fn rain_ahead(weather: &Weather) -> Option<u32> {
+    let wet = |code: u32| matches!(code, 51..=67 | 80..=82 | 95..=99);
+    if wet(weather.code) {
+        return None;
+    }
+    weather.hours.iter().skip(1).find(|h| wet(h.code)).map(|h| h.hour)
+}
+
 /// Emoji and description for a WMO weather code.
 pub fn describe(code: u32, is_day: bool, lang: Lang) -> (&'static str, &'static str) {
     let pt = lang == Lang::PtBr;
@@ -824,6 +833,28 @@ pub fn describe(code: u32, is_day: bool, lang: Lang) -> (&'static str, &'static 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rain_is_announced_ahead_only() {
+        let hour = |hour, code| HourForecast { hour, temperature: 20.0, code, is_day: true };
+        let mut wx = Weather {
+            temperature: 20.0,
+            apparent: 20.0,
+            code: 2,
+            is_day: true,
+            high: 25.0,
+            low: 15.0,
+            humidity: 50.0,
+            wind: 5.0,
+            hours: vec![hour(16, 2), hour(17, 3), hour(18, 61), hour(19, 61)],
+        };
+        assert_eq!(rain_ahead(&wx), Some(18));
+        wx.code = 80;
+        assert_eq!(rain_ahead(&wx), None);
+        wx.code = 2;
+        wx.hours.truncate(2);
+        assert_eq!(rain_ahead(&wx), None);
+    }
 
     #[test]
     fn device_names_lose_the_profile() {
