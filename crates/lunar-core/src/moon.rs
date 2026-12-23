@@ -102,6 +102,44 @@ pub fn partial(size: u32, shift: f64, light: (u8, u8, u8)) -> Vec<u8> {
     })
 }
 
+/// How much of the picture's half side the moon of [`lunar_eclipse`] takes;
+/// the rest is room for its glow.
+pub const ECLIPSED_DISC: f64 = 0.76;
+
+/// A lunar eclipse that tells a level: at `light` 1 the full moon shines, and
+/// down to 0 it slides into the Earth's shadow, from the left, until only the
+/// copper light of totality is left.
+pub fn lunar_eclipse(size: u32, light: f64) -> Vec<u8> {
+    /// The shadow's radius and the softness of its edge, in moon radii.
+    const SHADOW: f64 = 2.0;
+    const SOFT: f64 = 0.22;
+    const COPPER: [f64; 3] = [196.0, 86.0, 54.0];
+    const MOON: [f64; 3] = [255.0, 252.0, 242.0];
+    let light = light.clamp(0.0, 1.0);
+    // The shadow's center, left of the moon's: covering it all at 0, past
+    // its edge at 1.
+    let away = (SHADOW - 1.0 - SOFT) + (2.0 + 2.0 * SOFT) * light;
+    let half = f64::from(size) / 2.0;
+    paint(size, |x, y| {
+        let (mx, my) = (x / ECLIPSED_DISC, y / ECLIPSED_DISC);
+        let d = mx.hypot(my);
+        let disc = ((ECLIPSED_DISC - x.hypot(y)) * half + 0.5).clamp(0.0, 1.0);
+        let edge = (((mx + away).hypot(my) - SHADOW) / SOFT / 2.0 + 0.5).clamp(0.0, 1.0);
+        let lit = edge * edge * (3.0 - 2.0 * edge);
+        // Seas and craters, softer than on a big moon.
+        let relief = (0.5 + face((mx + 1.0) / 2.0, (my + 1.0) / 2.0) * 0.6).min(1.0);
+        // A thin dark rim keeps the moon apart from a bar as bright as it.
+        let rim = 1.0 - 0.45 * ((d - 0.86) / 0.14).clamp(0.0, 1.0);
+        let glow = ((1.0 - x.hypot(y)) / (1.0 - ECLIPSED_DISC)).clamp(0.0, 1.0).powi(2) * 0.45 * light;
+        let color = |i: usize| {
+            let shade = COPPER[i] * (0.75 + 0.25 * light);
+            let moon = (shade * (1.0 - lit) + MOON[i] * lit) * relief * rim;
+            moon * disc + MOON[i] * (1.0 - disc)
+        };
+        ([color(0), color(1), color(2)], disc + glow * (1.0 - disc))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -149,5 +187,28 @@ mod tests {
         assert!(at(&px, 64, 50, 32)[3] < 60, "right is in the shadow");
         let whole = partial(64, 2.5, (243, 221, 208));
         assert_eq!(at(&whole, 64, 50, 32)[3], 255);
+    }
+
+    #[test]
+    fn the_eclipse_follows_the_level() {
+        // How much of the moon's middle row is in the light.
+        let lit = |light: f64| {
+            let px = lunar_eclipse(64, light);
+            assert!(premultiplied(&px));
+            // The shadow is copper: far less blue than red.
+            (10..54)
+                .filter(|x| {
+                    let p = at(&px, 64, *x, 32);
+                    u32::from(p[0]) * 10 > u32::from(p[2]) * 7
+                })
+                .count()
+        };
+        assert_eq!((lit(0.0), lit(1.0)), (0, 44), "total at 0, full at 1");
+        let steps: Vec<usize> = (0..=10).map(|n| lit(f64::from(n) / 10.0)).collect();
+        assert!(steps.windows(2).all(|w| w[0] <= w[1]), "{steps:?}");
+        assert!((15..30).contains(&steps[5]), "half way at 50%: {steps:?}");
+        // The light leaves by the right: the moon enters the shadow leftwards.
+        let half = lunar_eclipse(64, 0.5);
+        assert!(at(&half, 64, 48, 32)[0] > at(&half, 64, 16, 32)[0]);
     }
 }

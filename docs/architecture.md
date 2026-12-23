@@ -430,6 +430,9 @@ any polling; an unchanged read posts nothing. Brightness uses WMI
 (`WmiMonitorBrightnessMethods`) for laptop panels and DDC/CI through
 `dxva2` for external monitors; the slider and the bar's
 brightness item are hidden when neither answers.
+The brightness slider's handle is `lunar_core::moon::lunar_eclipse`, drawn
+for the level it stands at and only when that changes; a timer eases it to a
+new level and stops there (at once when Windows' animations are off).
 Volume uses the same `IAudioEndpointVolume` as the island, on the UI thread.
 `shell_win::sound` lists the active playback endpoints and switches the
 default one through `IPolicyConfig`, the undocumented interface Windows'

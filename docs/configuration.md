@@ -16,7 +16,8 @@ window opens.
 The top-level `version` key records the settings format. Files written by
 older builds are migrated once at startup and saved again; for example,
 version 1 files get `dock.reserve_space = false` and `shell.win_key =
-"launcher"`, the new defaults.
+"launcher"`, the new defaults, and files before version 5 lose the
+`brightness` item of the bar.
 
 ## `[shell]`
 
@@ -174,7 +175,7 @@ an item left out of every list is hidden:
 | `quick` | The connection in use (cable, Wi-Fi with its signal, a warning without internet) and volume | Lunar control center |
 | `notifications` | Bell, with the number of waiting notifications (a moon during Do Not Disturb) | Lunar's notification list |
 | `battery` | The laptop's battery as a moon, with its percentage: the lit part is the charge, lit from the right with a satellite while plugged in, from the left on battery, red at 20% or less. Hidden on PCs without a battery | Shows the details in the island (Windows' power settings when the island is off) |
-| `brightness` | Screen brightness, on laptops and DDC/CI monitors (read every 30 s); hidden while no screen reports it | Lunar control center; scroll to change by 5% |
+| `brightness` | Not on the bar by default. Screen brightness, on laptops and DDC/CI monitors (read every 30 s); hidden while no screen reports it | Lunar control center; scroll to change by 5% |
 | `weather` | The weather where you are (emoji and temperature), from the Weather widget's place | Opens the widgets panel |
 | `agenda` | The calendar event under way ("Agora: Almoço") or the next one within 12 hours ("15:30 Reunião"), from the Agenda widget's calendar | Opens the widgets panel |
 | `clipboard` | Clipboard icon | The newest copied texts; a pick copies it again |

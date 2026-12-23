@@ -1617,7 +1617,7 @@ impl Default for Config {
 }
 
 /// Current settings format version. See [`Config::migrate`].
-pub const CONFIG_VERSION: u32 = 4;
+pub const CONFIG_VERSION: u32 = 5;
 
 #[derive(Debug)]
 pub enum ConfigError {
@@ -1712,6 +1712,11 @@ impl Config {
                     None => t.right.insert(0, BarItem::Battery),
                 }
             }
+        }
+        if self.version < 5 {
+            // Version 5 keeps the brightness in the control center: the item
+            // leaves the bar once, and can be added again in Settings.
+            self.topbar.edit(BarItem::Brightness, BarEdit::Remove);
         }
         self.version = CONFIG_VERSION;
         true
@@ -1949,6 +1954,24 @@ mod tests {
         let mut back = Config::from_toml(&cfg.to_toml()).unwrap();
         assert!(!back.migrate());
         assert!(back.topbar.unused().contains(&BarItem::Battery));
+    }
+
+    #[test]
+    fn version_4_files_lose_the_brightness_item_once() {
+        let text = "version = 4\n[topbar]\nright = [\"brightness\", \"battery\", \"quick\"]\n";
+        let mut cfg = Config::from_toml(text).unwrap();
+        assert!(cfg.migrate());
+        assert_eq!(cfg.topbar.right, vec![BarItem::Battery, BarItem::Quick]);
+        // Kept in the tray drawer: out of there too.
+        let text = "version = 4\n[topbar]\nright = [\"tray\"]\ntray_items = [\"brightness\"]\n";
+        let mut cfg = Config::from_toml(text).unwrap();
+        assert!(cfg.migrate());
+        assert!(cfg.topbar.tray_items.is_empty());
+        // Added again by the user: it stays.
+        cfg.topbar.add(BarItem::Brightness, BarPart::Right);
+        let mut back = Config::from_toml(&cfg.to_toml()).unwrap();
+        assert!(!back.migrate());
+        assert!(back.topbar.find(BarItem::Brightness).is_some());
     }
 
     #[test]

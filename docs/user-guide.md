@@ -66,7 +66,7 @@ This guide shows how to use Lunar day to day. Every option has a name in
 ## Top bar
 
 - **Items:** clock, date, CPU and memory, disk, weather, agenda, world
-  clocks, brightness, Wi-Fi, sound, notifications, tray and more. In
+  clocks, Wi-Fi, sound, notifications, tray and more. In
   Settings > Top bar, arrange the bar in three parts (left,
   center, right) and use each item's menu to move it, remove it or
   **Join the clock**.
@@ -82,8 +82,9 @@ This guide shows how to use Lunar day to day. Every option has a name in
   example) and pick **Send to the tray** to keep it in the drawer. Right-click
   it there and pick **Show on the bar** to bring it back. **Remove from the
   bar** takes it off; add it again in Settings > Top bar and island.
-- **Brightness:** the item shows only while the screen lets Lunar change its
-  brightness (most laptops, and monitors with DDC/CI on).
+- **Brightness:** it is in the control center. To have it on the bar too,
+  add the item in Settings > Top bar; it shows only while the screen lets
+  Lunar change its brightness (most laptops, and monitors with DDC/CI on).
 - **Safely remove devices:** a USB icon shows while a USB drive or another
   device that needs it is connected. Click it, pick the device and wait for
   **Safe to unplug**. With **Device in use**, close the files and programs
@@ -149,7 +150,9 @@ The button on the right of the top bar.
   devices that need a code typed on the PC are paired in Windows'
   settings, which the same list opens.
 - **Volume and brightness:** drag the sliders; the volume arrow picks
-  the output device and per-app volume.
+  the output device and per-app volume. The brightness is a lunar eclipse:
+  the moon is full at 100% and slides into the Earth's shadow as the
+  screen dims.
 - **Quick tiles:** Hotspot, Airplane mode, Do not disturb, Dark mode,
   Keep awake and Screenshot. **Right-click the panel** to choose which
   tiles show; over a tile, you can also move it left or right.

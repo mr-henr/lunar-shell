@@ -1072,7 +1072,11 @@ impl App {
             Step::HideLauncher => self.launcher.hide(),
             Step::ShowSettings => self.settings.show(Some(self.dock.footprint())),
             Step::HideSettings => self.settings.hide(),
-            Step::ShowControls => self.controls.show(),
+            Step::ShowControls => {
+                // The runner's screen has no brightness to show.
+                self.controls.pretend_brightness(45);
+                self.controls.show();
+            }
             Step::HideControls => self.controls.hide(),
             Step::ShowWidgets => self.widgets.show(),
             Step::HideWidgets => self.widgets.hide(),

@@ -66,7 +66,7 @@ e uma chave no arquivo `%APPDATA%\Lunar\config.toml`, descrita em
 ## Barra superior
 
 - **Itens:** relógio, data, CPU e memória, disco, clima, agenda,
-  relógios mundiais, brilho, Wi-Fi, som, notificações, bandeja e mais.
+  relógios mundiais, Wi-Fi, som, notificações, bandeja e mais.
   Em Configurações > Barra superior, monte a barra em três
   partes (esquerda, centro e direita) e use o menu de cada item para
   mover, tirar ou **Juntar ao relógio**.
@@ -84,8 +84,10 @@ e uma chave no arquivo `%APPDATA%\Lunar\config.toml`, descrita em
   para guardá-lo na gaveta. Lá, botão direito e **Mostrar na barra** traz
   o item de volta. **Remover da barra** tira o item de vez; para tê-lo de
   novo, adicione em Configurações > Barra e ilha.
-- **Brilho:** o item só aparece quando a tela deixa o Lunar mudar o brilho
-  (quase todo notebook e monitores com DDC/CI ligado).
+- **Brilho:** fica na central de controle. Para tê-lo também na barra,
+  adicione o item nas configurações da barra; ele só aparece quando a tela
+  deixa o Lunar mudar o brilho (quase todo notebook e monitores com DDC/CI
+  ligado).
 - **Remover com segurança:** um ícone de USB aparece enquanto há um
   pendrive ou outro dispositivo que precise disso. Clique nele, escolha o
   dispositivo e espere o aviso **Pode desconectar**. Se aparecer
@@ -155,7 +157,8 @@ O botão na direita da barra superior.
   Aparelhos antigos, que pedem um código digitado no PC, são
   emparelhados nas configurações do Windows, abertas pela mesma lista.
 - **Volume e brilho:** arraste as barras; a seta do volume escolhe a
-  saída de som e o volume de cada app.
+  saída de som e o volume de cada app. O brilho é um eclipse lunar: a lua
+  está cheia em 100% e entra na sombra da Terra conforme a tela escurece.
 - **Botões rápidos:** Hotspot, Modo avião, Não perturbe, Modo escuro,
   Manter ativo e Capturar tela. **Botão direito no painel** escolhe
   quais aparecem; sobre um botão, também move para a esquerda ou para a
