@@ -68,7 +68,7 @@ see the [roadmap](docs/roadmap.md).
 | Notifications in the dynamic island | Implemented |
 | Clipboard history on Win + V: text, images and files, search, pin, paste | Implemented |
 | Radial file converter on Ctrl + drag: images to PNG, JPG, PDF, ICO, BMP, TIFF; audio and video to MP3, M4A, WAV, FLAC, MP4, WMV | Implemented |
-| Widgets on Win + W or the top bar: pages, edit mode with drag and sizes, stacks, ready-made sets; weather, focus timer, tasks with due days, notes, kanban, calendar, world clocks, photos, devices, system monitor, shortcuts, reminders, clipboard, agenda (iCal), music | Implemented |
+| Widgets in a central panel with tabs (clock, Win + W or the top bar), set up by a question on first use, with a gallery that explains and searches them; edit mode, stacks, side panel or desktop; weather, focus timer, tasks with due days, notes, kanban, calendar, world clocks, photos, devices, system monitor, shortcuts, reminders, clipboard, agenda (iCal), music | Implemented |
 | Themes: Windows or custom accent color, glass color presets and one transparency setting for every surface | Implemented |
 | Live wallpaper behind the desktop icons: video decoded by the GPU, animated aurora and gradient styles drawn by the compositor, or the still Moon and Eclipse pictures; paused while covered, locked, on battery or on battery saver | Implemented |
 | Settings window: every common option as pictures, color samples, switches and sliders, with search, applied live | Implemented |

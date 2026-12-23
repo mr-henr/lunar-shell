@@ -68,7 +68,7 @@ implementadas; veja o [roadmap](docs/roadmap.md).
 | Notificações na ilha dinâmica | Implementado |
 | Histórico da área de transferência no Win + V: textos, imagens e arquivos, busca, fixar e colar | Implementado |
 | Conversor radial de arquivos no Ctrl + arrastar: imagens para PNG, JPG, PDF, ICO, BMP, TIFF; áudio e vídeo para MP3, M4A, WAV, FLAC, MP4, WMV | Implementado |
-| Widgets no Win + W ou na barra superior: páginas, modo de edição com arrastar e tamanhos, pilhas, conjuntos prontos; clima, foco, tarefas com prazo, notas, kanban, calendário, relógios mundiais, fotos, aparelhos, monitor do sistema, atalhos, lembretes, área de transferência, agenda (iCal), música | Implementado |
+| Widgets em um painel central com abas (relógio, Win + W ou barra superior), montado por uma pergunta no primeiro uso, com galeria que explica e busca cada um; modo de edição, pilhas, painel lateral ou na área de trabalho; clima, foco, tarefas com prazo, notas, kanban, calendário, relógios mundiais, fotos, aparelhos, monitor do sistema, atalhos, lembretes, área de transferência, agenda (iCal), música | Implementado |
 | Temas: cor de destaque do Windows ou personalizada, cores de vidro prontas e uma opção de transparência para todas as superfícies | Pronto |
 | Papel de parede animado atrás dos ícones: vídeo decodificado pela GPU, estilos aurora e gradiente desenhados pelo compositor, ou as imagens paradas Lua e Eclipse; pausado quando coberto, bloqueado, na bateria ou na economia de bateria | Pronto |
 | Janela de configurações: as opções mais usadas como desenhos, amostras de cor, chaves e controles deslizantes, com busca, aplicadas na hora | Pronto |

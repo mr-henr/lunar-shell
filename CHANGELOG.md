@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- The widgets open in a wide panel in the middle of the screen, below the top bar, with the tabs Today, Agenda, Focus, My PC and Media (`[widgets] central`). The clock is highlighted while it is open. The narrow panel at the side stays available in Settings > Widgets and converter, and in the panel's edit mode.
+- The first time, the widgets panel asks what you want to see (your day, work and study, the PC, music and photos) and sets up the tabs. A panel you had already arranged can stay as it is, or be kept in a tab of its own.
+- Every widget has an icon and a name, and an empty one takes a single line that says what it is for, with the button that sets it up.
+- The widgets gallery says what each widget does, in groups, with a search that understands other words ("battery", "pomodoro", "spotify").
 - The island shows the screen brightness when its keys change it on a laptop, and shows the volume and the brightness over full-screen apps too. Settings > Top bar and island > "Volume and brightness" turns both off (`[island] show_volume`).
 - Windows' administration tools in the launcher and in the Start menu's "All apps": Disk Management, Device Manager, Services, Event Viewer, Registry Editor, Programs and Features and about 30 more, found by name in English or Portuguese, by synonyms or by file name (`diskmgmt.msc`).
 - Hold dragged files over an open app on the dock for half a second and its window comes forward, even when minimized, so the files can be dropped in it. Dropping files between icons still pins them.

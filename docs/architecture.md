@@ -529,12 +529,19 @@ Windows key tap ─► keyboard hook ─► WM_APP+1 ─► App ─► Launcher:
 ## Widgets panel
 
 - **Surface.** `LunarShell.Widgets`, a focusable popup like the control
-  center, at the top left of the work area. Opened by `Win + W` (taken by
-  the keyboard hook like `Win + V`) or the top bar's widgets button.
+  center. Opened by `Win + W` (taken by the keyboard hook like `Win + V`),
+  the clock or the top bar's widgets button. By default a wide panel with
+  tabs in the middle of the work area (`widgets/central.rs`); the narrow
+  one, at a side or on the desktop, shares its cards (`widgets.rs`).
 - **Model.** `lunar_core::widgets` holds the tasks, note, kanban cards and
   weather place (`WidgetData`, saved atomically to `widgets.toml`), the
   pomodoro state machine (time is passed in, so it is unit tested) and the
   Open-Meteo request and response handling.
+- **Layout.** `lunar_core::widget_layout` keeps pages of slots. For the
+  central panel `grid` places them on up to three columns, and `row_heights`
+  gives the cards of a row one height: each card is first laid out without
+  drawing, then drawn as tall as its row. `lunar_core::widget_catalog` holds
+  each widget's name, icon, description and search words.
 - **Weather.** `shell_win::weather` runs each request on a short-lived
   thread with WinHTTP (system proxy, TLS 1.2 or 1.3), falling back to WinRT's
   `HttpClient`, and posts the parsed result back; a network failure and an

@@ -177,15 +177,25 @@ O botão na direita da barra superior.
 
 ## Widgets
 
-- **Abrir:** **Win + W**, o botão de widgets na barra, ou um clique no
-  relógio.
-- **Disponíveis:** clima com previsão, calendário, agenda (calendário
-  pelo endereço iCal secreto), tarefas, nota, quadro kanban, foco
-  (Pomodoro), lembretes, relógios mundiais, sistema, atalhos, música,
-  fotos, aparelhos Bluetooth e área de transferência.
-- **Editar:** o botão de edição permite arrastar, remover, mudar o
-  tamanho (pequeno, médio, grande), empilhar e criar páginas.
-  Botão direito num widget abre as opções dele.
+- **Abrir:** um clique no relógio, **Win + W** ou o botão de widgets na
+  barra. O painel abre no meio da tela, embaixo da barra.
+- **Primeira vez:** o painel pergunta o que você quer ver. Deixe marcado o
+  que serve para você e clique em **Montar meu painel**. **Pular** mostra
+  tudo.
+- **Abas:** **Hoje** (calendário, clima, próximos compromissos, tarefas e
+  foco), **Agenda** (calendário, compromissos, lembretes e relógios
+  mundiais), **Foco** (cronômetro, tarefas, notas e quadro), **Meu PC**
+  (desempenho, bateria dos aparelhos, atalhos e área de transferência) e
+  **Mídia** (o que está tocando e fotos). **Ctrl + 1** a **5** troca de aba.
+- **Widget vazio:** ocupa uma linha, que diz para que ele serve e tem o
+  botão para começar, como **Escolher cidade** ou **Criar lembrete**.
+- **Adicionar:** o botão **Adicionar** abre a galeria, com o que cada
+  widget faz. Dá para buscar pelo que você precisa, como `bateria`.
+- **Editar:** o lápis permite arrastar, remover, mudar a largura (1 a 3
+  colunas), empilhar, renomear e criar abas. Botão direito num widget
+  abre as opções dele.
+- **Painel na lateral:** em Configurações > Widgets e conversor, desligue
+  **Painel largo com abas** para usar o painel estreito.
 - **Lembretes:** digite numa linha, como `Dentista amanhã 15h` ou
   `Viagem 20/12`.
 
