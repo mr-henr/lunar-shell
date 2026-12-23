@@ -80,7 +80,10 @@ e uma chave no arquivo `%APPDATA%\Lunar\config.toml`, descrita em
   Performance, Equilibrado e Economia de energia, com uma marca no que está
   em uso. Escolher um troca o Windows na hora, e a ilha confirma. Em
   notebooks em que o Windows só tem o plano Equilibrado, os modos são as
-  posições do controle de energia do próprio Windows. O modo escolhido
+  posições do controle de energia do próprio Windows, e Performance é um
+  plano que o Lunar cria na primeira vez que você o escolhe ("Performance
+  (Lunar)", entre o Equilibrado e o Alto desempenho). Para apagá-lo, escolha
+  outro modo e rode `powercfg /delete 4c554e41-5250-4552-8a11-9d3c5e0b7f21`. O modo escolhido
   continua valendo ao ligar ou tirar o carregador.
 - **Bandeja:** os ícones da bandeja ficam numa gaveta que a seta abre.
   Botão direito na seta escolhe, para cada app, Barra, Gaveta ou

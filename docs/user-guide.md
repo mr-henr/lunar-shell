@@ -80,7 +80,10 @@ This guide shows how to use Lunar day to day. Every option has a name in
   Power saver, with a check mark on the one in use. Picking one switches
   Windows at once, and the island confirms it. On laptops where Windows
   only has the Balanced plan, the modes are the positions of Windows' own
-  power slider. The mode you pick stays when the charger goes in or out.
+  power slider, and Performance is a plan that Lunar creates the first time
+  you pick it ("Performance (Lunar)", between Balanced and High
+  performance). To delete it, pick another mode and run
+  `powercfg /delete 4c554e41-5250-4552-8a11-9d3c5e0b7f21`. The mode you pick stays when the charger goes in or out.
 - **Tray:** tray icons live in a drawer that the arrow opens.
   Right-click the arrow to choose Bar, Drawer or Hidden for each app.
 - **Cleaner bar:** right-click one of Lunar's items (the clipboard, for
