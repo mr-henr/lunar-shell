@@ -230,7 +230,8 @@ while the card is pinned, and one click pins or releases it. Double-clicking
 an empty part of the card does the same. Pinned, the card widens by up
 to 460 pixels when the song has lyrics, and shows seven rows of them beside
 the controls; on screens without room for that it keeps its width. Long lines
-wrap instead of being cut.
+wrap instead of being cut. The mouse wheel over that page looks ahead or
+back; synced lyrics return to the line being sung after four seconds.
 
 **Lyrics** come from [LRCLIB](https://lrclib.net), a free, community-run
 database that needs no account or key. They are looked up only when the

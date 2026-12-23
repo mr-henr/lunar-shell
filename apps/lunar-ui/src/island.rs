@@ -135,6 +135,8 @@ const SIDE_MIN: f32 = 260.0;
 const SIDE_ROWS: usize = 7;
 /// A row of that page when the lyrics are synced.
 const SUNG_ROW: f32 = 23.0;
+/// Synced lyrics scrolled by hand go back to the song after this long.
+const PEEK_MS: u128 = 4000;
 /// Rows kept beyond each end of a page, seen while it slides.
 const SPARE_ROWS: usize = 3;
 /// The button that keeps the card open, in the top right corner.
@@ -375,6 +377,8 @@ pub struct Island {
     /// First row on screen with the line sung, and the row each slot holds.
     rows_drawn: Option<(usize, Option<usize>)>,
     slots_drawn: Vec<Option<usize>>,
+    /// When the wheel last moved synced lyrics away from the line sung.
+    peeked: Option<Instant>,
     /// Part of a wheel notch not scrolled yet (touchpads send small ones).
     wheel_rest: f32,
     /// Second drawn in the time labels.
@@ -648,6 +652,7 @@ impl Island {
             reading: Reading::default(),
             rows_drawn: None,
             slots_drawn: vec![None; SIDE_ROWS + 2 * SPARE_ROWS],
+            peeked: None,
             wheel_rest: 0.0,
             second_drawn: None,
             bar: (0.0, 0.0, 0.0, 0.0),
@@ -1327,11 +1332,11 @@ impl Island {
             _ => None,
         };
         if !self.rows.is_empty() {
-            let row = if self.row_lines.is_empty() {
-                lyrics::estimate(&self.rows, pos, dur)
-            } else {
-                line.and_then(|line| self.row_lines.iter().position(|l| *l == line))
-            };
+            let row = self.page_row(line, pos, dur);
+            if self.peeked.is_some_and(|at| at.elapsed().as_millis() >= PEEK_MS) {
+                self.peeked = None;
+                self.reading.recenter();
+            }
             self.reading.follow(row, self.rows_visible(), self.rows.len());
         }
         if self.lyric_drawn != Some(line) {
@@ -1339,6 +1344,16 @@ impl Island {
             self.render_lyrics(line)?;
         }
         self.render_rows(line)
+    }
+
+    /// The row of the page the song is at: that of the line sung, or an
+    /// estimate without timing.
+    fn page_row(&self, line: Option<usize>, pos: u64, dur: u64) -> Option<usize> {
+        if self.row_lines.is_empty() {
+            lyrics::estimate(&self.rows, pos, dur)
+        } else {
+            line.and_then(|line| self.row_lines.iter().position(|l| *l == line))
+        }
     }
 
     /// Draws the lyrics area: the line sung now in bold, the next one dim, or
@@ -1546,7 +1561,6 @@ impl Island {
         let bottom = if self.wide() { EXPANDED_H } else { top + self.lyrics_height() };
         let over = self.mode == Mode::Expanded
             && self.lyrics_open()
-            && self.row_lines.is_empty()
             && self.rows.len() > self.rows_visible()
             && ((left - CARD_M) * s..=self.plate.2).contains(&px)
             && (top * s..=bottom * s).contains(&py);
@@ -1557,9 +1571,17 @@ impl Island {
         let rows = self.wheel_rest.trunc();
         self.wheel_rest -= rows;
         if rows != 0.0 {
-            let row = self.media.as_ref().and_then(|m| lyrics::estimate(&self.rows, m.position_now(), m.duration_ms));
+            let (pos, dur) = self.media.as_ref().map_or((0, 0), |m| (m.position_now(), m.duration_ms));
+            let line = match &self.lyrics {
+                LyricsState::Ready(l) if l.synced() => lyrics::current(&l.lines, pos),
+                _ => None,
+            };
+            let row = self.page_row(line, pos, dur);
+            // Without timing the reader knows better; synced, it is a look
+            // ahead or back.
+            self.peeked = (!self.row_lines.is_empty()).then(Instant::now);
             self.reading.scroll(rows as i64, row, self.rows_visible(), self.rows.len());
-            if let Err(e) = self.render_rows(None) {
+            if let Err(e) = self.render_rows(line) {
                 log::warn!("island lyrics: {e}");
             }
         }
@@ -1625,6 +1647,7 @@ impl Island {
         };
         self.measured = None;
         self.reading = Reading::default();
+        self.peeked = None;
         self.wheel_rest = 0.0;
         self.lyric_drawn = None;
         // The volume row sits under the lyrics, whatever their height, and the

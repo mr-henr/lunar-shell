@@ -299,6 +299,11 @@ impl Reading {
         self.first = (Self::base(row, visible) + self.shift).clamp(0, max) as usize;
     }
 
+    /// Forgets the scrolling: the next [`Self::follow`] goes back to the song.
+    pub fn recenter(&mut self) {
+        self.shift = 0;
+    }
+
     /// Moves the view by `rows` (down when positive); it goes on from there.
     pub fn scroll(&mut self, rows: i64, row: Option<usize>, visible: usize, total: usize) {
         let max = total.saturating_sub(visible) as i64;
@@ -591,6 +596,9 @@ mod tests {
         assert_eq!(r.first, 35);
         r.scroll(-100, Some(39), 5, 40);
         assert_eq!(r.first, 0);
+        r.recenter();
+        r.follow(Some(12), 5, 40);
+        assert_eq!(r.first, 10);
         // Fewer rows than fit, or no position: nothing moves by itself.
         let mut short = Reading::default();
         short.scroll(2, None, 5, 3);
