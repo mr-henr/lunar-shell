@@ -994,13 +994,22 @@ def show_windows_indicator():
     service_provider = guid("6d5140c1-7436-11ce-8034-00aa006009fa")
     flyout_display = guid("41f9d2fb-7834-4ab6-8b1b-73e74064b465")
     ole.CoCreateInstance(immersive_shell, None, 4, service_provider, ctypes.byref(shell))
-    ref = ctypes.byref
-    got = call(shell, 3, ref(flyout_display), ref(flyout_display), ref(flyouts))  # QueryService
-    if got == 0:
-        got = call(flyouts, 3, ctypes.c_int(0), ctypes.c_uint(0))  # The volume.
+    ref, got = ctypes.byref, -1
+    asked = call(shell, 3, ref(flyout_display), ref(flyout_display), ref(flyouts))  # QueryService
+    if asked == 0:
+        for kind in range(4):  # The volume first; without sound it is refused.
+            got = call(flyouts, 3, ctypes.c_int(kind), ctypes.c_uint(0))
+            if got == 0:
+                break
         call(flyouts, 2)
     call(shell, 2)
-    expect(got == 0, f"Explorer did not take the request: {got & 0xFFFFFFFF:#x}")
+    if got == 0:
+        return f"flyout {kind}"
+    # Refused: show the window with the call Explorer itself uses.
+    host, _ = windows_indicator()
+    expect(host, f"no indicator window ({asked & 0xFFFFFFFF:#x}, {got & 0xFFFFFFFF:#x})")
+    u32.ShowWindow(wintypes.HWND(host), 8)
+    return f"ShowWindow ({asked & 0xFFFFFFFF:#x}, {got & 0xFFFFFFFF:#x})"
 
 
 @check("island.show_volume")
@@ -1012,7 +1021,7 @@ def levels():
 
     def seen(label):
         """In how many of 20 looks Windows' indicator was on the screen."""
-        show_windows_indicator()
+        how.add(show_windows_indicator())
         count = 0
         for i in range(20):
             count += windows_indicator()[1]
@@ -1020,16 +1029,19 @@ def levels():
                 look("island.show_volume", label, grab((0, 0, 500, 300)))
             time.sleep(0.1)
         time.sleep(4)
+        host, on_screen = windows_indicator()
+        if on_screen:  # Shown by this check: Explorer will not hide it.
+            u32.ShowWindow(wintypes.HWND(host), 0)
         return count
 
-    got = {}
+    how, got = set(), {}
     for on in (False, True, False, True):
         choose("island.show_volume", on)
         time.sleep(1)
         got.setdefault(on, []).append(seen(str(on)))
-    expect(all(got[False]), f"Windows' indicator shows with the option off: {got}")
-    expect(not any(got[True]), f"Windows' indicator stays hidden with it on: {got}")
-    return f"o indicador do Windows some com a opção ligada e volta sem ela: {got}"
+    expect(all(got[False]), f"Windows' indicator shows with the option off: {got}, {how}")
+    expect(not any(got[True]), f"Windows' indicator stays hidden with it on: {got}, {how}")
+    return f"o indicador do Windows some com a opção ligada e volta sem ela: {got}, {how}"
 
 
 @check("island.replace_banners")
