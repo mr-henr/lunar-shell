@@ -128,6 +128,8 @@ fn run(rx: Receiver<Request>, hwnd: isize, msg: u32) {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     }
     let mut state = ControlsState::default();
+    // Whether a brightness was found, as last written to the log.
+    let mut logged_brightness = None;
     while let Ok(first) = rx.recv() {
         // Coalesce: a slider drag sends many values; only the last matters.
         let mut refresh = false;
@@ -222,6 +224,13 @@ fn run(rx: Receiver<Request>, hwnd: isize, msg: u32) {
                 // one is asked again before its brightness is given up.
                 had.then(|| std::thread::sleep(BRIGHTNESS_RETRY)).and_then(|()| brightness::get())
             });
+            if logged_brightness != Some(state.brightness.is_some()) {
+                logged_brightness = Some(state.brightness.is_some());
+                match state.brightness {
+                    Some(p) => log::info!("brightness {p}%"),
+                    None => log::info!("no screen reports its brightness"),
+                }
+            }
         }
         if scan {
             // The quick state first, so the panel does not wait for the scan.

@@ -377,10 +377,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
-- The top bar's app name shows the name the Start menu uses: Store apps such as
-  Calculator no longer read "Application Frame Host", and File Explorer no
-  longer reads "Windows Explorer".
-
+- The brightness item showed nothing on laptops: Windows refused Lunar's request for the built-in screen's brightness. The log now says once whether a screen reports its brightness.
+- The top bar's app name shows the name the Start menu uses: Store apps such as Calculator no longer read "Application Frame Host", and File Explorer no longer reads "Windows Explorer".
 - The Start menu's profile picture and the Photos widget showed the icon of the file's type instead of the picture when Windows gave no thumbnail for it. Lunar now reads the picture itself, and a chosen photo that cannot be read leaves the Windows account picture.
 - A video wallpaper follows its fit (fill, fit, stretch, center) while paused too, such as on battery or with Windows' animations off; it always showed whole, with bars.
 - The date on the top bar follows Lunar's language when it differs from Windows' language.
