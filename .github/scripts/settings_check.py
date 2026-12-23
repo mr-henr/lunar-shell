@@ -2161,6 +2161,10 @@ def win_x():
         else:
             key("esc")
             key("esc")
+            # Esc may miss Windows' menu, which then covers the settings for
+            # the checks that follow: a click on the desktop closes it.
+            click(6, screen_size()[1] // 2)
+            time.sleep(0.5)
         settings_open()
     expect(got == {False: False, True: True}, f"Win+X opened Lunar's menu: {got}")
     expect(opened, "Apps and Features did not open")
