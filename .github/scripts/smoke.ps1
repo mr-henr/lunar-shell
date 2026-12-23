@@ -140,6 +140,11 @@ function Invoke-Scenario([string]$name) {
                         # Let the open animation finish.
                         Start-Sleep -Milliseconds 800
                         Save-Screen "$name-$($wanted[$step])"
+                        if ($step -eq 'PlugIn') {
+                            # The satellite goes around while charging.
+                            Start-Sleep -Milliseconds 1900
+                            Save-Screen "$name-6f2-battery-orbit"
+                        }
                         if ($step -eq 'ShowLauncher') {
                             # The launcher has focus: type a query that finds apps and Windows tools.
                             [System.Windows.Forms.SendKeys]::SendWait('disk')

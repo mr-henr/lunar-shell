@@ -37,6 +37,7 @@ mod projection;
 #[cfg(windows)]
 mod radial;
 #[cfg(windows)]
+mod satellite;
 mod settings;
 mod settings_art;
 #[cfg(windows)]

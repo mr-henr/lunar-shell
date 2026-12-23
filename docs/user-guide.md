@@ -73,7 +73,8 @@ This guide shows how to use Lunar day to day. Every option has a name in
 - **Next to the clock:** weather, next event and world clocks can show
   right after the time, always or only on hover.
 - **Battery (laptops):** a moon whose lit part is the charge. Plugged in,
-  it is lit from the right and has a small satellite; on battery it is
+  it is lit from the right and has a small satellite, which goes around it
+  while the battery is charging; on battery it is
   lit from the left; at 20% or less it turns red. Click it for the time
   left and the **power modes**: High performance, Performance, Balanced and
   Power saver, with a check mark on the one in use. Picking one switches

@@ -73,7 +73,8 @@ e uma chave no arquivo `%APPDATA%\Lunar\config.toml`, descrita em
 - **Junto ao relógio:** clima, próximo evento e relógios mundiais podem
   aparecer logo depois da hora, sempre ou só com o mouse em cima.
 - **Bateria (notebooks):** uma lua em que a parte iluminada é a carga. Na
-  tomada, a luz fica à direita e um pequeno satélite aparece; na bateria,
+  tomada, a luz fica à direita e um pequeno satélite aparece, que
+  gira em volta da lua enquanto a bateria carrega; na bateria,
   a luz fica à esquerda; com 20% ou menos, ela fica vermelha. Clique para
   ver o tempo restante e os **modos de energia**: Alto desempenho,
   Performance, Equilibrado e Economia de energia, com uma marca no que está

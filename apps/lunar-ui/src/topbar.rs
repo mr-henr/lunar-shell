@@ -4,7 +4,8 @@
 //! notifications on the right).
 
 use crate::dock::Dock;
-use lunar_core::battery::{self, Battery};
+use crate::satellite::Satellite;
+use lunar_core::battery::{self, Battery, Picture};
 use lunar_core::config::{self, BarEdit, BarItem, TopBarConfig};
 use lunar_core::eject::Device;
 use lunar_core::i18n::Lang;
@@ -209,6 +210,7 @@ pub struct TopBar {
     brightness_text: SpriteVisual,
     brightness: Option<u32>,
     battery_icon: SpriteVisual,
+    satellite: Satellite,
     battery_text: SpriteVisual,
     /// The laptop's battery; `None` on a PC without one.
     battery: Option<Battery>,
@@ -358,6 +360,7 @@ impl TopBar {
         let (widgets, pomodoro, pomodoro_icon, disk) = (sprite()?, sprite()?, sprite()?, sprite()?);
         let (brightness_icon, brightness_text) = (sprite()?, sprite()?);
         let (battery_icon, battery_text) = (sprite()?, sprite()?);
+        let satellite = Satellite::new(&comp, &battery_icon)?;
         let tray_arrow = sprite()?;
         let (stats_ram, weather_icon, weather_text) = (sprite()?, sprite()?, sprite()?);
         let (agenda_icon, agenda, clip_icon, focused) = (sprite()?, sprite()?, sprite()?, sprite()?);
@@ -378,6 +381,7 @@ impl TopBar {
             brightness_text,
             brightness: None,
             battery_icon,
+            satellite,
             battery_text,
             battery: None,
             power_picked: None,
@@ -723,7 +727,10 @@ impl TopBar {
                     // without its orbit, so plugging in moves nothing.
                     let side = (BATTERY_ICON * s).round();
                     let colors = crate::theme::battery_palette(b.is_low());
-                    self.battery_icon.SetBrush(&self.battery_picture(&b, BATTERY_ICON)?)?;
+                    let picture = if b.plugged { Picture::Orbit } else { Picture::Moon };
+                    self.battery_icon.SetBrush(&self.battery_picture(&b, BATTERY_ICON, picture)?)?;
+                    self.satellite.draw(&self.comp, side as u32, &colors, b.plugged)?;
+                    self.satellite.turn(b.charging && !self.hidden)?;
                     self.battery_icon.SetSize(Vector2 { x: side, y: side })?;
                     // Centered on the bar's middle line, like the other icons.
                     self.battery_icon.SetCenterPoint(Vector3 { x: side / 2.0, y: side / 2.0, z: 0.0 })?;
@@ -1544,7 +1551,10 @@ impl TopBar {
         let (title, detail) = battery.lines(self.lang);
         let mut entries = vec![
             Entry::Header {
-                icon: self.battery_picture(&battery, 32.0).ok().and_then(|b| b.cast().ok()),
+                icon: self
+                    .battery_picture(&battery, 32.0, if battery.plugged { Picture::Whole } else { Picture::Moon })
+                    .ok()
+                    .and_then(|b| b.cast().ok()),
                 title: title.into(),
                 note: Some(detail),
             },
@@ -1616,10 +1626,9 @@ impl TopBar {
     }
 
     /// The battery's moon as a picture `side` logical pixels wide.
-    fn battery_picture(&self, b: &Battery, side: f32) -> Result<CompositionSurfaceBrush> {
+    fn battery_picture(&self, b: &Battery, side: f32, picture: Picture) -> Result<CompositionSurfaceBrush> {
         let side = (side * self.scale).round() as u32;
-        let satellite = b.plugged.then_some(battery::ORBIT_REST);
-        let pixels = battery::pixels(side, b.phase(), satellite, &crate::theme::battery_palette(b.is_low()));
+        let pixels = battery::pixels(side, b.phase(), picture, &crate::theme::battery_palette(b.is_low()));
         self.comp.graphics.image_brush(side, side, &pixels, side)
     }
 
@@ -1756,7 +1765,7 @@ impl TopBar {
 
     /// The laptop's battery to show; `None` hides the item.
     pub fn set_battery(&mut self, battery: Option<Battery>) {
-        let look = |b: Option<Battery>| b.map(|b| (b.percent, b.plugged));
+        let look = |b: Option<Battery>| b.map(|b| (b.percent, b.plugged, b.charging));
         let changed = look(battery) != look(self.battery);
         self.battery = battery;
         if changed && !self.hidden && self.has(BarItem::Battery) {
@@ -1846,6 +1855,8 @@ impl TopBar {
                 self.layout_window();
             }
             self.render();
+        } else if let Err(e) = self.satellite.turn(false) {
+            log::warn!("top bar battery: {e}");
         }
     }
 

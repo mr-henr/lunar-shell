@@ -6,7 +6,8 @@
 //! compositor; each content layer lives inside it, so the rounded clip masks
 //! the content while it morphs.
 
-use lunar_core::battery::{self, Battery};
+use crate::satellite::Satellite;
+use lunar_core::battery::{self, Battery, Picture};
 use lunar_core::config::{self, IslandConfig};
 use lunar_core::i18n::Lang;
 use lunar_core::lyrics::{self, Lyrics, Query};
@@ -195,6 +196,7 @@ struct ExpandedLayer {
 struct BatteryLayer {
     root: ContainerVisual,
     moon: SpriteVisual,
+    satellite: Satellite,
     title: SpriteVisual,
     detail: SpriteVisual,
 }
@@ -384,7 +386,9 @@ impl Island {
         let volume_layer = VolumeLayer { root, icon, track, fill, percent };
 
         let root = layer(&glass.visual)?;
-        let battery_layer = BatteryLayer { moon: sprite(&root)?, title: sprite(&root)?, detail: sprite(&root)?, root };
+        let moon = sprite(&root)?;
+        let satellite = Satellite::new(&comp, &moon)?;
+        let battery_layer = BatteryLayer { moon, satellite, title: sprite(&root)?, detail: sprite(&root)?, root };
 
         let root = layer(&glass.visual)?;
         let notify_layer = NotifyLayer {
@@ -663,6 +667,7 @@ impl Island {
                 SetTimer(Some(self.hwnd), TIMER_BATTERY, BATTERY_SHOW_MS, None);
             }
         }
+        self.turn_satellite()?;
         self.set_bars_playing(self.mode == Mode::Compact && self.media.as_ref().is_some_and(|m| m.playing))?;
         if self.mode == Mode::Expanded {
             self.ensure_lyrics();
@@ -1292,13 +1297,27 @@ impl Island {
             .map_or(1.0, |at| ((at.elapsed().as_secs_f64() * 1000.0 - SWEEP_DELAY_MS) / SWEEP_MS).clamp(0.0, 1.0));
         let side = (BATTERY_MOON * s).round();
         let turn = (1.0 - t).powi(2) * std::f64::consts::TAU;
-        let satellite = b.plugged.then_some(battery::ORBIT_REST - turn);
-        let pixels = battery::pixels(side as u32, b.sweep(t), satellite, &crate::theme::battery_palette(b.is_low()));
+        let colors = crate::theme::battery_palette(b.is_low());
+        let picture = if b.plugged { Picture::Orbit } else { Picture::Moon };
+        let pixels = battery::pixels(side as u32, b.sweep(t), picture, &colors);
         let brush = self.comp.graphics.image_brush(side as u32, side as u32, &pixels, side as u32)?;
         let moon = &self.battery_layer.moon;
         moon.SetBrush(&brush)?;
         moon.SetSize(Vector2 { x: side, y: side })?;
+        let satellite = &self.battery_layer.satellite;
+        satellite.draw(&self.comp, side as u32, &colors, b.plugged)?;
+        if self.battery_sweep.is_some() {
+            satellite.set_angle(-turn as f32)?;
+        } else {
+            self.turn_satellite()?;
+        }
         moon.SetOffset(Vector3 { x: (12.0 * s).round(), y: ((BATTERY_H * s - side) / 2.0).round(), z: 0.0 })
+    }
+
+    /// The satellite goes around while the card shows a charging battery.
+    fn turn_satellite(&self) -> Result<()> {
+        let charging = self.battery.is_some_and(|b| b.charging) && self.battery_sweep.is_none();
+        self.battery_layer.satellite.turn(charging && self.mode == Mode::Battery)
     }
 
     fn render_battery_text(&self) -> Result<()> {

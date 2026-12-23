@@ -409,9 +409,11 @@ compositor key-frame animations, so a playing track costs no CPU in Lunar.
   comes from `GetSystemPowerStatus`, read on `WM_POWERBROADCAST` and every
   2 s with the watch tick. The core crate holds the phase whose lit area
   equals the charge, the changes worth a card and the moon's pixels, all
-  tested. The moon in the bar is a still picture; only the island animates,
-  for about 1.5 s after the charger goes in or out, and not at all when
-  Windows' animations are off.
+  tested. The moon is a still picture, redrawn only for the 1.5 s sweep
+  in the island after the charger goes in or out. The satellite is a sprite
+  of its own (`satellite.rs`) that a Composition animation turns while the
+  battery charges, so Lunar's process does no work for it. It stops when the
+  bar is hidden, and nothing moves when Windows' animations are off.
 - **Power modes** (`lunar_core::power_mode`, `shell_win::power_mode`). The
   menu of the bar's moon offers four modes. Each one is a *route* in Windows:
   a power plan (`PowerSetActiveScheme`) or, when the PC does not list that
