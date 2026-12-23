@@ -20,7 +20,7 @@ impl DockPosition {
     }
 }
 
-/// Which edge of the screen the widgets panel opens from.
+/// Which edge of the screen the narrow widgets panel opens from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum PanelSide {
@@ -691,7 +691,10 @@ pub struct WidgetsConfig {
     /// name (`graphite`, `midnight`, `plum`, `forest`, `espresso`) or
     /// `#RRGGBB`.
     pub tint: String,
-    /// The edge the panel opens from.
+    /// A wide panel with tabs, in the middle below the top bar. Off, a
+    /// narrow one opens from the edge in `side`.
+    pub central: bool,
+    /// The edge the narrow panel opens from.
     pub side: PanelSide,
     /// On the desktop: where the widgets were dragged to, in pixels from
     /// the top left of the work area. `None` keeps them at the right.
@@ -870,6 +873,7 @@ impl Default for WidgetsConfig {
             photo_minutes: 10,
             device_batteries: true,
             tint: "default".into(),
+            central: true,
             side: PanelSide::Left,
             desktop_x: None,
             desktop_y: None,

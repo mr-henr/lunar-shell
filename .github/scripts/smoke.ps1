@@ -58,6 +58,7 @@ $wanted = [ordered]@{
     'ShowSettings' = '3-settings'
     'ShowControls' = '4-controls'
     'ShowWidgets'  = '5-widgets'
+    'SetUpWidgets' = '5b-widgets-tabs'
     'Notify'       = '6-island'
     'ShowStart'    = '6b-start'
     'StartAllApps' = '6c-start-all'

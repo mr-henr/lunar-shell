@@ -82,7 +82,8 @@ reached `config.toml` and that its effect shows (captures that differ,
 windows, the registry, the work area or the log), and puts the default back.
 A new option without a check fails the run. The table goes to the job summary
 and the captures to the artifact. Options that need hardware the runner lacks
-(a second monitor, a battery) are marked `pc`.
+(a second monitor, a battery) are marked `pc`. Started by hand, the workflow takes
+`only`, such as `widgets.`, to check just some options.
 
 ## Recovering during development
 

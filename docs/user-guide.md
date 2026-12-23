@@ -176,15 +176,25 @@ The button on the right of the top bar.
 
 ## Widgets
 
-- **Open:** **Win + W**, the widgets button on the bar, or a click on
-  the clock.
-- **Available:** weather with forecast, calendar, agenda (calendar from
-  its secret iCal address), tasks, note, kanban board, focus
-  (Pomodoro), reminders, world clocks, system, shortcuts, music, photos,
-  Bluetooth devices and clipboard.
-- **Edit:** the edit button lets you drag, remove, resize (small,
-  medium, large), stack and create pages. Right-click a widget for its
+- **Open:** click the clock, press **Win + W** or use the widgets button
+  on the bar. The panel opens in the middle of the screen, below the bar.
+- **First time:** the panel asks what you want to see. Leave marked what
+  is useful to you and click **Set up my panel**. **Skip** shows
+  everything.
+- **Tabs:** **Today** (calendar, weather, upcoming events, tasks and
+  focus), **Agenda** (calendar, events, reminders and world clocks),
+  **Focus** (timer, tasks, notes and board), **My PC** (performance,
+  device batteries, shortcuts and clipboard) and **Media** (what is
+  playing and photos). **Ctrl + 1** to **5** changes tab.
+- **Empty widgets:** they take one line that says what they are for, with
+  the button to start, such as **Choose city** or **Create reminder**.
+- **Add:** the **Add** button opens the gallery, with what each widget
+  does. Search for what you need, such as `battery`.
+- **Edit:** the pencil lets you drag, remove, change the width (1 to 3
+  columns), stack, rename and create tabs. Right-click a widget for its
   options.
+- **Side panel:** in Settings > Widgets and converter, turn off **Wide
+  panel with tabs** to use the narrow one.
 - **Reminders:** type one line, such as `Dentist tomorrow 3pm` or
   `Trip 12/20`.
 
