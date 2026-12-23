@@ -1852,6 +1852,31 @@ def win_tab():
         except OSError:
             return 1
 
+    def current():
+        """The desktop in use: Windows 10 keeps it by session."""
+        root = r"Software\Microsoft\Windows\CurrentVersion\Explorer"
+        session = wintypes.DWORD()
+        kernel = ctypes.windll.kernel32
+        kernel.ProcessIdToSessionId(kernel.GetCurrentProcessId(), ctypes.byref(session))
+        for path in (rf"{root}\VirtualDesktops", rf"{root}\SessionInfo\{session.value}\VirtualDesktops"):
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as k:
+                    return winreg.QueryValueEx(k, "CurrentVirtualDesktop")[0]
+            except OSError:
+                pass
+        return None
+
+    def go(steps, label):
+        """Goes to another desktop by its button; where that ends up."""
+        view(label)
+        key("up")
+        for s in steps:
+            key(s)
+        key("enter")
+        # Long enough to be sent back.
+        time.sleep(2)
+        return current()
+
     with two_windows():
         choose("shell.win_tab", True)
         bring("lunar-one")
@@ -1874,11 +1899,20 @@ def win_tab():
         key("enter")
         made = wait(lambda: desktops() == before + 1, 5)
         time.sleep(1.5)
-        view("second desktop")
+        second = current()
+        # The first one has windows, one of which gets the focus.
+        first = go(["left"], "second desktop")
+        again = go(["right"], "back on the first")
+        print("desktops:", first, second, again)
+        # Closed from the first one, which stays in use.
+        go(["left"], "second again")
+        view("closing the second")
         key("up")
+        key("right")
         key("delete")
         closed = wait(lambda: desktops() == before, 5)
         time.sleep(1.5)
+        stayed = current()
         settings_open()
         choose("shell.win_tab", False)
         key("win", "tab")
@@ -1890,7 +1924,9 @@ def win_tab():
         settings_open()
         choose("shell.win_tab", True)
     expect(made, f"no new desktop: {before} before, {desktops()} now")
+    expect(first != second and again == second, f"going between desktops: {second}, {first}, {again}")
     expect(closed, "the new desktop did not close")
+    expect(stayed == first, f"closing the other desktop left {first} for {stayed}")
     expect(not off, "Lunar's task view opened with the option off")
     return "Win + Tab mostra as janelas e as áreas de trabalho, cria e fecha uma; desligado, fica o do Windows"
 
@@ -2141,6 +2177,21 @@ def win_r():
 def win_x():
     menu = lunar("Menu")
     got = {}
+
+    def hide_leftover():
+        """Without a real session, Windows' menu can miss both Esc and
+        clicks, and then covers the settings for the checks that follow."""
+        time.sleep(0.5)
+        x, y, r, b = bounds(window(lunar("Settings")))
+        name = ctypes.create_unicode_buffer(100)
+        for at in ((x + 250, (y + b) // 2), (x + 250, b - 40)):
+            h = u32.GetAncestor(u32.WindowFromPoint(wintypes.POINT(*at)), 2)
+            u32.GetClassNameW(h, name, 100)
+            if not name.value.startswith("LunarShell."):
+                print("Windows' menu stayed open:", name.value)
+                u32.ShowWindowAsync(h, 0)
+                time.sleep(0.3)
+
     for on in (False, True):
         choose("shell.win_x", on)
         park()
@@ -2161,10 +2212,7 @@ def win_x():
         else:
             key("esc")
             key("esc")
-            # Esc may miss Windows' menu, which then covers the settings for
-            # the checks that follow: a click on the desktop closes it.
-            click(6, screen_size()[1] // 2)
-            time.sleep(0.5)
+            hide_leftover()
         settings_open()
     expect(got == {False: False, True: True}, f"Win+X opened Lunar's menu: {got}")
     expect(opened, "Apps and Features did not open")
