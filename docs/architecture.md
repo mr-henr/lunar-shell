@@ -497,7 +497,8 @@ plays, and no timer otherwise. Its sizes are pure functions in
   `PowerGetEffectiveOverlayScheme`) are not in the SDK: they are looked up at
   run time, and modes that need them are left out when missing. Windows keeps
   the slider apart for mains and battery, so the pick is kept in
-  `power-mode.txt` and set again a second after the source changes; a mode
+  `power-mode.txt` and set again as soon as the source changes, and
+  once more if Windows switched it while settling; a mode
   changed outside Lunar is left alone. After a
   change the state is read back, and the user is told if Windows did not
   take it. CI sets every mode on a real Windows, with all plans and with
