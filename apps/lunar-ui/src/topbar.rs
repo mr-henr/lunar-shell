@@ -1575,6 +1575,11 @@ impl TopBar {
     /// power modes, each a click away.
     pub fn power_menu(&mut self) {
         use crate::menu::{glyph, Entry, Side, Update};
+        // The charger may have moved since the last look, and no change of
+        // source is followed while the menu is open.
+        if !crate::smoke::running() {
+            self.set_battery(shell_win::power::battery());
+        }
         let Some(battery) = self.battery else { return };
         let Some(&(from, to, _)) = self.zones.iter().find(|z| z.2 == Zone::Battery) else { return };
         let power = power_mode::read();
@@ -1689,21 +1694,27 @@ impl TopBar {
         }
     }
 
-    /// Sets the picked mode for the source the PC now runs from, once
-    /// Windows has settled on it.
+    /// Sets the picked mode for the source the PC now runs from: at once,
+    /// and again if Windows changed it while settling on that source.
     fn follow_charger(&mut self, plugged: bool) {
         let Some(pick) = self.power_pick else { return };
         if crate::smoke::running() || !pick.is_due(plugged) {
             self.source_changed = None;
             return;
         }
-        if self.source_changed.get_or_insert_with(Instant::now).elapsed() < SOURCE_SETTLE {
+        let since = self.source_changed.map(|at| at.elapsed());
+        if since.is_some_and(|t| t < SOURCE_SETTLE) {
             return;
         }
         if power_mode::read().mode() != Some(pick.mode) {
+            log::info!("power mode: the charger went {}", if plugged { "in" } else { "out" });
             power_mode::set_mode(pick.mode);
         }
-        self.set_power_pick(Some(Pick { plugged, ..pick }));
+        if since.is_some() {
+            self.set_power_pick(Some(Pick { plugged, ..pick }));
+        } else {
+            self.source_changed = Some(Instant::now());
+        }
     }
 
     /// The battery's moon as a picture `side` logical pixels wide.
