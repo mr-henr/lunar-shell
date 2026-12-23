@@ -157,8 +157,9 @@ O botão na direita da barra superior.
   Aparelhos antigos, que pedem um código digitado no PC, são
   emparelhados nas configurações do Windows, abertas pela mesma lista.
 - **Volume e brilho:** arraste as barras; a seta do volume escolhe a
-  saída de som e o volume de cada app. O brilho é um eclipse lunar: a lua
-  está cheia em 100% e entra na sombra da Terra conforme a tela escurece.
+  saída de som e o volume de cada app. O sol ao lado do
+  brilho entra em eclipse conforme a tela escurece: inteiro em 100%, um
+  anel de luz em 0.
 - **Botões rápidos:** Hotspot, Modo avião, Não perturbe, Modo escuro,
   Manter ativo e Capturar tela. **Botão direito no painel** escolhe
   quais aparecem; sobre um botão, também move para a esquerda ou para a

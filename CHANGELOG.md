@@ -8,7 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
-- The brightness slider in the control center is a lunar eclipse: its handle is the moon, full at 100% and sliding into the Earth's copper shadow as the screen dims. The sun stays beside it and dims along.
+- The sun beside the brightness slider in the control center is eclipsed as the screen dims: whole at 100%, a crescent on the way down and a ring of light at 0.
 - Windows' administration tools in the launcher and in the Start menu's "All apps": Disk Management, Device Manager, Services, Event Viewer, Registry Editor, Programs and Features and about 30 more, found by name in English or Portuguese, by synonyms or by file name (`diskmgmt.msc`).
 - Hold dragged files over an open app on the dock for half a second and its window comes forward, even when minimized, so the files can be dropped in it. Dropping files between icons still pins them.
 - Pair Bluetooth devices without leaving Lunar: the Bluetooth list has "Pair a device", a live list of the devices in range, with the code to compare or type when the device asks for one. "Remove a device" unpairs one, and each paired device shows an icon for its kind.

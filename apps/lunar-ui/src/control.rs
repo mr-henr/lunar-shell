@@ -40,7 +40,7 @@ pub const WM_CONTROLS_VOLUME: u32 = WM_APP + 31;
 pub const WM_CONTROLS_PAIRING: u32 = WM_APP + 32;
 
 const TIMER_FOCUS: usize = 40;
-/// Moves the brightness slider's moon to a new level.
+/// Moves the eclipse of the brightness icon to a new level.
 const TIMER_ECLIPSE: usize = 41;
 const ECLIPSE_FRAME_MS: u32 = 15;
 const FOCUS_POLL_MS: u32 = 150;
@@ -59,7 +59,6 @@ const GLYPH_AIRPLANE: char = '\u{E709}';
 const GLYPH_QUIET: char = '\u{E708}';
 const GLYPH_COPY: char = '\u{E8C8}';
 const GLYPH_BLUETOOTH: char = '\u{E702}';
-const GLYPH_BRIGHTNESS: char = '\u{E706}';
 const GLYPH_MUTE: char = '\u{E74F}';
 const GLYPH_VOLUME: [char; 4] = ['\u{E992}', '\u{E993}', '\u{E994}', '\u{E995}'];
 const GLYPH_SETTINGS: char = '\u{E713}';
@@ -109,8 +108,8 @@ const TILE_H: f32 = 64.0;
 const SMALL_H: f32 = 58.0;
 const SLIDER_H: f32 = 36.0;
 const FOOTER_H: f32 = 30.0;
-/// The moon on the brightness slider, with its glow.
-const MOON: f32 = 26.0;
+/// The brightness icon: a sun with its rays.
+const SUN: f32 = 26.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Hit {
@@ -196,14 +195,11 @@ pub struct ControlCenter {
     prompt_box: Rounded,
     volume_row: Slider,
     brightness_row: Slider,
-    /// The brightness slider's handle: a moon in an eclipse that follows the
-    /// level, with the size and level its picture was drawn for.
-    moon: SpriteVisual,
-    moon_drawn: Option<(u32, u32)>,
-    /// The level the slider shows, in percent, on its way to the brightness.
-    moon_level: Option<f32>,
-    /// The middle of the slider, where the moon runs.
-    moon_y: f32,
+    /// The side, level and color the brightness icon was last drawn for: a sun that
+    /// the moon covers as the screen dims.
+    eclipse_drawn: Option<(u32, u32, (u8, u8, u8))>,
+    /// The level the icon shows, in percent, on its way to the brightness.
+    eclipse_level: Option<f32>,
     more: SpriteVisual,
     /// The arrow beside the volume: outputs and app volumes.
     sound_more: SpriteVisual,
@@ -266,7 +262,6 @@ impl ControlCenter {
         let prompt_box = Rounded::filled_ink(c, &layer, 30)?;
         let (prompt_label, prompt_text) = (sprite()?, sprite()?);
         let (volume_row, brightness_row) = (slider()?, slider()?);
-        let moon = sprite()?;
         let (more, settings, sound_more) = (sprite()?, sprite()?, sprite()?);
 
         let mut volume = Volume::open().ok();
@@ -294,10 +289,8 @@ impl ControlCenter {
             prompt_box,
             volume_row,
             brightness_row,
-            moon,
-            moon_drawn: None,
-            moon_level: None,
-            moon_y: 0.0,
+            eclipse_drawn: None,
+            eclipse_level: None,
             more,
             sound_more,
             settings,
@@ -385,7 +378,7 @@ impl ControlCenter {
             self.level = v.level();
             self.muted = v.muted();
         }
-        self.moon_level = None;
+        self.eclipse_level = None;
         self.place();
         self.render();
         self.visible = true;
@@ -621,7 +614,7 @@ impl ControlCenter {
             GLYPH_VOLUME[((self.level * 3.0).ceil() as usize).min(3)]
         };
         let vol = if self.muted { 0 } else { (self.level * 100.0).round() as u32 };
-        self.bars[0] = self.slider(0, y, vol_glyph, vol)?;
+        self.bars[0] = self.slider(0, y, Some(vol_glyph), vol)?;
         self.hits.push((pad, y, pad + 30.0 * s, y + SLIDER_H * s, Hit::Mute));
         let (x0, x1) = self.bars[0];
         self.hits.push((x0 - 8.0 * s, y, x1 + 8.0 * s, y + SLIDER_H * s, Hit::VolumeBar));
@@ -630,16 +623,14 @@ impl ControlCenter {
 
         let brightness = self.brightness.or(self.state.brightness);
         let row = &self.brightness_row;
-        for v in [&row.icon, &row.value, &row.track.visual, &row.fill.visual, &self.moon] {
+        for v in [&row.icon, &row.value, &row.track.visual, &row.fill.visual] {
             v.SetIsVisible(brightness.is_some())?;
         }
         if let Some(b) = brightness {
-            self.bars[1] = self.slider(1, y, GLYPH_BRIGHTNESS, b)?;
-            self.moon_y = y + SLIDER_H * s / 2.0;
-            self.render_eclipse(b, self.moon_y)?;
+            self.bars[1] = self.slider(1, y, None, b)?;
+            self.render_eclipse(b)?;
             let (x0, x1) = self.bars[1];
-            // The moon reaches a little past the ends of the bar.
-            self.hits.push((x0 - 12.0 * s, y, x1 + 12.0 * s, y + SLIDER_H * s, Hit::BrightnessBar));
+            self.hits.push((x0 - 8.0 * s, y, x1 + 8.0 * s, y + SLIDER_H * s, Hit::BrightnessBar));
             y += SLIDER_H * s;
         }
 
@@ -666,19 +657,17 @@ impl ControlCenter {
         Ok(())
     }
 
-    /// Puts the moon on the brightness bar, centered at `cy`: full at 100%,
-    /// wholly in the Earth's shadow at 0. It slides to a new level, and the
-    /// eclipse moves with it. The sun beside the bar dims along.
-    fn render_eclipse(&mut self, value: u32, cy: f32) -> Result<()> {
-        let s = self.scale;
+    /// Draws the brightness icon for `value`: the whole sun at 100%, a total
+    /// eclipse at 0. The moon glides to a new level.
+    fn render_eclipse(&mut self, value: u32) -> Result<()> {
         let target = value as f32;
-        let level = match self.moon_level {
+        let level = match self.eclipse_level {
             Some(from) if crate::theme::animations() && (target - from).abs() > 0.5 => {
                 // Again until it gets there: the same timer, restarted.
                 unsafe {
                     SetTimer(Some(self.hwnd), TIMER_ECLIPSE, ECLIPSE_FRAME_MS, None);
                 }
-                from + (target - from) * 0.35
+                from + (target - from) * 0.25
             }
             _ => {
                 unsafe {
@@ -687,33 +676,43 @@ impl ControlCenter {
                 target
             }
         };
-        self.moon_level = Some(level);
-        let (x0, x1) = self.bars[1];
-        let x = x0 + (x1 - x0) * level / 100.0;
-        let th = 6.0 * s;
-        self.brightness_row.fill.set_rect(x0, (cy - th / 2.0).round(), (x - x0).max(th), th, th / 2.0)?;
-        self.brightness_row.icon.SetOpacity(0.55 + 0.45 * level / 100.0)?;
-        let side = (MOON * s).round().max(8.0) as u32;
-        let look = (side, level.round() as u32);
-        if self.moon_drawn != Some(look) {
-            let px = lunar_core::moon::lunar_eclipse(side, f64::from(look.1) / 100.0);
-            self.moon.SetBrush(&self.comp.graphics.image_brush(side, side, &px, side)?)?;
-            self.moon.SetSize(Vector2 { x: side as f32, y: side as f32 })?;
-            self.moon_drawn = Some(look);
+        self.eclipse_level = Some(level);
+        let side = self.eclipse_side();
+        let ink = crate::theme::ink(255);
+        let look = (side, level.round() as u32, (ink.R, ink.G, ink.B));
+        if self.eclipse_drawn != Some(look) {
+            let px = lunar_core::moon::sun_eclipse(side, f64::from(level) / 100.0, look.2);
+            let icon = &self.brightness_row.icon;
+            icon.SetBrush(&self.comp.graphics.image_brush(side, side, &px, side)?)?;
+            icon.SetSize(Vector2 { x: side as f32, y: side as f32 })?;
+            self.eclipse_drawn = Some(look);
         }
-        let half = side as f32 / 2.0;
-        Self::at(&self.moon, x - half, (cy - half).round())
+        Ok(())
+    }
+
+    /// Side of the brightness picture, with the room the moon comes in from.
+    fn eclipse_side(&self) -> u32 {
+        (SUN * self.scale * lunar_core::moon::ECLIPSE_REACH as f32 / 50.0).round().max(8.0) as u32
     }
 
     /// Lays out slider `index` at `y`; returns the bar's horizontal extent.
-    fn slider(&self, index: usize, y: f32, glyph: char, value: u32) -> Result<(f32, f32)> {
+    fn slider(&self, index: usize, y: f32, glyph: Option<char>, value: u32) -> Result<(f32, f32)> {
         let s = self.scale;
         let row = if index == 0 { &self.volume_row } else { &self.brightness_row };
         let (w, pad, h) = (self.width, PAD * s, SLIDER_H * s);
         let cy = y + h / 2.0;
-        let (_, ih) =
-            self.text(&row.icon, &glyph.to_string(), Style(ICON_FONT, 15.0, Weight::Regular, 235), 30.0 * s)?;
-        Self::at(&row.icon, pad + 2.0 * s, cy - ih / 2.0)?;
+        match glyph {
+            Some(glyph) => {
+                let style = Style(ICON_FONT, 15.0, Weight::Regular, 235);
+                let (_, ih) = self.text(&row.icon, &glyph.to_string(), style, 30.0 * s)?;
+                Self::at(&row.icon, pad + 2.0 * s, cy - ih / 2.0)?;
+            }
+            // Drawn by `render_eclipse`; centered under the volume's icon.
+            None => {
+                let half = self.eclipse_side() as f32 / 2.0;
+                Self::at(&row.icon, pad + 9.5 * s - half, cy - half)?;
+            }
+        }
         // The volume row ends with an arrow to the outputs and app volumes.
         let arrow = if index == 0 { 22.0 * s } else { 0.0 };
         if index == 0 {
@@ -1566,8 +1565,8 @@ impl ControlCenter {
                 }
             }
             WM_TIMER if wparam.0 == TIMER_ECLIPSE => {
-                // Only the slider moves: the rest of the panel stays drawn.
-                if let Err(e) = self.brightness().map_or(Ok(()), |b| self.render_eclipse(b, self.moon_y)) {
+                // Only the icon moves: the rest of the panel stays drawn.
+                if let Err(e) = self.brightness().map_or(Ok(()), |b| self.render_eclipse(b)) {
                     log::warn!("control center: {e}");
                 }
             }

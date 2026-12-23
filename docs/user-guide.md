@@ -150,9 +150,8 @@ The button on the right of the top bar.
   devices that need a code typed on the PC are paired in Windows'
   settings, which the same list opens.
 - **Volume and brightness:** drag the sliders; the volume arrow picks
-  the output device and per-app volume. The brightness is a lunar eclipse:
-  the moon is full at 100% and slides into the Earth's shadow as the
-  screen dims.
+  the output device and per-app volume. The sun beside the brightness
+  is eclipsed as the screen dims: whole at 100%, a ring of light at 0.
 - **Quick tiles:** Hotspot, Airplane mode, Do not disturb, Dark mode,
   Keep awake and Screenshot. **Right-click the panel** to choose which
   tiles show; over a tile, you can also move it left or right.
