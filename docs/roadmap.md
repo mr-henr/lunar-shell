@@ -59,10 +59,10 @@ Carried over from phase 1:
 
 Requested after daily use, to be planned later:
 
-- Implemented, to be validated on hardware: safely remove USB drives and
-  other devices from the top bar
+- Done and validated on hardware: safely remove USB drives from the top bar
+  (external hard disks still to be tried)
 - The hidden dock shows while a file is dragged to the screen edge, so the
   file can be dropped on an app
-- Implemented, to be validated on hardware: "Send to the tray" in the
+- Done and validated on hardware: "Send to the tray" in the
   right-click menu of top bar items (the clipboard item, for example), for a
   cleaner bar

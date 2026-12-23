@@ -2034,7 +2034,15 @@ impl TopBar {
         }
         let work = shell_win::monitors::chosen().work;
         let at = POINT { x: pt.x + 150, y: work.top };
-        crate::menu::show(&self.comp, entries, at, crate::menu::Side::Left, work)
+        let picked = crate::menu::show(&self.comp, entries, at, crate::menu::Side::Left, work);
+        if self.drawer.is_open() {
+            // The wait ran on while the menu was open: it starts again, so
+            // the drawer does not close right under the mouse.
+            unsafe {
+                SetTimer(Some(self.hwnd), TIMER_DRAWER_IDLE, DRAWER_IDLE_MS, None);
+            }
+        }
+        picked
     }
 
     pub fn apply_config(&mut self, cfg: TopBarConfig) {
