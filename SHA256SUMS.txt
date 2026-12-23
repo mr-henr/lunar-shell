@@ -1,0 +1,2 @@
+cffdaa4735f8eb88803010843d1b1625580cdf7d9fa2966c4d18497a133c7ca2  LunarShell-0.0.0-dev-portable.zip
+bd6329a5c76aa5bdce07276b1786251e0fa793252ab0832e66884dc67ce188c4  LunarShell-Setup-0.0.0-dev.exe
