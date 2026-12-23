@@ -56,6 +56,10 @@ This guide shows how to use Lunar day to day. Every option has a name in
   delete them; right-click to empty it.
 - **Widgets in the dock:** weather, focus and clock can become live
   icons (right-click the dock > **Add**).
+- **Dots under an icon:** one per open window, up to three. A dot in the
+  accent color that beats means the app asks for your attention.
+- **Same-size icons:** icons with odd shapes sit on a rounded base. Turn
+  it off in Settings > Dock.
 - **Badges:** the red number on an icon shows how many notifications
   the app has.
 - **Appearance:** Settings > Dock sets position (bottom, left, right),
@@ -128,6 +132,9 @@ The pill in the center of the bar.
 ## Search (launcher) and Start menu
 
 - **Open:** tap the **Windows** key, type and press **Enter**.
+- **Results by type:** apps, settings, folders and files come in groups
+  with a heading; the line at the bottom says which keys act on the
+  selected one.
 - **Filter:** **Tab** cycles All, Apps, Settings, Folders and Files. The
   prefixes `a:` `s:` `p:` `f:` do the same.
 - **Windows tools:** Disk Management, Device Manager, Services, Event
@@ -143,7 +150,8 @@ The pill in the center of the bar.
 - **Close:** **Esc** clears the text and, pressed again, closes search;
   the window that was in front gets focus back.
 - **Lunar Start menu:** in Settings you can make the Windows key open
-  Lunar's Start menu, with app collections.
+  Lunar's Start menu, with app collections. The arrows move through it,
+  **Tab** goes to the next group and **Enter** opens.
 - **Memory:** three minutes after it closes, search releases the file
   index and icons, and loads them again next time.
 
@@ -160,6 +168,8 @@ The button on the right of the top bar.
   the keyboard being paired. **Remove a device** unpairs one. Older
   devices that need a code typed on the PC are paired in Windows'
   settings, which the same list opens.
+- **With the keyboard:** the arrows move between buttons and change the
+  sliders, and **Enter** turns a button on or off.
 - **Volume and brightness:** drag the sliders; the volume arrow picks
   the output device and per-app volume. The sun beside the brightness
   is eclipsed as the screen dims: whole at 100%, a ring of light at 0.
@@ -260,6 +270,7 @@ The button on the right of the top bar.
 | Win + Esc | Turn Lunar on or off |
 | Ctrl + Alt + Shift + Esc | Emergency exit: restores the Windows taskbar and quits |
 | Ctrl + drag a file | File converter |
+| Tab, Enter in Settings | Go from option to option, change the current one. Up and Down change the section |
 
 Other Win + key shortcuts stay with Windows.
 
@@ -269,6 +280,8 @@ Other Win + key shortcuts stay with Windows.
   and brings back the Windows taskbar.
 - **Lunar closed and the taskbar is missing:** run
   `lunar-ui.exe --restore-taskbar`.
+- **Screen readers:** Narrator and NVDA read the dock and Settings. The
+  other surfaces are not described yet.
 - **Report a problem:** in Settings, **Diagnostic report…** saves a text
   file on the Desktop with the Windows version, monitors, settings and
   the end of the logs.

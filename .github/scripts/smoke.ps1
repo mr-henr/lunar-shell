@@ -15,6 +15,8 @@ param(
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
 Add-Type -Namespace Native -Name User32 -MemberDefinition @'
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern System.IntPtr FindWindow(string cls, string title);
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr hwnd);
@@ -104,6 +106,22 @@ function Test-Changed([string]$before, [string]$after) {
     $changed -ge 4
 }
 
+# What a screen reader finds in one of Lunar's windows: the named buttons,
+# switches and options, counted by kind.
+function Test-Reader([string]$class) {
+    $hwnd = [Native.User32]::FindWindow($class, $null)
+    if ($hwnd -eq [IntPtr]::Zero) { throw "$class`: window not found" }
+    $root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+    $all = $root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)
+    $named = @($all | Where-Object { $_.Current.Name -and $_.Current.BoundingRectangle.Width -gt 0 })
+    $kinds = $named | Group-Object { $_.Current.ControlType.ProgrammaticName } | ForEach-Object { "$($_.Name)=$($_.Count)" }
+    $line = "screen reader: $class name='$($root.Current.Name)' elements=$($named.Count) $($kinds -join ' ')"
+    Write-Host $line
+    $named | Select-Object -First 6 | ForEach-Object { Write-Host "  $($_.Current.Name) [$($_.Current.HelpText)] $($_.Current.BoundingRectangle)" }
+    $script:summary += $line
+    if ($named.Count -lt 2) { throw "$class`: nothing for a screen reader" }
+}
+
 function Invoke-Scenario([string]$name) {
     Write-Host "=== scenario $name ==="
     $s = $setup[$name]
@@ -172,6 +190,16 @@ function Invoke-Scenario([string]$name) {
                             if ($s.Animate -and -not (Test-Changed "$name-6f-battery-charging" "$name-6f2-battery-orbit")) {
                                 $p.Kill(); throw "$name`: the satellite stands still while charging"
                             }
+                        }
+                        if ($step -eq 'ShowSettings') {
+                            try {
+                                Test-Reader 'LunarShell.Dock'
+                                Test-Reader 'LunarShell.Settings'
+                            } catch { $p.Kill(); throw }
+                            # Tab goes to the page's first option.
+                            [System.Windows.Forms.SendKeys]::SendWait('{TAB}{TAB}')
+                            Start-Sleep -Milliseconds 400
+                            Save-Screen "$name-3b-settings-keyboard"
                         }
                         if ($step -eq 'ShowLauncher') {
                             # The launcher has focus: type a query that finds apps and Windows tools.

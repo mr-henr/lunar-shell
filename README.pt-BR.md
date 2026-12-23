@@ -66,6 +66,7 @@ implementadas; veja o [roadmap](docs/roadmap.md).
 | Atividades na ilha: prateleira de arquivos (solte arquivos na barra e arraste-os depois), cronômetro, próximo lembrete | Pronto |
 | Cartão de mídia: barra de progresso com avanço, letras sincronizadas (LRCLIB) ou, sem sincronização, letra para rolar, miniaturas de vídeo, botão para fixar aberto | Pronto |
 | Integrado ao Windows: modo claro ou escuro, cor de destaque, transparência, efeitos de animação e alto contraste seguidos ao vivo | Pronto |
+| Teclado no menu Iniciar, launcher, central de controle e Configurações; dock e Configurações lidas por leitores de tela (UI Automation) | Implementado, a validar em hardware |
 | Dock que se esconde de forma inteligente: só quando uma janela a cobre | Pronto |
 | Respeita o Não perturbe; modo jogo libera a CPU para jogos em tela cheia | Pronto |
 | Central de controle: Wi-Fi, Bluetooth, volume e brilho | Pronto |

@@ -8,6 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Screen readers (Narrator, NVDA) can read and use the dock and the Settings window: each icon with its open windows and notifications, each option with its state.
+- Settings with the keyboard: Tab and Shift + Tab go from option to option with a ring around the current one, Enter or Space changes it.
+- The Start menu and the control center with the keyboard: the arrows move between apps, buttons and sliders, Enter opens or toggles, Tab goes to the next group.
+- The dock answers a click at once: the icon pulses until the app's window shows. An app that asks for attention has a dot in the accent color that beats a few times and then stays.
+- Up to three dots under an icon, one per open window. With one window there is a single dot, as before.
+- Uniform icons (`[dock] icon_base`, on by default): icons with odd shapes sit on a base with the same rounded corners, so every icon has the same size to the eye.
+- The launcher groups its results by type, with headings, and shows the keys that act on the selected one at the bottom.
+- The island shows "+N" when more notifications are waiting.
 - The sun beside the brightness slider in the control center is eclipsed as the screen dims: whole at 100%, a crescent on the way down and a ring of light at 0.
 - The widgets open in a wide panel in the middle of the screen, below the top bar, with the tabs Today, Agenda, Focus, My PC and Media (`[widgets] central`). The clock is highlighted while it is open. The narrow panel at the side stays available in Settings > Widgets and converter, and in the panel's edit mode.
 - The first time, the widgets panel asks what you want to see (your day, work and study, the PC, music and photos) and sets up the tabs. A panel you had already arranged can stay as it is, or be kept in a tab of its own.
@@ -387,6 +395,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Panels open from the item that was clicked and fade out when they close, with three durations for the whole shell (`[dock] animation_ms` stays for the dock). Nothing moves when Windows' animation effects are off.
+- The top bar's items light up under the mouse and say what they are, and the volume icon follows the level.
+- The CPU and memory numbers have a fixed width, so the bar no longer moves as they change.
+- One scale of text sizes, tones and corner radii for every surface, with smooth corners. Secondary text in the light theme is darker (at least 4.5:1 against the glass), and text on the accent color is white or dark, whichever reads better.
+- The dock's name labels follow the light or dark theme, the divider has room of its own, and a closed app's icon shrinks away instead of vanishing.
+- The date in the Orbit Start menu is short, and its empty letters are dimmed.
+- "Do Not Disturb" is "Não perturbe" everywhere in Portuguese.
 - The brightness left the top bar: it is in the control center, and existing settings lose the `brightness` item once. It can be added again in Settings > Top bar.
 - The media card's pin is a button that is always there: it lights up under the mouse, says what a click does, fills with the accent while the card is pinned, and one click pins or releases it. Double-clicking the card still does the same.
 - The top bar shows other apps' tray icons by default (`[topbar] tray_icons = true`), now that they are read from Explorer's tray and clicks reach the apps. Turn it off in Settings > Top bar and island.

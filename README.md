@@ -66,6 +66,7 @@ see the [roadmap](docs/roadmap.md).
 | Island activities: file shelf (drop files on the bar, drag them out later), stopwatch, next reminder | Implemented |
 | Media card: progress bar with seeking, synced lyrics (LRCLIB) or, without timing, lyrics to scroll, video thumbnails, a button to pin it open | Implemented |
 | Integrated with Windows: light or dark mode, accent, transparency, animation effects and high contrast followed live | Implemented |
+| Keyboard in the Start menu, launcher, control center and Settings; dock and Settings readable by screen readers (UI Automation) | Implemented, to be validated on hardware |
 | Smart dock hiding: hides only while a window overlaps it | Implemented |
 | Respects Do Not Disturb; game mode yields the CPU to full-screen games | Implemented |
 | Control center: Wi-Fi, Bluetooth, volume and brightness | Implemented |
