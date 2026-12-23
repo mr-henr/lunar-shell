@@ -342,6 +342,7 @@ impl Snap {
 
     fn look_for_room(&self, window: isize, zone: Zone, work: Area) -> Option<Fill> {
         if !win::assist_wanted() {
+            log::info!("snap: Windows' settings ask for no windows beside it");
             return None;
         }
         let mut taken = vec![zone];
@@ -357,7 +358,9 @@ impl Snap {
                 placed.push(w.hwnd);
             }
         }
-        snap::to_fill(&taken).map(|zone| Fill { zone, work, placed })
+        let room = snap::to_fill(&taken);
+        log::info!("snap: taken {taken:?}, room in {room:?}");
+        room.map(|zone| Fill { zone, work, placed })
     }
 
     pub fn shutdown(&mut self) {

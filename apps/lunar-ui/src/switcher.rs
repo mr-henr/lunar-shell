@@ -695,6 +695,7 @@ impl Switcher {
             }
             // Another window came to the front.
             WM_ACTIVATE if wparam.0 & 0xFFFF == 0 && self.visible && self.view.is_some() => {
+                log::info!("switcher: closed, another window came to the front");
                 self.close();
                 return None;
             }

@@ -1770,6 +1770,16 @@ def snapping():
         u32.SystemParametersInfoW(0x90, 0, ctypes.byref(on), 0)
         return bool(on.value)
 
+    # Lunar follows Windows' "show what I can snap next to it", which the
+    # runners' Windows may have off.
+    advanced = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, advanced) as k:
+        try:
+            print("SnapAssist:", winreg.QueryValueEx(k, "SnapAssist"))
+        except OSError:
+            print("SnapAssist: not set")
+        winreg.SetValueEx(k, "SnapAssist", 0, winreg.REG_DWORD, 1)
+
     with two_windows():
         choose("shell.snap", True)
         expect(not windows_own(), "Windows' own snapping stayed on")
@@ -1778,9 +1788,10 @@ def snapping():
         before = size("lunar-one")
         key("win", "left")
         fills("lunar-one", (left, top, middle, bottom))
-        expect(wait(lambda: visible(offer), 3), "no windows were offered for the other half")
+        offered = wait(lambda: visible(offer), 3)
         time.sleep(0.8)
         look("shell.snap", "offer", whole())
+        expect(offered, "no windows were offered for the other half")
         key("enter")
         fills("lunar-two", (middle, top, right, bottom))
         time.sleep(0.8)
