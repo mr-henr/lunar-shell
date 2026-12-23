@@ -1783,7 +1783,10 @@ def snapping():
     with two_windows():
         choose("shell.snap", True)
         expect(not windows_own(), "Windows' own snapping stayed on")
+        # The click on the settings brings their window forward once more.
+        time.sleep(1)
         bring("lunar-two")
+        time.sleep(0.5)
         bring("lunar-one")
         before = size("lunar-one")
         key("win", "left")
