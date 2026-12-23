@@ -60,8 +60,8 @@ for the rest of the run, and exits. It records its own private memory
 runner after every push (job *Smoke test on a Windows desktop*): the job
 fails on a panic, a fatal error, a timeout or a non-zero exit, shows the
 measurements in its summary and uploads the logs. The job runs
-[`.github/scripts/smoke.ps1`](../.github/scripts/smoke.ps1) three times:
-dark mode in English, light mode in Portuguese (*Integrated with Windows*
+[`.github/scripts/smoke.ps1`](../.github/scripts/smoke.ps1) once per
+scenario, among them dark mode in English, the Luar and Eclipse looks, light mode in Portuguese (*Integrated with Windows*
 on) and the dock on the left. Each run captures the screen at start, with
 each surface open (the launcher also with a typed query), with a notice in
 the island and when idle; the
@@ -70,6 +70,19 @@ as base64 between `SHOT-BEGIN` and `SHOT-END`, so the look on a real
 Windows desktop can be checked from the log alone. It proves Lunar starts
 and closes cleanly on a real Windows desktop; it does not replace testing
 on hardware (no real GPU, apps, media or notifications there).
+
+**Settings, one by one.** The *Settings check* workflow runs when the
+settings change. `lunar-ui --check <seconds>` runs Lunar as usual, writes
+where each control of the settings window is
+(`logs\settings-map.txt`) and opens panels when asked through
+`logs\check-command.txt`.
+[`.github/scripts/settings_check.py`](../.github/scripts/settings_check.py)
+then clicks every value of every option with the mouse, checks that it
+reached `config.toml` and that its effect shows (captures that differ,
+windows, the registry, the work area or the log), and puts the default back.
+A new option without a check fails the run. The table goes to the job summary
+and the captures to the artifact. Options that need hardware the runner lacks
+(a second monitor, a battery) are marked `pc`.
 
 ## Recovering during development
 

@@ -312,7 +312,7 @@ impl TrayPanel {
                         seg_w - 4.0 * s,
                         sh - 4.0 * s,
                         sh / 2.0 - 2.0 * s,
-                        crate::theme::accent(235),
+                        crate::theme::active(235),
                     )?;
                 } else if hovered {
                     self.canvas.rect(
@@ -324,6 +324,7 @@ impl TrayPanel {
                         crate::theme::ink(30),
                     )?;
                 }
+                let _on = crate::theme::over_accent(chosen);
                 let alpha = if chosen { 255 } else { 190 };
                 let g = Style(ICON_FONT, 10.0, Weight::Regular, alpha);
                 let t = Style(TEXT_FONT, 11.5, if chosen { Weight::SemiBold } else { Weight::Regular }, alpha);
@@ -351,11 +352,12 @@ impl TrayPanel {
         let tx = w - pad - tw - 4.0 * s;
         let ty = y + (row - th2) / 2.0;
         let on = self.drawer;
-        let track = if on { crate::theme::accent(235) } else { crate::theme::ink(40) };
+        let track = if on { crate::theme::active(235) } else { crate::theme::ink(40).into() };
         self.canvas.rect(tx, ty, tw, th2, th2 / 2.0, track)?;
         let knob = th2 - 6.0 * s;
+        let dot = if on { crate::theme::knob() } else { crate::theme::ink(255) };
         let kx = if on { tx + tw - knob - 3.0 * s } else { tx + 3.0 * s };
-        self.canvas.rect(kx, ty + 3.0 * s, knob, knob, knob / 2.0, crate::theme::ink(255))?;
+        self.canvas.rect(kx, ty + 3.0 * s, knob, knob, knob / 2.0, dot)?;
         self.hits.push((pad, y, inner, row, Hit::DrawerSwitch));
         y += row;
 

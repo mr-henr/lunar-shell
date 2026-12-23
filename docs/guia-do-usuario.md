@@ -67,7 +67,7 @@ e uma chave no arquivo `%APPDATA%\Lunar\config.toml`, descrita em
 
 - **Itens:** relógio, data, CPU e memória, disco, clima, agenda,
   relógios mundiais, brilho, Wi-Fi, som, notificações, bandeja e mais.
-  Em Configurações > Barra superior e ilha, monte a barra em três
+  Em Configurações > Barra superior, monte a barra em três
   partes (esquerda, centro e direita) e use o menu de cada item para
   mover, tirar ou **Juntar ao relógio**.
 - **Junto ao relógio:** clima, próximo evento e relógios mundiais podem
@@ -180,13 +180,20 @@ O botão na direita da barra superior.
 
 ## Aparência e papel de parede
 
+- **Configurações:** as opções são desenhos, amostras de cor e controles
+  deslizantes, por seção. É só digitar para buscar em todas. Uma opção
+  apagada diz o que ligar antes, e a seta ao lado do nome volta ao padrão.
+- **Estilo visual:** **Clássico**, **Luar** (vidro escuro iluminado pela
+  lua, com a lua de hoje na dock) ou **Eclipse** (vidro preto com anéis de
+  luz na sua cor de destaque). Muda tudo de uma vez.
 - **Cor de destaque:** a do Windows, uma das prontas ou **Do papel de
   parede**, que segue a cor principal da sua imagem de fundo.
 - **Vidro:** cor e intensidade do vidro de todas as superfícies, ou
   **Integrado ao Windows**, que segue o modo claro ou escuro, a cor e a
   transparência do sistema.
-- **Papel de parede animado:** vídeo em loop ou os estilos Aurora e
-  Gradiente. O vídeo pausa quando janelas cobrem a área de trabalho, na
+- **Papel de parede animado:** vídeo em loop, os estilos Aurora e
+  Gradiente, que se mexem, ou Lua e Eclipse, imagens paradas feitas para
+  os estilos acima. O vídeo pausa quando janelas cobrem a área de trabalho, na
   bateria e em jogos em tela cheia, e o Lunar faz uma cópia leve dele.
 
 ## Vários monitores

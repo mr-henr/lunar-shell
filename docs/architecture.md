@@ -47,6 +47,18 @@ glass color and strength, animations; unit tested). On `WM_SETTINGCHANGE`
 the preferences are read again and, only when the look changed, every
 surface is redrawn. Text uses `theme::ink`, dark on light glass.
 
+**Looks.** `[theme] look` picks between three ways to draw the same
+surfaces. The differences stay in three places, so surfaces do not test for
+the look: `ui_kit::glass::Edge` (light on the top edge, light from the
+right, or a ring), `ui_kit::rounded::Fill` (a color, a ring of light or a
+gradient) and `lunar-ui`'s `theme::{active, row, hover, knob, link}`, which
+return the fill for "on", "chosen" and so on. Text over an accent fill is
+drawn inside `theme::over_accent`, which turns it dark on moonlight. The moon
+and the corona are drawn pixel by pixel by `lunar_core::moon` (unit tested)
+from a 160-pixel grey texture. The still wallpapers are JPEGs in the
+executable, decoded by WIC at the monitor's size
+(`shell_win::picture::cover`); they start no animation timer.
+
 **Motion.** `ui_kit::anim` remembers every implicit animation collection
 by weak reference, so turning animations off empties them all in place
 (and on refills them) without rebuilding visuals. The dock's own easing
@@ -139,14 +151,23 @@ Icons of windows that no longer exist are dropped every few seconds.
 
 The options shown are data, not code: `lunar_core::settings::SECTIONS`
 lists each row's key path (`"dock.autohide"`), its words in English and
-Portuguese and its control (toggle, choice, number with range and step).
+Portuguese, its control (toggle, choice, number with range and step), how
+to show it (`Show`: pictures, color samples, percent) and the settings it
+`needs` to have an effect.
 Values are read and written through the TOML form of `Config`, so a change
 goes through the same deserializing and sanitizing as a hand-edited file,
 and a unit test checks that every row points at a real setting of the
 right type and that every choice is accepted. The window (`settings.rs`)
-draws the rows on glass, saves each change to `config.toml` and asks the
-app to reload, which applies it to every surface. It frees its text images
-when closed.
+draws the rows on cards, saves each change to `config.toml` and asks the
+app to reload, which applies it to every surface. The sidebar and the page
+are two `Canvas`es: the page is drawn whole and scrolls by moving one visual
+inside a clipped view, and the highlight under the mouse is a separate plate,
+so neither draws anything again. The small drawings of options are
+rectangles (`settings_art.rs`); the options that change the whole look show
+captures from `res/thumbs`. It frees its images when closed.
+
+`.github/scripts/settings_check.py` works every option with the real mouse in
+CI and checks what each one does (see [development.md](development.md)).
 
 ## Live wallpaper
 

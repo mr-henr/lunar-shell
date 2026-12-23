@@ -12,6 +12,8 @@ All notable changes to this project are documented here. The format follows
 - Hold dragged files over an open app on the dock for half a second and its window comes forward, even when minimized, so the files can be dropped in it. Dropping files between icons still pins them.
 - Pair Bluetooth devices without leaving Lunar: the Bluetooth list has "Pair a device", a live list of the devices in range, with the code to compare or type when the device asks for one. "Remove a device" unpairs one, and each paired device shows an icon for its kind.
 - Windows' notifications about a new Bluetooth device have a "Pair" button on the island: a click pairs the device they name, or opens the list when it is not certain which one it is.
+- Two visual styles beside the current one (`[theme] look`, Settings > Appearance): **Luar** (Moonlight), dark glass lit from the right with today's textured moon on the dock, and **Eclipse**, black glass with rings of light in the accent color. Each has a still wallpaper of its own (`[wallpaper] style = "moon"` or `"eclipse"`).
+- The Settings window is more visual: options shown as pictures, color samples and sliders, grouped in cards, with an icon per section and the top bar and the island in sections of their own. Typing searches every option, one with no effect right now says what to change first, and an arrow puts a changed one back to its default.
 - Tray icons in the top bar show their app's name or status under the mouse, and the tray drawer stays open while the mouse is on it.
 - Win+P opens Lunar's own display menu (PC screen only, Duplicate, Extend, Second screen only) while the Windows taskbar is hidden, since Windows' menu does not open then.
 - User guide in English (`docs/user-guide.md`) and Portuguese (`docs/guia-do-usuario.md`).
@@ -372,6 +374,8 @@ All notable changes to this project are documented here. The format follows
 ### Fixed
 
 - The Start menu's profile picture and the Photos widget showed the icon of the file's type instead of the picture when Windows gave no thumbnail for it. Lunar now reads the picture itself, and a chosen photo that cannot be read leaves the Windows account picture.
+- A video wallpaper follows its fit (fill, fit, stretch, center) while paused too, such as on battery or with Windows' animations off; it always showed whole, with bars.
+- The date on the top bar follows Lunar's language when it differs from Windows' language.
 - With "Only the island shows notifications" on, apps Lunar had silenced before whose Windows banners came back stayed unsilenced, so their notifications showed twice; they are silenced again at start.
 - Turning Lunar off could skip its clean-up (hooks, tray host, the hidden taskbar) and crash on the way out, so the supervisor started it again; the clean-up now always runs.
 - Putting back Windows' notification banners counted apps whose setting was already gone as failures and tried them again at every start.

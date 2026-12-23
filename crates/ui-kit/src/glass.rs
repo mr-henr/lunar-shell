@@ -6,9 +6,71 @@ use std::cell::{Cell, RefCell};
 use windows::core::{h, Result};
 use windows::UI::Color;
 use windows::UI::Composition::{
-    CompositionColorBrush, CompositionRoundedRectangleGeometry, Compositor, ContainerVisual,
+    CompositionColorBrush, CompositionColorGradientStop, CompositionLinearGradientBrush,
+    CompositionRoundedRectangleGeometry, CompositionSpriteShape, Compositor, ContainerVisual,
     ImplicitAnimationCollection,
 };
+
+/// How the theme lights the edge of every plate.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Edge {
+    /// White light from above, as strong as the plate asks for.
+    Top,
+    /// Light of this color from the right, fading toward the left.
+    Side(Color),
+    /// A faint outline in `core`; the lead plate (the island) wears a full
+    /// ring of light instead.
+    Ring { glow: Color, core: Color },
+}
+
+/// The parts of a plate's edge the theme changes.
+#[derive(Clone)]
+struct EdgeLight {
+    id: u64,
+    /// The plate's own strength for [`Edge::Top`].
+    own: u8,
+    /// A plate with square corners spans a screen edge (the top bar).
+    square: bool,
+    /// The plate wears the ring in [`Edge::Ring`].
+    lead: bool,
+    gradient: CompositionLinearGradientBrush,
+    stops: [CompositionColorGradientStop; 2],
+    line: CompositionSpriteShape,
+    glow: CompositionSpriteShape,
+    glow_brush: CompositionColorBrush,
+}
+
+impl EdgeLight {
+    fn apply(&self, edge: Edge) -> Result<()> {
+        let point = |x: f32, y: f32| Vector2 { x, y };
+        let clear = |c: Color, a: f32| Color { A: (c.A as f32 * a) as u8, ..c };
+        let white = argb(255, 255, 255, 255);
+        let own = self.own as f32 / 255.0;
+        // Start and end of the light, its two colors, the line's width and
+        // the soft band inside it.
+        let (from, to, near, far, width, band) = match edge {
+            Edge::Top => (point(0.5, 0.0), point(0.5, 1.0), clear(white, own), clear(white, own / 4.0), 1.0, None),
+            // Across a whole screen edge the light runs along the bottom.
+            Edge::Side(c) if self.square => (point(0.5, 1.0), point(0.5, 0.0), clear(c, 0.3), clear(c, 0.0), 1.0, None),
+            Edge::Side(c) => {
+                (point(1.0, 0.3), point(0.3, 0.7), clear(c, 0.9), clear(c, 0.08), 1.6, Some(clear(c, 0.05)))
+            }
+            Edge::Ring { glow, core } if self.lead => {
+                (point(0.5, 0.0), point(0.5, 1.0), core, core, 1.6, Some(clear(glow, 0.55)))
+            }
+            Edge::Ring { core, .. } => {
+                (point(0.5, 0.0), point(0.5, 1.0), clear(core, 0.2), clear(core, 0.1), 1.0, None)
+            }
+        };
+        self.gradient.SetStartPoint(from)?;
+        self.gradient.SetEndPoint(to)?;
+        self.stops[0].SetColor(near)?;
+        self.stops[1].SetColor(far)?;
+        self.line.SetStrokeThickness(width)?;
+        self.glow_brush.SetColor(band.unwrap_or(argb(0, 0, 0, 0)))?;
+        self.glow.SetStrokeThickness(if band.is_some() { 6.0 } else { 0.0 })
+    }
+}
 
 thread_local! {
     /// Theme glass strength: multiplies every tint's alpha.
@@ -20,6 +82,8 @@ thread_local! {
     /// dropped. (Weak references did not upgrade for every plate, so some
     /// panels missed a live theme change until Lunar restarted.)
     static TINTS: RefCell<Vec<(u64, CompositionColorBrush, Color, bool)>> = const { RefCell::new(Vec::new()) };
+    static EDGE: Cell<Edge> = const { Cell::new(Edge::Top) };
+    static EDGES: RefCell<Vec<EdgeLight>> = const { RefCell::new(Vec::new()) };
     static NEXT_ID: Cell<u64> = const { Cell::new(1) };
 }
 
@@ -71,6 +135,18 @@ pub fn set_glass_color(rgb: Option<(u8, u8, u8)>) {
 pub fn set_glass_strength(strength: f32) {
     STRENGTH.with(|s| s.set(strength));
     retint();
+}
+
+/// Sets how every plate's edge is lit, live ones included.
+pub fn set_edge(edge: Edge) {
+    if EDGE.with(|e| e.replace(edge)) == edge {
+        return;
+    }
+    EDGES.with(|list| {
+        for light in list.borrow().iter() {
+            let _ = light.apply(edge);
+        }
+    });
 }
 
 pub struct GlassStyle {
@@ -130,23 +206,52 @@ impl Glass {
         follow_border.SetReferenceParameter(h!("host"), &visual)?;
         border.StartAnimation(h!("Size"), &follow_border)?;
 
-        let light = (style.edge_light.clamp(0.0, 1.0) * 255.0) as u8;
         let gradient = c.CreateLinearGradientBrush()?;
-        gradient.SetStartPoint(Vector2 { x: 0.5, y: 0.0 })?;
-        gradient.SetEndPoint(Vector2 { x: 0.5, y: 1.0 })?;
-        let stops = gradient.ColorStops()?;
-        stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, argb(light, 255, 255, 255))?)?;
-        stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, argb(light / 4, 255, 255, 255))?)?;
-
-        let shape = c.CreateSpriteShapeWithGeometry(&border)?;
-        shape.SetStrokeBrush(&gradient)?;
-        shape.SetStrokeThickness(1.0)?;
+        let clear = argb(0, 255, 255, 255);
+        let stops = [
+            c.CreateColorGradientStopWithOffsetAndColor(0.0, clear)?,
+            c.CreateColorGradientStopWithOffsetAndColor(1.0, clear)?,
+        ];
+        for stop in &stops {
+            gradient.ColorStops()?.Append(stop)?;
+        }
+        let line = c.CreateSpriteShapeWithGeometry(&border)?;
+        line.SetStrokeBrush(&gradient)?;
+        let glow_brush = c.CreateColorBrushWithColor(argb(0, 0, 0, 0))?;
+        let glow = c.CreateSpriteShapeWithGeometry(&border)?;
+        glow.SetStrokeBrush(&glow_brush)?;
+        let light = EdgeLight {
+            id,
+            own: (style.edge_light.clamp(0.0, 1.0) * 255.0) as u8,
+            square: style.corner_radius <= 0.0,
+            lead: false,
+            gradient,
+            stops,
+            line: line.clone(),
+            glow: glow.clone(),
+            glow_brush,
+        };
+        light.apply(EDGE.with(|e| e.get()))?;
+        EDGES.with(|list| list.borrow_mut().push(light));
         let shapes = c.CreateShapeVisual()?;
         shapes.SetRelativeSizeAdjustment(full)?;
-        shapes.Shapes()?.Append(&shape)?;
+        shapes.Shapes()?.Append(&glow)?;
+        shapes.Shapes()?.Append(&line)?;
         visual.Children()?.InsertAtTop(&shapes)?;
 
         Ok(Self { visual, id, geometry, border })
+    }
+
+    /// Makes this the plate that wears the ring of light when the theme
+    /// draws one.
+    pub fn lead(self) -> Self {
+        EDGES.with(|list| {
+            for light in list.borrow_mut().iter_mut().filter(|l| l.id == self.id) {
+                light.lead = true;
+                let _ = light.apply(EDGE.with(|e| e.get()));
+            }
+        });
+        self
     }
 
     /// Moves and resizes the plate (animated, if animations are on).
@@ -181,6 +286,7 @@ impl Drop for Glass {
     fn drop(&mut self) {
         let id = self.id;
         let _ = TINTS.try_with(|t| t.borrow_mut().retain(|(i, _, _, _)| *i != id));
+        let _ = EDGES.try_with(|l| l.borrow_mut().retain(|e| e.id != id));
     }
 }
 

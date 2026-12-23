@@ -442,7 +442,7 @@ impl Island {
         let (_, r, g, b) = config::parse_color(&cfg.tint);
         let style =
             GlassStyle { corner_radius: 16.0, tint: argb((cfg.tint_opacity * 255.0) as u8, r, g, b), edge_light: 0.12 };
-        Glass::new(c, &style, &anim::implicit(c, MORPH_MS, &["Offset"], &["Size"])?)
+        Ok(Glass::new(c, &style, &anim::implicit(c, MORPH_MS, &["Offset"], &["Size"])?)?.lead())
     }
 
     /// Whether Windows' own banners are turned off for the island.
@@ -1455,6 +1455,11 @@ impl Island {
         let quiet = std::mem::replace(&mut self.quiet, false);
         self.on_notification(Event::Arrived(toast));
         self.quiet = quiet;
+    }
+
+    /// A notification as another app would send it, for the settings check.
+    pub fn notify_app(&mut self, toast: Toast) {
+        self.on_notification(Event::Arrived(toast));
     }
 
     /// Shows the first queued notification, or returns to the usual mode.

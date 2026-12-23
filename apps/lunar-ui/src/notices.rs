@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use ui_kit::glass::{Glass, GlassStyle};
-use ui_kit::rounded::Rounded;
+use ui_kit::rounded::{Fill, Rounded};
 use ui_kit::surface::{TextStyle, Weight};
 use ui_kit::{Color, Composition, Vector2, Vector3, WindowRoot};
 use windows::core::Result;
@@ -122,19 +122,13 @@ impl Pool {
         }
     }
 
-    fn rect(
-        &mut self,
-        comp: &Composition,
-        (x, y, w, h): (f32, f32, f32, f32),
-        radius: f32,
-        color: Color,
-    ) -> Result<()> {
+    fn rect(&mut self, comp: &Composition, (x, y, w, h): (f32, f32, f32, f32), radius: f32, fill: Fill) -> Result<()> {
         if self.used_rects == self.rects.len() {
             self.rects.push(Rounded::new(&comp.compositor, &self.rect_layer)?);
         }
         let r = &self.rects[self.used_rects];
         self.used_rects += 1;
-        r.set_color(&comp.compositor, color)?;
+        r.set_fill(&comp.compositor, fill)?;
         r.set_rect(x, y, w, h, radius)?;
         r.visual.SetIsVisible(true)
     }
@@ -417,7 +411,7 @@ impl NoticePanel {
         wrap: Option<f32>,
     ) -> Result<(CompositionSurfaceBrush, f32, f32)> {
         let Style(font, size, weight, alpha) = style;
-        let key = format!("{font}|{size}|{}|{alpha}|{max_w}|{wrap:?}|{text}", weight as u8);
+        let key = format!("{font}|{size}|{}|{:?}|{max_w}|{wrap:?}|{text}", weight as u8, crate::theme::ink(alpha));
         if !self.texts.contains_key(&key) {
             if self.texts.len() > 400 {
                 self.texts.clear();
@@ -438,8 +432,8 @@ impl NoticePanel {
         Ok(self.texts[&key].clone())
     }
 
-    fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, color: Color) -> Result<()> {
-        self.pool.rect(&self.comp, (x, y, w, h), radius, color)
+    fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, fill: impl Into<Fill>) -> Result<()> {
+        self.pool.rect(&self.comp, (x, y, w, h), radius, fill.into())
     }
 
     /// The app's icon: the one the notification carries, else the app's own.
@@ -508,7 +502,8 @@ impl NoticePanel {
             let ph = 18.0 * s;
             let px = x + 2.0 * s + tw + 8.0 * s;
             let py = y + (th.max(h) - ph) / 2.0 - 2.0 * s;
-            self.rect(px, py, pw, ph, ph / 2.0, crate::theme::accent(220))?;
+            self.rect(px, py, pw, ph, ph / 2.0, crate::theme::active(220))?;
+            let _on = crate::theme::over_accent(true);
             self.text(&label, small, 60.0 * s, px + (pw - cw) / 2.0, py + (ph - ch) / 2.0)?;
         }
         // Right side: "Clear all", then the moon.
@@ -518,14 +513,16 @@ impl NoticePanel {
         let on = self.quiet;
         let hovered = self.hover == Some(Hit::Quiet);
         let bg = match (on, hovered) {
-            (true, _) => crate::theme::accent(if hovered { 255 } else { 220 }),
-            (false, true) => crate::theme::ink(36),
-            (false, false) => crate::theme::ink(18),
+            (true, _) => crate::theme::active(if hovered { 255 } else { 220 }),
+            (false, true) => crate::theme::ink(36).into(),
+            (false, false) => crate::theme::ink(18).into(),
         };
+        let over = crate::theme::over_accent(on);
         self.rect(moon_x, y, b, b, b / 2.0, bg)?;
         let glyph = Style(ICON_FONT, 13.0, Weight::Regular, 255);
         let (gw, gh) = self.measure(&GLYPH_QUIET.to_string(), glyph, b)?;
         self.text(&GLYPH_QUIET.to_string(), glyph, b, moon_x + (b - gw) / 2.0, y + (b - gh) / 2.0)?;
+        drop(over);
         self.hits.push((moon_x, y, b, b, Hit::Quiet));
         right = moon_x - 8.0 * s;
         if count > 0 {
@@ -582,7 +579,8 @@ impl NoticePanel {
             }
             None => {
                 let glyph = Style(ICON_FONT, 13.0, Weight::Regular, 200);
-                self.rect(tx, cy, icon, icon, 5.0 * s, crate::theme::accent(200))?;
+                self.rect(tx, cy, icon, icon, 5.0 * s, crate::theme::active(200))?;
+                let _on = crate::theme::over_accent(true);
                 let (gw, gh) = self.measure(&GLYPH_BELL.to_string(), glyph, icon)?;
                 self.text(&GLYPH_BELL.to_string(), glyph, icon, tx + (icon - gw) / 2.0, cy + (icon - gh) / 2.0)?;
             }

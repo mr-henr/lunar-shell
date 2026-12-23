@@ -5,7 +5,7 @@ use crate::stack_panel::{Action as StackAction, Cell as StackCell, Source as Sta
 use crate::window::request_exit;
 use lunar_core::config::{
     self, Config, DockLayoutStyle, DockMode, DockPosition, DockShape, DockTile, Highlight, Indicator, PinnedApp,
-    WinKeyAction,
+    ThemeLook, WinKeyAction,
 };
 use lunar_core::i18n::{tr, Lang, Text};
 use lunar_core::layout::{self, DockLayout, DockMetrics, DragOutcome, ItemLayout};
@@ -231,6 +231,12 @@ const POWER_KEY: &str = "lunar:power";
 const TRASH_KEY: &str = "lunar:trash";
 /// The Recycle Bin is asked whether it is empty at most this often.
 const TRASH_POLL: Duration = Duration::from_secs(2);
+
+/// Today's moon phase, in percent of a cycle.
+fn moon_phase_now() -> u32 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    (lunar_core::start::moon_phase(now as i64) * 100.0).round() as u32
+}
 
 /// The power button's icon: a rounded tile in `tile` color holding a 2 x 2
 /// grid of white panes, as premultiplied BGRA pixels, `size` x `size`.
@@ -485,6 +491,8 @@ pub struct Dock {
     /// Recycle Bin state, and when it was last asked.
     trash_empty: Option<bool>,
     trash_checked: Option<Instant>,
+    /// The moon phase the power button was drawn with, in percent.
+    power_phase: u32,
     /// Extra window thickness, beyond the magnified icons, for the label.
     label_room: f32,
     press: Option<Press>,
@@ -604,6 +612,7 @@ impl Dock {
             badge_on: false,
             trash_empty: None,
             trash_checked: None,
+            power_phase: 0,
             label_room: 0.0,
             press: None,
             incoming: None,
@@ -911,8 +920,13 @@ impl Dock {
         }
         if key == POWER_KEY {
             let size = (self.metrics.icon * self.metrics.max_scale).ceil() as u32;
-            let (r, g, b) = crate::theme::accent_rgb();
-            let pixels = power_icon(size, (r, g, b));
+            let accent = crate::theme::accent_rgb();
+            self.power_phase = moon_phase_now();
+            let pixels = match crate::theme::style() {
+                ThemeLook::Classic => power_icon(size, accent),
+                ThemeLook::Luar => lunar_core::moon::textured(size, f64::from(self.power_phase) / 100.0),
+                ThemeLook::Eclipse => lunar_core::moon::corona(size, accent, lunar_core::theme::CORONA),
+            };
             let brush: Option<CompositionBrush> =
                 self.comp.graphics.image_brush(size, size, &pixels, size).and_then(|b| b.cast()).ok();
             if let Some(b) = &brush {
@@ -1265,6 +1279,15 @@ impl Dock {
         let power = match (self.cfg.dock.power_button, power_old) {
             (true, Some(mut it)) => {
                 it.name = tr(self.lang, Text::PowerButton).to_string();
+                // Luar's moon moves on to the next phase, checked with the
+                // clock the dock already looks at.
+                let phase = moon_phase_now();
+                if crate::theme::style() == ThemeLook::Luar && self.power_phase != phase {
+                    self.icon_cache.remove(POWER_KEY);
+                    if let Some(b) = self.brush_for(POWER_KEY, "", None) {
+                        let _ = it.visual.SetBrush(&b);
+                    }
+                }
                 Some(it)
             }
             (true, None) => self

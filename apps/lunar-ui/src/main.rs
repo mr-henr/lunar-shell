@@ -7,6 +7,8 @@
 //!   lunar-ui --install-autostart start Lunar at sign-in (logon task, or
 //!                               the Run key where tasks are not allowed)
 //!   lunar-ui --remove-autostart stop that, when it starts this copy
+//!   lunar-ui --check <seconds>  runs as usual and follows the settings check
+//!                               (`.github/scripts/settings_check.py`)
 //!   lunar-ui --smoke <seconds>  starts, exercises every surface, measures
 //!                               itself and exits (used by CI on Windows)
 #![cfg_attr(windows, windows_subsystem = "windows")]
@@ -36,6 +38,7 @@ mod projection;
 mod radial;
 #[cfg(windows)]
 mod settings;
+mod settings_art;
 #[cfg(windows)]
 mod smoke;
 #[cfg(windows)]

@@ -14,7 +14,7 @@
 //! the menu never writes the settings file itself. Like the launcher it
 //! takes the focus and closes as soon as another window has it.
 
-use lunar_core::config::{StartCollection, StartConfig, StartStyle, COLLECTION_COLORS};
+use lunar_core::config::{StartCollection, StartConfig, StartStyle, ThemeLook, COLLECTION_COLORS};
 use lunar_core::i18n::{tr, Lang, Text};
 use lunar_core::start::{
     add_to, greeting, group_by_letter, letter_of, moon_phase, moon_pixels, move_app, move_collection, move_to,
@@ -26,7 +26,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use ui_kit::glass::{Glass, GlassStyle};
-use ui_kit::rounded::Rounded;
+use ui_kit::rounded::{Fill, Rounded};
 use ui_kit::surface::{TextStyle, Weight};
 use ui_kit::{argb, Color, Composition, Vector2, Vector3, WindowRoot};
 use windows::core::{h, Result, PCWSTR};
@@ -287,19 +287,13 @@ impl Pool {
         Ok(())
     }
 
-    fn rect(
-        &mut self,
-        comp: &Composition,
-        (x, y, w, h): (f32, f32, f32, f32),
-        radius: f32,
-        color: Color,
-    ) -> Result<()> {
+    fn rect(&mut self, comp: &Composition, (x, y, w, h): (f32, f32, f32, f32), radius: f32, fill: Fill) -> Result<()> {
         if self.used_rects == self.rects.len() {
             self.rects.push(Rounded::new(&comp.compositor, &self.rect_layer)?);
         }
         let r = &self.rects[self.used_rects];
         self.used_rects += 1;
-        r.set_color(&comp.compositor, color)?;
+        r.set_fill(&comp.compositor, fill)?;
         r.set_rect(x, y, w, h, radius)?;
         r.visual.SetIsVisible(true)
     }
@@ -315,6 +309,20 @@ impl Pool {
         s.SetIsVisible(true)?;
         Ok(s)
     }
+}
+
+/// Pixels, picture, look and accent of a drawn moon.
+type MoonKey = (u32, Moon, ThemeLook, (u8, u8, u8));
+
+/// The moon pictures of the menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Moon {
+    /// At a phase, in percent.
+    Phase(u32),
+    /// In the Earth's shadow, moved by percent of a radius.
+    Partial(i32),
+    /// Fully eclipsed, with its corona.
+    Total,
 }
 
 type Image = (CompositionSurfaceBrush, f32, f32);
@@ -352,7 +360,7 @@ pub struct StartMenu {
     shown: Vec<ShownCollection>,
     texts: HashMap<String, Image>,
     icons: HashMap<String, Option<CompositionSurfaceBrush>>,
-    moons: HashMap<(u32, u32), CompositionSurfaceBrush>,
+    moons: HashMap<MoonKey, CompositionSurfaceBrush>,
     /// The profile picture, round, for the source it was made from and
     /// its size in pixels; `None` when there is no picture.
     avatar: Option<(String, u32, Option<CompositionSurfaceBrush>)>,
@@ -824,8 +832,8 @@ impl StartMenu {
         sprite.SetOffset(Vector3 { x: x.round(), y: y.round(), z: 0.0 })
     }
 
-    fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, color: Color) -> Result<()> {
-        self.pool.rect(&self.comp, (x, y, w, h), radius, color)
+    fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, fill: impl Into<Fill>) -> Result<()> {
+        self.pool.rect(&self.comp, (x, y, w, h), radius, fill.into())
     }
 
     /// A glyph centered in the box at `x, y` of side `side`.
@@ -859,11 +867,23 @@ impl StartMenu {
 
     /// The moon at `phase` (0 to 1), `side` pixels wide.
     fn moon(&mut self, phase: f64, x: f32, y: f32, side: f32) -> Result<()> {
+        self.moon_picture(Moon::Phase((phase * 100.0).round() as u32), x, y, side)
+    }
+
+    fn moon_picture(&mut self, moon: Moon, x: f32, y: f32, side: f32) -> Result<()> {
         let px = side.ceil() as u32;
-        let key = (px, (phase * 100.0).round() as u32);
+        let (style, accent) = (crate::theme::style(), crate::theme::accent_rgb());
+        let key = (px, moon, style, accent);
         if !self.moons.contains_key(&key) {
             let dark = if crate::theme::ink(255).R > 128 { (70, 76, 92) } else { (150, 156, 170) };
-            let pixels = moon_pixels(px, phase, (232, 230, 223), dark);
+            let pixels = match moon {
+                Moon::Phase(p) if style == ThemeLook::Classic => {
+                    moon_pixels(px, f64::from(p) / 100.0, (232, 230, 223), dark)
+                }
+                Moon::Phase(p) => lunar_core::moon::textured(px, f64::from(p) / 100.0),
+                Moon::Partial(shift) => lunar_core::moon::partial(px, f64::from(shift) / 100.0, (243, 221, 208)),
+                Moon::Total => lunar_core::moon::corona(px, accent, lunar_core::theme::CORONA),
+            };
             let brush = self.comp.graphics.image_brush(px, px, &pixels, px)?;
             self.moons.insert(key, brush);
         }
@@ -878,10 +898,10 @@ impl StartMenu {
         if let Some(brush) = self.avatar_brush(side.ceil() as u32) {
             self.put(&(brush, side, side), x, y)?;
         } else {
-            let (r, g, bb) = crate::theme::accent_rgb();
-            self.rect(x, y, side, side, side / 2.0, argb(255, r, g, bb))?;
+            self.rect(x, y, side, side, side / 2.0, crate::theme::active(255))?;
+            let color = crate::theme::on_active();
             let initial: String = self.user.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
-            let img = self.image(&initial, TEXT_FONT, 14.0, Weight::SemiBold, argb(255, 255, 255, 255), side)?;
+            let img = self.image(&initial, TEXT_FONT, 14.0, Weight::SemiBold, color, side)?;
             self.put(&img, x + (side - img.1) / 2.0, y + (side - img.2) / 2.0)?;
         }
         if self.hover == Some(Hit::Avatar) {
@@ -936,7 +956,7 @@ impl StartMenu {
     /// The hover fill behind a clickable box, and its hit zone.
     fn hover_fill(&mut self, x: f32, y: f32, w: f32, h: f32, hit: Hit, radius: f32) -> Result<()> {
         if self.hover == Some(hit) {
-            self.rect(x, y, w, h, radius, crate::theme::ink(22))?;
+            self.rect(x, y, w, h, radius, crate::theme::hover(22))?;
         }
         self.hit_box(x, y, w, h, hit);
         Ok(())
@@ -997,8 +1017,7 @@ impl StartMenu {
     /// A small text link with a hover fill; returns its width.
     fn link(&mut self, text: &str, right: f32, y: f32, hit: Hit) -> Result<f32> {
         let s = self.scale;
-        let (r, g, b) = crate::theme::accent_rgb();
-        let color = if crate::theme::ink(255).R > 128 { argb(255, 175, 196, 255) } else { argb(255, r, g, b) };
+        let color = crate::theme::link();
         let img = self.image(text, TEXT_FONT, 12.5, Weight::SemiBold, color, 300.0 * s)?;
         let (bw, bh) = (img.1 + 16.0 * s, 26.0 * s);
         let bx = right - bw;
@@ -1457,9 +1476,9 @@ impl StartMenu {
         let s = self.scale;
         let side = 24.0 * s;
         let (bx, by) = (x + 4.0 * s, y + (LINE_APP * s - 2.0 * s - side) / 2.0);
-        let (r, g, b) = crate::theme::accent_rgb();
-        self.rect(bx, by, side, side, 7.0 * s, argb(150, r, g, b))?;
-        let img = self.image(&letter.to_string(), TEXT_FONT, 12.5, Weight::SemiBold, argb(255, 255, 255, 255), side)?;
+        self.rect(bx, by, side, side, 7.0 * s, crate::theme::active(150))?;
+        let color = crate::theme::on_active();
+        let img = self.image(&letter.to_string(), TEXT_FONT, 12.5, Weight::SemiBold, color, side)?;
         self.put(&img, bx + (side - img.1) / 2.0, by + (side - img.2) / 2.0)
     }
 
@@ -1512,6 +1531,15 @@ impl StartMenu {
         tabs
     }
 
+    /// The same in Eclipse: how far the shadow is from the moon.
+    fn tab_shadow(tab: Tab) -> i32 {
+        match tab {
+            Tab::All => 60,
+            Tab::Recent => -90,
+            Tab::Collection(c) => 130 - (c % 5) as i32 * 16,
+        }
+    }
+
     fn render_phases(&mut self) -> Result<()> {
         let s = self.scale;
         let (w, h) = (self.width, self.height);
@@ -1538,15 +1566,27 @@ impl StartMenu {
             }
             let on = self.tab == tab;
             if on {
-                let (r, g, bb) = crate::theme::accent_rgb();
-                self.rect(6.0 * s, y, rail - 12.0 * s, tab_h - 4.0 * s, 12.0 * s, argb(60, r, g, bb))?;
+                let fill = match crate::theme::style() {
+                    ThemeLook::Classic => crate::theme::accent(60),
+                    ThemeLook::Luar => crate::theme::accent(235),
+                    // The corona around the tab's moon says it.
+                    ThemeLook::Eclipse => crate::theme::ink(12),
+                };
+                self.rect(6.0 * s, y, rail - 12.0 * s, tab_h - 4.0 * s, 12.0 * s, fill)?;
                 self.hit_box(6.0 * s, y, rail - 12.0 * s, tab_h - 4.0 * s, hit);
             } else {
                 self.hover_fill(6.0 * s, y, rail - 12.0 * s, tab_h - 4.0 * s, hit, 12.0 * s)?;
             }
             let moon = 26.0 * s;
-            self.moon(Self::tab_phase(tab), (rail - moon) / 2.0, y + 6.0 * s, moon)?;
+            let picture = match crate::theme::style() {
+                ThemeLook::Eclipse if on => Moon::Total,
+                ThemeLook::Eclipse => Moon::Partial(Self::tab_shadow(tab)),
+                _ => Moon::Phase((Self::tab_phase(tab) * 100.0).round() as u32),
+            };
+            self.moon_picture(picture, (rail - moon) / 2.0, y + 6.0 * s, moon)?;
+            let over = crate::theme::over_accent(on);
             let img = self.ink(&name, 9.5, Weight::Regular, if on { 245 } else { 190 }, rail - 10.0 * s)?;
+            drop(over);
             self.put(&img, (rail - img.1) / 2.0, y + 6.0 * s + moon + 4.0 * s)?;
             y += tab_h;
         }

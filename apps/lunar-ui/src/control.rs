@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use ui_kit::glass::{Glass, GlassStyle};
 use ui_kit::rounded::Rounded;
 use ui_kit::surface::{TextStyle, Weight};
-use ui_kit::{anim, argb, Color, Composition, Vector2, Vector3, WindowRoot};
+use ui_kit::{anim, argb, Composition, Vector2, Vector3, WindowRoot};
 use windows::core::Result;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
@@ -106,10 +106,6 @@ const TILE_H: f32 = 64.0;
 const SMALL_H: f32 = 58.0;
 const SLIDER_H: f32 = 36.0;
 const FOOTER_H: f32 = 30.0;
-
-fn accent() -> Color {
-    crate::theme::accent(235)
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Hit {
@@ -545,12 +541,13 @@ impl ControlCenter {
         for (i, glyph, label, sub, on, hit) in tiles {
             let tile = if i == 0 { &self.wifi } else { &self.bluetooth };
             let x = pad + i as f32 * (tile_w + 10.0 * s);
-            let color = match on {
-                Some(true) => accent(),
-                Some(false) => crate::theme::ink(26),
-                None => crate::theme::ink(12),
+            let fill = match on {
+                Some(true) => crate::theme::active(235),
+                Some(false) => crate::theme::ink(26).into(),
+                None => crate::theme::ink(12).into(),
             };
-            tile.bg.set_color(&self.comp.compositor, color)?;
+            tile.bg.set_fill(&self.comp.compositor, fill)?;
+            let _on = crate::theme::over_accent(on == Some(true));
             tile.bg.set_rect(x, pad, tile_w, tile_h, 14.0 * s)?;
             let alpha = if on.is_some() { 245 } else { 110 };
             let (_, ih) =
@@ -884,12 +881,13 @@ impl ControlCenter {
             };
             let x = pad + (n % 3) as f32 * (tw + gap);
             let ty = y + (n / 3) as f32 * (th + gap);
-            let color = match on {
-                Some(true) => accent(),
-                Some(false) => crate::theme::ink(26),
-                None => crate::theme::ink(12),
+            let fill = match on {
+                Some(true) => crate::theme::active(235),
+                Some(false) => crate::theme::ink(26).into(),
+                None => crate::theme::ink(12).into(),
             };
-            tile.bg.set_color(&self.comp.compositor, color)?;
+            tile.bg.set_fill(&self.comp.compositor, fill)?;
+            let _on = crate::theme::over_accent(on == Some(true));
             tile.bg.set_rect(x, ty, tw, th, 12.0 * s)?;
             let alpha = if on.is_some() { 245 } else { 110 };
             let (iw, _) =
