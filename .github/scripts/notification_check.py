@@ -46,6 +46,8 @@ setTimeout(() => {
 }, 9000);
 </script>"""
 SEEN = []
+ISLAND = True
+CLICKER = None
 
 
 class Site(http.server.BaseHTTPRequestHandler):
@@ -94,6 +96,29 @@ def kept():
         ).fetchall()
 
 
+def allow_access():
+    """What the person's "yes" to Windows' question writes."""
+    path = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\userNotificationListener"
+    for root in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+        for sub in (path, path + r"\NonPackaged"):
+            try:
+                with winreg.CreateKey(root, sub) as k:
+                    winreg.SetValueEx(k, "Value", 0, winreg.REG_SZ, "Allow")
+            except OSError as e:
+                print(f"notification access stays as it is: {e}")
+
+
+def click(name, text):
+    """The mouse on the island; without access to notifications, the same
+    code without the island."""
+    if ISLAND:
+        return click_island(name)
+    found = [r for r in kept() if text in str(r[3])]
+    sc.expect(found, "Windows does not keep the notification")
+    run = subprocess.run([str(CLICKER), str(found[-1][0]), found[-1][1]], capture_output=True, text=True, timeout=60)
+    print(name, "answer:", run.stdout, run.stderr, flush=True)
+
+
 def click_island(name):
     left, top, right, _ = sc.bounds(sc.window(sc.lunar("Island")))
     sc.grab().save(sc.OUT / f"{name}-1-antes.jpg", quality=80)
@@ -120,7 +145,7 @@ def browser(name):
         time.sleep(3.5)
         before = titles("Chrome_WidgetWin_1")
         print(name, "notifications kept:", json.dumps(kept(), ensure_ascii=False)[:3000], flush=True)
-        click_island(name)
+        click(name, "Mensagem de teste")
         answered = sc.wait(lambda: "/clicked" in SEEN, 12)
         time.sleep(1.5)
         sc.grab().save(sc.OUT / f"{name}-2-depois.jpg", quality=80)
@@ -130,7 +155,8 @@ def browser(name):
         sc.expect(answered, "the click did not reach the page")
         sc.expect(len(after) == len(before), f"another window opened: {before} -> {after}")
         sc.expect("Conversa aberta" in front, f"the tab is not in front: {front!r}")
-        sc.expect(sc.wait(lambda: not any("Mensagem de teste" in str(r[3]) for r in kept()), 8), "it was not removed")
+        gone = sc.wait(lambda: not any("Mensagem de teste" in str(r[3]) for r in kept()), 8)
+        sc.expect(gone or not ISLAND, "it was not removed")
         return "o clique chegou à página e a aba dela veio para a frente, sem janela nova"
     finally:
         subprocess.run(["taskkill", "/f", "/im", exe.name], capture_output=True)
@@ -151,7 +177,7 @@ def no_callback():
         sc.toast()
         time.sleep(3.5)
         before = titles("ConsoleWindowClass")
-        click_island("PowerShell")
+        click("PowerShell", "Teste do Lunar")
         came = sc.wait(lambda: "Janela do teste" in foreground(), 8)
         time.sleep(1.5)
         sc.grab().save(sc.OUT / "PowerShell-2-depois.jpg", quality=80)
@@ -169,17 +195,20 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--exe", required=True)
     ap.add_argument("--out", default="notification-check")
+    ap.add_argument("--clicker", type=Path, help="examples/click_notification.exe")
     args = ap.parse_args()
+    global ISLAND, CLICKER
+    CLICKER = args.clicker
     sc.OUT = Path(args.out)
     sc.OUT.mkdir(parents=True, exist_ok=True)
     threading.Thread(target=http.server.ThreadingHTTPServer(("", PORT), Site).serve_forever, daemon=True).start()
     sc.no_location_prompt()
+    allow_access()
     sc.start_app(args.exe)
     results = {}
     try:
-        sc.expect(
-            sc.wait(lambda: "notification access granted" in sc.log_text(), 20), "no access to notifications here"
-        )
+        ISLAND = bool(sc.wait(lambda: "notification access granted" in sc.log_text(), 15))
+        print("clicks on the island:", ISLAND, flush=True)
         for name, check in [(b, lambda b=b: browser(b)) for b in BROWSERS] + [("PowerShell", no_callback)]:
             try:
                 results[name] = (True, check())

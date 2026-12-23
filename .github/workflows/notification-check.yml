@@ -37,9 +37,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -p shell-win activation
       - run: cargo build --release -p lunar-ui
+      - run: cargo build -p shell-win --example click_notification
       - run: pip install pillow tomli-w
       - name: Click the notifications
-        run: python -X utf8 -u .github/scripts/notification_check.py --exe target/release/lunar-ui.exe --out notification-check
+        run: python -X utf8 -u .github/scripts/notification_check.py --exe target/release/lunar-ui.exe --clicker target/debug/examples/click_notification.exe --out notification-check
       - name: Print the results
         if: always()
         shell: pwsh

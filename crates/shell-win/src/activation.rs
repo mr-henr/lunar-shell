@@ -42,10 +42,11 @@ fn launch_in(xml: &str) -> windows::core::Result<Launch> {
 }
 
 /// Answers a click on a notification of `app_id`. Needs COM, and blocks
-/// until the app replies: call it from a worker thread.
-pub fn open(app_id: &str, launch: Option<&Launch>) {
+/// until the app replies: call it from a worker thread. Returns how it was
+/// answered.
+pub fn open(app_id: &str, launch: Option<&Launch>) -> Route {
     if app_id.is_empty() {
-        return;
+        return Route::Window;
     }
     let app = App::read(app_id);
     let route = route(launch, app.callback.is_some(), app.store);
@@ -59,7 +60,7 @@ pub fn open(app_id: &str, launch: Option<&Launch>) {
     };
     if done {
         log::info!("notification: {app_id} answered a click through {how}");
-        return;
+        return route;
     }
     let shown = show_app(app_id);
     log::info!(
@@ -71,6 +72,7 @@ pub fn open(app_id: &str, launch: Option<&Launch>) {
             _ => "the app did not take the click",
         }
     );
+    Route::Window
 }
 
 fn logged(result: windows::core::Result<()>) -> bool {

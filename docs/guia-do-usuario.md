@@ -172,6 +172,9 @@ O botão na direita da barra superior.
 
 ## Notificações
 
+- **Clique numa notificação** para ir ao assunto dela: a aba do navegador,
+  a conversa ou a página. Alguns apps não têm como receber o clique de
+  fora; neles, a janela vem para a frente, ou o app abre.
 - Quando o Windows percebe um dispositivo Bluetooth novo por perto, a
   notificação na ilha tem o botão **Emparelhar**. O Lunar emparelha o
   dispositivo citado nela; quando não dá para saber qual é, mostra a

@@ -192,8 +192,8 @@ By default the date and time sit on the right, next to the network and volume
 icons; the center always stays free for the dynamic island. Clicking the stats opens Task
 Manager. Clicking the bell opens Lunar's notification center: the notifications waiting
 in Windows, grouped by app with the app's icon, each with its title, up to
-three lines of text and how long ago it came. A click opens the app and clears
-the notification; the × on a notification or on a group clears it, groups
+three lines of text and how long ago it came. A click goes to what the notification is
+about (see [Notification clicks](architecture.md#notification-clicks)) and clears it; the × on a notification or on a group clears it, groups
 longer than three fold behind "+N more", and the header holds "Clear all" and
 Lunar's Do Not Disturb. Clicking the clock opens the
 widgets with the calendar. The network icon shows the
