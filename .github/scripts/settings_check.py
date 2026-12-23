@@ -578,6 +578,7 @@ visual("dock.shape", ["rounded", "square", "pill"], dock)
 visual("dock.layout", ["windows10", "windows10-centered", "windows11", "lunar"], dock)
 visual("dock.stretch", [True, False], dock)
 visual("dock.icon_style", ["tinted", "mono", "normal"], dock)
+visual("dock.icon_base", [False, True], dock)
 visual("dock.power_button", [False, True], dock)
 visual("dock.trash", [False, True], dock)
 

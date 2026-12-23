@@ -294,6 +294,10 @@ pub fn close(hwnd: HWND) {
 
 /// Subscribes `hwnd` to window created, destroyed and activated events.
 /// Returns the id of the message that will carry them.
+/// `wparam` of the shell hook message when a window flashes its taskbar
+/// button (`HSHELL_FLASH`); `lparam` is the window.
+pub const SHELL_FLASH: usize = 0x8006;
+
 pub fn register_shell_hook(hwnd: HWND) -> u32 {
     unsafe {
         let _ = RegisterShellHookWindow(hwnd);

@@ -490,6 +490,8 @@ pub struct DockConfig {
     pub trash: bool,
     /// App icons in their own colors, in the accent's shades or in grey.
     pub icon_style: IconStyle,
+    /// Every icon on the same rounded base; off shows each app's own shape.
+    pub icon_base: bool,
 }
 
 impl DockConfig {
@@ -514,7 +516,7 @@ impl Default for DockConfig {
             tint_opacity: 0.45,
             edge_light: 0.35,
             reserve_space: false,
-            animation_ms: 110,
+            animation_ms: 100,
             labels: true,
             highlight: Highlight::Magnify,
             indicator: Indicator::Dot,
@@ -535,6 +537,7 @@ impl Default for DockConfig {
             badges: true,
             trash: true,
             icon_style: IconStyle::Normal,
+            icon_base: true,
         }
     }
 }

@@ -13,6 +13,9 @@ pub struct DockMetrics {
     pub max_scale: f32,
     /// Magnification reach, in icon slots on each side.
     pub range: f32,
+    /// Extra room before one icon, for the divider: the icon's index (0 for
+    /// none) and the width.
+    pub gap: (usize, f32),
 }
 
 impl DockMetrics {
@@ -21,12 +24,28 @@ impl DockMetrics {
         self.icon + self.spacing
     }
 
+    /// Extra room before icon `i` of `n`, added up from the start.
+    fn gap_before(&self, i: usize, n: usize) -> f32 {
+        let (at, width) = self.gap;
+        if (1..n).contains(&at) && i >= at {
+            width
+        } else {
+            0.0
+        }
+    }
+
+    /// These metrics with every icon the same distance apart, as while icons
+    /// make room for a drag.
+    pub fn even(&self) -> Self {
+        Self { gap: (0, 0.0), ..*self }
+    }
+
     /// Plate length without magnification.
     pub fn rest_length(&self, n: usize) -> f32 {
         if n == 0 {
             return self.padding * 2.0 + self.icon;
         }
-        self.padding * 2.0 + n as f32 * self.icon + (n as f32 - 1.0) * self.spacing
+        self.padding * 2.0 + n as f32 * self.icon + (n as f32 - 1.0) * self.spacing + self.gap_before(n, n)
     }
 
     /// Worst-case plate growth. The raised-cosine curve integrates to `range`
@@ -81,10 +100,15 @@ const CORE: f32 = 0.6;
 impl DockLayout {
     /// Index of the icon under `pos` (main axis), if any.
     pub fn hit(&self, pos: f32, m: &DockMetrics) -> Option<usize> {
-        self.items.iter().position(|it| {
-            let half = (m.icon * it.scale + m.spacing) / 2.0;
-            pos >= it.center - half && pos < it.center + half
-        })
+        let half = |it: &ItemLayout| (m.icon * it.scale + m.spacing) / 2.0;
+        let (first, last) = (self.items.first()?, self.items.last()?);
+        if pos < first.center - half(first) || pos >= last.center + half(last) {
+            return None;
+        }
+        // The nearest icon: the room around the divider belongs to the one
+        // on each side.
+        let away = |it: &ItemLayout| (pos - it.center).abs() - half(it);
+        (0..self.items.len()).min_by(|&a, &b| away(&self.items[a]).total_cmp(&away(&self.items[b])))
     }
 
     /// Index of the icon whose middle part ([`CORE`] of its slot) is under
@@ -102,7 +126,7 @@ impl DockLayout {
 pub fn compute(n: usize, m: &DockMetrics, window_len: f32, cursor: Option<f32>) -> DockLayout {
     let rest_len = m.rest_length(n);
     let rest_start = ((window_len - rest_len) / 2.0).max(0.0);
-    let rest_center = |i: usize| rest_start + m.padding + m.icon / 2.0 + i as f32 * m.slot();
+    let rest_center = |i: usize| rest_start + m.padding + m.icon / 2.0 + i as f32 * m.slot() + m.gap_before(i, n);
 
     let Some(cursor) = cursor.filter(|_| n > 0 && m.max_scale > 1.0) else {
         return DockLayout {
@@ -117,7 +141,10 @@ pub fn compute(n: usize, m: &DockMetrics, window_len: f32, cursor: Option<f32>) 
     // Magnified positions from 0, one slot after another.
     let mut starts = Vec::with_capacity(n);
     let mut x = m.padding;
-    for s in &scales {
+    for (i, s) in scales.iter().enumerate() {
+        if i > 0 {
+            x += m.gap_before(i, n) - m.gap_before(i - 1, n);
+        }
         starts.push(x);
         x += m.icon * s + m.spacing;
     }
@@ -128,17 +155,13 @@ pub fn compute(n: usize, m: &DockMetrics, window_len: f32, cursor: Option<f32>) 
     let mapped = if rel <= m.padding {
         rel
     } else {
-        let k = ((rel - m.padding) / m.slot()).floor();
-        if k >= n as f32 {
-            total - (rest_len - rel)
+        let edge = |i: usize| m.padding + i as f32 * m.slot() + m.gap_before(i, n);
+        let i = (0..n).rfind(|&i| edge(i) <= rel).unwrap_or(0);
+        let u = rel - edge(i);
+        if u < m.icon {
+            starts[i] + u * scales[i]
         } else {
-            let i = k as usize;
-            let u = rel - m.padding - k * m.slot();
-            if u < m.icon {
-                starts[i] + u * scales[i]
-            } else {
-                starts[i] + m.icon * scales[i] + (u - m.icon)
-            }
+            starts[i] + m.icon * scales[i] + (u - m.icon)
         }
     };
 
@@ -192,7 +215,8 @@ pub fn compute_aligned(n: usize, m: &DockMetrics, window_len: f32, cursor: Optio
         Align::Center => compute(n, m, window_len, cursor),
         Align::Start { inset } => compute_from(n, m, window_len, cursor, inset),
         Align::LeadThenCenter { lead, inset } if lead > 0 && lead < n => {
-            let first = compute_from(lead, m, window_len, cursor, inset);
+            let first = compute_from(lead, &m.even(), window_len, cursor, inset);
+            let m = &DockMetrics { gap: (m.gap.0.saturating_sub(lead), m.gap.1), ..*m };
             let mut rest = compute(n - lead, m, window_len, cursor);
             // The centered group never slides under the lead one.
             let lead_end = first.plate_start + first.plate_length;
@@ -288,7 +312,31 @@ mod tests {
     }
 
     fn metrics() -> DockMetrics {
-        DockMetrics { icon: 48.0, spacing: 6.0, padding: 8.0, max_scale: 1.6, range: 2.5 }
+        DockMetrics { icon: 48.0, spacing: 6.0, padding: 8.0, max_scale: 1.6, range: 2.5, gap: (0, 0.0) }
+    }
+
+    #[test]
+    fn the_divider_gets_room_of_its_own() {
+        let m = DockMetrics { gap: (3, 6.0), ..metrics() };
+        let w = window(&m, 5);
+        let rest = compute(5, &m, w, None);
+        assert!((rest.items[2].center - rest.items[1].center - m.slot()).abs() < 0.01);
+        assert!((rest.items[3].center - rest.items[2].center - m.slot() - 6.0).abs() < 0.01);
+        assert!((rest.plate_length - m.even().rest_length(5) - 6.0).abs() < 0.01);
+        // Magnified, the same room stays and the icon under the pointer does
+        // not run from it.
+        for (i, it) in rest.items.iter().enumerate() {
+            let l = compute(5, &m, w, Some(it.center));
+            assert!((l.items[i].center - it.center).abs() < 0.5, "icon {i}");
+            let edge = |k: usize, side: f32| l.items[k].center + side * m.icon * l.items[k].scale / 2.0;
+            assert!((edge(3, -1.0) - edge(2, 1.0) - 12.0).abs() < 0.01);
+        }
+        // No dead spot around it.
+        let middle = (rest.items[2].center + rest.items[3].center) / 2.0;
+        assert_eq!(rest.hit(middle - 1.0, &m), Some(2));
+        assert_eq!(rest.hit(middle + 1.0, &m), Some(3));
+        // A gap past the ends is no gap.
+        assert_eq!(compute(3, &m, w, None), compute(3, &m.even(), w, None));
     }
 
     fn window(m: &DockMetrics, n: usize) -> f32 {

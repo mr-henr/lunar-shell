@@ -561,7 +561,7 @@ impl App {
                 }
                 d.on_display_change();
             }
-            _ => d.on_registered_message(msg, wparam)?,
+            _ => d.on_registered_message(msg, wparam, lparam)?,
         }
         Some(LRESULT(0))
     }
