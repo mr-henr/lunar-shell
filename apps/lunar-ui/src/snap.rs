@@ -186,7 +186,7 @@ impl Snap {
             return None;
         }
         let monitor = monitor_at(at)?;
-        let zone = snap::under_pointer(at, area(monitor.rect), (EDGE * monitor.scale()) as i32)?;
+        let zone = snap::under_pointer(at, area(monitor.work), (EDGE * monitor.scale()) as i32)?;
         win::can_snap(handle_of(drag.window), zone == Zone::Full).then_some((zone, area(monitor.work)))
     }
 

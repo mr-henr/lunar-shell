@@ -90,11 +90,13 @@ impl Zone {
 
 /// The zone a window dragged to `pointer` goes to: the sides for halves,
 /// their ends for quarters, the top to maximize. `edge` is how near counts.
-pub fn under_pointer(pointer: (i32, i32), monitor: Area, edge: i32) -> Option<Zone> {
+/// Counted from the work area: while a window is dragged, Windows keeps the
+/// pointer off the bars, so it never reaches the edge of the screen there.
+pub fn under_pointer(pointer: (i32, i32), work: Area, edge: i32) -> Option<Zone> {
     let (x, y) = pointer;
-    let end = monitor.height() / 5;
-    let (high, low) = (y < monitor.top + end, y >= monitor.bottom - end);
-    if x < monitor.left + edge {
+    let end = work.height() / 5;
+    let (high, low) = (y < work.top + end, y >= work.bottom - end);
+    if x < work.left + edge {
         Some(if high {
             Zone::TopLeft
         } else if low {
@@ -102,7 +104,7 @@ pub fn under_pointer(pointer: (i32, i32), monitor: Area, edge: i32) -> Option<Zo
         } else {
             Zone::Left
         })
-    } else if x >= monitor.right - edge {
+    } else if x >= work.right - edge {
         Some(if high {
             Zone::TopRight
         } else if low {
@@ -110,7 +112,7 @@ pub fn under_pointer(pointer: (i32, i32), monitor: Area, edge: i32) -> Option<Zo
         } else {
             Zone::Right
         })
-    } else if y < monitor.top + edge {
+    } else if y < work.top + edge {
         Some(Zone::Full)
     } else {
         None
@@ -230,6 +232,11 @@ mod tests {
         assert_eq!(at(700, 2), Some(Zone::Full));
         assert_eq!(at(700, 767), None, "the dock's edge");
         assert_eq!(at(9, 400), None);
+        // Below a top bar, the pointer stops at the end of the bar.
+        let below = Area { left: 0, top: 30, right: 1920, bottom: 1080 };
+        assert_eq!(under_pointer((960, 30), below, 6), Some(Zone::Full));
+        assert_eq!(under_pointer((960, 0), below, 6), Some(Zone::Full));
+        assert_eq!(under_pointer((960, 42), below, 6), None);
         // A monitor to the left has its own edges.
         let second = Area { left: -1920, top: 0, right: 0, bottom: 1080 };
         assert_eq!(under_pointer((-1, 500), second, 8), Some(Zone::Right));
