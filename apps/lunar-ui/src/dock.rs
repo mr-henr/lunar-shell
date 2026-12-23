@@ -1285,7 +1285,7 @@ impl Dock {
         // The power button leads the dock, before the pins.
         let power = match (self.cfg.dock.power_button, power_old) {
             (true, Some(mut it)) => {
-                it.name = tr(self.lang, Text::PowerButton).to_string();
+                it.name = self.power_name();
                 // Luar's moon moves on to the next phase, checked with the
                 // clock the dock already looks at.
                 let phase = moon_phase_now();
@@ -1302,7 +1302,7 @@ impl Dock {
                     key: POWER_KEY.to_string(),
                     path: String::new(),
                     args: None,
-                    name: tr(self.lang, Text::PowerButton).to_string(),
+                    name: self.power_name(),
                     pinned: true,
                     hwnd: None,
                 })
@@ -2807,6 +2807,15 @@ impl Dock {
             DockPosition::Left => (rc.left + (self.gap + reach).round() as i32, rc.top + center),
             DockPosition::Right => (rc.left + (t - reach).round() as i32, rc.top + center),
         })
+    }
+
+    /// The name over the Windows button: what a click on it opens.
+    fn power_name(&self) -> String {
+        let text = match self.cfg.shell.win_key {
+            WinKeyAction::Menu => Text::StartMenu,
+            _ => Text::PowerButton,
+        };
+        tr(self.lang, text).to_string()
     }
 
     /// The Windows button: the Lunar Start menu when the Windows key opens

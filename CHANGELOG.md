@@ -385,6 +385,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The dock's first button said "Power" under the mouse while a click opened the Start menu. It now says "Start menu", and "Power" only when it opens the power options.
 - An app pinned to the dock from the Start menu, such as Visual Studio Code or Discord, got a second icon while it was open. Lunar now finds the program behind each pin, so any app and its windows share one icon, also after the app updates itself into a new folder.
 - Dock badges of an app pinned from the Start menu could count another app's notifications when both ids start with the same company name.
 - A click on a notification, in the island or in the notification center, leads to what it is about: the browser tab, the conversation or the page, as Windows' own banner does. Before, Lunar only opened the app again, which gave browsers a new window. An app that gives Windows no way to pass the click on has its open window brought forward instead.
