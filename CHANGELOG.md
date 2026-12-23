@@ -385,6 +385,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- An app pinned to the dock from the Start menu, such as Visual Studio Code or Discord, got a second icon while it was open. Lunar now finds the program behind each pin, so any app and its windows share one icon, also after the app updates itself into a new folder.
+- Dock badges of an app pinned from the Start menu could count another app's notifications when both ids start with the same company name.
 - On Windows 10 the volume showed twice, in the island and in Windows' own indicator. Lunar now keeps Windows' one hidden and gives it back when it exits.
 - The island follows the volume of the new device when headphones or a speaker become the default output.
 - The brightness item showed nothing on laptops: Windows refused Lunar's request for the built-in screen's brightness. The log now says once whether a screen reports its brightness.

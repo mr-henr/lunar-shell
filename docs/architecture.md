@@ -356,6 +356,17 @@ Win32 popup window (WS_EX_NOREDIRECTIONBITMAP)
   there is no gap: a one-shot 500 ms timer brings the app's window forward,
   and the drag goes on into it. Dropping on the icon itself brings the
   window forward at once and reports no effect, so the files stay put.
+- A pin and its windows are one item. A window tells its executable and
+  sometimes an AppUserModelID; a pin may be an executable, a shortcut or an
+  app of the Start menu (`shell:AppsFolder\<id>`). `apps::programs_of` finds
+  the program each pin starts (shortcut target, Squirrel's
+  `--processStart`, the real folder behind a junction), and
+  `lunar_core::programs::pin_of_window` picks the pin: first by the window's
+  own id, then by program, then by the same program in another version's
+  folder. Shortcuts to a web app or to a script do not claim the windows of
+  the browser or interpreter that runs them. A packaged app pinned from its
+  open icon is saved by id, since its folder changes with every update. The
+  log names each open app that matched no pin.
 - The app name under the cursor is drawn by DirectWrite into a cached
   surface and placed beside the magnified icon, away from the screen edge.
   The window is thicker by the label's room (a text line on a bottom dock,

@@ -555,7 +555,7 @@ Explorer between its icons.
 
 | Key | Required | Description |
 | --- | --- | --- |
-| `path` | yes | Executable, shortcut or any file Windows can open |
+| `path` | yes | Executable, shortcut, Start menu app (`shell:AppsFolder\<id>`) or any file Windows can open. The app's open windows show under the same icon |
 | `args` | no | Command-line arguments |
 | `name` | no | Display name (defaults to the program's description, else the file name) |
 
