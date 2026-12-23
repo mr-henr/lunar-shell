@@ -43,6 +43,8 @@ static TAKE_TAP: AtomicBool = AtomicBool::new(false);
 static TAKE_V: AtomicBool = AtomicBool::new(false);
 static TAKE_W: AtomicBool = AtomicBool::new(false);
 static TAKE_P: AtomicBool = AtomicBool::new(false);
+static TAKE_R: AtomicBool = AtomicBool::new(false);
+static TAKE_X: AtomicBool = AtomicBool::new(false);
 static TAKE_ALT_TAB: AtomicBool = AtomicBool::new(false);
 /// A Ctrl+Esc was taken: its Esc release is taken too.
 static CTRL_ESC: AtomicBool = AtomicBool::new(false);
@@ -54,7 +56,7 @@ thread_local! {
     static READY: Cell<fn() -> bool> = const { Cell::new(|| true) };
 }
 
-pub use lunar_core::winkey::{Capture, WIN_P, WIN_TAP, WIN_V, WIN_W};
+pub use lunar_core::winkey::{Capture, WIN_P, WIN_R, WIN_TAP, WIN_V, WIN_W, WIN_X};
 
 fn notify(kind: usize) {
     let target = HWND(TARGET.load(Ordering::Relaxed) as *mut _);
@@ -131,6 +133,8 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
                 win_v: TAKE_V.load(Ordering::Relaxed),
                 win_w: TAKE_W.load(Ordering::Relaxed),
                 win_p: TAKE_P.load(Ordering::Relaxed),
+                win_r: TAKE_R.load(Ordering::Relaxed),
+                win_x: TAKE_X.load(Ordering::Relaxed),
                 alt_tab: TAKE_ALT_TAB.load(Ordering::Relaxed),
             };
             let decision = STATE.with(|s| s.borrow_mut().on_key(vk, down, up, capture));
@@ -158,6 +162,8 @@ pub fn install(target: HWND, message: u32, capture: Capture) -> windows::core::R
     TAKE_V.store(capture.win_v, Ordering::Relaxed);
     TAKE_W.store(capture.win_w, Ordering::Relaxed);
     TAKE_P.store(capture.win_p, Ordering::Relaxed);
+    TAKE_R.store(capture.win_r, Ordering::Relaxed);
+    TAKE_X.store(capture.win_x, Ordering::Relaxed);
     TAKE_ALT_TAB.store(capture.alt_tab, Ordering::Relaxed);
     if HOOK.load(Ordering::Relaxed) != 0 {
         return Ok(());

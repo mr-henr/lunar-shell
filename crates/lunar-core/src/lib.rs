@@ -23,6 +23,7 @@ pub mod moon;
 pub mod notices;
 pub mod plate;
 pub mod reminders;
+pub mod run;
 pub mod settings;
 pub mod shelf;
 pub mod start;

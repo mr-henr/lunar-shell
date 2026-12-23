@@ -38,7 +38,7 @@ MAP = LOGS / "settings-map.txt"
 COMMAND = LOGS / "check-command.txt"
 
 SIDE, SECTION_TOP, SECTION_H = 216, 102, 38
-VK = dict(win=0x5B, ctrl=0x11, down=0x28, enter=0x0D, esc=0x1B, v=0x56, w=0x57)
+VK = dict(win=0x5B, ctrl=0x11, down=0x28, enter=0x0D, esc=0x1B, v=0x56, w=0x57, r=0x52, x=0x58)
 
 OUT = Path("out")
 PROC = None
@@ -1651,6 +1651,81 @@ def alt_tab():
     expect(got["Esc"] == (False, "lunar-two"), f"Esc stays: {got}")
     expect(got["off"][0] is False, f"with the option off: {got}")
     return "Alt+Tab abre o do Lunar e troca de janela; Esc desiste; desligado, fica o do Windows"
+
+
+@check("shell.win_r")
+def win_r():
+    panel = lunar("Launcher")
+
+    def run(line):
+        """Types a line in Lunar's run box; whether the box stayed open."""
+        key("win", "r")
+        expect(wait(lambda: visible(panel), 3), "Win+R did not open Lunar's run box")
+        time.sleep(0.8)
+        h = window(panel)
+        for ch in line:
+            u32.PostMessageW(h, 0x0102, ord(ch), 0)
+            time.sleep(0.04)
+        time.sleep(0.6)
+        look("shell.win_r", line, whole())
+        key("enter")
+        time.sleep(2.5)
+        return visible(panel)
+
+    choose("shell.win_r", True)
+    folder = OUT.resolve() / "run box"
+    folder.mkdir(exist_ok=True)
+    made = folder / "made.txt"
+    stayed = run(f'cmd /c echo lunar> "{made}"')
+    expect(made.exists() and not stayed, f"a command with arguments: made {made.exists()}, box open {stayed}")
+    expect(run("lunar-does-not-exist"), "the box closed on a name Windows cannot open")
+    look("shell.win_r", "not found", whole())
+    command("launcher-hide", 0.5)
+    history = Path(os.environ["LOCALAPPDATA"]) / "Lunar" / "run_history.toml"
+    kept = history.read_text(encoding="utf-8")
+    expect("made.txt" in kept and "does-not-exist" not in kept, f"commands remembered: {kept}")
+    settings_open()
+    choose("shell.win_r", False)
+    key("win", "r")
+    time.sleep(2)
+    off = visible(panel)
+    look("shell.win_r", "Windows", whole())
+    key("esc")
+    command("launcher-hide", 0.5)
+    settings_open()
+    choose("shell.win_r", True)
+    expect(not off, "Lunar's run box opened with the option off")
+    return "Win + R roda o que se digita, avisa quando não existe; desligado, fica o do Windows"
+
+
+@check("shell.win_x")
+def win_x():
+    menu = lunar("Menu")
+    got = {}
+    for on in (False, True):
+        choose("shell.win_x", on)
+        park()
+        key("win", "x")
+        got[on] = bool(wait(lambda: visible(menu), 2.5))
+        time.sleep(1)
+        look("shell.win_x", "Lunar" if on else "Windows", whole())
+        if on:
+            # The first entry, Apps and Features, opens Windows' settings.
+            key("down")
+            time.sleep(0.3)
+            key("enter")
+            opened = wait(lambda: u32.FindWindowW("ApplicationFrameWindow", None), 12)
+            time.sleep(1.5)
+            look("shell.win_x", "first entry", whole())
+            expect(not visible(menu), "the menu stayed open")
+            subprocess.run(["taskkill", "/f", "/im", "SystemSettings.exe"], capture_output=True)
+        else:
+            key("esc")
+            key("esc")
+        settings_open()
+    expect(got == {False: False, True: True}, f"Win+X opened Lunar's menu: {got}")
+    expect(opened, "Apps and Features did not open")
+    return "Win + X abre o menu do Lunar e a escolha funciona; desligado, fica o do Windows"
 
 
 @check("shell.display")

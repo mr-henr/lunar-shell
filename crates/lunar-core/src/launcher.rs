@@ -24,13 +24,23 @@ pub enum Kind {
     /// Search the web for the query. Offered as the last row, or alone
     /// with its prefix.
     Web,
+    /// Run what is typed (Win+R). Only with its prefix or Win+R.
+    Run,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 7] =
-        [Kind::Apps, Kind::Settings, Kind::Folders, Kind::Files, Kind::Calculator, Kind::Clipboard, Kind::Web];
+    pub const ALL: [Kind; 8] = [
+        Kind::Apps,
+        Kind::Settings,
+        Kind::Folders,
+        Kind::Files,
+        Kind::Calculator,
+        Kind::Clipboard,
+        Kind::Web,
+        Kind::Run,
+    ];
 
-    /// Kinds searched by default: everything but the clipboard history.
+    /// Kinds searched by default: not the clipboard history, the web or commands.
     pub const SEARCH: [Kind; 5] = [Kind::Apps, Kind::Settings, Kind::Folders, Kind::Files, Kind::Calculator];
 
     /// Ranking bonus: apps first, then settings, folders, files.
@@ -40,7 +50,7 @@ impl Kind {
             Kind::Apps => 120,
             Kind::Settings => 60,
             Kind::Folders => 30,
-            Kind::Files | Kind::Clipboard | Kind::Web => 0,
+            Kind::Files | Kind::Clipboard | Kind::Web | Kind::Run => 0,
         }
     }
 
@@ -60,6 +70,8 @@ impl Kind {
             (Kind::Clipboard, Lang::PtBr) => "Área de transferência",
             (Kind::Web, Lang::En) => "Web",
             (Kind::Web, Lang::PtBr) => "Web",
+            (Kind::Run, Lang::En) => "Run",
+            (Kind::Run, Lang::PtBr) => "Executar",
         }
     }
 
@@ -73,6 +85,7 @@ impl Kind {
             Kind::Calculator => "=",
             Kind::Clipboard => "v:",
             Kind::Web => "w:",
+            Kind::Run => ">",
         }
     }
 }
@@ -97,7 +110,7 @@ pub struct Query {
     pub text: String,
 }
 
-/// Splits an optional kind prefix (`a:`, `s:`, `p:`, `f:`, `=`) from the text.
+/// Splits an optional kind prefix (`a:`, `s:`, `>`, ...) from the text.
 pub fn parse_query(raw: &str) -> Query {
     let trimmed = raw.trim_start();
     for kind in Kind::ALL {

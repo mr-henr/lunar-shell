@@ -26,6 +26,8 @@ version 1 files get `dock.reserve_space = false` and `shell.win_key =
 | `hide_taskbar` | bool | `true` | Hide the native taskbar while Lunar runs. Windows opens its Win+P menu (how to use more than one screen) from the taskbar, so while it is hidden Lunar answers Win+P with its own menu: PC screen only, Duplicate, Extend or Second screen only, with a check on the mode in use |
 | `win_key` | `"launcher"` \| `"menu"` \| `"start"` \| `"none"` | `"launcher"` | What tapping the Windows key does: open the Lunar launcher, the Lunar Start menu (see `[start]`), the native Start menu, or nothing. With `"menu"` the dock's Windows button opens the Lunar Start menu as well. `Win + <key>` shortcuts always keep working |
 | `alt_tab` | bool | `true` | Alt + Tab opens Lunar's window switcher instead of Windows' one. Windows' switcher still answers while a window run as administrator is in front (Windows keeps its keys from Lunar) and while a Lunar menu is open. Ctrl + Alt + Tab stays with Windows |
+| `win_r` | bool | `true` | Win + R opens Lunar's run box instead of Windows' one. It runs programs with arguments, folders, documents, `shell:` places and web addresses, expands `%VARIABLES%` and starts programs in your user folder. Ctrl + Shift + Enter runs as administrator, Tab writes the selected command to change it, Delete forgets it. The last 26 commands that worked are kept on this PC, in `%LOCALAPPDATA%\Lunar\run_history.toml` |
+| `win_x` | bool | `true` | Win + X opens Lunar's quick menu instead of Windows' one: Device Manager, Disk Management, a terminal (Windows Terminal when installed, else PowerShell), Task Manager, the power options and the other quick links |
 | `language` | `"auto"` \| `"en"` \| `"pt-BR"` | `"auto"` | Interface language. `auto` follows the Windows display language |
 | `display` | integer | `0` | Monitor for the dock, top bar and island. `0` is the primary monitor; `1`, `2`, ... count monitors from left to right (then top to bottom), so when the primary monitor is the leftmost, `1` is the primary too and `2` is the one to its right. A monitor that is not connected falls back to the primary one |
 | `respect_do_not_disturb` | bool | `true` | Hold notifications from other apps in the island while Windows' Do Not Disturb, presentation mode or a full-screen game is on. They stay in the Windows notification center. Lunar's own notices (a finished conversion, a timer) still show. Do Not Disturb is detected on Windows 11; on Windows 10, Focus Assist is detected only through its full-screen and presentation rules |
@@ -327,7 +329,7 @@ opens.
 | `corner_radius` | number | `16` | Panel corner radius |
 
 Query prefixes: `a:` apps, `s:` settings, `p:` folders, `f:` files, `v:`
-clipboard history, `=` calculator, `w:` web search only. Example that keeps files out of normal searches and indexes a
+clipboard history, `=` calculator, `w:` web search only, `>` run a command (as in Win + R). Example that keeps files out of normal searches and indexes a
 projects folder:
 
 ```toml

@@ -787,6 +787,8 @@ impl Dock {
             win_v: self.cfg.clipboard.enabled && self.cfg.clipboard.win_v,
             win_w: self.cfg.widgets.enabled && self.cfg.widgets.win_w,
             win_p: self.cfg.shell.hide_taskbar,
+            win_r: self.cfg.shell.win_r,
+            win_x: self.cfg.shell.win_x,
             alt_tab: self.cfg.shell.alt_tab,
         };
         if capture != keyboard::Capture::default() {

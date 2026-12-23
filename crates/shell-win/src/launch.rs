@@ -2,7 +2,7 @@
 
 use crate::wide;
 use windows::core::{w, PCWSTR};
-use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::Shell::{ShellExecuteW, SE_ERR_ACCESSDENIED};
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 /// Opens `path` with `args`, like a double click. Returns false if Windows refuses.
@@ -41,6 +41,37 @@ pub fn run_as_admin(path: &str) -> bool {
         log::info!("run as administrator of {path} was cancelled or failed");
     }
     ok
+}
+
+/// What came of [`run`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Started {
+    Yes,
+    /// The administrator prompt was declined.
+    Declined,
+    No,
+}
+
+/// Runs `file` with `args` in `folder`, like Windows' run box.
+pub fn run(file: &str, args: Option<&str>, admin: bool, folder: Option<&str>) -> Started {
+    let (f, a, d) = (wide(file), args.map(wide), folder.map(wide));
+    let or_null = |v: &Option<Vec<u16>>| v.as_ref().map_or(PCWSTR::null(), |v| PCWSTR(v.as_ptr()));
+    // No verb: each kind of file has its own default one.
+    let verb = if admin { w!("runas") } else { PCWSTR::null() };
+    let result = unsafe { ShellExecuteW(None, verb, PCWSTR(f.as_ptr()), or_null(&a), or_null(&d), SW_SHOWNORMAL) };
+    match result.0 as isize {
+        n if n > 32 => Started::Yes,
+        n if admin && n == SE_ERR_ACCESSDENIED as isize => Started::Declined,
+        n => {
+            log::warn!("run: Windows refused with {n}");
+            Started::No
+        }
+    }
+}
+
+/// The user's folder, where the run box starts programs.
+pub fn home() -> Option<String> {
+    std::env::var("USERPROFILE").ok()
 }
 
 /// Opens File Explorer with `path` selected.
