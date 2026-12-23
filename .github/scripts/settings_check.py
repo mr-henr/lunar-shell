@@ -962,6 +962,52 @@ def notifications():
     return "a notificação de outro app aparece na ilha só com a opção ligada"
 
 
+def windows_indicator():
+    """Windows 10's own volume and brightness indicator: (window, on screen)."""
+    u32.FindWindowExW.restype = wintypes.HWND
+    u32.FindWindowExW.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
+    host = None
+    while host := u32.FindWindowExW(None, host, "NativeHWNDHost", None):
+        if u32.FindWindowExW(host, None, "DirectUIHWND", None):
+            h = wintypes.HWND(host)
+            return host, bool(u32.IsWindowVisible(h)) and not u32.IsIconic(h)
+    return None, False
+
+
+@check("island.show_volume")
+def levels():
+    def press(label):
+        """Presses the volume keys: how much the island changed, and in how
+        many looks Windows' indicator was on the screen."""
+        time.sleep(4)
+        before = island()
+        most, best, seen = 0.0, before, 0
+        for code in (0xAE, 0xAF):  # Volume down, volume up.
+            u32.keybd_event(code, 0, 0, 0)
+            u32.keybd_event(code, 0, 2, 0)
+            for _ in range(8):
+                if windows_indicator()[1]:
+                    seen += 1
+                    if seen == 3:
+                        look("island.show_volume", f"{label}-windows", grab((0, 0, 700, 320)))
+                now = island()
+                if (share := changed(before, now)) > most:
+                    most, best = share, now
+                time.sleep(0.1)
+        look("island.show_volume", label, best)
+        return round(most, 4), seen
+
+    got = {}
+    for on in (False, True, False, True):
+        choose("island.show_volume", on)
+        got.setdefault(on, []).append(press(str(on)))
+    if windows_indicator()[0] is None:
+        raise NotHere(f"este Windows não criou o indicador do Windows 10: {got}")
+    expect(all(seen > 0 for _, seen in got[False]), f"Windows' indicator shows with the option off: {got}")
+    expect(all(seen == 0 for _, seen in got[True]), f"Windows' indicator stays hidden with it on: {got}")
+    return f"o indicador do Windows some com a opção ligada e volta sem ela: {got}"
+
+
 @check("island.replace_banners")
 def banners():
     path = r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings"

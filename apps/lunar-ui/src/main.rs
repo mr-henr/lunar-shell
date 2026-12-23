@@ -60,6 +60,14 @@ mod widgets;
 #[cfg(windows)]
 mod window;
 
+/// Puts back what Lunar hid of the Windows shell, when it cannot close
+/// normally.
+#[cfg(windows)]
+fn give_back() {
+    shell_win::taskbar::restore();
+    shell_win::flyout::restore();
+}
+
 #[cfg(windows)]
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -75,7 +83,7 @@ fn main() {
     }
     lunar_core::logging::init(&lunar_core::config::log_dir(), "ui");
     if std::env::args().any(|a| a == "--restore-taskbar") {
-        shell_win::taskbar::restore();
+        give_back();
         return;
     }
     if std::env::args().any(|a| a == "--install-autostart") {
@@ -87,13 +95,13 @@ fn main() {
     log::info!("Lunar UI {} starting", env!("CARGO_PKG_VERSION"));
     std::panic::set_hook(Box::new(|info| {
         log::error!("panic: {info}");
-        shell_win::taskbar::restore();
+        give_back();
     }));
     let code = match window::run() {
         Ok(code) => code,
         Err(e) => {
             log::error!("fatal error: {e}");
-            shell_win::taskbar::restore();
+            give_back();
             1
         }
     };

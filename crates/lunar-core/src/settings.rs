@@ -452,6 +452,13 @@ pub const SECTIONS: &[Section] = &[
                     "Shows the lyrics of the song playing, when LRCLIB has them.",
                     "Mostra a letra da música tocando, quando o LRCLIB tem.",
                 )),
+            heading(w("Levels", "Níveis")),
+            toggle("island.show_volume", w("Volume and brightness", "Volume e brilho"))
+                .needs(&[("island.enabled", "true")])
+                .about(w(
+                    "Takes the place of Windows 10's own indicator.",
+                    "Fica no lugar do indicador original do Windows 10.",
+                )),
             toggle("island.show_battery", w("Battery", "Bateria")).needs(&[("island.enabled", "true")]).about(w(
                 "Shows when the charger goes in or out, a full and a low charge.",
                 "Avisa ao ligar ou tirar o carregador, carga cheia e baixa.",

@@ -10,7 +10,7 @@ use lunar_core::battery::{self, Battery};
 use lunar_core::config::{self, IslandConfig};
 use lunar_core::i18n::Lang;
 use lunar_core::lyrics::{self, Lyrics, Query};
-use shell_win::audio::Volume;
+use shell_win::audio::{DefaultDevice, Volume};
 use shell_win::media::{Command, MediaInfo, MediaService};
 use shell_win::notifications::{Access, Event, NotificationService, Toast};
 use shell_win::{launch, windows_list};
@@ -26,7 +26,9 @@ use windows::Foundation::TimeSpan;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{CreateRectRgn, CreateRoundRectRgn, SetWindowRgn};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
-use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, GetDoubleClickTime, VK_VOLUME_DOWN, VK_VOLUME_MUTE, VK_VOLUME_UP,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetWindowRect, KillTimer, SetTimer, SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE,
     SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, WM_APP, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
@@ -44,6 +46,10 @@ pub const WM_ISLAND_VOLUME: u32 = WM_APP + 21;
 pub const WM_ISLAND_NOTIFY: u32 = WM_APP + 22;
 /// Lyrics found (`lparam`: `Box<shell_win::lyrics::Found>`).
 pub const WM_ISLAND_LYRICS: u32 = WM_APP + 23;
+/// The laptop panel's brightness changed (`wparam`: percent).
+pub const WM_ISLAND_BRIGHTNESS: u32 = WM_APP + 24;
+/// Another playback device is the default one now.
+pub const WM_ISLAND_DEVICE: u32 = WM_APP + 25;
 
 const TIMER_POLL: usize = 30;
 const TIMER_EXPAND: usize = 31;
@@ -81,6 +87,7 @@ const GLYPH_PLAY: char = '\u{E768}';
 const GLYPH_PAUSE: char = '\u{E769}';
 const GLYPH_NEXT: char = '\u{E893}';
 const GLYPH_MUTE: char = '\u{E74F}';
+const GLYPH_BRIGHTNESS: char = '\u{E706}';
 const GLYPH_PIN: char = '\u{E718}';
 const GLYPH_LYRICS: char = '\u{E8E4}';
 const GLYPH_VOLUME: [char; 4] = ['\u{E992}', '\u{E993}', '\u{E994}', '\u{E995}'];
@@ -248,6 +255,10 @@ pub struct Island {
     mode: Mode,
     want_expanded: bool,
     volume_flash: bool,
+    /// The level pill shows this brightness instead of the volume.
+    brightness: Option<u32>,
+    /// Follows changes of the default playback device.
+    device: Option<DefaultDevice>,
     battery: Option<Battery>,
     battery_flash: bool,
     /// When the light began to move to the other side of the moon.
@@ -299,6 +310,10 @@ enum LyricsState {
 /// Windows' own notification about a Bluetooth device ready to pair.
 pub fn offers_pairing(t: &Toast) -> bool {
     lunar_core::bluetooth::is_pairing_notice(&t.app_id, &t.title, &t.body)
+}
+
+fn volume_key_held() -> bool {
+    [VK_VOLUME_UP, VK_VOLUME_DOWN, VK_VOLUME_MUTE].iter().any(|k| unsafe { GetAsyncKeyState(i32::from(k.0)) } < 0)
 }
 
 fn words(lang: Lang, en: &'static str, pt: &'static str) -> &'static str {
@@ -440,6 +455,8 @@ impl Island {
             mode: Mode::Hidden,
             want_expanded: false,
             volume_flash: false,
+            brightness: None,
+            device: None,
             battery: None,
             battery_flash: false,
             battery_sweep: None,
@@ -495,8 +512,40 @@ impl Island {
         }
     }
 
+    /// Keeps Windows' own volume and brightness indicator hidden while the
+    /// island shows both, and gives it back otherwise. Called on every watch
+    /// tick too, since Explorer may restart.
+    pub fn sync_flyout(&self) {
+        if self.shows_levels() {
+            shell_win::flyout::hide();
+        }
+    }
+
+    fn shows_levels(&self) -> bool {
+        self.cfg.enabled && self.cfg.show_volume
+    }
+
+    /// Follows the volume and the brightness, or stops.
+    fn sync_levels(&mut self) {
+        if !self.shows_levels() {
+            self.device = None;
+            shell_win::brightness::stop_watching();
+            shell_win::flyout::restore();
+            return;
+        }
+        if self.device.is_none() {
+            self.device = DefaultDevice::watch(self.hwnd, WM_ISLAND_DEVICE)
+                .map_err(|e| log::warn!("changes of the playback device unavailable: {e}"))
+                .ok();
+        }
+        shell_win::power::follow_display();
+        shell_win::brightness::watch(self.hwnd, WM_ISLAND_BRIGHTNESS);
+        self.sync_flyout();
+    }
+
     fn start_services(&mut self) {
         self.sync_banners();
+        self.sync_levels();
         if self.cfg.show_media && self.media_service.is_none() {
             self.media_service = Some(MediaService::start(self.hwnd, WM_ISLAND_MEDIA));
         } else if !self.cfg.show_media {
@@ -566,8 +615,13 @@ impl Island {
     }
 
     fn target_mode(&self) -> Mode {
-        if self.hidden_for_fullscreen || !self.cfg.enabled {
+        if !self.cfg.enabled {
             return Mode::Hidden;
+        }
+        if self.hidden_for_fullscreen {
+            // Over a film, a volume or brightness key still shows its level:
+            // Windows' own indicator is hidden.
+            return if self.volume_flash { Mode::Volume } else { Mode::Hidden };
         }
         let has_media = self.media.is_some() && self.cfg.media_place.in_bar();
         if self.want_expanded && has_media {
@@ -1165,7 +1219,7 @@ impl Island {
         self.render_card_volume()?;
         let s = self.scale;
         let h = self.compact_height() * s;
-        let glyph = self.volume_glyph();
+        let glyph = if self.brightness.is_some() { GLYPH_BRIGHTNESS } else { self.volume_glyph() };
         let (gw, gh) = self.text(
             &self.volume_layer.icon,
             &glyph.to_string(),
@@ -1174,7 +1228,8 @@ impl Island {
         )?;
         let x0 = 14.0 * s;
         self.volume_layer.icon.SetOffset(Vector3 { x: x0, y: ((h - gh) / 2.0).round(), z: 0.0 })?;
-        let pct = if self.muted { 0 } else { (self.level * 100.0).round() as u32 };
+        let volume = if self.muted { 0 } else { (self.level * 100.0).round() as u32 };
+        let pct = self.brightness.unwrap_or(volume);
         let (pw, ph) = self.text(
             &self.volume_layer.percent,
             &pct.to_string(),
@@ -1503,17 +1558,50 @@ impl Island {
     }
 
     fn on_volume(&mut self, level: f32, muted: bool) {
-        if (level - self.level).abs() < 0.001 && muted == self.muted {
+        // Louder at 100% changes nothing, but the key still gets an answer.
+        let same = (level - self.level).abs() < 0.001 && muted == self.muted;
+        if same && !volume_key_held() {
             return;
         }
         self.level = level;
         self.muted = muted;
+        self.brightness = None;
         self.render_volume();
         if !self.cfg.show_volume || self.mode == Mode::Expanded {
             // The open card shows the level in its own row.
             return;
         }
+        self.flash_level();
+    }
+
+    fn on_brightness(&mut self, percent: u32) {
+        if !self.shows_levels() {
+            return;
+        }
+        if !shell_win::power::display_steady() {
+            // Windows dims an idle screen by itself, and undoes it.
+            log::debug!("island: brightness {percent}% while the screen dims");
+            return;
+        }
+        self.brightness = Some(percent.min(100));
+        self.render_volume();
+        self.flash_level();
+    }
+
+    /// Another output is the default: its volume is the one to show.
+    fn on_device(&mut self) {
+        self.volume = None;
+        self.start_services();
+        self.render_volume();
+    }
+
+    /// Opens the level pill for a moment.
+    fn flash_level(&mut self) {
         self.volume_flash = true;
+        if self.hidden_for_fullscreen {
+            // The full-screen window may have come in front since.
+            self.raise();
+        }
         unsafe {
             SetTimer(Some(self.hwnd), TIMER_VOLUME, VOLUME_SHOW_MS, None);
         }
@@ -2048,6 +2136,8 @@ impl Island {
                 let found = *unsafe { Box::from_raw(lparam.0 as *mut shell_win::lyrics::Found) };
                 self.on_lyrics(found);
             }
+            WM_ISLAND_BRIGHTNESS => self.on_brightness(wparam.0 as u32),
+            WM_ISLAND_DEVICE => self.on_device(),
             WM_ISLAND_VOLUME => self.on_volume(wparam.0 as f32 / 1000.0, lparam.0 != 0),
             WM_MOUSEMOVE => self.on_mouse_move(),
             WM_LBUTTONUP => {
@@ -2124,6 +2214,9 @@ impl Island {
         self.media_service = None;
         self.notifications = None;
         self.volume = None;
+        self.device = None;
+        shell_win::brightness::stop_watching();
+        shell_win::flyout::restore();
         if !crate::smoke::running() {
             shell_win::banners::restore();
         }

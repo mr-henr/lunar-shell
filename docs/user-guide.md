@@ -99,6 +99,8 @@ The pill in the center of the bar.
   players). Hover for the card with artwork, progress, synced lyrics and
   controls. Scroll over it to change the volume. Double-click pins the
   card open.
+- **Volume and brightness:** their keys show the level in the island, also
+  over full-screen apps. On Windows 10 they replace Windows' own indicator.
 - **Notifications:** arrive in the island. The **×** in the corner
   dismisses one without opening the app.
 - **Battery:** plugging in the charger sweeps the moon through full, and

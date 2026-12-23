@@ -1,12 +1,14 @@
 //! Master volume of the default playback device, with change notifications.
 
-use windows::core::{implement, Result, GUID};
+use windows::core::{implement, Result, GUID, PCWSTR};
+use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Media::Audio::Endpoints::{
     IAudioEndpointVolume, IAudioEndpointVolumeCallback, IAudioEndpointVolumeCallback_Impl,
 };
 use windows::Win32::Media::Audio::{
-    eMultimedia, eRender, IMMDeviceEnumerator, MMDeviceEnumerator, AUDIO_VOLUME_NOTIFICATION_DATA,
+    eMultimedia, eRender, EDataFlow, ERole, IMMDeviceEnumerator, IMMNotificationClient, IMMNotificationClient_Impl,
+    MMDeviceEnumerator, AUDIO_VOLUME_NOTIFICATION_DATA, DEVICE_STATE,
 };
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
@@ -91,6 +93,64 @@ impl Drop for Volume {
             unsafe {
                 let _ = self.endpoint.UnregisterControlChangeNotify(&cb);
             }
+        }
+    }
+}
+
+/// Tells a window when another playback device becomes the default one
+/// (headphones connected, a choice in Settings), until dropped.
+pub struct DefaultDevice {
+    enumerator: IMMDeviceEnumerator,
+    client: IMMNotificationClient,
+}
+
+#[implement(IMMNotificationClient)]
+struct DeviceNotifier {
+    hwnd: isize,
+    msg: u32,
+}
+
+impl IMMNotificationClient_Impl for DeviceNotifier_Impl {
+    fn OnDefaultDeviceChanged(&self, flow: EDataFlow, role: ERole, _id: &PCWSTR) -> Result<()> {
+        if flow == eRender && role == eMultimedia {
+            unsafe {
+                let _ = PostMessageW(Some(HWND(self.hwnd as *mut _)), self.msg, WPARAM(0), LPARAM(0));
+            }
+        }
+        Ok(())
+    }
+
+    fn OnDeviceStateChanged(&self, _id: &PCWSTR, _state: DEVICE_STATE) -> Result<()> {
+        Ok(())
+    }
+
+    fn OnDeviceAdded(&self, _id: &PCWSTR) -> Result<()> {
+        Ok(())
+    }
+
+    fn OnDeviceRemoved(&self, _id: &PCWSTR) -> Result<()> {
+        Ok(())
+    }
+
+    fn OnPropertyValueChanged(&self, _id: &PCWSTR, _key: &PROPERTYKEY) -> Result<()> {
+        Ok(())
+    }
+}
+
+impl DefaultDevice {
+    /// Posts `msg` to `hwnd` on every change of the default output.
+    pub fn watch(hwnd: HWND, msg: u32) -> Result<Self> {
+        let enumerator: IMMDeviceEnumerator = unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)? };
+        let client: IMMNotificationClient = DeviceNotifier { hwnd: hwnd.0 as isize, msg }.into();
+        unsafe { enumerator.RegisterEndpointNotificationCallback(&client)? };
+        Ok(Self { enumerator, client })
+    }
+}
+
+impl Drop for DefaultDevice {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = self.enumerator.UnregisterEndpointNotificationCallback(&self.client);
         }
     }
 }

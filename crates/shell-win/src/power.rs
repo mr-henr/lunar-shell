@@ -4,19 +4,81 @@
 use lunar_core::battery::Battery;
 use std::os::windows::process::CommandExt;
 use std::process::Command;
-use windows::Win32::Foundation::{LPARAM, WPARAM};
+use std::sync::{Mutex, Once, PoisonError};
+use std::time::{Duration, Instant};
+use windows::Win32::Foundation::{HANDLE, LPARAM, WPARAM};
 use windows::Win32::System::Power::{
-    GetPwrCapabilities, GetSystemPowerStatus, IsPwrHibernateAllowed, IsPwrSuspendAllowed, SetSuspendState,
+    GetPwrCapabilities, GetSystemPowerStatus, IsPwrHibernateAllowed, IsPwrSuspendAllowed,
+    PowerSettingRegisterNotification, SetSuspendState, DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS, POWERBROADCAST_SETTING,
     SYSTEM_POWER_CAPABILITIES, SYSTEM_POWER_STATUS,
 };
 use windows::Win32::System::Shutdown::LockWorkStation;
-use windows::Win32::UI::WindowsAndMessaging::{SendNotifyMessageW, HWND_BROADCAST, SC_MONITORPOWER, WM_SYSCOMMAND};
+use windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE;
+use windows::Win32::UI::WindowsAndMessaging::{
+    SendNotifyMessageW, DEVICE_NOTIFY_CALLBACK, HWND_BROADCAST, SC_MONITORPOWER, WM_SYSCOMMAND,
+};
 
 /// The laptop's battery now; `None` on a PC without one.
 pub fn battery() -> Option<Battery> {
     let mut st = SYSTEM_POWER_STATUS::default();
     unsafe { GetSystemPowerStatus(&mut st) }.ok()?;
     Battery::from_windows(st.ACLineStatus, st.BatteryFlag, st.BatteryLifePercent, st.BatteryLifeTime)
+}
+
+/// The screen's state (0 off, 1 on, 2 dimmed) and when it became so.
+static DISPLAY: Mutex<Option<(u8, Instant)>> = Mutex::new(None);
+/// Waking or dimming the screen moves its brightness for about this long.
+const DISPLAY_SETTLE: Duration = Duration::from_millis(1500);
+
+unsafe extern "system" fn on_display_state(
+    _context: *const core::ffi::c_void,
+    _kind: u32,
+    setting: *const core::ffi::c_void,
+) -> u32 {
+    // SAFETY: Windows passes a POWERBROADCAST_SETTING for this subscription.
+    if let Some(s) = unsafe { setting.cast::<POWERBROADCAST_SETTING>().as_ref() } {
+        if s.PowerSetting == GUID_CONSOLE_DISPLAY_STATE {
+            let mut display = DISPLAY.lock().unwrap_or_else(PoisonError::into_inner);
+            // The first call only says how the screen is.
+            let since = match *display {
+                Some(_) => Instant::now(),
+                None => Instant::now().checked_sub(DISPLAY_SETTLE).unwrap_or_else(Instant::now),
+            };
+            *display = Some((s.Data[0], since));
+        }
+    }
+    0
+}
+
+/// Follows Windows dimming the screen, turning it off and on, for
+/// [`display_steady`]. Stays for the life of the process.
+pub fn follow_display() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let params =
+            DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS { Callback: Some(on_display_state), Context: std::ptr::null_mut() };
+        let mut handle = std::ptr::null_mut();
+        // SAFETY: Windows copies the parameters during the call.
+        let r = unsafe {
+            PowerSettingRegisterNotification(
+                &GUID_CONSOLE_DISPLAY_STATE,
+                DEVICE_NOTIFY_CALLBACK,
+                HANDLE((&params as *const DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS) as *mut _),
+                &mut handle,
+            )
+        };
+        if r.is_err() {
+            log::warn!("power: cannot follow the screen's state ({r:?})");
+        }
+    });
+}
+
+/// The screen is on, and Windows is not dimming or waking it.
+pub fn display_steady() -> bool {
+    DISPLAY
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .is_none_or(|(state, since)| state == 1 && since.elapsed() >= DISPLAY_SETTLE)
 }
 
 /// One entry of the power menu.
