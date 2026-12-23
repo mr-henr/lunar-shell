@@ -452,6 +452,10 @@ pub const SECTIONS: &[Section] = &[
                     "Shows the lyrics of the song playing, when LRCLIB has them.",
                     "Mostra a letra da música tocando, quando o LRCLIB tem.",
                 )),
+            toggle("island.show_battery", w("Battery", "Bateria")).needs(&[("island.enabled", "true")]).about(w(
+                "Shows when the charger goes in or out, a full and a low charge.",
+                "Avisa ao ligar ou tirar o carregador, carga cheia e baixa.",
+            )),
             heading(w("Notifications", "Notificações")),
             toggle("island.show_notifications", w("Notifications", "Notificações"))
                 .needs(&[("island.enabled", "true")]),
@@ -684,6 +688,7 @@ pub fn bar_item_label(item: BarItem) -> Words {
         BarItem::Focused => w("App in front", "App em foco"),
         BarItem::Clocks => w("World clocks", "Relógios mundiais"),
         BarItem::Eject => w("Safely remove devices", "Remover com segurança"),
+        BarItem::Battery => w("Battery", "Bateria"),
     }
 }
 

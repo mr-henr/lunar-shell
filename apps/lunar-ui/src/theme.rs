@@ -205,6 +205,22 @@ fn rgb((r, g, b): (u8, u8, u8), alpha: u8) -> Color {
     argb(alpha, r, g, b)
 }
 
+/// Colors of the battery's moon on the current glass; red when `low`.
+pub fn battery_palette(low: bool) -> lunar_core::battery::Palette {
+    let ink = ink(255);
+    let light_ink = ink.R > 128;
+    let with = |alpha: u8| (ink.R, ink.G, ink.B, alpha);
+    let (r, g, b) = if light_ink { (240, 104, 80) } else { (200, 52, 34) };
+    lunar_core::battery::Palette {
+        lit: if low { (r, g, b, 255) } else { with(235) },
+        // The whole disc reddens, as in an eclipse: a thin crescent alone
+        // would be easy to miss.
+        dark: if low { (r, g, b, 95) } else { with(64) },
+        orbit: with(90),
+        satellite: if light_ink { (84, 169, 240, 255) } else { (0, 103, 192, 255) },
+    }
+}
+
 /// Animations are allowed (Windows' animation effects are on).
 pub fn animations() -> bool {
     LOOK.with(|l| l.get().animations)

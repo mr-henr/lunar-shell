@@ -61,6 +61,8 @@ $wanted = [ordered]@{
     'StartAllApps' = '6c-start-all'
     'NotifyPairing' = '6d-pairing-notice'
     'ShowPairing'  = '6e-pairing-search'
+    'PlugIn'       = '6f-battery-charging'
+    'BatteryLow'   = '6g-battery-low'
     'StartIdle'    = '7-idle'
 }
 

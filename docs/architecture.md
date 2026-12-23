@@ -405,6 +405,14 @@ compositor key-frame animations, so a playing track costs no CPU in Lunar.
   playback device, with an `IAudioEndpointVolumeCallback` that posts every
   change (from any app or the keyboard) to the island.
 
+- **Battery** (`lunar_core::battery`, `shell_win::power::battery`). The state
+  comes from `GetSystemPowerStatus`, read on `WM_POWERBROADCAST` and every
+  2 s with the watch tick. The core crate holds the phase whose lit area
+  equals the charge, the changes worth a card and the moon's pixels, all
+  tested. The moon in the bar is a still picture; only the island animates,
+  for about 1.5 s after the charger goes in or out, and not at all when
+  Windows' animations are off.
+
 ## Control center
 
 A focusable popup under the top bar, closed like the launcher when another

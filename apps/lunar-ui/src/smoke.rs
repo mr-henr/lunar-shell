@@ -5,13 +5,18 @@
 //! own memory and CPU before exiting. The result goes to
 //! `%LOCALAPPDATA%\Lunar\logs\smoke.txt`.
 
+use lunar_core::battery::Battery;
 use shell_win::sysinfo::{process_usage, processor_count, ProcessUsage};
 use std::time::Instant;
 
 /// Ticks once a second on the dock window.
 pub const TIMER_SMOKE: usize = 42;
 /// Seconds of steps before the idle measurement starts.
-const STEPS_END: u32 = 26;
+const STEPS_END: u32 = 39;
+/// The charger goes in, then out with little charge left (after the
+/// pairing steps have closed).
+const PLUG_IN: u32 = 28;
+const BATTERY_LOW: u32 = 33;
 
 /// What the smoke run asks the app to do at a tick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,6 +40,8 @@ pub enum Step {
     /// A notification that offers to pair a device, then the search it opens.
     NotifyPairing,
     ShowPairing,
+    PlugIn,
+    BatteryLow,
     StartIdle,
     Finish,
 }
@@ -90,6 +97,8 @@ impl Smoke {
             // The first notice has left the island by now.
             22 => Step::NotifyPairing,
             24 => Step::ShowPairing,
+            PLUG_IN => Step::PlugIn,
+            BATTERY_LOW => Step::BatteryLow,
             STEPS_END => {
                 self.idle_from = Some((Instant::now(), process_usage()));
                 Step::StartIdle
@@ -97,6 +106,13 @@ impl Smoke {
             t if t >= self.seconds => Step::Finish,
             _ => Step::Nothing,
         }
+    }
+
+    /// The battery the run pretends to have.
+    pub fn battery(&self) -> Battery {
+        let plugged = (PLUG_IN..BATTERY_LOW).contains(&self.tick);
+        let percent = if self.tick < BATTERY_LOW { 68 } else { 12 };
+        Battery { percent, plugged, charging: plugged, minutes_left: (!plugged).then_some(u32::from(percent) * 3) }
     }
 
     /// Writes the measurements to `smoke.txt` and the log; returns the text.

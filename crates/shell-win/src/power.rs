@@ -1,14 +1,23 @@
 //! The Start menu's power options: lock, sign out, sleep, hibernate,
-//! restart and shut down.
+//! restart and shut down; and the battery's state.
 
+use lunar_core::battery::Battery;
 use std::os::windows::process::CommandExt;
 use std::process::Command;
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::System::Power::{
-    GetPwrCapabilities, IsPwrHibernateAllowed, IsPwrSuspendAllowed, SetSuspendState, SYSTEM_POWER_CAPABILITIES,
+    GetPwrCapabilities, GetSystemPowerStatus, IsPwrHibernateAllowed, IsPwrSuspendAllowed, SetSuspendState,
+    SYSTEM_POWER_CAPABILITIES, SYSTEM_POWER_STATUS,
 };
 use windows::Win32::System::Shutdown::LockWorkStation;
 use windows::Win32::UI::WindowsAndMessaging::{SendNotifyMessageW, HWND_BROADCAST, SC_MONITORPOWER, WM_SYSCOMMAND};
+
+/// The laptop's battery now; `None` on a PC without one.
+pub fn battery() -> Option<Battery> {
+    let mut st = SYSTEM_POWER_STATUS::default();
+    unsafe { GetSystemPowerStatus(&mut st) }.ok()?;
+    Battery::from_windows(st.ACLineStatus, st.BatteryFlag, st.BatteryLifePercent, st.BatteryLifeTime)
+}
 
 /// One entry of the power menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

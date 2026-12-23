@@ -441,6 +441,7 @@ impl App {
                 if wparam.0 == TIMER_WATCH {
                     self.check_config_file();
                     self.check_quiet();
+                    self.check_battery();
                     self.check_memory();
                 }
             }
@@ -476,6 +477,7 @@ impl App {
             // the glass (see `prefs::blur_available`).
             windows::Win32::UI::WindowsAndMessaging::WM_POWERBROADCAST => {
                 crate::theme::refresh();
+                self.check_battery();
             }
             WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SETTINGCHANGE => {
                 if msg == WM_SETTINGCHANGE {
@@ -628,6 +630,9 @@ impl App {
                 self.controls.adjust_brightness(steps * 5);
             }
             bar.set_brightness(self.controls.brightness());
+            if bar.take_battery_request() && !self.island.as_mut().is_some_and(|i| i.show_battery(false)) {
+                shell_win::launch::open("ms-settings:powersleep", None);
+            }
             bar.set_link(self.controls.link());
             bar.set_notifications(unread, self.do_not_disturb);
             if open_widgets {
@@ -1112,6 +1117,7 @@ impl App {
             }
             // Closes by itself during a smoke run.
             Step::ShowPairing => self.pair_from("Smoke test headphones".into()),
+            Step::PlugIn | Step::BatteryLow => self.check_battery(),
             Step::Finish => {
                 if let Some(smoke) = &self.smoke {
                     smoke.report();
@@ -1126,6 +1132,22 @@ impl App {
     }
 
     /// Follows Do Not Disturb and full-screen games (every watch tick, 2 s).
+    /// Hands the battery's state to the bar and the island: on Windows'
+    /// power messages, and every watch tick for the percentage.
+    fn check_battery(&mut self) {
+        // The CI runners have no battery: the self-test plays one.
+        let battery = match &self.smoke {
+            Some(smoke) => Some(smoke.battery()),
+            None => shell_win::power::battery(),
+        };
+        if let Some(bar) = self.topbar.as_mut() {
+            bar.set_battery(battery);
+        }
+        if let Some(island) = self.island.as_mut() {
+            island.set_battery(battery);
+        }
+    }
+
     /// Hands memory back once every panel has closed, and logs this
     /// process's memory use every few minutes, so growth shows in the log.
     fn check_memory(&mut self) {
@@ -1538,6 +1560,7 @@ pub fn run() -> Result<i32> {
     APP.with(|a| *a.borrow_mut() = Some(app));
     with_app(|app| {
         app.dock.show();
+        app.check_battery();
         if app.smoke.is_some() {
             log::info!("smoke run started");
             unsafe {

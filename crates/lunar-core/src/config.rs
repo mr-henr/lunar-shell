@@ -81,11 +81,13 @@ pub enum BarItem {
     /// Removes USB drives and other devices safely (only while one is
     /// connected).
     Eject,
+    /// The laptop's battery as a moon (only on PCs with one).
+    Battery,
 }
 
 impl BarItem {
     /// Every item, in the order the settings offer them.
-    pub const ALL: [BarItem; 15] = [
+    pub const ALL: [BarItem; 16] = [
         BarItem::Widgets,
         BarItem::Focused,
         BarItem::Pomodoro,
@@ -94,6 +96,7 @@ impl BarItem {
         BarItem::Tray,
         BarItem::Clock,
         BarItem::Quick,
+        BarItem::Battery,
         BarItem::Brightness,
         BarItem::Weather,
         BarItem::Agenda,
@@ -121,6 +124,7 @@ impl BarItem {
             BarItem::Focused => "focused",
             BarItem::Clocks => "clocks",
             BarItem::Eject => "eject",
+            BarItem::Battery => "battery",
         }
     }
 
@@ -901,6 +905,9 @@ pub struct IslandConfig {
     pub media_place: MediaPlace,
     /// Show the volume level when it changes.
     pub show_volume: bool,
+    /// Show the battery when the charger is plugged in or out, when it is
+    /// full and when it runs low.
+    pub show_battery: bool,
     /// Show new notifications from other apps. Older Windows builds need
     /// Lunar registered as an app (see the development guide).
     pub show_notifications: bool,
@@ -928,6 +935,7 @@ impl Default for IslandConfig {
             show_media: true,
             media_place: MediaPlace::Both,
             show_volume: true,
+            show_battery: true,
             show_notifications: true,
             replace_banners: false,
             notification_seconds: 5.0,
@@ -1024,7 +1032,14 @@ impl Default for TopBarConfig {
             tray_reveal: true,
             left: vec![BarItem::Widgets, BarItem::Pomodoro, BarItem::Stats],
             center: Vec::new(),
-            right: vec![BarItem::Eject, BarItem::Tray, BarItem::Clock, BarItem::Quick, BarItem::Notifications],
+            right: vec![
+                BarItem::Eject,
+                BarItem::Tray,
+                BarItem::Clock,
+                BarItem::Battery,
+                BarItem::Quick,
+                BarItem::Notifications,
+            ],
             clock_with: Vec::new(),
             clock_with_hover: false,
             clock_weekday: true,
@@ -1602,7 +1617,7 @@ impl Default for Config {
 }
 
 /// Current settings format version. See [`Config::migrate`].
-pub const CONFIG_VERSION: u32 = 3;
+pub const CONFIG_VERSION: u32 = 4;
 
 #[derive(Debug)]
 pub enum ConfigError {
@@ -1684,6 +1699,17 @@ impl Config {
                 match t.find(BarItem::Tray) {
                     Some((part, at)) => t.part(part).insert(at, BarItem::Eject),
                     None => t.right.insert(0, BarItem::Eject),
+                }
+            }
+        }
+        if self.version < 4 {
+            // Version 4 brought the battery. Files that list the bar's items
+            // would never show it.
+            let t = &mut self.topbar;
+            if t.find(BarItem::Battery).is_none() {
+                match t.find(BarItem::Quick) {
+                    Some((part, at)) => t.part(part).insert(at, BarItem::Battery),
+                    None => t.right.insert(0, BarItem::Battery),
                 }
             }
         }
@@ -1899,14 +1925,30 @@ mod tests {
 
     #[test]
     fn version_2_files_get_the_eject_item_once() {
-        let mut cfg = Config::from_toml("version = 2\n[topbar]\nright = [\"tray\", \"clock\"]\n").unwrap();
+        let mut cfg = Config::from_toml("version = 2\n[topbar]\nright = [\"tray\", \"clock\", \"quick\"]\n").unwrap();
         assert!(cfg.migrate());
-        assert_eq!(cfg.topbar.right, vec![BarItem::Eject, BarItem::Tray, BarItem::Clock]);
+        // Version 4 adds the battery too.
+        assert_eq!(
+            cfg.topbar.right,
+            vec![BarItem::Eject, BarItem::Tray, BarItem::Clock, BarItem::Battery, BarItem::Quick]
+        );
         // Removed by the user: it stays removed.
         cfg.topbar.edit(BarItem::Eject, BarEdit::Remove);
         let mut back = Config::from_toml(&cfg.to_toml()).unwrap();
         assert!(!back.migrate());
         assert!(back.topbar.unused().contains(&BarItem::Eject));
+    }
+
+    #[test]
+    fn version_3_files_get_the_battery_once() {
+        let mut cfg = Config::from_toml("version = 3\n[topbar]\nright = [\"clock\", \"quick\"]\n").unwrap();
+        assert!(cfg.migrate());
+        assert_eq!(cfg.topbar.right, vec![BarItem::Clock, BarItem::Battery, BarItem::Quick]);
+        // Removed by the user: it stays removed.
+        cfg.topbar.edit(BarItem::Battery, BarEdit::Remove);
+        let mut back = Config::from_toml(&cfg.to_toml()).unwrap();
+        assert!(!back.migrate());
+        assert!(back.topbar.unused().contains(&BarItem::Battery));
     }
 
     #[test]

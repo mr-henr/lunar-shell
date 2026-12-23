@@ -2,6 +2,7 @@
 //! clipboard history, the file converter model, widgets and logging. Everything here is testable on any OS.
 
 pub mod badges;
+pub mod battery;
 pub mod bluetooth;
 pub mod calc;
 pub mod clipboard;

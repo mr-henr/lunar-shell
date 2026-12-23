@@ -1102,6 +1102,7 @@ impl SettingsWindow {
             BarItem::Agenda => (Some("\u{E787}"), Some(if pt { "18:00 Reunião" } else { "18:00 Meeting" })),
             BarItem::Clipboard => (Some("\u{E77F}"), None),
             BarItem::Eject => (Some("\u{E88E}"), None),
+            BarItem::Battery => (Some("\u{E708}"), Some("68%")),
             BarItem::Clocks => (Some("\u{E774}"), Some(if pt { "Lisboa 20:54" } else { "London 20:54" })),
         };
         let alpha = 225;

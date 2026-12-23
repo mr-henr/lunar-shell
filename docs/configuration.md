@@ -154,7 +154,7 @@ turned off or Lunar quits, the normal Windows wallpaper is repainted.
 | `tray_items` | list | `[]` | items below except `clock` and `tray` | Lunar's own items kept in the tray drawer, behind its arrow, even with `tray_drawer` off. They need the `tray` item on the bar. Right-click an item on the bar and pick "Send to the tray" to add it here |
 | `left` | list | `["widgets", "pomodoro", "stats"]` | items below | Items on the left part, from the left edge inwards |
 | `center` | list | `[]` | items below | Items in the middle of the bar, left to right. While the island shows what is playing they sit right beside it, so a centered clock and the music read as one group |
-| `right` | list | `["eject", "tray", "clock", "quick", "notifications"]` | items below | Items on the right part, left to right (the last one sits at the right edge) |
+| `right` | list | `["eject", "tray", "clock", "battery", "quick", "notifications"]` | items below | Items on the right part, left to right (the last one sits at the right edge) |
 | `clock_with` | list | `[]` | items below except `clock` and `tray` | Items joined to the clock: they show right after the time, as one group with it, wherever the clock is. Each keeps its own click |
 | `clock_with_hover` | bool | `false` | | Show the items joined to the clock only while the mouse is over it; the rest of the time only the time shows |
 
@@ -173,6 +173,7 @@ an item left out of every list is hidden:
 | `clock` | Date and time | Widgets with the calendar (the notification list when widgets are off) |
 | `quick` | The connection in use (cable, Wi-Fi with its signal, a warning without internet) and volume | Lunar control center |
 | `notifications` | Bell, with the number of waiting notifications (a moon during Do Not Disturb) | Lunar's notification list |
+| `battery` | The laptop's battery as a moon, with its percentage: the lit part is the charge, lit from the right with a satellite while plugged in, from the left on battery, red at 20% or less. Hidden on PCs without a battery | Shows the details in the island (Windows' power settings when the island is off) |
 | `brightness` | Screen brightness, on laptops and DDC/CI monitors (read every 30 s); hidden while no screen reports it | Lunar control center; scroll to change by 5% |
 | `weather` | The weather where you are (emoji and temperature), from the Weather widget's place | Opens the widgets panel |
 | `agenda` | The calendar event under way ("Agora: Almoço") or the next one within 12 hours ("15:30 Reunião"), from the Agenda widget's calendar | Opens the widgets panel |
@@ -266,6 +267,7 @@ activities come back afterwards.
 | `show_media` | bool | `true` | | Follow the current media session |
 | `media_place` | string | `"both"` | `bar`, `widgets`, `both` | Where what is playing shows: the island on the top bar, the widgets panel's Music widget, or both. While editing the panel, Music widgets always show so they can be moved or removed |
 | `show_volume` | bool | `true` | | Show the volume level when it changes |
+| `show_battery` | bool | `true` | | Show the battery for 4 seconds when the charger goes in or out, at 100%, and at 20% and 10%. A click on it opens Windows' power settings |
 | `tint` | string | `"#000000"` | `#RRGGBB` | Plate color |
 | `tint_opacity` | number | `0.86` | 0 to 1 | Plate opacity over the blur |
 | `expanded_width` | number | `380` | 300 to 640 | Width of the media card |
