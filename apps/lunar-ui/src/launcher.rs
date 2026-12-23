@@ -81,6 +81,14 @@ const CHIPS_H: f32 = 38.0;
 const GAP: f32 = 6.0;
 const ROW_H: f32 = 46.0;
 const ICON: f32 = 28.0;
+/// The heading above a group of results.
+const HEAD_H: f32 = 24.0;
+/// Groups the panel keeps room for; past that, fewer rows show.
+const HEADS_ROOM: usize = 4;
+/// The line of shortcuts at the bottom.
+const FOOTER_H: f32 = 30.0;
+/// The tallest the panel gets, as a share of the screen.
+const MAX_SHARE: f32 = 0.78;
 
 /// Chips shown under the search box. `None` is "All".
 const CHIPS: [Option<Kind>; 6] =
@@ -113,6 +121,10 @@ struct ResultItem {
     target: String,
     /// Clipboard history item shown by this row.
     clip: Option<u64>,
+    /// Listed because it was opened lately, not for what was typed.
+    recent: bool,
+    /// The first of its group, with a heading above.
+    starts: bool,
 }
 
 #[derive(Clone)]
@@ -149,6 +161,8 @@ impl Pill {
 }
 
 struct Row {
+    /// The heading of the group that starts here.
+    head: SpriteVisual,
     icon: SpriteVisual,
     name: SpriteVisual,
     subtitle: SpriteVisual,
@@ -164,6 +178,9 @@ struct Visuals {
     highlight: Rounded,
     rows: Vec<Row>,
     empty: SpriteVisual,
+    /// The line above the shortcuts, and the shortcuts.
+    footer_line: SpriteVisual,
+    footer: SpriteVisual,
 }
 
 pub struct Launcher {
@@ -208,6 +225,10 @@ pub struct Launcher {
     icons: HashMap<String, Option<Icon>>,
     chip_zones: Vec<(f32, f32, f32, f32)>,
     rows_top: f32,
+    /// The top of each result's row at the last render.
+    row_tops: Vec<f32>,
+    /// Height for the results and their headings, in pixels.
+    room: f32,
     last_mouse: (i32, i32),
     shown_at: Instant,
     had_focus: bool,
@@ -271,6 +292,8 @@ impl Launcher {
             icons: HashMap::new(),
             chip_zones: Vec::new(),
             rows_top: 0.0,
+            row_tops: Vec::new(),
+            room: f32::MAX,
             last_mouse: (i32::MIN, i32::MIN),
             shown_at: Instant::now(),
             had_focus: false,
@@ -343,10 +366,13 @@ impl Launcher {
 
         let mut rows = Vec::new();
         for _ in 0..cfg.max_results {
-            rows.push(Row { icon: sprite()?, name: sprite()?, subtitle: sprite()? });
+            rows.push(Row { head: sprite()?, icon: sprite()?, name: sprite()?, subtitle: sprite()? });
         }
         let empty = sprite()?;
-        Ok(Visuals { glass, search_icon, query, caret, chips, separator, highlight, rows, empty })
+        let footer_line = sprite()?;
+        footer_line.SetBrush(&ui_kit::ink::brush(c, 28)?)?;
+        let footer = sprite()?;
+        Ok(Visuals { glass, search_icon, query, caret, chips, separator, highlight, rows, empty, footer_line, footer })
     }
 
     pub fn hwnd(&self) -> HWND {
@@ -416,8 +442,8 @@ impl Launcher {
         self.load_apps();
         self.load_files();
         self.load_recent();
-        self.update_results();
         self.place_window();
+        self.update_results();
         self.render();
         self.visible = true;
         self.shown_at = Instant::now();
@@ -514,7 +540,8 @@ impl Launcher {
         let mon = info.rcWork;
         let mon_w = mon.right - mon.left;
         let w = ((self.cfg.width * s) as i32).min(mon_w - 32);
-        let h = self.max_height().ceil() as i32;
+        let h = self.max_height().min((mon.bottom - mon.top) as f32 * MAX_SHARE).ceil() as i32;
+        self.room = h as f32 - (PAD + SEARCH_H + CHIPS_H + GAP + FOOTER_H + PAD) * s;
         let x = mon.left + (mon_w - w) / 2;
         let y = mon.top + ((mon.bottom - mon.top) as f32 * 0.18) as i32;
         self.width = w as f32;
@@ -524,7 +551,14 @@ impl Launcher {
     }
 
     fn max_height(&self) -> f32 {
-        (PAD + SEARCH_H + CHIPS_H + GAP + self.cfg.max_results as f32 * ROW_H + PAD) * self.scale
+        (PAD + SEARCH_H
+            + CHIPS_H
+            + GAP
+            + self.cfg.max_results as f32 * ROW_H
+            + HEADS_ROOM as f32 * HEAD_H
+            + FOOTER_H
+            + PAD)
+            * self.scale
     }
 
     // ---------------------------------------------------------------- data
@@ -633,9 +667,11 @@ impl Launcher {
         Some(ResultItem {
             kind: Kind::Web,
             name: text.to_string(),
-            subtitle: format!("{}  ·  {host}", tr(self.lang, Text::SearchWeb)),
+            subtitle: host.to_string(),
             target: url,
             clip: None,
+            recent: false,
+            starts: false,
         })
     }
 
@@ -670,6 +706,8 @@ impl Launcher {
                     subtitle: tr(self.lang, hint).to_string(),
                     target: line,
                     clip: None,
+                    recent: false,
+                    starts: false,
                 }
             })
             .collect()
@@ -704,7 +742,69 @@ impl Launcher {
         self.results.get(self.selected).filter(|r| r.kind == Kind::Run).map(|r| r.target.clone())
     }
 
+    /// Finds the results, puts those of a type together and keeps as many as
+    /// the panel has room for.
     fn update_results(&mut self) {
+        self.find_results();
+        // One type was asked for: its chip or prefix says so already.
+        if self.parsed().kind.is_none() {
+            let found = std::mem::take(&mut self.results);
+            let rows = lunar_core::launcher::grouped(found, |r| (r.kind, r.recent));
+            self.results = rows.into_iter().map(|(r, starts)| ResultItem { starts, ..r }).collect();
+        }
+        let starts: Vec<bool> = self.results.iter().map(|r| r.starts).collect();
+        let s = self.scale;
+        let fit = lunar_core::launcher::rows_that_fit(&starts, self.room, ROW_H * s, HEAD_H * s);
+        if fit < self.results.len() {
+            // The web search is the way out when nothing else is right.
+            let web = self.results.pop().filter(|r| r.kind == Kind::Web);
+            self.results.truncate(fit.saturating_sub(usize::from(web.is_some())));
+            self.results.extend(web);
+        }
+        self.selected = self.selected.min(self.results.len().saturating_sub(1));
+    }
+
+    /// The heading above the group that `item` starts.
+    fn heading(&self, item: &ResultItem) -> &'static str {
+        match item.kind {
+            _ if item.recent => tr(self.lang, Text::Recent),
+            Kind::Web => tr(self.lang, Text::SearchWeb),
+            kind => kind.label(self.lang),
+        }
+    }
+
+    /// The keys that act on the selected result.
+    fn shortcuts(&self) -> String {
+        let pt = self.lang == Lang::PtBr;
+        let w = |en: &'static str, p: &'static str| if pt { p } else { en };
+        let filter = w("Tab filter", "Tab filtrar");
+        let keys: Vec<&str> = match self.results.get(self.selected).map(|r| r.kind) {
+            Some(Kind::Files | Kind::Folders) => {
+                vec![
+                    w("Enter open", "Enter abrir"),
+                    w("Shift+Enter show in folder", "Shift+Enter mostrar na pasta"),
+                    filter,
+                ]
+            }
+            Some(Kind::Clipboard) => vec![
+                w("Enter paste", "Enter colar"),
+                w("Shift+Enter copy", "Shift+Enter copiar"),
+                w("Ctrl+P pin", "Ctrl+P fixar"),
+                w("Delete remove", "Delete remover"),
+            ],
+            Some(Kind::Run) => vec![
+                w("Enter run", "Enter executar"),
+                w("Ctrl+Shift+Enter as administrator", "Ctrl+Shift+Enter como administrador"),
+                w("Tab complete", "Tab completar"),
+            ],
+            Some(Kind::Calculator) => vec![w("Enter copy", "Enter copiar"), filter],
+            Some(Kind::Web) => vec![w("Enter search", "Enter pesquisar"), filter],
+            _ => vec![w("Enter open", "Enter abrir"), w("Shift+F10 menu", "Shift+F10 menu"), filter],
+        };
+        keys.join("   ·   ")
+    }
+
+    fn find_results(&mut self) {
         let q = self.parsed();
         let limit = self.cfg.max_results;
         if q.kind == Some(Kind::Run) {
@@ -740,6 +840,8 @@ impl Launcher {
                     subtitle: format!("{}  ·  {}", q.text, tr(self.lang, Text::CopyResult)),
                     target: shown,
                     clip: None,
+                    recent: false,
+                    starts: false,
                 });
             }
         }
@@ -816,12 +918,21 @@ impl Launcher {
             shown.extend(hits.iter().map(|(_, e)| (*e, is_recent(&e.target))));
         }
         for (e, was_recent) in shown.into_iter().take(limit.saturating_sub(out.len())) {
-            let mut subtitle =
-                if e.subtitle.is_empty() { e.kind.label(self.lang).to_string() } else { e.subtitle.clone() };
-            if was_recent {
-                subtitle = format!("{}  ·  {subtitle}", tr(self.lang, Text::Recent));
+            let mut subtitle = if e.subtitle.is_empty() { String::new() } else { e.subtitle.clone() };
+            // Under its own heading it need not say so.
+            if was_recent && !q.text.is_empty() {
+                let recent = tr(self.lang, Text::Recent);
+                subtitle = if subtitle.is_empty() { recent.to_string() } else { format!("{recent}  ·  {subtitle}") };
             }
-            out.push(ResultItem { kind: e.kind, name: e.name.clone(), subtitle, target: e.target.clone(), clip: None });
+            out.push(ResultItem {
+                kind: e.kind,
+                name: e.name.clone(),
+                subtitle,
+                target: e.target.clone(),
+                clip: None,
+                recent: was_recent && q.text.is_empty(),
+                starts: false,
+            });
         }
         out.extend(web);
         self.results = out;
@@ -989,18 +1100,29 @@ impl Launcher {
         let results = self.results.clone();
         for (i, row) in self.v.rows.iter().enumerate() {
             let visible = i < results.len();
+            row.head.SetIsVisible(visible && results[i].starts)?;
             row.icon.SetIsVisible(visible)?;
             row.name.SetIsVisible(visible)?;
             row.subtitle.SetIsVisible(visible)?;
             if !visible {
                 // Drop the unused rows' text and icon surfaces.
-                for sprite in [&row.icon, &row.name, &row.subtitle] {
+                for sprite in [&row.head, &row.icon, &row.name, &row.subtitle] {
                     sprite.SetBrush(None::<&windows::UI::Composition::CompositionBrush>)?;
                 }
             }
         }
+        self.row_tops.clear();
+        let mut next = self.rows_top;
         for (i, item) in results.iter().enumerate().take(self.v.rows.len()) {
-            let y = self.rows_top + i as f32 * row_h;
+            if item.starts {
+                let head = self.v.rows[i].head.clone();
+                let (_, hh) = self.text(&head, self.heading(item), CAPTION, Weight::SemiBold, FAINT, w / 2.0)?;
+                at(&head, pad + 14.0 * s, next + (HEAD_H * s - hh) / 2.0)?;
+                next += HEAD_H * s;
+            }
+            let y = next;
+            next += row_h;
+            self.row_tops.push(y);
             let (icon_sprite, name, subtitle) =
                 (self.v.rows[i].icon.clone(), self.v.rows[i].name.clone(), self.v.rows[i].subtitle.clone());
             let box_x = pad + 14.0 * s;
@@ -1019,7 +1141,13 @@ impl Launcher {
                 None => icon_sprite.SetIsVisible(false)?,
             }
             let (_, nh) = self.text(&name, &item.name, HEADING, Weight::Regular, STRONG, max_name)?;
-            let (_, sh) = self.text(&subtitle, &item.subtitle, CAPTION, Weight::Regular, FAINT, max_name)?;
+            // A name alone sits in the middle of its row.
+            subtitle.SetIsVisible(!item.subtitle.is_empty())?;
+            let sh = if item.subtitle.is_empty() {
+                0.0
+            } else {
+                self.text(&subtitle, &item.subtitle, CAPTION, Weight::Regular, FAINT, max_name)?.1
+            };
             let top = y + (row_h - nh - sh) / 2.0;
             at(&name, name_x, top)?;
             at(&subtitle, name_x, top + nh)?;
@@ -1043,14 +1171,28 @@ impl Launcher {
         let has_rows = !results.is_empty();
         self.v.highlight.visual.SetIsVisible(has_rows)?;
         if has_rows {
-            let y = self.rows_top + self.selected as f32 * row_h;
+            let y = self.row_tops.get(self.selected).copied().unwrap_or(self.rows_top);
             self.v.highlight.set_fill(&c, crate::theme::row(34))?;
             self.v.highlight.set_rect(pad + 4.0 * s, y, w - 2.0 * pad - 8.0 * s, row_h, 10.0 * s)?;
         }
 
         // Panel and input region follow the content.
-        let rows = if has_rows { results.len().min(self.v.rows.len()) } else { usize::from(no_results) };
-        let height = if rows == 0 { sep_y + pad } else { self.rows_top + rows as f32 * row_h + pad };
+        let mut height = match (has_rows, no_results) {
+            (true, _) => next + pad / 2.0,
+            (_, true) => self.rows_top + row_h + pad,
+            _ => sep_y + pad,
+        };
+        self.v.footer.SetIsVisible(has_rows)?;
+        self.v.footer_line.SetIsVisible(has_rows)?;
+        if has_rows {
+            self.v.footer_line.SetSize(Vector2 { x: w - 2.0 * pad, y: 1.0 })?;
+            at(&self.v.footer_line, pad, height)?;
+            let keys = self.shortcuts();
+            let (_, fh) =
+                self.text(&self.v.footer.clone(), &keys, CAPTION, Weight::Regular, FAINT, w - 2.0 * pad - 28.0 * s)?;
+            at(&self.v.footer, pad + 14.0 * s, height + (FOOTER_H * s - fh) / 2.0)?;
+            height += FOOTER_H * s;
+        }
         self.v.glass.set_bounds(0.0, 0.0, w, height)?;
         self.v.glass.set_corner_radius(self.cfg.corner_radius * s)?;
         crate::motion::shape(self.hwnd, (0, 0), (w as i32, height.ceil() as i32), self.cfg.corner_radius * s);
@@ -1191,7 +1333,8 @@ impl Launcher {
             // The menu key, or Shift+F10: the selected result's menu.
             k if k == 0x5D || (k == 0x79 && shift) => {
                 self.flush_search();
-                let y = self.rows_top + (self.selected as f32 + 0.5) * ROW_H * self.scale;
+                let top = self.row_tops.get(self.selected).copied().unwrap_or(self.rows_top);
+                let y = top + 0.5 * ROW_H * self.scale;
                 self.row_menu((0, y as i32));
             }
             k if k == VK_DELETE.0 && self.selected_clip().is_some() => {
@@ -1282,11 +1425,7 @@ impl Launcher {
     }
 
     fn row_at(&self, y: f32) -> Option<usize> {
-        if y < self.rows_top {
-            return None;
-        }
-        let i = ((y - self.rows_top) / (ROW_H * self.scale)) as usize;
-        (i < self.results.len()).then_some(i)
+        self.row_tops.iter().position(|top| y >= *top && y < top + ROW_H * self.scale)
     }
 
     fn on_mouse_move(&mut self, pt: (i32, i32)) {
@@ -1469,8 +1608,8 @@ impl Launcher {
             self.save_clipboard();
         }
         if self.visible && self.showing_clipboard() {
-            self.update_results();
             self.place_window();
+            self.update_results();
             self.render();
         }
     }
@@ -1519,6 +1658,8 @@ impl Launcher {
                     subtitle,
                     target: String::new(),
                     clip: Some(item.id),
+                    recent: false,
+                    starts: false,
                 }
             })
             .collect()
@@ -1650,8 +1791,8 @@ impl Launcher {
             self.load_files();
         }
         if self.visible {
-            self.update_results();
             self.place_window();
+            self.update_results();
             self.render();
         }
     }
