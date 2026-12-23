@@ -12,9 +12,9 @@ use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVE
 use windows::Win32::UI::WindowsAndMessaging::{
     GetAncestor, GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, IsHungAppWindow, IsIconic, IsZoomed,
     PostMessageW, SetWindowPos, ShowWindow, SystemParametersInfoW, WindowFromPoint, EVENT_SYSTEM_MOVESIZEEND,
-    EVENT_SYSTEM_MOVESIZESTART, GA_ROOT, GWL_STYLE, OBJID_WINDOW, SPI_GETDOCKMOVING, SPI_SETDOCKMOVING, SWP_NOACTIVATE,
-    SWP_NOZORDER, SW_MAXIMIZE, SW_RESTORE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WINDOWPLACEMENT, WINEVENT_OUTOFCONTEXT,
-    WS_MAXIMIZEBOX, WS_THICKFRAME,
+    EVENT_SYSTEM_MOVESIZESTART, GA_ROOT, GWL_STYLE, OBJID_WINDOW, SPI_GETDOCKMOVING, SPI_GETDRAGFULLWINDOWS,
+    SPI_SETDOCKMOVING, SWP_NOACTIVATE, SWP_NOZORDER, SW_MAXIMIZE, SW_RESTORE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    WINDOWPLACEMENT, WINEVENT_OUTOFCONTEXT, WS_MAXIMIZEBOX, WS_THICKFRAME,
 };
 
 static HOOK: AtomicIsize = AtomicIsize::new(0);
@@ -139,6 +139,21 @@ pub fn set_windows_own(on: bool) {
 /// Gives Windows' own snapping back, as the user has it.
 pub fn restore() {
     set_windows_own(desktop_flag(w!("DockMoving")));
+}
+
+/// Whether Windows moves a dragged window along with the pointer. Off, it
+/// draws an outline and moves the window only when dropped.
+pub fn moves_while_dragged() -> bool {
+    let mut on = BOOL(1);
+    let read = unsafe {
+        SystemParametersInfoW(
+            SPI_GETDRAGFULLWINDOWS,
+            0,
+            Some(&mut on as *mut BOOL as *mut c_void),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    read.is_err() || on.as_bool()
 }
 
 fn area(r: RECT) -> Area {

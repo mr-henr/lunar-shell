@@ -29,6 +29,8 @@ const TIMER_SETTLE: usize = 93;
 const SETTLE_MS: u32 = 260;
 /// How near an edge counts, in logical pixels.
 const EDGE: f32 = 6.0;
+/// Nearer than this to a border, in logical pixels, a drag resizes.
+const BORDER: f32 = 9.0;
 /// Space between the pane of glass and the zone's edges.
 const INSET: i32 = 8;
 const RADIUS: f32 = 14.0;
@@ -37,6 +39,9 @@ struct Drag {
     window: isize,
     start: Area,
     maximized: bool,
+    /// Where the pointer took it, when Windows draws only an outline until
+    /// the window is dropped.
+    outline_from: Option<(i32, i32)>,
     /// Where it would go if dropped now.
     target: Option<(Zone, Area)>,
 }
@@ -148,7 +153,13 @@ impl Snap {
         if !self.on || !button || !(win::can_snap(hwnd, false) || win::can_snap(hwnd, true)) {
             return;
         }
-        self.drag = Some(Drag { window, start: win::bounds(hwnd), maximized: win::is_maximized(hwnd), target: None });
+        self.drag = Some(Drag {
+            window,
+            start: win::bounds(hwnd),
+            maximized: win::is_maximized(hwnd),
+            outline_from: (!win::moves_while_dragged()).then(pointer),
+            target: None,
+        });
         unsafe {
             SetTimer(Some(self.hwnd), TIMER_DRAG, DRAG_MS, None);
         }
@@ -160,11 +171,20 @@ impl Snap {
         now != drag.start && (drag.maximized || now.same_size(&drag.start))
     }
 
+    /// The same for the outline of a window that has not moved yet.
+    fn outline_moved(drag: &Drag, now: (i32, i32)) -> bool {
+        let Some((x, y)) = drag.outline_from else { return false };
+        let border = (BORDER * monitor_at((x, y)).map_or(1.0, |m| m.scale())) as i32;
+        let s = drag.start;
+        let inside = x >= s.left + border && x < s.right - border && y >= s.top + border && y < s.bottom - border;
+        (inside || drag.maximized) && ((now.0 - x).abs() > border || (now.1 - y).abs() > border)
+    }
+
     fn target(drag: &Drag) -> Option<(Zone, Area)> {
-        if !Self::moved(drag) {
+        let at = pointer();
+        if !(Self::moved(drag) || Self::outline_moved(drag, at)) {
             return None;
         }
-        let at = pointer();
         let monitor = monitor_at(at)?;
         let zone = snap::under_pointer(at, area(monitor.rect), (EDGE * monitor.scale()) as i32)?;
         win::can_snap(handle_of(drag.window), zone == Zone::Full).then_some((zone, area(monitor.work)))
@@ -224,7 +244,9 @@ impl Snap {
     }
 
     fn drop_window(&mut self, window: isize) {
-        let Some(drag) = self.end_drag().filter(|d| d.window == window) else { return };
+        let Some(mut drag) = self.end_drag().filter(|d| d.window == window) else { return };
+        // Dropped: the window itself says whether it moved.
+        drag.outline_from = None;
         let hwnd = handle_of(window);
         if let Some((zone, work)) = Self::target(&drag) {
             log::info!("snap: dropped on {zone:?}");
