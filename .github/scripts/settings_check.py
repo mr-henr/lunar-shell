@@ -260,6 +260,8 @@ def start_app(exe):
 
 
 def settings_open():
+    # A window on its way out still counts as visible until it has faded.
+    time.sleep(0.4)
     if not visible(lunar("Settings")):
         command("settings", 1.0)
         expect(wait(lambda: visible(lunar("Settings")), 5), "Settings did not open")

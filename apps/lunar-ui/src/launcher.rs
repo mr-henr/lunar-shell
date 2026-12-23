@@ -88,7 +88,7 @@ const HEADS_ROOM: usize = 4;
 /// The line of shortcuts at the bottom.
 const FOOTER_H: f32 = 30.0;
 /// The tallest the panel gets, as a share of the screen.
-const MAX_SHARE: f32 = 0.74;
+const MAX_SHARE: f32 = 0.7;
 
 /// Chips shown under the search box. `None` is "All".
 const CHIPS: [Option<Kind>; 6] =
