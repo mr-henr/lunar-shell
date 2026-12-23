@@ -1818,7 +1818,7 @@ def snapping():
         time.sleep(1)
         expect(not u32.IsZoomed(h) and size("lunar-one") == before, "Win+Down did not restore it")
         # The two windows cover the settings by now.
-        settings_open()
+        bring("Lunar Settings")
         choose("shell.snap", False)
         expect(windows_own(), "Windows' own snapping did not come back")
         bring("lunar-one")
@@ -1827,7 +1827,7 @@ def snapping():
         off = visible(offer)
         look("shell.snap", "Windows", whole())
         key("esc")
-        settings_open()
+        bring("Lunar Settings")
         choose("shell.snap", True)
     expect(not off, "Lunar offered windows with the option off")
     return "arrastar até a borda e Win + setas encaixam; o Lunar oferece as outras janelas; desligado, fica o do Windows"
@@ -1839,15 +1839,28 @@ def desktop_menu():
     empty = (right - 120, top + 200)
     menu, native = lunar("Menu"), "#32768"
 
+    def windows_menu(at):
+        """Windows 11 draws its menu in a window of its own kind: whatever
+        now covers the desktop beside the pointer."""
+        if visible(native):
+            return True
+        for side in (-30, 30):
+            h = u32.WindowFromPoint(wintypes.POINT(at[0] + side, at[1] + 40))
+            name = ctypes.create_unicode_buffer(100)
+            u32.GetClassNameW(u32.GetAncestor(h, 2), name, 100)
+            if name.value not in ("Progman", "WorkerW"):
+                return True
+        return False
+
     def right_click(at):
         """Which menu a right click opens there."""
         move(*at)
         time.sleep(0.3)
         u32.mouse_event(0x08, 0, 0, 0, 0)
         u32.mouse_event(0x10, 0, 0, 0, 0)
-        wait(lambda: visible(menu) or visible(native), 4)
+        wait(lambda: visible(menu) or windows_menu(at), 4)
         time.sleep(0.8)
-        return "Lunar" if visible(menu) else "Windows" if visible(native) else "none"
+        return "Lunar" if visible(menu) else "Windows" if windows_menu(at) else "none"
 
     def choose_row(downs, inner):
         """Opens a page of the menu and picks one of its rows (after "back")."""
