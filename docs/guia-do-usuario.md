@@ -239,6 +239,7 @@ O botão na direita da barra superior.
 | Atalho | O que faz |
 | --- | --- |
 | Windows | Busca (ou menu Iniciar do Lunar) |
+| Alt + Tab | Trocar de janela: Shift ou as setas para andar, Delete fecha uma, Esc desiste |
 | Win + V | Histórico da área de transferência |
 | Win + W | Widgets |
 | Win + P | Modo das telas |

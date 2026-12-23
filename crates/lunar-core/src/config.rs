@@ -545,6 +545,8 @@ pub struct ShellConfig {
     /// Hide the native taskbar while Lunar runs.
     pub hide_taskbar: bool,
     pub win_key: WinKeyAction,
+    /// Alt+Tab opens Lunar's window switcher instead of Windows' one.
+    pub alt_tab: bool,
     /// Interface language: "auto", "en" or "pt-BR".
     pub language: LanguageSetting,
     /// Monitor for the dock, top bar and island: 0 is the primary one,
@@ -567,6 +569,7 @@ impl Default for ShellConfig {
         Self {
             hide_taskbar: true,
             win_key: WinKeyAction::Launcher,
+            alt_tab: true,
             language: LanguageSetting::Auto,
             display: 0,
             respect_do_not_disturb: true,

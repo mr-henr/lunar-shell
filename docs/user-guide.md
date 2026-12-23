@@ -230,6 +230,7 @@ The button on the right of the top bar.
 | Shortcut | What it does |
 | --- | --- |
 | Windows | Search (or Lunar's Start menu) |
+| Alt + Tab | Switch windows: Shift or the arrows to move, Delete closes one, Esc stays |
 | Win + V | Clipboard history |
 | Win + W | Widgets |
 | Win + P | Display mode |

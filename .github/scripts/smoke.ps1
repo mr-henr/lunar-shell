@@ -67,6 +67,7 @@ $wanted = [ordered]@{
     'BatteryLow'   = '6g-battery-low'
     'ShowPower'    = '6h-power-menu'
     'PowerPicked'  = '6i-power-mode'
+    'ShowSwitcher' = '6j-switcher'
     'StartIdle'    = '7-idle'
 }
 

@@ -12,7 +12,7 @@ use std::time::Instant;
 /// Ticks once a second on the dock window.
 pub const TIMER_SMOKE: usize = 42;
 /// Seconds of steps before the idle measurement starts.
-const STEPS_END: u32 = 47;
+const STEPS_END: u32 = 49;
 /// The charger goes in, then out with little charge left (after the
 /// pairing steps have closed).
 const PLUG_IN: u32 = 28;
@@ -47,6 +47,9 @@ pub enum Step {
     BatteryLow,
     ShowPower,
     PowerPicked,
+    /// The window switcher, as Alt+Tab opens it.
+    ShowSwitcher,
+    HideSwitcher,
     StartIdle,
     Finish,
 }
@@ -106,6 +109,8 @@ impl Smoke {
             BATTERY_LOW => Step::BatteryLow,
             SHOW_POWER => Step::ShowPower,
             POWER_PICKED => Step::PowerPicked,
+            46 => Step::ShowSwitcher,
+            48 => Step::HideSwitcher,
             STEPS_END => {
                 self.idle_from = Some((Instant::now(), process_usage()));
                 Step::StartIdle
@@ -171,6 +176,8 @@ fn command() -> Step {
         "start-hide" => Step::HideStart,
         "notify" => Step::Notify,
         "notify-app" => Step::NotifyApp,
+        "switcher" => Step::ShowSwitcher,
+        "switcher-hide" => Step::HideSwitcher,
         "finish" => Step::Finish,
         other => {
             log::warn!("settings check: unknown command {other:?}");

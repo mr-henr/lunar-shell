@@ -28,6 +28,8 @@ pub struct Capture {
     pub win_w: bool,
     /// Win+P (Windows' own menu does not open while its taskbar is hidden).
     pub win_p: bool,
+    /// Alt+Tab (instead of Windows' switcher; see [`crate::switcher`]).
+    pub alt_tab: bool,
 }
 
 /// What the hook does with one key event.
@@ -114,7 +116,7 @@ impl WinKey {
 mod tests {
     use super::*;
 
-    const ALL: Capture = Capture { win_tap: true, win_v: true, win_w: true, win_p: true };
+    const ALL: Capture = Capture { win_tap: true, win_v: true, win_w: true, win_p: true, alt_tab: false };
     const V: u16 = b'V' as u16;
     const W: u16 = b'W' as u16;
     const E: u16 = b'E' as u16;
