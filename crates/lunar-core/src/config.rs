@@ -78,11 +78,13 @@ pub enum BarItem {
     Focused,
     /// The World clocks widget's cities with their time.
     Clocks,
+    /// The laptop's battery as a moon (only on PCs with one).
+    Battery,
 }
 
 impl BarItem {
     /// Every item, in the order the settings offer them.
-    pub const ALL: [BarItem; 14] = [
+    pub const ALL: [BarItem; 15] = [
         BarItem::Widgets,
         BarItem::Focused,
         BarItem::Pomodoro,
@@ -91,6 +93,7 @@ impl BarItem {
         BarItem::Tray,
         BarItem::Clock,
         BarItem::Quick,
+        BarItem::Battery,
         BarItem::Brightness,
         BarItem::Weather,
         BarItem::Agenda,
@@ -116,6 +119,7 @@ impl BarItem {
             BarItem::Clipboard => "clipboard",
             BarItem::Focused => "focused",
             BarItem::Clocks => "clocks",
+            BarItem::Battery => "battery",
         }
     }
 
@@ -863,6 +867,9 @@ pub struct IslandConfig {
     pub media_place: MediaPlace,
     /// Show the volume level when it changes.
     pub show_volume: bool,
+    /// Show the battery when the charger is plugged in or out, when it is
+    /// full and when it runs low.
+    pub show_battery: bool,
     /// Show new notifications from other apps. Older Windows builds need
     /// Lunar registered as an app (see the development guide).
     pub show_notifications: bool,
@@ -890,6 +897,7 @@ impl Default for IslandConfig {
             show_media: true,
             media_place: MediaPlace::Both,
             show_volume: true,
+            show_battery: true,
             show_notifications: true,
             replace_banners: false,
             notification_seconds: 5.0,
@@ -982,7 +990,7 @@ impl Default for TopBarConfig {
             tray_reveal: true,
             left: vec![BarItem::Widgets, BarItem::Pomodoro, BarItem::Stats],
             center: Vec::new(),
-            right: vec![BarItem::Tray, BarItem::Clock, BarItem::Quick, BarItem::Notifications],
+            right: vec![BarItem::Tray, BarItem::Clock, BarItem::Battery, BarItem::Quick, BarItem::Notifications],
             clock_with: Vec::new(),
             clock_with_hover: false,
             clock_weekday: true,
@@ -1518,7 +1526,7 @@ impl Default for Config {
 }
 
 /// Current settings format version. See [`Config::migrate`].
-pub const CONFIG_VERSION: u32 = 2;
+pub const CONFIG_VERSION: u32 = 3;
 
 #[derive(Debug)]
 pub enum ConfigError {
@@ -1590,6 +1598,17 @@ impl Config {
             self.dock.reserve_space = false;
             if self.shell.win_key == WinKeyAction::Start {
                 self.shell.win_key = WinKeyAction::Launcher;
+            }
+        }
+        if self.version < 3 {
+            // Version 3 brought the battery. Files that list the bar's items
+            // would never show it.
+            let t = &mut self.topbar;
+            if t.find(BarItem::Battery).is_none() {
+                match t.find(BarItem::Quick) {
+                    Some((part, at)) => t.part(part).insert(at, BarItem::Battery),
+                    None => t.right.insert(0, BarItem::Battery),
+                }
             }
         }
         self.version = CONFIG_VERSION;
@@ -1768,6 +1787,18 @@ mod tests {
         let cfg = Config::from_toml("[topbar]\nright = [\"clock\"]\nclock_with = [\"agenda\", \"tray\", \"clock\"]\n")
             .unwrap();
         assert_eq!(cfg.topbar.clock_with, vec![BarItem::Agenda]);
+    }
+
+    #[test]
+    fn version_2_files_get_the_battery_once() {
+        let mut cfg = Config::from_toml("version = 2\n[topbar]\nright = [\"clock\", \"quick\"]\n").unwrap();
+        assert!(cfg.migrate());
+        assert_eq!(cfg.topbar.right, vec![BarItem::Clock, BarItem::Battery, BarItem::Quick]);
+        // Removed by the user: it stays removed.
+        cfg.topbar.edit(BarItem::Battery, BarEdit::Remove);
+        let mut back = Config::from_toml(&cfg.to_toml()).unwrap();
+        assert!(!back.migrate());
+        assert!(back.topbar.unused().contains(&BarItem::Battery));
     }
 
     #[test]

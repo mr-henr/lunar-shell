@@ -113,6 +113,23 @@ pub fn ink(alpha: u8) -> Color {
     ui_kit::ink::color(alpha)
 }
 
+/// Colors of the battery's moon on the current glass; red when `low`.
+pub fn battery_palette(low: bool) -> lunar_core::battery::Palette {
+    let ink = ink(255);
+    let light_ink = ink.R > 128;
+    let with = |alpha: u8| (ink.R, ink.G, ink.B, alpha);
+    lunar_core::battery::Palette {
+        lit: match (low, light_ink) {
+            (false, _) => with(235),
+            (true, true) => (240, 104, 80, 255),
+            (true, false) => (200, 52, 34, 255),
+        },
+        dark: with(64),
+        orbit: with(90),
+        satellite: if light_ink { (84, 169, 240, 255) } else { (0, 103, 192, 255) },
+    }
+}
+
 /// Animations are allowed (Windows' animation effects are on).
 pub fn animations() -> bool {
     LOOK.with(|l| l.get().animations)

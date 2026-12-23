@@ -6,6 +6,7 @@
 //! compositor; each content layer lives inside it, so the rounded clip masks
 //! the content while it morphs.
 
+use lunar_core::battery::{self, Battery};
 use lunar_core::config::{self, IslandConfig};
 use lunar_core::i18n::Lang;
 use lunar_core::lyrics::{self, Lyrics, Query};
@@ -53,6 +54,15 @@ const TIMER_NOTIFY: usize = 34;
 const TIMER_PROGRESS: usize = 35;
 /// Redraws the running stopwatch every second.
 const TIMER_STOPWATCH: usize = 36;
+/// Closes the battery card.
+const TIMER_BATTERY: usize = 37;
+/// Moves the moon's light after the charger went in or out.
+const TIMER_SWEEP: usize = 38;
+const BATTERY_SHOW_MS: u32 = 4200;
+const SWEEP_FRAME_MS: u32 = 30;
+/// The light starts to move once the plate has opened.
+const SWEEP_DELAY_MS: f64 = 250.0;
+const SWEEP_MS: f64 = 1300.0;
 const PROGRESS_MS: u32 = 150;
 /// Lyrics kept in memory (the disk cache keeps everything).
 const LYRICS_MEMORY: usize = 32;
@@ -88,6 +98,10 @@ const EXPANDED_H: f32 = CARD_M + ART + 12.0 + PROGRESS_ROW + 4.0 + CONTROLS_ROW 
 const VOLUME_W: f32 = 236.0;
 const COMPACT_TITLE_MAX: f32 = 200.0;
 const NOTIFY_H: f32 = 72.0;
+const BATTERY_W: f32 = 264.0;
+const BATTERY_H: f32 = 68.0;
+/// Side of the moon's picture in the battery card.
+const BATTERY_MOON: f32 = 54.0;
 
 /// Font, size in logical pixels, weight and alpha of a text run.
 #[derive(Clone, Copy)]
@@ -99,6 +113,8 @@ enum Mode {
     Compact,
     Expanded,
     Volume,
+    /// The battery, after the charger went in or out or the charge ran low.
+    Battery,
     Notification,
     /// The stopwatch, a reminder coming up or files on the shelf, while
     /// nothing plays.
@@ -171,6 +187,13 @@ struct ExpandedLayer {
     vol_pct: SpriteVisual,
 }
 
+struct BatteryLayer {
+    root: ContainerVisual,
+    moon: SpriteVisual,
+    title: SpriteVisual,
+    detail: SpriteVisual,
+}
+
 struct VolumeLayer {
     root: ContainerVisual,
     icon: SpriteVisual,
@@ -190,6 +213,7 @@ pub struct Island {
     compact: CompactLayer,
     expanded: ExpandedLayer,
     volume_layer: VolumeLayer,
+    battery_layer: BatteryLayer,
     notify_layer: NotifyLayer,
     activity_layer: ActivityLayer,
     stopwatch: lunar_core::stopwatch::Stopwatch,
@@ -217,6 +241,10 @@ pub struct Island {
     mode: Mode,
     want_expanded: bool,
     volume_flash: bool,
+    battery: Option<Battery>,
+    battery_flash: bool,
+    /// When the light began to move to the other side of the moon.
+    battery_sweep: Option<Instant>,
     hidden_for_fullscreen: bool,
     scale: f32,
     win_w: f32,
@@ -342,6 +370,9 @@ impl Island {
         let volume_layer = VolumeLayer { root, icon, track, fill, percent };
 
         let root = layer(&glass.visual)?;
+        let battery_layer = BatteryLayer { moon: sprite(&root)?, title: sprite(&root)?, detail: sprite(&root)?, root };
+
+        let root = layer(&glass.visual)?;
         let notify_layer = NotifyLayer {
             icon: Rounded::new(c, &root)?,
             app: sprite(&root)?,
@@ -369,6 +400,7 @@ impl Island {
             compact,
             expanded,
             volume_layer,
+            battery_layer,
             notify_layer,
             activity_layer,
             stopwatch: Default::default(),
@@ -392,6 +424,9 @@ impl Island {
             mode: Mode::Hidden,
             want_expanded: false,
             volume_flash: false,
+            battery: None,
+            battery_flash: false,
+            battery_sweep: None,
             hidden_for_fullscreen: false,
             scale: 1.0,
             win_w: 0.0,
@@ -493,6 +528,7 @@ impl Island {
         }
         self.render_media();
         self.render_volume();
+        self.render_battery();
         self.apply_mode(true);
     }
 
@@ -522,6 +558,8 @@ impl Island {
             Mode::Expanded
         } else if !self.toasts.is_empty() {
             Mode::Notification
+        } else if self.battery_flash {
+            Mode::Battery
         } else if self.volume_flash {
             Mode::Volume
         } else if has_media {
@@ -545,6 +583,7 @@ impl Island {
             Mode::Compact => (self.compact_w, self.compact_height() * s),
             Mode::Volume => (VOLUME_W * s, self.compact_height() * s),
             Mode::Notification => (self.cfg.expanded_width * s, NOTIFY_H * s),
+            Mode::Battery => (BATTERY_W * s, BATTERY_H * s),
             Mode::Expanded => (self.cfg.expanded_width * s, self.card_height() * s),
             Mode::Activity => (self.activity_w, self.compact_height() * s),
         }
@@ -588,7 +627,7 @@ impl Island {
         self.plate = (x, y, w, h);
         let radius = match self.mode {
             Mode::Expanded => 28.0 * s,
-            Mode::Notification => 22.0 * s,
+            Mode::Notification | Mode::Battery => 22.0 * s,
             _ => h / 2.0,
         };
         self.glass.set_corner_radius(radius)?;
@@ -596,6 +635,7 @@ impl Island {
         self.compact.root.SetOpacity(if self.mode == Mode::Compact { 1.0 } else { 0.0 })?;
         self.expanded.root.SetOpacity(if self.mode == Mode::Expanded { 1.0 } else { 0.0 })?;
         self.volume_layer.root.SetOpacity(if self.mode == Mode::Volume { 1.0 } else { 0.0 })?;
+        self.battery_layer.root.SetOpacity(if self.mode == Mode::Battery { 1.0 } else { 0.0 })?;
         self.notify_layer.root.SetOpacity(if self.mode == Mode::Notification { 1.0 } else { 0.0 })?;
         self.activity_layer.root.SetOpacity(if self.mode == Mode::Activity { 1.0 } else { 0.0 })?;
         self.set_bars_playing(self.mode == Mode::Compact && self.media.as_ref().is_some_and(|m| m.playing))?;
@@ -636,7 +676,7 @@ impl Island {
         let (x, y, w, h) = self.plate;
         let r = match self.mode {
             Mode::Expanded => 56.0 * self.scale,
-            Mode::Notification => 44.0 * self.scale,
+            Mode::Notification | Mode::Battery => 44.0 * self.scale,
             _ => h,
         };
         unsafe {
@@ -1134,6 +1174,116 @@ impl Island {
         Ok(())
     }
 
+    // ------------------------------------------------------------- battery
+
+    /// The battery now. The charger going in or out, a full charge and a
+    /// low one open the card for a few seconds.
+    pub fn set_battery(&mut self, now: Option<Battery>) {
+        if now == self.battery {
+            return;
+        }
+        let change = self.battery.zip(now).and_then(|(before, now)| now.change_from(&before));
+        self.battery = now;
+        if now.is_none() {
+            self.battery_flash = false;
+            self.apply_mode(false);
+        }
+        match change.filter(|_| self.cfg.show_battery) {
+            Some(change) => {
+                let turned = matches!(change, battery::Change::Plugged | battery::Change::Unplugged);
+                self.show_battery(turned);
+            }
+            // The card follows the figures while it is open.
+            None if self.mode == Mode::Battery => self.render_battery(),
+            None => {}
+        }
+    }
+
+    /// Opens the battery card, with the light moving to the other side of
+    /// the moon when `sweep` is set. False on a PC without a battery.
+    pub fn show_battery(&mut self, sweep: bool) -> bool {
+        if self.battery.is_none() {
+            return false;
+        }
+        self.battery_sweep = (sweep && crate::theme::animations()).then(Instant::now);
+        self.render_battery();
+        self.battery_flash = true;
+        unsafe {
+            SetTimer(Some(self.hwnd), TIMER_BATTERY, BATTERY_SHOW_MS, None);
+            if self.battery_sweep.is_some() {
+                SetTimer(Some(self.hwnd), TIMER_SWEEP, SWEEP_FRAME_MS, None);
+            }
+        }
+        self.apply_mode(false);
+        true
+    }
+
+    fn on_battery_timeout(&mut self) {
+        // Behind a notification or the media card a low charge waits for its
+        // turn, and an open card stays while the pointer is on it.
+        let waiting = self.mode != Mode::Battery && self.battery.is_some_and(|b| b.is_low());
+        if waiting || (self.mode == Mode::Battery && self.cursor_inside()) {
+            return;
+        }
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), TIMER_BATTERY);
+        }
+        self.battery_flash = false;
+        self.apply_mode(false);
+    }
+
+    fn on_sweep_tick(&mut self) {
+        let done = self.battery_sweep.is_none_or(|t| t.elapsed().as_secs_f64() * 1000.0 >= SWEEP_DELAY_MS + SWEEP_MS);
+        if done {
+            self.battery_sweep = None;
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), TIMER_SWEEP);
+            }
+        }
+        if let Err(e) = self.render_moon() {
+            log::warn!("island battery: {e}");
+        }
+    }
+
+    fn render_battery(&mut self) {
+        if let Err(e) = self.render_moon().and_then(|()| self.render_battery_text()) {
+            log::warn!("island battery: {e}");
+        }
+    }
+
+    /// Draws the moon where its light is now. While it moves, the satellite
+    /// goes once around it.
+    fn render_moon(&self) -> Result<()> {
+        let Some(b) = self.battery else { return Ok(()) };
+        let s = self.scale;
+        let t = self
+            .battery_sweep
+            .map_or(1.0, |at| ((at.elapsed().as_secs_f64() * 1000.0 - SWEEP_DELAY_MS) / SWEEP_MS).clamp(0.0, 1.0));
+        let side = (BATTERY_MOON * s).round();
+        let turn = (1.0 - t).powi(2) * std::f64::consts::TAU;
+        let satellite = b.plugged.then_some(battery::ORBIT_REST - turn);
+        let pixels = battery::pixels(side as u32, b.sweep(t), satellite, &crate::theme::battery_palette(b.is_low()));
+        let brush = self.comp.graphics.image_brush(side as u32, side as u32, &pixels, side as u32)?;
+        let moon = &self.battery_layer.moon;
+        moon.SetBrush(&brush)?;
+        moon.SetSize(Vector2 { x: side, y: side })?;
+        moon.SetOffset(Vector3 { x: (12.0 * s).round(), y: ((BATTERY_H * s - side) / 2.0).round(), z: 0.0 })
+    }
+
+    fn render_battery_text(&self) -> Result<()> {
+        let Some(b) = self.battery else { return Ok(()) };
+        let s = self.scale;
+        let (title, detail) = b.lines(self.lang);
+        let x = ((12.0 + BATTERY_MOON + 12.0) * s).round();
+        let max = BATTERY_W * s - x - 14.0 * s;
+        let l = &self.battery_layer;
+        let (_, th) = self.text(&l.title, title, Style(TEXT_FONT, 14.0, Weight::SemiBold, 245), max)?;
+        let (_, dh) = self.text(&l.detail, &detail, Style(TEXT_FONT, 12.0, Weight::Regular, 190), max)?;
+        let top = ((BATTERY_H * s - th - dh) / 2.0).round();
+        l.title.SetOffset(Vector3 { x, y: top, z: 0.0 })?;
+        l.detail.SetOffset(Vector3 { x, y: top + th, z: 0.0 })
+    }
+
     // --------------------------------------------------------------- input
 
     fn cursor_inside(&self) -> bool {
@@ -1192,6 +1342,12 @@ impl Island {
     fn on_click(&mut self, x: f32, y: f32) {
         if self.mode == Mode::Activity {
             self.activity_click(x, false);
+            return;
+        }
+        if self.mode == Mode::Battery {
+            launch::open("ms-settings:powersleep", None);
+            self.battery_flash = false;
+            self.apply_mode(false);
             return;
         }
         if self.mode == Mode::Notification {
@@ -1781,6 +1937,7 @@ impl Island {
                     &self.compact.root,
                     &self.expanded.root,
                     &self.volume_layer.root,
+                    &self.battery_layer.root,
                     &self.notify_layer.root,
                     &self.activity_layer.root,
                 ] {
@@ -1874,6 +2031,8 @@ impl Island {
                     self.toasts.pop_front();
                     self.next_toast();
                 }
+                TIMER_SWEEP => self.on_sweep_tick(),
+                TIMER_BATTERY => self.on_battery_timeout(),
                 TIMER_VOLUME => {
                     unsafe {
                         let _ = KillTimer(Some(self.hwnd), TIMER_VOLUME);
@@ -1890,9 +2049,17 @@ impl Island {
 
     pub fn shutdown(&mut self) {
         unsafe {
-            for t in
-                [TIMER_POLL, TIMER_EXPAND, TIMER_SETTLE, TIMER_VOLUME, TIMER_NOTIFY, TIMER_PROGRESS, TIMER_STOPWATCH]
-            {
+            for t in [
+                TIMER_POLL,
+                TIMER_EXPAND,
+                TIMER_SETTLE,
+                TIMER_VOLUME,
+                TIMER_BATTERY,
+                TIMER_SWEEP,
+                TIMER_NOTIFY,
+                TIMER_PROGRESS,
+                TIMER_STOPWATCH,
+            ] {
                 let _ = KillTimer(Some(self.hwnd), t);
             }
         }

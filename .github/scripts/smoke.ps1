@@ -48,6 +48,8 @@ $wanted = [ordered]@{
     'Notify'       = '6-island'
     'ShowStart'    = '6b-start'
     'StartAllApps' = '6c-start-all'
+    'PlugIn'       = '6d-battery-charging'
+    'BatteryLow'   = '6e-battery-low'
     'StartIdle'    = '7-idle'
 }
 
