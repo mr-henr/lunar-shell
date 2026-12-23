@@ -59,6 +59,7 @@ pub mod glyph {
     pub const REMOVE: char = '\u{E738}';
     pub const DELETE: char = '\u{E74D}';
     pub const FOLDER: char = '\u{E838}';
+    pub const CHECK: char = '\u{E73E}';
     pub const BACK: char = '\u{E72B}';
     pub const MORE: char = '\u{E76C}';
 }
@@ -70,6 +71,8 @@ pub enum Entry {
     Header { icon: Option<CompositionBrush>, title: String, note: Option<String> },
     /// A command. `danger` paints it red (closing, deleting).
     Item { id: usize, glyph: Option<char>, label: String, enabled: bool, danger: bool },
+    /// One of a few options, with a check mark on the one in use.
+    Choice { id: usize, glyph: char, label: String, active: bool },
     /// An open window: a click picks `id`, its own X picks `close`.
     Window { id: usize, close: usize, label: String, active: bool },
     /// Opens `entries` in the same panel, with a way back.
@@ -103,7 +106,10 @@ impl Entry {
     }
 
     fn pickable(&self) -> bool {
-        matches!(self, Entry::Item { enabled: true, .. } | Entry::Window { .. } | Entry::Page { .. })
+        matches!(
+            self,
+            Entry::Item { enabled: true, .. } | Entry::Choice { .. } | Entry::Window { .. } | Entry::Page { .. }
+        )
     }
 }
 
@@ -448,6 +454,15 @@ impl State {
                     let color = if *danger && *enabled { red } else { ink(alpha) };
                     self.row(glyph.unwrap_or(' '), label, color, y, h, w, false)?;
                 }
+                Entry::Choice { glyph, label, active, .. } => {
+                    let end = if *active { 30.0 * s } else { 0.0 };
+                    self.row(*glyph, label, ink(if *active { 250 } else { 205 }), y, h, w - end, false)?;
+                    if *active {
+                        let (font, color) = (ICON_FONT, argb(255, ar, ag, ab));
+                        let mark = self.text(&glyph::CHECK.to_string(), font, 12.0, Weight::Regular, color, end)?;
+                        self.put(&mark, w - pad - 12.0 * s - mark.width, y + (h - mark.height) / 2.0)?;
+                    }
+                }
                 Entry::Page { glyph, label, .. } => {
                     self.row(glyph.unwrap_or(' '), label, ink(235), y, h, w, true)?;
                 }
@@ -575,7 +590,7 @@ impl State {
         };
         match (hit, entry) {
             (Hit::CloseOf(_), Some(Entry::Window { close, .. })) => self.done(Some(close)),
-            (_, Some(Entry::Window { id, .. })) => self.done(Some(id)),
+            (_, Some(Entry::Choice { id, .. } | Entry::Window { id, .. })) => self.done(Some(id)),
             (_, Some(Entry::Item { id, enabled: true, .. })) => self.done(Some(id)),
             (_, Some(Entry::Page { label, entries, .. })) => {
                 let mut page =

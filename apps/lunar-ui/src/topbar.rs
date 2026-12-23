@@ -4,15 +4,18 @@
 //! notifications on the right).
 
 use crate::dock::Dock;
-use lunar_core::battery::{self, Battery};
+use crate::satellite::Satellite;
+use lunar_core::battery::{self, Battery, Picture};
 use lunar_core::config::{self, BarEdit, BarItem, TopBarConfig};
 use lunar_core::eject::Device;
 use lunar_core::i18n::Lang;
+use lunar_core::power_mode::Mode;
 use lunar_core::settings;
 use lunar_core::tray::{self, Tray};
 use lunar_core::tray_drawer::{self, Place, Slide};
 use shell_win::appbar::{AppBar, Edge};
 use shell_win::notifications::Toast;
+use shell_win::power_mode;
 use shell_win::sysinfo::{self, CpuMeter};
 use shell_win::tray as tray_host;
 use shell_win::{eject, icons, launch};
@@ -22,7 +25,7 @@ use std::time::{Duration, Instant};
 use ui_kit::glass::{Glass, GlassStyle};
 use ui_kit::surface::{TextStyle, Weight};
 use ui_kit::{argb, Composition, Vector2, Vector3, WindowRoot};
-use windows::core::Result;
+use windows::core::{Interface, Result};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -91,6 +94,9 @@ const GRAPH_STEP: f32 = 3.0;
 const GRAPH_H: f32 = 13.0;
 const CMD_CLIP: usize = 100;
 const CMD_DEVICE: usize = 200;
+const CMD_POWER_MODE: usize = 300;
+const CMD_POWER_PLAN: usize = 400;
+const CMD_POWER_SETTINGS: usize = 6;
 const CMD_TO_TRAY: usize = 3;
 const CMD_TO_BAR: usize = 4;
 const CMD_MINIMIZE: usize = 1;
@@ -204,10 +210,12 @@ pub struct TopBar {
     brightness_text: SpriteVisual,
     brightness: Option<u32>,
     battery_icon: SpriteVisual,
+    satellite: Satellite,
     battery_text: SpriteVisual,
     /// The laptop's battery; `None` on a PC without one.
     battery: Option<Battery>,
-    battery_requested: bool,
+    /// The power mode or plan just picked, for the island to show.
+    power_picked: Option<String>,
     /// The connection in use, for the network icon.
     link: shell_win::controls::Link,
     /// Scroll steps over the brightness, for the host to apply.
@@ -352,6 +360,7 @@ impl TopBar {
         let (widgets, pomodoro, pomodoro_icon, disk) = (sprite()?, sprite()?, sprite()?, sprite()?);
         let (brightness_icon, brightness_text) = (sprite()?, sprite()?);
         let (battery_icon, battery_text) = (sprite()?, sprite()?);
+        let satellite = Satellite::new(&comp, &battery_icon)?;
         let tray_arrow = sprite()?;
         let (stats_ram, weather_icon, weather_text) = (sprite()?, sprite()?, sprite()?);
         let (agenda_icon, agenda, clip_icon, focused) = (sprite()?, sprite()?, sprite()?, sprite()?);
@@ -372,9 +381,10 @@ impl TopBar {
             brightness_text,
             brightness: None,
             battery_icon,
+            satellite,
             battery_text,
             battery: None,
-            battery_requested: false,
+            power_picked: None,
             link: Default::default(),
             brightness_steps: 0,
             brightness_due: 0,
@@ -716,11 +726,11 @@ impl TopBar {
                     // The moon keeps its place in the picture with and
                     // without its orbit, so plugging in moves nothing.
                     let side = (BATTERY_ICON * s).round();
-                    let satellite = b.plugged.then_some(battery::ORBIT_REST);
                     let colors = crate::theme::battery_palette(b.is_low());
-                    let pixels = battery::pixels(side as u32, b.phase(), satellite, &colors);
-                    let brush = self.comp.graphics.image_brush(side as u32, side as u32, &pixels, side as u32)?;
-                    self.battery_icon.SetBrush(&brush)?;
+                    let picture = if b.plugged { Picture::Orbit } else { Picture::Moon };
+                    self.battery_icon.SetBrush(&self.battery_picture(&b, BATTERY_ICON, picture)?)?;
+                    self.satellite.draw(&self.comp, side as u32, &colors, b.plugged)?;
+                    self.satellite.turn(b.charging && !self.hidden)?;
                     self.battery_icon.SetSize(Vector2 { x: side, y: side })?;
                     // Centered on the bar's middle line, like the other icons.
                     self.battery_icon.SetCenterPoint(Vector3 { x: side / 2.0, y: side / 2.0, z: 0.0 })?;
@@ -1492,7 +1502,7 @@ impl TopBar {
             Zone::Widgets | Zone::Pomodoro | Zone::Weather | Zone::Agenda | Zone::Clocks => {
                 self.widgets_requested = true
             }
-            Zone::Battery => self.battery_requested = true,
+            Zone::Battery => self.power_menu(),
             Zone::Clipboard => self.clip_menu(),
             Zone::Focused => self.focused_menu(),
             Zone::Eject => self.eject_menu(),
@@ -1529,6 +1539,97 @@ impl TopBar {
         log::info!("top bar: {} edited ({edit:?})", item.key());
         self.config_change = Some(self.cfg.clone());
         self.render();
+    }
+
+    /// The battery's menu, under its moon: the charge, the time left and the
+    /// power modes, each a click away.
+    pub fn power_menu(&mut self) {
+        use crate::menu::{glyph, Entry, Side, Update};
+        let Some(battery) = self.battery else { return };
+        let Some(&(from, to, _)) = self.zones.iter().find(|z| z.2 == Zone::Battery) else { return };
+        let power = power_mode::read();
+        let (title, detail) = battery.lines(self.lang);
+        let mut entries = vec![
+            Entry::Header {
+                icon: self
+                    .battery_picture(&battery, 32.0, if battery.plugged { Picture::Whole } else { Picture::Moon })
+                    .ok()
+                    .and_then(|b| b.cast().ok()),
+                title: title.into(),
+                note: Some(detail),
+            },
+            Entry::Line,
+        ];
+        let modes = power.modes();
+        for (i, &mode) in modes.iter().enumerate() {
+            entries.push(Entry::Choice {
+                id: CMD_POWER_MODE + i,
+                glyph: match mode {
+                    Mode::High => '\u{E945}',
+                    Mode::Performance => '\u{EC4A}',
+                    Mode::Balanced => '\u{EC49}',
+                    Mode::Saver => '\u{E863}',
+                },
+                label: mode.label(self.lang).into(),
+                active: power.mode() == Some(mode),
+            });
+        }
+        // The PC maker's plans, by the name Windows gives them.
+        let others = power.others();
+        for (i, plan) in others.iter().enumerate() {
+            entries.push(Entry::Choice {
+                id: CMD_POWER_PLAN + i,
+                glyph: glyph::POWER,
+                label: plan.name.clone(),
+                active: power.active == plan.id,
+            });
+        }
+        let pt = self.lang == Lang::PtBr;
+        entries.push(Entry::Line);
+        let label = if pt { "Configurações de energia" } else { "Power settings" };
+        entries.push(Entry::item(CMD_POWER_SETTINGS, glyph::SETTINGS, label));
+
+        let mut rc = RECT::default();
+        unsafe {
+            let _ = GetWindowRect(self.hwnd, &mut rc);
+        }
+        let work = shell_win::monitors::chosen().work;
+        let at = POINT { x: rc.left + ((from + to) / 2.0) as i32, y: work.top };
+        let opened = std::time::Instant::now();
+        // Nobody closes it during a smoke run.
+        let mut feed = || match crate::smoke::running() && opened.elapsed().as_millis() > 3000 {
+            true => Update::Choose(usize::MAX),
+            false => Update::Keep,
+        };
+        let picked = crate::menu::show_live(&self.comp, entries, at, Side::Below, work, &mut feed);
+        let (name, done) = match picked {
+            Some(CMD_POWER_SETTINGS) => {
+                launch::open("ms-settings:powersleep", None);
+                return;
+            }
+            Some(id) if (CMD_POWER_MODE..CMD_POWER_MODE + modes.len()).contains(&id) => {
+                let mode = modes[id - CMD_POWER_MODE];
+                (mode.label(self.lang).to_string(), power_mode::set_mode(mode))
+            }
+            Some(id) if (CMD_POWER_PLAN..CMD_POWER_PLAN + others.len()).contains(&id) => {
+                let plan = others[id - CMD_POWER_PLAN];
+                (plan.name.clone(), power_mode::set_plan(plan.id))
+            }
+            _ => return,
+        };
+        if done {
+            self.power_picked = Some(name);
+        } else {
+            let text = if pt { "O Windows não aceitou" } else { "Windows did not accept" };
+            self.show_message(&format!("{text}: {name}"));
+        }
+    }
+
+    /// The battery's moon as a picture `side` logical pixels wide.
+    fn battery_picture(&self, b: &Battery, side: f32, picture: Picture) -> Result<CompositionSurfaceBrush> {
+        let side = (side * self.scale).round() as u32;
+        let pixels = battery::pixels(side, b.phase(), picture, &crate::theme::battery_palette(b.is_low()));
+        self.comp.graphics.image_brush(side, side, &pixels, side)
     }
 
     /// The devices that need a safe removal; a pick removes one.
@@ -1664,7 +1765,7 @@ impl TopBar {
 
     /// The laptop's battery to show; `None` hides the item.
     pub fn set_battery(&mut self, battery: Option<Battery>) {
-        let look = |b: Option<Battery>| b.map(|b| (b.percent, b.plugged));
+        let look = |b: Option<Battery>| b.map(|b| (b.percent, b.plugged, b.charging));
         let changed = look(battery) != look(self.battery);
         self.battery = battery;
         if changed && !self.hidden && self.has(BarItem::Battery) {
@@ -1672,9 +1773,9 @@ impl TopBar {
         }
     }
 
-    /// True once after the battery was clicked: the host shows its details.
-    pub fn take_battery_request(&mut self) -> bool {
-        std::mem::take(&mut self.battery_requested)
+    /// The name of the power mode just picked in the battery's menu, once.
+    pub fn take_power_picked(&mut self) -> Option<String> {
+        self.power_picked.take()
     }
 
     /// The screen brightness to show; `None` hides the item.
@@ -1754,6 +1855,8 @@ impl TopBar {
                 self.layout_window();
             }
             self.render();
+        } else if let Err(e) = self.satellite.turn(false) {
+            log::warn!("top bar battery: {e}");
         }
     }
 

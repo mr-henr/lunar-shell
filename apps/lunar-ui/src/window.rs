@@ -630,8 +630,8 @@ impl App {
                 self.controls.adjust_brightness(steps * 5);
             }
             bar.set_brightness(self.controls.brightness());
-            if bar.take_battery_request() && !self.island.as_mut().is_some_and(|i| i.show_battery(false)) {
-                shell_win::launch::open("ms-settings:powersleep", None);
+            if let (Some(name), Some(island)) = (bar.take_power_picked(), self.island.as_mut()) {
+                island.show_power_mode(name);
             }
             bar.set_link(self.controls.link());
             bar.set_notifications(unread, self.do_not_disturb);
@@ -1122,6 +1122,18 @@ impl App {
             // Closes by itself during a smoke run.
             Step::ShowPairing => self.pair_from("Smoke test headphones".into()),
             Step::PlugIn | Step::BatteryLow => self.check_battery(),
+            // Closes by itself during a smoke run.
+            Step::ShowPower => {
+                if let Some(bar) = self.topbar.as_mut() {
+                    bar.power_menu();
+                }
+            }
+            Step::PowerPicked => {
+                let name = lunar_core::power_mode::Mode::Saver.label(resolve_lang(&self.cfg));
+                if let Some(island) = self.island.as_mut() {
+                    island.show_power_mode(name.into());
+                }
+            }
             Step::Finish => {
                 if let Some(smoke) = &self.smoke {
                     smoke.report();

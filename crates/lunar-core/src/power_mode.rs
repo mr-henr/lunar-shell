@@ -1,0 +1,209 @@
+//! The four power modes in the menu of the bar's battery, and what each one
+//! is in Windows on this PC.
+//!
+//! Windows has two switches: the *power plan* (High performance, Balanced,
+//! Power saver and the ones PC makers add) and, over Balanced, the *power
+//! mode* of the slider in its own battery menu. Many laptops list only the
+//! Balanced plan, and those with Modern Standby cannot have another, so a
+//! mode whose plan is missing uses the matching power mode over Balanced.
+//! No plan is ever created, changed or deleted.
+
+use crate::i18n::Lang;
+
+/// Windows' own plans.
+pub const PLAN_HIGH: u128 = 0x8c5e7fda_e8bf_4a96_9a85_a6e23a8c635c;
+pub const PLAN_BALANCED: u128 = 0x381b4222_f694_41f0_9685_ff5bb260df2e;
+pub const PLAN_SAVER: u128 = 0xa1841308_3541_4fab_bc81_f71556f20b4a;
+
+/// The positions of Windows' power mode slider.
+pub const SLIDER_BEST: u128 = 0xded574b5_45a0_4f42_8737_46345c09c238;
+pub const SLIDER_BETTER: u128 = 0x3af9b8d9_7c97_431d_ad78_34a8bfea439f;
+pub const SLIDER_NONE: u128 = 0;
+pub const SLIDER_SAVER: u128 = 0x961cc777_2547_4f9d_8174_7d86181b8a7a;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    High,
+    Performance,
+    Balanced,
+    Saver,
+}
+
+impl Mode {
+    /// In menu order, from the fastest to the most economical.
+    pub const ALL: [Mode; 4] = [Mode::High, Mode::Performance, Mode::Balanced, Mode::Saver];
+
+    pub fn label(self, lang: Lang) -> &'static str {
+        let (en, pt) = match self {
+            Mode::High => ("High performance", "Alto desempenho"),
+            Mode::Performance => ("Performance", "Performance"),
+            Mode::Balanced => ("Balanced", "Equilibrado"),
+            Mode::Saver => ("Power saver", "Economia de energia"),
+        };
+        if lang == Lang::PtBr {
+            pt
+        } else {
+            en
+        }
+    }
+}
+
+/// A power plan Windows lists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Plan {
+    pub id: u128,
+    pub name: String,
+}
+
+/// What to set in Windows for a mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Route {
+    pub plan: u128,
+    /// The slider's position; `None` leaves it alone.
+    pub slider: Option<u128>,
+}
+
+/// The power settings of this PC, as Windows has them now.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Power {
+    pub plans: Vec<Plan>,
+    pub active: u128,
+    /// The slider's position; `None` where Windows has no slider (before
+    /// Windows 10 1709).
+    pub slider: Option<u128>,
+}
+
+impl Power {
+    fn has(&self, id: u128) -> bool {
+        self.plans.iter().any(|p| p.id == id)
+    }
+
+    /// The plan the slider works over: Balanced, or the PC maker's plan
+    /// where Balanced was taken away.
+    fn base(&self) -> Option<u128> {
+        if self.has(PLAN_BALANCED) {
+            return Some(PLAN_BALANCED);
+        }
+        self.plans.iter().map(|p| p.id).find(|id| ![PLAN_HIGH, PLAN_SAVER].contains(id))
+    }
+
+    /// How to get `mode` on this PC; `None` when Windows cannot do it here.
+    pub fn route(&self, mode: Mode) -> Option<Route> {
+        let plan = |id: u128| self.has(id).then_some(Route { plan: id, slider: None });
+        let over_base = |position: u128| {
+            self.slider?;
+            Some(Route { plan: self.base()?, slider: Some(position) })
+        };
+        match mode {
+            Mode::High => plan(PLAN_HIGH).or_else(|| over_base(SLIDER_BEST)),
+            // One step below High performance, whichever that is here.
+            Mode::Performance if self.has(PLAN_HIGH) => over_base(SLIDER_BEST),
+            Mode::Performance => over_base(SLIDER_BETTER),
+            Mode::Balanced => Some(Route { plan: self.base()?, slider: self.slider.map(|_| SLIDER_NONE) }),
+            Mode::Saver => plan(PLAN_SAVER).or_else(|| over_base(SLIDER_SAVER)),
+        }
+    }
+
+    /// The mode in use; `None` on a plan that is not one of the four.
+    pub fn mode(&self) -> Option<Mode> {
+        match self.active {
+            PLAN_HIGH => Some(Mode::High),
+            PLAN_SAVER => Some(Mode::Saver),
+            id if Some(id) == self.base() => Some(match self.slider {
+                Some(SLIDER_BEST) if !self.has(PLAN_HIGH) => Mode::High,
+                Some(SLIDER_BEST | SLIDER_BETTER) => Mode::Performance,
+                Some(SLIDER_SAVER) => Mode::Saver,
+                _ => Mode::Balanced,
+            }),
+            _ => None,
+        }
+    }
+
+    /// The modes this PC can use, in menu order.
+    pub fn modes(&self) -> Vec<Mode> {
+        Mode::ALL.into_iter().filter(|m| self.route(*m).is_some()).collect()
+    }
+
+    /// Plans that are none of the four modes, such as a PC maker's.
+    pub fn others(&self) -> Vec<&Plan> {
+        let base = self.base();
+        self.plans.iter().filter(|p| ![PLAN_HIGH, PLAN_SAVER].contains(&p.id) && Some(p.id) != base).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MAKER: u128 = 7;
+
+    fn power(plans: &[u128], active: u128, slider: Option<u128>) -> Power {
+        Power { plans: plans.iter().map(|&id| Plan { id, name: format!("{id:x}") }).collect(), active, slider }
+    }
+
+    /// The state after Windows applies `mode`.
+    fn after(mut p: Power, mode: Mode) -> Power {
+        let route = p.route(mode).unwrap();
+        p.active = route.plan;
+        p.slider = route.slider.or(p.slider);
+        p
+    }
+
+    const CLASSIC: [u128; 3] = [PLAN_BALANCED, PLAN_HIGH, PLAN_SAVER];
+
+    #[test]
+    fn windows_plans_are_used_when_present() {
+        let p = power(&CLASSIC, PLAN_BALANCED, Some(SLIDER_NONE));
+        assert_eq!(p.modes(), Mode::ALL);
+        assert_eq!(p.route(Mode::High), Some(Route { plan: PLAN_HIGH, slider: None }));
+        assert_eq!(p.route(Mode::Performance), Some(Route { plan: PLAN_BALANCED, slider: Some(SLIDER_BEST) }));
+        assert_eq!(p.route(Mode::Saver), Some(Route { plan: PLAN_SAVER, slider: None }));
+    }
+
+    #[test]
+    fn a_pc_with_only_balanced_uses_the_slider() {
+        let p = power(&[PLAN_BALANCED], PLAN_BALANCED, Some(SLIDER_NONE));
+        assert_eq!(p.modes(), Mode::ALL);
+        let sliders = Mode::ALL.map(|m| p.route(m).unwrap().slider.unwrap());
+        assert_eq!(sliders, [SLIDER_BEST, SLIDER_BETTER, SLIDER_NONE, SLIDER_SAVER]);
+    }
+
+    #[test]
+    fn every_mode_reads_back_as_itself() {
+        let sets: [&[u128]; 5] = [
+            &CLASSIC,
+            &[PLAN_BALANCED],
+            &[PLAN_BALANCED, PLAN_HIGH],
+            &[PLAN_SAVER, PLAN_BALANCED, MAKER],
+            &[MAKER, PLAN_HIGH],
+        ];
+        for plans in sets {
+            let mut p = power(plans, plans[0], Some(SLIDER_NONE));
+            // Also from one mode to the next, not only from a fresh state.
+            for mode in Mode::ALL.into_iter().chain(Mode::ALL.into_iter().rev()) {
+                p = after(p, mode);
+                assert_eq!(p.mode(), Some(mode), "{plans:x?}");
+            }
+        }
+    }
+
+    #[test]
+    fn without_the_slider_only_real_plans_are_offered() {
+        let p = power(&CLASSIC, PLAN_BALANCED, None);
+        assert_eq!(p.modes(), [Mode::High, Mode::Balanced, Mode::Saver]);
+        assert_eq!(p.route(Mode::Balanced), Some(Route { plan: PLAN_BALANCED, slider: None }));
+        assert_eq!(power(&[PLAN_BALANCED], PLAN_BALANCED, None).modes(), [Mode::Balanced]);
+        assert!(Power::default().modes().is_empty());
+    }
+
+    #[test]
+    fn a_makers_plan_is_listed_apart() {
+        let p = power(&[PLAN_BALANCED, MAKER], MAKER, Some(SLIDER_BEST));
+        assert_eq!(p.mode(), None);
+        assert_eq!(p.others().iter().map(|p| p.id).collect::<Vec<_>>(), [MAKER]);
+        // It stands in for Balanced where that one is gone.
+        let p = power(&[MAKER, PLAN_HIGH], MAKER, Some(SLIDER_NONE));
+        assert_eq!(p.mode(), Some(Mode::Balanced));
+        assert!(p.others().is_empty());
+    }
+}

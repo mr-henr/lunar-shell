@@ -174,7 +174,7 @@ an item left out of every list is hidden:
 | `clock` | Date and time | Widgets with the calendar (the notification list when widgets are off) |
 | `quick` | The connection in use (cable, Wi-Fi with its signal, a warning without internet) and volume | Lunar control center |
 | `notifications` | Bell, with the number of waiting notifications (a moon during Do Not Disturb) | Lunar's notification list |
-| `battery` | The laptop's battery as a moon, with its percentage: the lit part is the charge, lit from the right with a satellite while plugged in, from the left on battery, red at 20% or less. Hidden on PCs without a battery | Shows the details in the island (Windows' power settings when the island is off) |
+| `battery` | The laptop's battery as a moon, with its percentage: the lit part is the charge, lit from the right with a satellite while plugged in (going around while it charges), from the left on battery, red at 20% or less. Hidden on PCs without a battery | Opens a menu with the charge, the time left, the power modes (High performance, Performance, Balanced, Power saver) and the PC maker's plans, if any |
 | `brightness` | Not on the bar by default. Screen brightness, on laptops and DDC/CI monitors (read every 30 s); hidden while no screen reports it | Lunar control center; scroll to change by 5% |
 | `weather` | The weather where you are (emoji and temperature), from the Weather widget's place | Opens the widgets panel |
 | `agenda` | The calendar event under way ("Agora: Almoço") or the next one within 12 hours ("15:30 Reunião"), from the Agenda widget's calendar | Opens the widgets panel |

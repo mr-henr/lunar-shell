@@ -12,11 +12,14 @@ use std::time::Instant;
 /// Ticks once a second on the dock window.
 pub const TIMER_SMOKE: usize = 42;
 /// Seconds of steps before the idle measurement starts.
-const STEPS_END: u32 = 39;
+const STEPS_END: u32 = 47;
 /// The charger goes in, then out with little charge left (after the
 /// pairing steps have closed).
 const PLUG_IN: u32 = 28;
 const BATTERY_LOW: u32 = 33;
+/// The battery's menu, then the island after a pick in it.
+const SHOW_POWER: u32 = 38;
+const POWER_PICKED: u32 = 42;
 
 /// What the smoke run asks the app to do at a tick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +45,8 @@ pub enum Step {
     ShowPairing,
     PlugIn,
     BatteryLow,
+    ShowPower,
+    PowerPicked,
     StartIdle,
     Finish,
 }
@@ -99,6 +104,8 @@ impl Smoke {
             24 => Step::ShowPairing,
             PLUG_IN => Step::PlugIn,
             BATTERY_LOW => Step::BatteryLow,
+            SHOW_POWER => Step::ShowPower,
+            POWER_PICKED => Step::PowerPicked,
             STEPS_END => {
                 self.idle_from = Some((Instant::now(), process_usage()));
                 Step::StartIdle
