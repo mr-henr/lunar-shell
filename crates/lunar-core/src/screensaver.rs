@@ -196,6 +196,13 @@ pub fn stars(count: usize) -> Vec<(f32, f32, f32, f32)> {
     (0..count).map(|_| (next(), next(), 0.11 + next().powi(4) * 0.29, 0.2 + next() * 0.6)).collect()
 }
 
+/// The minutes after which Windows turns the display off, when that comes
+/// before the screen saver of `minutes` could show. `display_off` is in
+/// seconds, 0 for never.
+pub fn display_off_first(minutes: u32, display_off: u32) -> Option<u32> {
+    (display_off > 0 && display_off <= minutes * 60).then(|| display_off.div_ceil(60))
+}
+
 /// Windows' own screen saver settings, as its registry keeps them. `None`
 /// is a value that is not there.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -371,6 +378,14 @@ mod tests {
         assert!(is_lunar_program(r"C:\Users\Me\AppData\Local\Programs\Lunar\lunar-ui.exe"));
         assert!(is_lunar_program(r"C:\Users\Me\AppData\Local\Programs\Lunar\LUNAR-~1.EXE"));
         assert!(!is_lunar_program(r"C:\Windows\system32\Ribbons.scr"));
+    }
+
+    #[test]
+    fn tells_when_the_display_goes_off_first() {
+        assert_eq!(display_off_first(5, 240), Some(4));
+        assert_eq!(display_off_first(5, 300), Some(5));
+        assert_eq!(display_off_first(5, 600), None);
+        assert_eq!(display_off_first(5, 0), None);
     }
 
     #[test]

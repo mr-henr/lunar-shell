@@ -1636,12 +1636,31 @@ def saver_style():
 
 @check("screensaver.try", **SAVER_ON)
 def saver_try():
+    # Down the page, as on small screens.
+    find("lockscreen.picture", "choice", "tide")
+    expect(read_map()[0][3] > 0, "the page did not scroll")
     press("screensaver.try", "action")
     expect(wait(lambda: visible(SAVER), 8), "the button did not open the screen saver")
     time.sleep(1.5)
     look("screensaver.try", "aberto pelo botão", grab())
     leave_saver()
-    return "o botão abre o descanso e uma tecla fecha"
+    # What closes it must not reach the settings under it.
+    before = read_map()[0]
+
+    def click_it():
+        button(True)
+        time.sleep(0.05)
+        button(False)
+
+    for name in ("space", "enter", "down", "click"):
+        press("screensaver.try", "action")
+        expect(wait(lambda: visible(SAVER), 8), "the button did not open the screen saver again")
+        time.sleep(1)
+        leave_saver(click_it if name == "click" else lambda: key(name))
+        time.sleep(0.6)
+        expect(not window(SAVER), f"{name} reached the button under it")
+        expect(read_map()[0] == before, f"{name} moved the page: {before} became {read_map()[0]}")
+    return "o botão abre, uma tecla ou um clique fecha e a página fica onde estava"
 
 
 @check("screensaver.minutes", **SAVER_ON)
@@ -1649,6 +1668,13 @@ def saver_minutes():
     said = number("screensaver.minutes", measure=lambda: time.sleep(1.5) or int(windows_saver()[3]))()
     now = value_of(config(), "screensaver.minutes") * 60
     expect(int(windows_saver()[3]) == now, f"Windows waits {windows_saver()[3]} s, not {now}")
+    # Windows set to turn the display off first: the row says so.
+    subprocess.run(["powercfg", "/change", "monitor-timeout-ac", "4"])
+    choose("screensaver.enabled", False)
+    choose("screensaver.enabled", True)
+    find("screensaver.minutes", "step", "+")
+    look("screensaver.minutes", "a tela desliga antes", grab(bounds(window(lunar("Settings")))))
+    subprocess.run(["powercfg", "/change", "monitor-timeout-ac", "0"])
     return said
 
 

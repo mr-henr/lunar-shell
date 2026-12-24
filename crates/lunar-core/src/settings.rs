@@ -631,10 +631,7 @@ pub const SECTIONS: &[Section] = &[
                 .about(w("Move the mouse or press a key to leave.", "Mexa o mouse ou aperte uma tecla para sair.")),
             integer("screensaver.minutes", w("Minutes until it shows", "Minutos até aparecer"), 1.0, 60.0, 1.0)
                 .needs(&[("screensaver.enabled", "true")])
-                .about(w(
-                    "Needs a display that stays on longer than this in Windows.",
-                    "A tela precisa demorar mais que isso para desligar no Windows.",
-                )),
+                .about(w("Before Windows turns the display off.", "Antes de o Windows desligar a tela.")),
             toggle("screensaver.lock", w("Ask for the PIN when coming back", "Pedir o PIN na volta"))
                 .needs(&[("screensaver.enabled", "true")])
                 .about(w("Windows locks the PC as usual.", "O Windows bloqueia o PC como sempre.")),

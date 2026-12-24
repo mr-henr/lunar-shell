@@ -270,7 +270,8 @@ Em **Configurações > Descanso e bloqueio**:
   os segundos) ou **Horizonte** (a Terra nascendo atrás da lua) e clique em
   **Testar** para ver na hora.
 - Ele aparece depois dos minutos que você escolher, desde que o Windows
-  demore mais que isso para desligar a tela. Mexer o mouse ou apertar uma
+  demore mais que isso para desligar a tela; a opção avisa quando não é o
+  caso. Mexer o mouse ou apertar uma
   tecla fecha, e o Windows pede o seu PIN ou senha.
 - Na bateria a tela só fica preta, para economizar. **Mostrar a cena na
   bateria** muda isso.

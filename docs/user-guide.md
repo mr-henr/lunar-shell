@@ -258,7 +258,8 @@ In **Settings > Screen saver and lock**:
   eclipse**, **Orbit** (the clock with a moon marking the seconds) or
   **Horizon** (the Earth rising over the moon), and press **Try** to see it.
 - It shows after the minutes you choose, as long as Windows keeps the
-  display on for longer than that. Moving the mouse or pressing a key
+  display on for longer than that; the option warns you when it does not.
+  Moving the mouse or pressing a key
   leaves it, and Windows asks for your PIN or password.
 - On battery the screen is only black, to save power. **Show the scene on
   battery** changes that.

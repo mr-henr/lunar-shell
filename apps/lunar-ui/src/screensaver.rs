@@ -37,9 +37,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     HWND_TOPMOST, MSG, PBT_APMPOWERSTATUSCHANGE, PBT_POWERSETTINGCHANGE, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
     SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOW, SW_SHOWNOACTIVATE,
     WA_INACTIVE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_KEYDOWN,
-    WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_POINTERDOWN, WM_POWERBROADCAST, WM_RBUTTONDOWN,
-    WM_SETCURSOR, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_TIMER, WNDCLASSW, WS_CHILD, WS_EX_NOREDIRECTIONBITMAP,
-    WS_EX_TOPMOST, WS_POPUP,
+    WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_POINTERDOWN,
+    WM_POINTERUP, WM_POWERBROADCAST, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SYSCOMMAND, WM_SYSKEYDOWN,
+    WM_SYSKEYUP, WM_TIMER, WNDCLASSW, WS_CHILD, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::UI::Composition::{CompositionSurfaceBrush, ContainerVisual, SpriteVisual};
 
@@ -52,6 +52,8 @@ const TIMER_FRAME: usize = 1;
 const TIMER_SECOND: usize = 2;
 /// Pixels the mouse may move without anyone being back (a bumped desk).
 const MOUSE_SLACK: i32 = 8;
+/// Set in a key message's `lparam` when the key was already down.
+const KEY_REPEATS: isize = 1 << 30;
 
 const CORONA: &[u8] = include_bytes!("../res/screensaver/corona.jpg");
 const MOON: (&[u8], &[u8]) =
@@ -129,6 +131,9 @@ struct Saver {
     mouse: POINT,
     last_input: u32,
     notify: Option<HPOWERNOTIFY>,
+    /// A key or a button went down: it closes when it comes up, so that the
+    /// window under it does not get the rest of the press.
+    leaving: bool,
 }
 
 fn lang(cfg: &Config) -> Lang {
@@ -262,6 +267,7 @@ fn open(cfg: Config, parent: Option<HWND>, ahead: f64) -> Result<()> {
         mouse,
         last_input: last_input(),
         notify: None,
+        leaving: false,
         comp,
         cfg,
     };
@@ -633,6 +639,10 @@ impl Saver {
             }
         }
         if id == TIMER_SECOND && !self.preview {
+            if self.leaving {
+                // Still held, or its end went to another window.
+                return true;
+            }
             // Another window may have kept the keyboard, or come over it.
             if unsafe { GetForegroundWindow() } != self.hwnd {
                 if last_input() != self.last_input && self.started.elapsed().as_secs() >= 2 {
@@ -691,8 +701,13 @@ impl Saver {
             _ if self.preview => {}
             WM_MOUSEMOVE => return self.mouse_moved(MOUSE_SLACK),
             WM_ACTIVATE => return (wparam.0 & 0xFFFF) as u32 == WA_INACTIVE,
-            WM_KEYDOWN | WM_SYSKEYDOWN | WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_MOUSEWHEEL
-            | WM_POINTERDOWN => return true,
+            // The key that pressed "Try" may still be down and repeating.
+            WM_KEYDOWN | WM_SYSKEYDOWN if lparam.0 & KEY_REPEATS != 0 => {}
+            WM_KEYDOWN | WM_SYSKEYDOWN | WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_POINTERDOWN => {
+                self.leaving = true;
+            }
+            WM_KEYUP | WM_SYSKEYUP | WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_POINTERUP => return self.leaving,
+            WM_MOUSEWHEEL => return true,
             _ => {}
         }
         false

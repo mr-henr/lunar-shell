@@ -61,6 +61,8 @@ const TILE_NAME_H: f32 = 24.0;
 const SWATCH: f32 = 30.0;
 const SWATCH_H: f32 = 62.0;
 const TRACK_W: f32 = 180.0;
+/// A number's buttons, track and value together.
+const NUMBER_W: f32 = TRACK_W + 62.0 + 2.0 * 26.0 + 2.0 * 14.0;
 const CHIP_H: f32 = 28.0;
 /// Height of one line of chips, with the space under it.
 const CHIP_LINE: f32 = 34.0;
@@ -681,7 +683,28 @@ impl SettingsWindow {
     /// has no effect, else its explanation.
     fn hint_of(&self, row: &Row, snapshot: Option<&Value>) -> Option<(String, bool)> {
         let missing = snapshot.and_then(|root| settings::missing(row, root, self.lang));
-        missing.map(|m| (m, true)).or_else(|| row.hint.map(|h| (h.get(self.lang).to_string(), false)))
+        missing
+            .map(|m| (m, true))
+            .or_else(|| self.display_off_first(row.key).map(|t| (t, false)))
+            .or_else(|| row.hint.map(|h| (h.get(self.lang).to_string(), false)))
+    }
+
+    /// Under the screen saver's options: Windows turns the display off
+    /// before it can show.
+    fn display_off_first(&self, key: &str) -> Option<String> {
+        let plugged = match key {
+            "screensaver.minutes" => true,
+            "screensaver.on_battery" if self.cfg.screensaver.on_battery => false,
+            _ => return None,
+        };
+        let off = shell_win::power_mode::display_off_after(plugged)?;
+        let min = lunar_core::screensaver::display_off_first(self.cfg.screensaver.minutes, off)?;
+        Some(match (self.lang, plugged) {
+            (Lang::PtBr, true) => format!("Não aparece: o Windows desliga a tela em {min} min."),
+            (Lang::PtBr, false) => format!("Não aparece na bateria: o Windows desliga a tela em {min} min."),
+            (Lang::En, true) => format!("Never shows: Windows turns the display off in {min} min."),
+            (Lang::En, false) => format!("Never shows on battery: Windows turns the display off in {min} min."),
+        })
     }
 
     /// Small drawings that fit at the right of the label.
@@ -775,7 +798,15 @@ impl SettingsWindow {
         if let Some((text, _)) = &hint {
             // What to change stays easy to read.
             self.body.fade = if moot { 0.85 } else { 1.0 };
-            self.text(text, text::BODY, false, text::FAINT, x0, ly + lh + 1.0 * s)?;
+            let mut size = text::BODY;
+            if matches!(row.control, Control::Number { .. }) {
+                // Never under the buttons at the right.
+                let room = w - NUMBER_W * s - 10.0 * s;
+                while size > 9.5 && self.measure(text, size, false, text::FAINT)?.0 > room {
+                    size -= 0.5;
+                }
+            }
+            self.text(text, size, false, text::FAINT, x0, ly + lh + 1.0 * s)?;
             self.body.fade = fade;
         }
         let value = match &self.drag {
@@ -1626,13 +1657,13 @@ impl SettingsWindow {
             return;
         }
         match char::from_u32(c as u32) {
+            // Nothing typed yet: the page stays where it is.
+            Some(' ' | '\u{8}') if self.query.is_empty() => return,
             Some('\u{8}') => {
                 self.query.pop();
             }
             Some(c) if !c.is_control() && self.query.chars().count() < 40 => {
-                if !(self.query.is_empty() && c == ' ') {
-                    self.query.push(c);
-                }
+                self.query.push(c);
             }
             _ => return,
         }

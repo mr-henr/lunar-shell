@@ -57,6 +57,23 @@ fn active() -> u128 {
     }
 }
 
+/// Seconds without use after which Windows turns the display off, plugged in
+/// or on battery, in the plan in use; 0 for never.
+pub fn display_off_after(plugged: bool) -> Option<u32> {
+    const DISPLAY: GUID = GUID::from_u128(0x7516b95f_f776_4464_8c53_06167f40cc99);
+    const OFF_AFTER: GUID = GUID::from_u128(0x3c0bc021_c8a8_4e07_a973_6b14cbcb2b7e);
+    let plan = GUID::from_u128(active());
+    let mut seconds = 0;
+    let done = unsafe {
+        if plugged {
+            PowerReadACValueIndex(None, Some(&plan), Some(&DISPLAY), Some(&OFF_AFTER), &mut seconds).0
+        } else {
+            PowerReadDCValueIndex(None, Some(&plan), Some(&DISPLAY), Some(&OFF_AFTER), &mut seconds)
+        }
+    };
+    (done == ERROR_SUCCESS.0).then_some(seconds)
+}
+
 /// The plan's name in Windows' language.
 fn name(id: &GUID) -> Option<String> {
     let mut size = 0u32;
