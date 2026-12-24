@@ -3747,7 +3747,7 @@ fn covers_monitor(hwnd: HWND, mon: RECT) -> bool {
     if matches!(class.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
         return false;
     }
-    if unsafe { IsZoomed(hwnd) }.as_bool() || is_overlay(hwnd) || is_shell_surface(hwnd) {
+    if unsafe { IsZoomed(hwnd) }.as_bool() || is_overlay(hwnd) || shell_win::windows_list::is_shell_surface(hwnd) {
         return false;
     }
     let mut rc = RECT::default();
@@ -3755,28 +3755,6 @@ fn covers_monitor(hwnd: HWND, mon: RECT) -> bool {
         return false;
     }
     rc.left <= mon.left && rc.top <= mon.top && rc.right >= mon.right && rc.bottom >= mon.bottom
-}
-
-/// A window of Windows' own shell that takes the foreground without being an
-/// app: the touch keyboard and emoji panel (TextInputHost), the Start and
-/// Search hosts, and the like. Some of them cover the whole monitor while
-/// invisible or cloaked, and must not hide the dock.
-fn is_shell_surface(hwnd: HWND) -> bool {
-    use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
-    if !unsafe { IsWindowVisible(hwnd) }.as_bool() || shell_win::windows_list::is_cloaked(hwnd) {
-        return true;
-    }
-    let Some(exe) = shell_win::windows_list::exe_path_of(hwnd) else { return false };
-    let file = exe.rsplit('\\').next().unwrap_or("").to_ascii_lowercase();
-    matches!(
-        file.as_str(),
-        "textinputhost.exe"
-            | "shellexperiencehost.exe"
-            | "startmenuexperiencehost.exe"
-            | "searchapp.exe"
-            | "searchhost.exe"
-            | "lockapp.exe"
-    )
 }
 
 /// A window drawn over the screen that is not an app in use: clicks pass

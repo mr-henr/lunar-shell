@@ -410,7 +410,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
-- The dock and the top bar no longer hide when Windows' own touch keyboard or emoji panel, or the Start and Search hosts, take the foreground: Lunar took their invisible full-screen windows for a full-screen app.
+- The dock and the top bar no longer hide when Windows' own touch keyboard or emoji panel, or the Start and Search hosts, take the foreground: Lunar took their invisible full-screen windows for a full-screen app. The top bar keeps the last app's name while they are in front, instead of "textinputhost".
 - Long lines of synced lyrics were cut with an ellipsis in the media card. They now wrap and show whole, and the card is as tall as the song's longest lines need, so it does not change size while the song plays.
 - The dock's first button said "Power" under the mouse while a click opened the Start menu. It now says "Start menu", and "Power" only when it opens the power options.
 - An app pinned to the dock from the Start menu, such as Visual Studio Code or Discord, got a second icon while it was open. Lunar now finds the program behind each pin, so any app and its windows share one icon, also after the app updates itself into a new folder.
