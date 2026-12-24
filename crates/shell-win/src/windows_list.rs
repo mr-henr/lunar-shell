@@ -102,6 +102,28 @@ fn packaged_app_id(pid: u32) -> Option<String> {
     (found.0 == 0 && len > 1).then(|| String::from_utf16_lossy(&buf[..len as usize - 1]))
 }
 
+/// A window of Windows' own shell that takes the foreground without being an
+/// app: the touch keyboard and emoji panel (TextInputHost), the Start and
+/// Search hosts, and the like. Some of them cover the whole monitor while
+/// invisible or cloaked, and must not hide the dock.
+pub fn is_shell_surface(hwnd: HWND) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
+    if !unsafe { IsWindowVisible(hwnd) }.as_bool() || is_cloaked(hwnd) {
+        return true;
+    }
+    let Some(exe) = exe_path_of(hwnd) else { return false };
+    let file = exe.rsplit('\\').next().unwrap_or("").to_ascii_lowercase();
+    matches!(
+        file.as_str(),
+        "textinputhost.exe"
+            | "shellexperiencehost.exe"
+            | "startmenuexperiencehost.exe"
+            | "searchapp.exe"
+            | "searchhost.exe"
+            | "lockapp.exe"
+    )
+}
+
 /// The app's name as the Start menu shows it, for the window `hwnd`; `None`
 /// for the desktop. Store apps run inside ApplicationFrameHost and File
 /// Explorer inside explorer.exe, whose own file descriptions ("Application

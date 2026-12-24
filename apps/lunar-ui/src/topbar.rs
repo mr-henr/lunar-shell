@@ -2414,8 +2414,9 @@ impl TopBar {
         self.focused_hwnd = fg.0 as isize;
         let mut pid = 0;
         unsafe { GetWindowThreadProcessId(fg, Some(&mut pid)) };
-        // Lunar's own surfaces and the desktop keep the last app's name.
-        if pid == std::process::id() || fg.0.is_null() {
+        // Lunar's own surfaces, Windows' shell hosts (the hidden touch
+        // keyboard, Start, Search) and the desktop keep the last app's name.
+        if pid == std::process::id() || fg.0.is_null() || shell_win::windows_list::is_shell_surface(fg) {
             return;
         }
         let name = shell_win::windows_list::app_name_of(fg);
