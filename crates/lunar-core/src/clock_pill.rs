@@ -11,6 +11,12 @@ pub fn played(position_ms: u64, duration_ms: u64) -> f32 {
     (position_ms as f64 / duration_ms as f64).clamp(0.0, 1.0) as f32
 }
 
+/// Height of the pill in a bar `bar` tall, with `margin` above and below.
+/// None is left when the bar goes away before its clock does.
+pub fn height(bar: f32, margin: f32) -> f32 {
+    (bar - 2.0 * margin).max(0.0)
+}
+
 /// Width of both wings: the wider content decides, at least `least`, and no
 /// more than the `room` left beside the clock.
 pub fn wing(left: f32, right: f32, least: f32, room: f32) -> f32 {
@@ -62,6 +68,12 @@ mod tests {
     fn a_live_stream_lights_the_whole_ring() {
         assert_eq!(played(0, 0), 1.0);
         assert_eq!(played(90_000, 0), 1.0);
+    }
+
+    #[test]
+    fn no_bar_leaves_no_height() {
+        assert_eq!(height(30.0, 3.0), 24.0);
+        assert_eq!(height(0.0, 3.0), 0.0);
     }
 
     #[test]
