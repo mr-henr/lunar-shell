@@ -2379,7 +2379,13 @@ def win_x():
         for at in ((x + 250, (y + b) // 2), (x + 250, b - 40)):
             h = u32.GetAncestor(u32.WindowFromPoint(wintypes.POINT(*at)), 2)
             u32.GetClassNameW(h, name, 100)
-            if not name.value.startswith("LunarShell."):
+            shell, owner = wintypes.DWORD(), wintypes.DWORD()
+            u32.GetWindowThreadProcessId(u32.GetShellWindow(), ctypes.byref(shell))
+            u32.GetWindowThreadProcessId(h, ctypes.byref(owner))
+            # The settings may have closed. What shows then can be the desktop
+            # itself, and hiding that leaves nothing to right click.
+            desktop = name.value in ("Progman", "WorkerW", "Shell_TrayWnd")
+            if owner.value == shell.value and not desktop:
                 print("Windows' menu stayed open:", name.value)
                 u32.ShowWindowAsync(h, 0)
                 time.sleep(0.3)
