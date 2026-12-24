@@ -227,6 +227,9 @@ so neither draws anything again. The small drawings of options are
 rectangles (`settings_art.rs`); the options that change the whole look show
 captures from `res/thumbs`. It frees its images when closed.
 
+Tab walks the same hit areas the mouse uses, so a new control gets the
+keyboard for free.
+
 `.github/scripts/settings_check.py` works every option with the real mouse in
 CI and checks what each one does (see [development.md](development.md)).
 
@@ -433,6 +436,33 @@ Win32 popup window (WS_EX_NOREDIRECTIONBITMAP)
   The window is thicker by the label's room (a text line on a bottom dock,
   up to 240 px on a side dock); that band is outside the resting input
   region and does not count as hovering the dock.
+
+## Motion, text and corners
+
+- `ui_kit::anim` has the durations: `FAST` for hover and presses, `OPEN` and
+  `CLOSE` for panels, `MORPH` for the island. `anim::duration` turns them
+  into 0 when Windows' animation effects are off. `motion.rs` opens a panel
+  from the item that was clicked and fades it out before hiding the window.
+- `text.rs` has the five text sizes, the three tones and the three corner
+  radii. Surfaces use these names, not numbers. A unit test checks the
+  contrast of the tones on light glass.
+- `lunar_core::theme::wants_dark_text` picks white or dark text for an
+  accent color by contrast.
+- Window previews, the window switcher and the snap panes open without a
+  fade: DWM thumbnails do not take part in Lunar's compositor.
+
+## Keyboard and screen readers
+
+`lunar_core::focus` picks the next box in a direction (`towards`) or the
+next group (`next_group`) from the rectangles on screen; the Start menu and
+the control center share it.
+
+Lunar draws its own controls, so Windows would show a screen reader an empty
+window. `shell_win::access` implements UI Automation for a flat list of nodes
+(name, role, state and area). The dock and Settings build the list when a
+reader asks (`WM_GETOBJECT`) and renew it only while one is listening, so
+nothing runs without one. Readers call from their own thread: they read a
+copy of the list, and a press comes back as a posted message.
 
 ## Top bar
 

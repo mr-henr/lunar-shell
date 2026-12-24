@@ -2,6 +2,7 @@
 
 use crate::previews::PreviewRequest;
 use crate::stack_panel::{Action as StackAction, Cell as StackCell, Source as StackSource};
+use crate::text::{BODY, STRONG};
 use crate::window::request_exit;
 use lunar_core::config::{
     self, Config, DockLayoutStyle, DockMode, DockPosition, DockShape, DockTile, Highlight, Indicator, PinnedApp,
@@ -10,6 +11,7 @@ use lunar_core::config::{
 use lunar_core::i18n::{tr, Lang, Text};
 use lunar_core::layout::{self, DockLayout, DockMetrics, DragOutcome, ItemLayout};
 use lunar_core::programs;
+use shell_win::access::{self, Node, Role};
 use shell_win::appbar::{AppBar, Edge};
 use shell_win::dragdrop::{self, DropEvent, DropKind, ACCEPT, REFUSE};
 use shell_win::frames::FrameClock;
@@ -25,7 +27,7 @@ use ui_kit::rounded::Rounded;
 use ui_kit::surface::{TextStyle, Weight};
 use ui_kit::{anim, argb, Composition, Vector2, Vector3, WindowRoot};
 use windows::core::{h, Interface, Result};
-use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{CreateRectRgn, SetWindowRgn};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -38,7 +40,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SW_SHOWNOACTIVATE, WM_APP,
 };
 use windows::UI::Composition::{
-    CompositionBrush, CompositionSurfaceBrush, ContainerVisual, ImplicitAnimationCollection, SpriteVisual, Visual,
+    AnimationIterationBehavior, CompositionBrush, CompositionColorBrush, CompositionSurfaceBrush, ContainerVisual,
+    ImplicitAnimationCollection, SpriteVisual, Visual,
 };
 
 /// Posted by the keyboard hook when the Windows key is tapped alone.
@@ -65,6 +68,21 @@ const TIMER_SHRINK: usize = 4;
 const TIMER_PREVIEW: usize = 5;
 /// Rest on another icon before open previews switch to it.
 const PREVIEW_SWITCH_MS: u32 = 300;
+/// Clears away the icons that finished leaving.
+const TIMER_LEAVE: usize = 9;
+/// One slow breath of the icon of an app that is starting, and how many
+/// there are at most: with a window to wait for, and without one (a web
+/// address, a document).
+const LAUNCH_PULSE_MS: u32 = 900;
+const LAUNCH_PULSES: (i32, i32) = (12, 3);
+/// One flash of the dot of an app asking for attention.
+const ATTENTION_PULSE_MS: u32 = 700;
+const ATTENTION_PULSES: i32 = 4;
+/// Dots under one icon, at most, and the space between them.
+const MAX_DOTS: usize = 3;
+const DOT_GAP: f32 = 3.0;
+/// Room the divider adds to the space between two icons, in logical pixels.
+const DIVIDER_ROOM: f32 = 6.0;
 /// Hides the dock a moment after the pointer leaves, with `autohide`.
 const TIMER_AUTOHIDE: usize = 6;
 /// Checks whether a window overlaps the dock once window changes settle.
@@ -133,7 +151,7 @@ const DOT: f32 = 5.0;
 const LABEL_FONT: &str = "Segoe UI Variable Text";
 /// Label text size, horizontal and vertical padding, and gap to the icon,
 /// in logical pixels.
-const LABEL_SIZE: f32 = 13.0;
+const LABEL_SIZE: f32 = BODY;
 const LABEL_PAD: (f32, f32) = (10.0, 5.0);
 const LABEL_GAP: f32 = 6.0;
 /// Room past each end of the plate, while hovered, for an end icon's name.
@@ -183,10 +201,19 @@ impl Label {
     /// Created on top of everything else in the window.
     fn new(comp: &Composition, win: &WindowRoot) -> Result<Self> {
         let c = &comp.compositor;
-        let border = Rounded::filled(c, &win.root, argb(110, 255, 255, 255))?;
-        let bg = Rounded::filled(c, &win.root, argb(240, 52, 54, 62))?;
+        let (edge, fill) = if ui_kit::ink::dark() {
+            (argb(46, 0, 0, 0), argb(245, 250, 250, 252))
+        } else {
+            (argb(110, 255, 255, 255), argb(240, 52, 54, 62))
+        };
+        let border = Rounded::filled(c, &win.root, edge)?;
+        let bg = Rounded::filled(c, &win.root, fill)?;
         let text = c.CreateSpriteVisual()?;
         win.root.Children()?.InsertAtTop(&text)?;
+        let fade = anim::implicit_scalar(c, anim::FAST_MS, &["Opacity"])?;
+        for v in [border.visual.cast::<Visual>()?, bg.visual.cast()?, text.cast()?] {
+            v.SetImplicitAnimations(&fade)?;
+        }
         let label = Self { border, bg, text };
         label.hide()?;
         Ok(label)
@@ -331,7 +358,7 @@ fn group_icon(size: u32, icons: &[shell_win::icons::IconPixels], plate: (u8, u8,
     let mut px = vec![0u8; n * n * 4];
     let nf = n as f32;
     // The plate: a rounded square, antialiased at its edge.
-    let radius = nf * 0.24;
+    let radius = nf * lunar_core::plate::BASE_RADIUS;
     let (pr, pg, pb, pa) = plate;
     for y in 0..n {
         for x in 0..n {
@@ -430,8 +457,17 @@ struct Item {
     dot: SpriteVisual,
     /// The dot's own color, and whether it wears the accent instead
     /// (the app in front, with the line indicator).
-    dot_ink: windows::UI::Composition::CompositionColorBrush,
+    dot_ink: CompositionColorBrush,
     dot_accent: std::cell::Cell<bool>,
+    /// Dots of its second and third windows.
+    more_dots: Vec<SpriteVisual>,
+    /// The app flashed one of its windows: its dot wears the accent until
+    /// the app comes to the front.
+    attention: std::cell::Cell<bool>,
+    /// Started from the dock, no window yet: the icon pulses.
+    launching: bool,
+    /// Opacity last given to the icon; setting it again would stop a pulse.
+    opacity: std::cell::Cell<f32>,
     /// Where the icon is drawn now; eases toward its layout target.
     shown: Option<ItemLayout>,
     /// Lift highlight, 0 (rest) to 1 (raised).
@@ -557,6 +593,8 @@ pub struct Dock {
     icons_layer: ContainerVisual,
     item_anim: ImplicitAnimationCollection,
     items: Vec<Item>,
+    /// Icons fading out after their app closed.
+    leaving: Vec<Item>,
     icon_cache: HashMap<String, CompositionBrush>,
     /// What the small widgets show.
     live: LiveTiles,
@@ -650,12 +688,13 @@ impl Dock {
             icons_layer,
             item_anim,
             items: Vec::new(),
+            leaving: Vec::new(),
             icon_cache: HashMap::new(),
             live: LiveTiles::default(),
             widgets_requested: false,
             stack_request: None,
             stacks_by_name: Vec::new(),
-            metrics: DockMetrics { icon: 48.0, spacing: 6.0, padding: 8.0, max_scale: 1.6, range: 2.5 },
+            metrics: DockMetrics { icon: 48.0, spacing: 6.0, padding: 8.0, max_scale: 1.6, range: 2.5, gap: (0, 0.0) },
             axis_len: 0.0,
             thickness: 0.0,
             cursor: None,
@@ -814,6 +853,7 @@ impl Dock {
             let _ = KillTimer(Some(self.hwnd), TIMER_AUTOHIDE);
             let _ = KillTimer(Some(self.hwnd), TIMER_COVER);
             let _ = KillTimer(Some(self.hwnd), TIMER_SPRING);
+            let _ = KillTimer(Some(self.hwnd), TIMER_LEAVE);
             let _ = UnregisterHotKey(Some(self.hwnd), HOTKEY_EMERGENCY);
             let _ = UnregisterHotKey(Some(self.hwnd), HOTKEY_LAUNCHER);
         }
@@ -864,6 +904,7 @@ impl Dock {
             padding: (d.padding * s).round(),
             max_scale: d.highlight.max_scale(d.magnification),
             range: d.highlight.range(d.magnify_range),
+            gap: (0, 0.0),
         };
         self.lift_px = if d.highlight == Highlight::Lift { (self.metrics.icon * LIFT).round() } else { 0.0 };
         let margin = if d.mode == DockMode::Attached { 0 } else { (d.margin * s).round() as i32 };
@@ -908,6 +949,7 @@ impl Dock {
         };
         self.axis_len = if self.vertical() { h as f32 } else { w as f32 };
         self.thickness = content as f32;
+        self.update_gap();
         unsafe {
             let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);
         }
@@ -946,6 +988,7 @@ impl Dock {
         if key == TRASH_KEY {
             let size = (self.metrics.icon * self.metrics.max_scale).ceil() as u32;
             let brush: Option<CompositionBrush> = icons::for_shell_item(recycle::PARSING_NAME, size as i32)
+                .map(|px| self.on_base(px, size))
                 .and_then(|px| self.comp.graphics.image_brush(px.width, px.height, &px.bgra, size).ok())
                 .and_then(|b| b.cast().ok());
             if let Some(b) = &brush {
@@ -991,12 +1034,20 @@ impl Dock {
         }
         // Apps pinned from the Start menu are named by the "All apps" folder.
         let shell_item = path.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("shell:"));
+        let size = (self.metrics.icon * self.metrics.max_scale).ceil() as u32;
         let pixels = (!path.is_empty())
-            .then(|| if shell_item { icons::for_shell_item(path, 64) } else { icons::for_path(path) })
+            .then(|| {
+                if shell_item {
+                    // Twice the size drawn: a Store app's logo is cropped
+                    // out of the middle of its picture.
+                    icons::for_shell_item(path, (size as i32 * 2).clamp(64, 256))
+                } else {
+                    icons::for_path(path)
+                }
+            })
             .flatten()
             .or_else(|| hwnd.and_then(icons::for_window));
-        let size = (self.metrics.icon * self.metrics.max_scale).ceil() as u32;
-        let brush: Option<CompositionBrush> = match pixels.map(|px| self.styled(px)) {
+        let brush: Option<CompositionBrush> = match pixels.map(|px| self.on_base(self.styled(px), size)) {
             Some(px) => self
                 .comp
                 .graphics
@@ -1010,6 +1061,19 @@ impl Dock {
             self.icon_cache.insert(key.to_string(), b.clone());
         }
         brush
+    }
+
+    /// The icon on the rounded base every icon shares, unless it is off
+    /// (`[dock] icon_base`).
+    fn on_base(&self, px: shell_win::icons::IconPixels, size: u32) -> shell_win::icons::IconPixels {
+        if !self.cfg.dock.icon_base {
+            return px;
+        }
+        let (dark, light) = ((52, 55, 64), (244, 245, 248));
+        let (plate, other) = if ui_kit::ink::dark() { (light, dark) } else { (dark, light) };
+        let px = lunar_core::plate::Pixels { width: px.width, height: px.height, bgra: px.bgra };
+        let px = lunar_core::plate::on_base(&px, size, plate, other).unwrap_or(px);
+        shell_win::icons::IconPixels { width: px.width, height: px.height, bgra: px.bgra }
     }
 
     /// An app icon in the dock's icon colors (`[dock] icon_style`).
@@ -1090,15 +1154,10 @@ impl Dock {
         std::mem::take(&mut self.widgets_requested)
     }
 
-    fn new_item(&mut self, spec: ItemSpec) -> Result<Item> {
-        let ItemSpec { key, path, args, name, pinned, hwnd } = spec;
+    fn new_dot(&self, ink: &CompositionColorBrush) -> Result<SpriteVisual> {
         let c = &self.comp.compositor;
-        let visual = c.CreateSpriteVisual()?;
-        visual.SetSize(Vector2 { x: self.metrics.icon, y: self.metrics.icon })?;
-        visual.SetImplicitAnimations(&self.item_anim)?;
         let dot = c.CreateSpriteVisual()?;
-        let dot_ink = ui_kit::ink::brush(c, 220)?;
-        dot.SetBrush(&dot_ink)?;
+        dot.SetBrush(ink)?;
         dot.SetSize(Vector2 { x: DOT, y: DOT })?;
         dot.SetImplicitAnimations(&self.item_anim)?;
         let geometry = c.CreateRoundedRectangleGeometry()?;
@@ -1107,9 +1166,27 @@ impl Dock {
         follow.SetReferenceParameter(h!("host"), &dot)?;
         geometry.StartAnimation(h!("Size"), &follow)?;
         dot.SetClip(&c.CreateGeometricClipWithGeometry(&geometry)?)?;
+        Ok(dot)
+    }
+
+    fn new_item(&mut self, spec: ItemSpec) -> Result<Item> {
+        let ItemSpec { key, path, args, name, pinned, hwnd } = spec;
+        let c = &self.comp.compositor;
+        let visual = c.CreateSpriteVisual()?;
+        visual.SetSize(Vector2 { x: self.metrics.icon, y: self.metrics.icon })?;
+        visual.SetImplicitAnimations(&self.item_anim)?;
+        let dot_ink = ui_kit::ink::brush(c, 220)?;
         let layer = self.icons_layer.Children()?;
         layer.InsertAtTop(&visual)?;
+        let dot = self.new_dot(&dot_ink)?;
         layer.InsertAtTop(&dot)?;
+        let mut more_dots = Vec::new();
+        for _ in 1..MAX_DOTS {
+            let d = self.new_dot(&dot_ink)?;
+            d.SetOpacity(0.0)?;
+            layer.InsertAtTop(&d)?;
+            more_dots.push(d);
+        }
         if let Some(brush) = self.brush_for(&key, &path, hwnd) {
             visual.SetBrush(&brush)?;
         }
@@ -1124,6 +1201,10 @@ impl Dock {
             dot,
             dot_ink,
             dot_accent: std::cell::Cell::new(false),
+            more_dots,
+            attention: std::cell::Cell::new(false),
+            launching: false,
+            opacity: std::cell::Cell::new(1.0),
             shown: None,
             lift: 0.0,
             badge: None,
@@ -1135,8 +1216,8 @@ impl Dock {
             if let Ok(v) = item.visual.cast::<Visual>() {
                 let _ = layer.Remove(&v);
             }
-            if let Ok(d) = item.dot.cast::<Visual>() {
-                let _ = layer.Remove(&d);
+            for d in std::iter::once(&item.dot).chain(&item.more_dots) {
+                let _ = layer.Remove(d);
             }
             if let Some(b) = &item.badge {
                 let _ = layer.Remove(&b.disc.visual);
@@ -1144,6 +1225,179 @@ impl Dock {
                     let _ = layer.Remove(&t);
                 }
             }
+        }
+    }
+
+    /// An icon leaves the dock: it shrinks away while the others close in.
+    fn let_go(&mut self, item: Item) {
+        if !crate::theme::animations() || !item.visual.IsVisible().unwrap_or(false) {
+            self.drop_item(&item);
+            return;
+        }
+        let shrink = || -> Result<()> {
+            let c = &self.comp.compositor;
+            let ease = anim::ease(c)?;
+            let scale = c.CreateVector3KeyFrameAnimation()?;
+            scale.InsertKeyFrameWithEasingFunction(1.0, Vector3 { x: 0.3, y: 0.3, z: 1.0 }, &ease)?;
+            scale.SetDuration(anim::duration(anim::CLOSE_MS))?;
+            let fade = c.CreateScalarKeyFrameAnimation()?;
+            fade.InsertKeyFrameWithEasingFunction(1.0, 0.0, &ease)?;
+            fade.SetDuration(anim::duration(anim::CLOSE_MS))?;
+            item.visual.StartAnimation(h!("Scale"), &scale)?;
+            item.visual.StartAnimation(h!("Opacity"), &fade)?;
+            for d in std::iter::once(&item.dot).chain(&item.more_dots) {
+                d.SetOpacity(0.0)?;
+            }
+            if let Some(b) = &item.badge {
+                b.disc.visual.SetOpacity(0.0)?;
+                b.text.SetOpacity(0.0)?;
+            }
+            Ok(())
+        };
+        if let Err(e) = shrink() {
+            log::warn!("dock: {e}");
+        }
+        self.leaving.push(item);
+        unsafe {
+            SetTimer(Some(self.hwnd), TIMER_LEAVE, anim::CLOSE_MS + 40, None);
+        }
+    }
+
+    /// The icon of an app just started breathes until its window appears.
+    fn pulse_launch(&mut self, i: usize) {
+        let it = &mut self.items[i];
+        if !crate::theme::animations() || !it.windows.is_empty() || it.launching {
+            return;
+        }
+        // Without a program to watch for, no window ever counts as its own.
+        let known = !it.pinned
+            || it.path.to_lowercase().ends_with(".exe")
+            || self.pin_programs.get(&it.key).is_some_and(|(found, _)| !found.is_empty());
+        let count = if known { LAUNCH_PULSES.0 } else { LAUNCH_PULSES.1 };
+        let pulse = || -> Result<()> {
+            let c = &self.comp.compositor;
+            let ease = c.CreateCubicBezierEasingFunction(Vector2 { x: 0.4, y: 0.0 }, Vector2 { x: 0.6, y: 1.0 })?;
+            let a = c.CreateScalarKeyFrameAnimation()?;
+            a.InsertKeyFrame(0.0, 1.0)?;
+            a.InsertKeyFrameWithEasingFunction(0.5, 0.4, &ease)?;
+            a.InsertKeyFrameWithEasingFunction(1.0, 1.0, &ease)?;
+            a.SetDuration(anim::duration(LAUNCH_PULSE_MS))?;
+            a.SetIterationBehavior(AnimationIterationBehavior::Count)?;
+            a.SetIterationCount(count)?;
+            it.visual.StartAnimation(h!("Opacity"), &a)
+        };
+        match pulse() {
+            Ok(()) => it.launching = true,
+            Err(e) => log::warn!("dock: {e}"),
+        }
+    }
+
+    /// Brings a pulsing icon back to rest from wherever the pulse is.
+    fn end_launch(&self, it: &mut Item) {
+        if !std::mem::take(&mut it.launching) {
+            return;
+        }
+        let settle = || -> Result<()> {
+            let c = &self.comp.compositor;
+            let a = c.CreateScalarKeyFrameAnimation()?;
+            a.InsertKeyFrameWithEasingFunction(1.0, 1.0, &anim::ease(c)?)?;
+            a.SetDuration(anim::duration(anim::OPEN_MS))?;
+            it.visual.StartAnimation(h!("Opacity"), &a)
+        };
+        if let Err(e) = settle() {
+            log::warn!("dock: {e}");
+        }
+    }
+
+    /// An app flashed its window `hwnd` to call the user: its dot pulses a
+    /// few times and keeps the accent until the app comes to the front.
+    fn on_flash(&mut self, hwnd: isize) {
+        if windows_list::foreground() == hwnd {
+            return;
+        }
+        let Some(it) = self.items.iter().find(|it| it.windows.iter().any(|w| w.hwnd == hwnd)) else { return };
+        // Windows repeats this at every blink of the taskbar button.
+        if it.attention.replace(true) {
+            return;
+        }
+        log::info!("dock: {} asks for attention", it.name);
+        if crate::theme::animations() {
+            let pulse = || -> Result<()> {
+                let c = &self.comp.compositor;
+                let a = c.CreateVector3KeyFrameAnimation()?;
+                a.InsertKeyFrame(0.0, Vector3 { x: 1.0, y: 1.0, z: 1.0 })?;
+                a.InsertKeyFrame(0.5, Vector3 { x: 1.9, y: 1.9, z: 1.0 })?;
+                a.InsertKeyFrame(1.0, Vector3 { x: 1.0, y: 1.0, z: 1.0 })?;
+                a.SetDuration(anim::duration(ATTENTION_PULSE_MS))?;
+                a.SetIterationBehavior(AnimationIterationBehavior::Count)?;
+                a.SetIterationCount(ATTENTION_PULSES)?;
+                it.dot.StartAnimation(h!("Scale"), &a)
+            };
+            if let Err(e) = pulse() {
+                log::warn!("dock: {e}");
+            }
+        }
+        self.render();
+    }
+
+    /// Room for the divider between the pinned apps and the others.
+    fn update_gap(&mut self) {
+        let split = self.items.iter().position(|i| !i.pinned).unwrap_or(0);
+        let room = (DIVIDER_ROOM * self.dpi_scale() * self.cfg.dock.scale).round();
+        self.metrics.gap = if self.cfg.dock.divider { (split, room) } else { (0, 0.0) };
+    }
+
+    /// What a screen reader finds here: one button per icon.
+    fn access_nodes(&self) -> Vec<Node> {
+        let pt = self.lang == Lang::PtBr;
+        let m = self.metrics;
+        let (near, far) = match self.cfg.dock.position {
+            DockPosition::Left => (self.gap, self.gap + self.plate_thickness()),
+            _ => (self.thickness - self.plate_thickness(), self.thickness),
+        };
+        let shown = self.shown_layout();
+        let icons = self.items.iter().zip(&shown.items).filter(|(it, _)| !it.name.is_empty());
+        icons
+            .map(|(it, lay)| {
+                let half = m.icon * lay.scale / 2.0;
+                let (l, t) = self.to_window(lay.center - half, near);
+                let (r, b) = self.to_window(lay.center + half, far);
+                let mut help = match (it.windows.len(), pt) {
+                    (0, _) => String::new(),
+                    (1, true) => "1 janela aberta".to_string(),
+                    (1, false) => "1 window open".to_string(),
+                    (n, true) => format!("{n} janelas abertas"),
+                    (n, false) => format!("{n} windows open"),
+                };
+                if it.attention.get() {
+                    help.push_str(if pt { ", pede atenção" } else { ", asks for attention" });
+                }
+                if let Some(n) = it.badge.as_ref().map(|b| b.count).filter(|n| *n > 0) {
+                    help.push_str(&format!(", {n} {}", if pt { "notificações" } else { "notifications" }));
+                }
+                Node {
+                    id: access::id_of(&it.key),
+                    role: Role::Button,
+                    name: it.name.clone(),
+                    help: help.trim_start_matches(", ").to_string(),
+                    area: (l, t, r, b),
+                    state: false,
+                    focused: false,
+                    hidden: self.hidden > 0.5 || self.fullscreen,
+                }
+            })
+            .collect()
+    }
+
+    /// Answers a screen reader's question (`WM_GETOBJECT`).
+    pub fn answer_reader(&self, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
+        access::answer(self.hwnd, wparam, lparam, "Dock", || self.access_nodes())
+    }
+
+    /// A screen reader pressed the icon with this id.
+    pub fn on_reader_press(&mut self, id: i32) {
+        if let Some(i) = self.items.iter().position(|it| access::id_of(&it.key) == id) {
+            self.press_item(i, false);
         }
     }
 
@@ -1270,8 +1524,8 @@ impl Dock {
                 }
             }
         }
-        for it in &old {
-            self.drop_item(it);
+        for it in old {
+            self.let_go(it);
         }
 
         // Create the new items, keeping the intended order.
@@ -1286,6 +1540,11 @@ impl Dock {
 
         for it in &mut next {
             it.windows = groups.iter().find(|(k, _)| *k == it.key).map(|(_, l)| l.clone()).unwrap_or_default();
+            if it.windows.is_empty() {
+                it.attention.set(false);
+            } else {
+                self.end_launch(it);
+            }
         }
         // The power button leads the dock, before the pins.
         let power = match (self.cfg.dock.power_button, power_old) {
@@ -1326,6 +1585,7 @@ impl Dock {
             next.push(it);
         }
         self.items = next;
+        self.update_gap();
     }
 
     /// The Recycle Bin item when it is on, with its icon following whether
@@ -1554,7 +1814,10 @@ impl Dock {
     /// The dragged item and the slot it would land in.
     fn drag_slots(&self) -> Option<(usize, usize)> {
         let p = self.press.as_ref().filter(|p| p.dragging)?;
-        Some((p.index, layout::slot_at_aligned(self.items.len(), &self.metrics, self.axis_len, p.main, self.align())))
+        Some((
+            p.index,
+            layout::slot_at_aligned(self.items.len(), &self.metrics.even(), self.axis_len, p.main, self.align()),
+        ))
     }
 
     /// Where dropped files would be pinned: a slot within the pinned group.
@@ -1564,7 +1827,8 @@ impl Dock {
             return None;
         }
         let pos = incoming.pos?;
-        let slot = layout::slot_at_aligned(self.items.len() + 1, &self.metrics, self.axis_len, pos, self.align());
+        let slot =
+            layout::slot_at_aligned(self.items.len() + 1, &self.metrics.even(), self.axis_len, pos, self.align());
         Some(slot.min(self.pinned_count()))
     }
 
@@ -1572,7 +1836,7 @@ impl Dock {
     fn placement(&self) -> (DockLayout, Vec<ItemLayout>) {
         let n = self.items.len();
         if let Some((from, to)) = self.drag_slots() {
-            let l = layout::compute_aligned(n, &self.metrics, self.axis_len, None, self.align());
+            let l = layout::compute_aligned(n, &self.metrics.even(), self.axis_len, None, self.align());
             let mut order: Vec<usize> = (0..n).filter(|&i| i != from).collect();
             order.insert(to.min(order.len()), from);
             let mut placed = l.items.clone();
@@ -1582,7 +1846,7 @@ impl Dock {
             return (l, placed);
         }
         if let Some(gap) = self.incoming_slot() {
-            let l = layout::compute_aligned(n + 1, &self.metrics, self.axis_len, None, self.align());
+            let l = layout::compute_aligned(n + 1, &self.metrics.even(), self.axis_len, None, self.align());
             let placed = (0..n).map(|i| l.items[if i < gap { i } else { i + 1 }]).collect();
             return (l, placed);
         }
@@ -1694,7 +1958,9 @@ impl Dock {
                     opacity = 0.4;
                 }
             }
-            it.visual.SetOpacity(opacity)?;
+            if it.opacity.replace(opacity) != opacity {
+                it.visual.SetOpacity(opacity)?;
+            }
             let (x, y) = self.to_window(main - m.icon / 2.0, cross);
             it.visual.SetSize(Vector2 { x: m.icon, y: m.icon })?;
             it.visual.SetCenterPoint(center)?;
@@ -1706,6 +1972,9 @@ impl Dock {
             it.visual.SetScale(Vector3 { x: scale, y: scale, z: 1.0 })?;
 
             let active = it.windows.iter().any(|w| w.hwnd == fg);
+            if active {
+                it.attention.set(false);
+            }
             let line = self.cfg.dock.indicator == Indicator::Line;
             let (len, thick) = match (line, active) {
                 (false, false) => (DOT, DOT),
@@ -1714,8 +1983,11 @@ impl Dock {
                 (true, true) => (LINE_ACTIVE, LINE_THICK),
             };
             let (dw, dh) = self.to_window(len, thick);
-            let (dx, dy) = self.to_window(lay.center - len / 2.0, dot_cross + (DOT - thick) / 2.0);
-            let accent = line && active;
+            // One dot per window; the line stands for all of them.
+            let dots = if line { 1 } else { it.windows.len().clamp(1, MAX_DOTS) };
+            let start = lay.center - (len + (dots - 1) as f32 * (DOT + DOT_GAP)) / 2.0;
+            let (dx, dy) = self.to_window(start, dot_cross + (DOT - thick) / 2.0);
+            let accent = (line && active) || it.attention.get();
             if accent != it.dot_accent.get() {
                 it.dot_accent.set(accent);
                 let brush = if accent {
@@ -1730,6 +2002,15 @@ impl Dock {
             it.dot.SetOffset(Vector3 { x: dx, y: dy, z: 0.0 })?;
             let hide_dot = it.windows.is_empty() || dragged.is_some_and(|d| d.0 == i);
             it.dot.SetOpacity(if hide_dot { 0.0 } else { 1.0 })?;
+            it.dot.SetCenterPoint(Vector3 { x: dw / 2.0, y: dh / 2.0, z: 0.0 })?;
+            for (k, dot) in it.more_dots.iter().enumerate() {
+                let show = !hide_dot && k + 1 < dots;
+                dot.SetOpacity(if show { 1.0 } else { 0.0 })?;
+                if show {
+                    let (x, y) = self.to_window(start + len + DOT_GAP + k as f32 * (DOT + DOT_GAP), dot_cross);
+                    dot.SetOffset(Vector3 { x, y, z: 0.0 })?;
+                }
+            }
             if let Some(b) = it.badge.as_ref() {
                 let show = b.count > 0 && dragged.is_none_or(|d| d.0 != i);
                 b.disc.visual.SetOpacity(if show { 1.0 } else { 0.0 })?;
@@ -1780,6 +2061,9 @@ impl Dock {
         }
 
         self.update_region();
+        if !self.animating {
+            access::update(self.hwnd, || self.access_nodes());
+        }
         Ok(())
     }
 
@@ -1795,7 +2079,7 @@ impl Dock {
                 font: LABEL_FONT,
                 size: LABEL_SIZE * s,
                 weight: Weight::Regular,
-                color: crate::theme::ink(240),
+                color: crate::theme::ink(STRONG),
                 max_width,
             },
         )?;
@@ -2484,7 +2768,13 @@ impl Dock {
     }
 
     pub fn on_click(&mut self, pt: (i32, i32), middle: bool) {
-        let Some(i) = self.hit(pt) else { return };
+        if let Some(i) = self.hit(pt) {
+            self.press_item(i, middle);
+        }
+    }
+
+    /// What a click on icon `i` does.
+    fn press_item(&mut self, i: usize, middle: bool) {
         let it = &self.items[i];
         if it.key == POWER_KEY {
             self.power_menu();
@@ -2511,6 +2801,7 @@ impl Dock {
         if middle || it.windows.is_empty() {
             if !it.path.is_empty() {
                 launch::open(&it.path, it.args.as_deref());
+                self.pulse_launch(i);
             }
             return;
         }
@@ -2842,6 +3133,7 @@ impl Dock {
             (CMD_PIN, Some(i)) => self.toggle_pin(i),
             (CMD_NEW_WINDOW, Some(i)) => {
                 launch::open(&self.items[i].path, self.items[i].args.as_deref());
+                self.pulse_launch(i);
             }
             (c, Some(i)) if (CMD_WINDOW..CMD_WINDOW + CMD_WINDOW_MAX).contains(&c) => {
                 if let Some(w) = self.items[i].windows.get(c - CMD_WINDOW) {
@@ -3103,6 +3395,14 @@ impl Dock {
                     self.update_region();
                 }
             }
+            TIMER_LEAVE => {
+                unsafe {
+                    let _ = KillTimer(Some(self.hwnd), TIMER_LEAVE);
+                }
+                for it in std::mem::take(&mut self.leaving) {
+                    self.drop_item(&it);
+                }
+            }
             TIMER_SPRING => {
                 unsafe {
                     let _ = KillTimer(Some(self.hwnd), TIMER_SPRING);
@@ -3320,7 +3620,11 @@ impl Dock {
     }
 
     /// Messages whose ids are assigned at runtime (shell hook, TaskbarCreated).
-    pub fn on_registered_message(&mut self, msg: u32, _wparam: WPARAM) -> Option<()> {
+    pub fn on_registered_message(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<()> {
+        if msg == self.shell_msg && msg != 0 && wparam.0 == windows_list::SHELL_FLASH {
+            self.on_flash(lparam.0);
+            return Some(());
+        }
         if msg == self.shell_msg && msg != 0 {
             self.update_fullscreen();
             self.settle_cover();
@@ -3370,6 +3674,7 @@ impl Dock {
         }
         self.label_cache.clear();
         self.items.clear();
+        self.leaving.clear();
         self.icon_cache.clear();
         self.last_region = (0, 0, 0, 0);
         if let Err(e) = self.apply_shell_settings() {

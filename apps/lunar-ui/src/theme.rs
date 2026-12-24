@@ -1,6 +1,7 @@
 //! The theme in effect: accent, glass, ink and motion, resolved from
 //! `[theme]` and the Windows preferences (see `lunar_core::theme::resolve`).
 
+use crate::text::STRONG;
 use lunar_core::config::{ThemeConfig, ThemeLook};
 use lunar_core::theme::{resolve, wants_dark_text, Look, System, CORONA, DEFAULT_ACCENT, MOONLIGHT};
 use std::cell::{Cell, RefCell};
@@ -18,7 +19,7 @@ thread_local! {
     static SETTING: RefCell<ThemeConfig> = RefCell::new(ThemeConfig::default());
     static PREFS: Cell<shell_win::prefs::Prefs> = Cell::new(shell_win::prefs::Prefs::default());
     /// Text drawn now sits on an accent fill (see [`over_accent`]).
-    static OVER_ACCENT: Cell<bool> = const { Cell::new(false) };
+    static OVER_ACCENT: Cell<Option<Color>> = const { Cell::new(None) };
     static CHANGED: Cell<bool> = const { Cell::new(false) };
     /// The desktop picture's accent, by the picture's path, size and time.
     static WALLPAPER: RefCell<Option<WallpaperAccent>> = const { RefCell::new(None) };
@@ -118,23 +119,22 @@ pub fn accent(alpha: u8) -> Color {
 }
 
 /// The text and icon color with `alpha`: white on dark glass, near black
-/// on light glass or, inside [`over_accent`], on a light accent.
+/// on light glass; inside [`over_accent`], whichever reads on the accent.
 pub fn ink(alpha: u8) -> Color {
-    if OVER_ACCENT.with(|o| o.get()) {
-        return argb(alpha, 0x17, 0x19, 0x1D);
+    if let Some(c) = OVER_ACCENT.with(|o| o.get()) {
+        // An accent leaves less contrast to spare than glass: text is solid.
+        return argb(if alpha >= STRONG { 255 } else { alpha }, c.R, c.G, c.B);
     }
     ui_kit::ink::color(alpha)
 }
 
 /// Text and icons drawn while the guard lives sit on an [`active`] fill:
-/// [`ink`] turns dark when a lunar look's fill is light.
+/// [`ink`] turns white or dark, whichever reads better on it.
 #[must_use]
-pub struct OverAccent(bool);
+pub struct OverAccent(Option<Color>);
 
 pub fn over_accent(on: bool) -> OverAccent {
-    let look = LOOK.with(|l| l.get());
-    let dark = on && look.style == ThemeLook::Luar && wants_dark_text(look.accent);
-    OverAccent(OVER_ACCENT.with(|o| o.replace(dark)))
+    OverAccent(OVER_ACCENT.with(|o| o.replace(on.then(on_active))))
 }
 
 impl Drop for OverAccent {
@@ -176,10 +176,16 @@ pub fn hover(alpha: u8) -> Fill {
     }
 }
 
-/// Text on an [`active`] fill: white, or dark on moonlight.
+/// The line around what the keyboard is on.
+pub fn focus_ring() -> Fill {
+    Fill::Ring { fill: argb(0, 0, 0, 0), glow: ink(70), core: ink(255) }
+}
+
+/// Text on an [`active`] fill: white, or dark on a light accent.
 pub fn on_active() -> Color {
     let look = LOOK.with(|l| l.get());
-    if look.style == ThemeLook::Luar && wants_dark_text(look.accent) {
+    // Eclipse's fill is a black plate, whatever the accent.
+    if look.style != ThemeLook::Eclipse && wants_dark_text(look.accent) {
         return argb(255, 0x17, 0x19, 0x1D);
     }
     argb(255, 255, 255, 255)

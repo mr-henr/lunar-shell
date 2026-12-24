@@ -275,6 +275,23 @@ impl Glass {
         });
     }
 
+    /// Like [`Self::set_corner_radius`], gliding there over `ms`, in step
+    /// with a plate that changes size.
+    pub fn morph_corner_radius(&self, r: f32, ms: u32) -> Result<()> {
+        if !crate::anim::enabled() {
+            return self.set_corner_radius(r);
+        }
+        let c = self.geometry.Compositor()?;
+        let ease = crate::anim::ease(&c)?;
+        for (geometry, r) in [(&self.geometry, r), (&self.border, (r - 0.5).max(0.0))] {
+            let a = c.CreateVector2KeyFrameAnimation()?;
+            a.InsertKeyFrameWithEasingFunction(1.0, Vector2 { x: r, y: r }, &ease)?;
+            a.SetDuration(crate::anim::duration(ms))?;
+            geometry.StartAnimation(h!("CornerRadius"), &a)?;
+        }
+        Ok(())
+    }
+
     pub fn set_corner_radius(&self, r: f32) -> Result<()> {
         self.geometry.SetCornerRadius(Vector2 { x: r, y: r })?;
         let b = (r - 0.5).max(0.0);

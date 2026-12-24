@@ -33,6 +33,8 @@ mod launcher;
 #[cfg(windows)]
 mod menu;
 #[cfg(windows)]
+mod motion;
+#[cfg(windows)]
 mod notices;
 #[cfg(windows)]
 mod pairing;
@@ -62,6 +64,7 @@ mod start;
 #[cfg(windows)]
 mod switcher;
 #[cfg(windows)]
+mod text;
 mod theme;
 mod tip;
 #[cfg(windows)]

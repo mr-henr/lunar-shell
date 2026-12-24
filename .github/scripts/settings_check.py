@@ -262,6 +262,8 @@ def start_app(exe):
 
 
 def settings_open():
+    # A window on its way out still counts as visible until it has faded.
+    time.sleep(0.4)
     if not visible(lunar("Settings")):
         command("settings", 1.0)
         expect(wait(lambda: visible(lunar("Settings")), 5), "Settings did not open")
@@ -580,6 +582,7 @@ visual("dock.shape", ["rounded", "square", "pill"], dock)
 visual("dock.layout", ["windows10", "windows10-centered", "windows11", "lunar"], dock)
 visual("dock.stretch", [True, False], dock)
 visual("dock.icon_style", ["tinted", "mono", "normal"], dock)
+visual("dock.icon_base", [False, True], dock)
 visual("dock.power_button", [False, True], dock)
 visual("dock.trash", [False, True], dock)
 
@@ -934,7 +937,7 @@ def around_clock():
     move(w // 2, 14)
     time.sleep(1.5)
     clock = look("island.around_clock", "mouse no relógio", island())
-    expect(changed(before, clock) < 0.01, "the card opened with the mouse on the clock")
+    expect(changed(below_tip(before), below_tip(clock)) < 0.01, "the card opened with the mouse on the clock")
     span = next(
         (x for x in range(w // 2 + 60, w // 2 + 260, 6) if opened(x, before)),
         None,
@@ -946,10 +949,16 @@ def around_clock():
     return "o relógio fica no centro, a ilha dá a volta nele e o cartão abre embaixo, só pelas laterais"
 
 
+def below_tip(shot):
+    """The part of `island()` that the card reaches and a tip (the full date,
+    under the clock) does not."""
+    return shot.crop((0, 75, shot.width, shot.height))
+
+
 def opened(x, before):
     move(x, 14)
     time.sleep(0.9)
-    return changed(before, island()) > 0.05
+    return changed(below_tip(before), below_tip(island())) > 0.05
 
 
 CHECKS["island.around_clock"] = (with_player(around_clock), CLOCK_MID)
@@ -1303,7 +1312,7 @@ def quiet():
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, path) as k:
             winreg.DeleteValue(k, name)
     expect(got[False] > 0.01 and got[True] < got[False] / 3, f"island changes: {got}")
-    return "com o Não incomodar ligado, a ilha fica quieta só com a opção ligada"
+    return "com o Não perturbe ligado, a ilha fica quieta só com a opção ligada"
 
 
 # Start menu

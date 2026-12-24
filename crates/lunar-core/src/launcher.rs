@@ -582,8 +582,54 @@ pub fn settings_entries(lang: Lang) -> Vec<Entry> {
         .collect()
 }
 
+/// Puts results of one group together, keeping their order: the groups come
+/// in the order of their best result, so the first result stays first. Each
+/// comes back with whether it starts its group.
+pub fn grouped<T, G: PartialEq>(items: Vec<T>, group: impl Fn(&T) -> G) -> Vec<(T, bool)> {
+    let mut groups: Vec<(G, Vec<T>)> = Vec::new();
+    for item in items {
+        let g = group(&item);
+        match groups.iter_mut().find(|(k, _)| *k == g) {
+            Some((_, list)) => list.push(item),
+            None => groups.push((g, vec![item])),
+        }
+    }
+    groups.into_iter().flat_map(|(_, list)| list.into_iter().enumerate().map(|(i, t)| (t, i == 0))).collect()
+}
+
+/// How many of `starts.len()` rows fit in `room`, each `row` tall with a
+/// heading of `head` above those that start a group.
+pub fn rows_that_fit(starts: &[bool], room: f32, row: f32, head: f32) -> usize {
+    let mut used = 0.0;
+    starts
+        .iter()
+        .take_while(|s| {
+            used += row + if **s { head } else { 0.0 };
+            used <= room
+        })
+        .count()
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn results_come_together_by_group() {
+        let items = vec![("a", 1), ("b", 2), ("a", 3), ("c", 4), ("b", 5)];
+        let out = super::grouped(items, |i| i.0);
+        let flat: Vec<(i32, bool)> = out.iter().map(|(i, s)| (i.1, *s)).collect();
+        assert_eq!(flat, [(1, true), (3, false), (2, true), (5, false), (4, true)]);
+        assert!(super::grouped(Vec::<i32>::new(), |i| *i).is_empty());
+    }
+
+    #[test]
+    fn rows_stop_at_the_room_there_is() {
+        let starts = [true, false, true, false];
+        assert_eq!(super::rows_that_fit(&starts, 1000.0, 40.0, 20.0), 4);
+        assert_eq!(super::rows_that_fit(&starts, 159.0, 40.0, 20.0), 2, "the heading needs room too");
+        assert_eq!(super::rows_that_fit(&starts, 160.0, 40.0, 20.0), 3);
+        assert_eq!(super::rows_that_fit(&starts, 10.0, 40.0, 20.0), 0);
+    }
+
     use super::*;
 
     #[test]

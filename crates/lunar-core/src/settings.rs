@@ -290,6 +290,10 @@ pub const SECTIONS: &[Section] = &[
             )
             .show(Show::Pictures)
             .about(w("App icons in the accent color or grey.", "Ícones na cor de destaque ou em cinza.")),
+            toggle("dock.icon_base", w("Same base for every icon", "Mesma base em todos os ícones")).about(w(
+                "Icons of any shape line up on a rounded square.",
+                "Ícones de qualquer formato alinhados num quadrado arredondado.",
+            )),
             choice(
                 "dock.highlight",
                 w("Hover effect", "Efeito ao passar o mouse"),
@@ -736,9 +740,9 @@ pub const SECTIONS: &[Section] = &[
                 "The Windows taskbar hides while Lunar runs and returns on exit.",
                 "A barra do Windows some enquanto o Lunar roda e volta ao fechar.",
             )),
-            toggle("shell.respect_do_not_disturb", w("Respect Do Not Disturb", "Respeitar o Não incomodar")).about(w(
+            toggle("shell.respect_do_not_disturb", w("Respect Do Not Disturb", "Respeitar o Não perturbe")).about(w(
                 "Notifications stay quiet during Windows' Do Not Disturb.",
-                "Notificações ficam quietas com o Não incomodar do Windows.",
+                "Notificações ficam quietas com o Não perturbe do Windows.",
             )),
             toggle("shell.game_mode", w("Game mode: yield the PC to games", "Modo jogo: liberar o PC para jogos"))
                 .about(w(
@@ -1033,6 +1037,7 @@ mod tests {
         "dock.mode",
         "dock.shape",
         "dock.icon_style",
+        "dock.icon_base",
         "dock.indicator",
         "dock.highlight",
         "dock.magnification",

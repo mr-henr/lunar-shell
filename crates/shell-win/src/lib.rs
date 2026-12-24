@@ -7,6 +7,7 @@
 #![cfg(windows)]
 
 pub mod accent;
+pub mod access;
 pub mod activation;
 pub mod appbar;
 pub mod apps;

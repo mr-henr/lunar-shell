@@ -2,6 +2,7 @@
 //! name of a tray icon under the mouse. It never takes focus or clicks,
 //! and its window exists only while it shows.
 
+use crate::text::{BODY, SMALL_RADIUS, STRONG};
 use std::cell::Cell;
 use std::rc::Rc;
 use ui_kit::glass::{Glass, GlassStyle};
@@ -9,21 +10,20 @@ use ui_kit::surface::{TextStyle, Weight};
 use ui_kit::{argb, Composition, Vector2, Vector3, WindowRoot};
 use windows::core::{w, Result, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, SetWindowPos, ShowWindow, HWND_TOPMOST,
-    SWP_NOACTIVATE, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, RegisterClassW, SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE,
+    SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 const CLASS: PCWSTR = w!("LunarShell.Tip");
 const FONT: &str = "Segoe UI Variable Text";
-const SIZE: f32 = 12.5;
+const SIZE: f32 = BODY;
 const PAD_X: f32 = 10.0;
 const PAD_Y: f32 = 6.0;
-const RADIUS: f32 = 8.0;
+const RADIUS: f32 = SMALL_RADIUS;
 const GAP: f32 = 6.0;
 const MAX_WIDTH: f32 = 320.0;
 
@@ -33,7 +33,7 @@ thread_local! {
 
 struct Shown {
     hwnd: HWND,
-    _win: WindowRoot,
+    win: WindowRoot,
     _glass: Glass,
 }
 
@@ -63,9 +63,8 @@ impl Tip {
 
     pub fn hide(&mut self) {
         if let Some(shown) = self.shown.take() {
-            unsafe {
-                let _ = DestroyWindow(shown.hwnd);
-            }
+            let (hwnd, root) = (shown.hwnd, shown.win.root.clone());
+            crate::motion::retire(hwnd, &root, Box::new(shown));
         }
         self.text.clear();
     }
@@ -120,7 +119,7 @@ fn open(comp: &Rc<Composition>, text: &str, x: i32, y: i32, work: RECT) -> Resul
         font: FONT,
         size: SIZE * s,
         weight: Weight::Regular,
-        color: crate::theme::ink(235),
+        color: crate::theme::ink(STRONG),
         max_width: MAX_WIDTH * s,
     };
     let img = comp.graphics.text(text, &style)?;
@@ -138,12 +137,11 @@ fn open(comp: &Rc<Composition>, text: &str, x: i32, y: i32, work: RECT) -> Resul
     let gap = (GAP * s) as i32;
     let left = (x - wi / 2).clamp(work.left + gap, (work.right - wi - gap).max(work.left));
     let top = y + gap;
-    let r = (RADIUS * s * 2.0) as i32;
     unsafe {
         let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), left, top, wi, hi, SWP_NOACTIVATE);
-        let rgn = CreateRoundRectRgn(0, 0, wi + 1, hi + 1, r, r);
-        SetWindowRgn(hwnd, Some(rgn), true);
+        crate::motion::shape(hwnd, (0, 0), (wi, hi), RADIUS * s);
+        crate::motion::open(hwnd, &win.root);
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     }
-    Ok(Shown { hwnd, _win: win, _glass: glass })
+    Ok(Shown { hwnd, win, _glass: glass })
 }

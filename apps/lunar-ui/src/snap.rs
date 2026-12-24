@@ -3,6 +3,7 @@
 //! dragging, a pane of glass behind the window shows where it will go. Then
 //! the switcher offers the other windows for the part still empty.
 
+use crate::text::CARD_RADIUS;
 use lunar_core::snap::{self, Area, Arrow, Step, Zone};
 use shell_win::monitors;
 use shell_win::snap as win;
@@ -33,7 +34,7 @@ const EDGE: f32 = 6.0;
 const BORDER: f32 = 9.0;
 /// Space between the pane of glass and the zone's edges.
 const INSET: i32 = 8;
-const RADIUS: f32 = 14.0;
+const RADIUS: f32 = CARD_RADIUS;
 
 struct Drag {
     window: isize,
@@ -95,7 +96,7 @@ impl Snap {
         let win = comp.attach(hwnd)?;
         let c = &comp.compositor;
         let style = GlassStyle { corner_radius: RADIUS, tint: argb(110, 40, 44, 54), edge_light: 0.4 };
-        let glass = Glass::new(c, &style, &anim::implicit(c, 140, &["Offset"], &["Size"])?)?;
+        let glass = Glass::new(c, &style, &anim::implicit(c, anim::OPEN_MS, &["Offset"], &["Size"])?)?;
         win.root.Children()?.InsertAtTop(&glass.visual)?;
         let mut snap =
             Self { hwnd, _win: win, glass, on: false, drag: None, snapped: HashMap::new(), settling: None, fill: None };

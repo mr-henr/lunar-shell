@@ -295,10 +295,10 @@ impl ClockPill {
                 if *named {
                     let space = 8.0 * s;
                     let max = |used: f32| (NAME_MAX * s).min(spot.room - used - space);
-                    let t = self.text(&self.title, title, TEXT_FONT, 12.0 * s, 240, max(left))?;
+                    let t = self.text(&self.title, title, TEXT_FONT, crate::text::BODY * s, 240, max(left))?;
                     self.title.SetOffset(at(5.0 * s + side + space, t.y))?;
                     left += t.x + space;
-                    let a = self.text(&self.artist, artist, TEXT_FONT, 12.0 * s, 185, max(right))?;
+                    let a = self.text(&self.artist, artist, TEXT_FONT, crate::text::BODY * s, 185, max(right))?;
                     self.artist.SetOffset(at(-(END * s + bars_w + space + a.x), a.y))?;
                     right += a.x + space;
                 }
@@ -308,7 +308,8 @@ impl ClockPill {
             Content::Level { glyph, percent } => {
                 let icon = self.text(&self.parts[0].0, &glyph.to_string(), ICON_FONT, 13.0 * s, 240, 40.0 * s)?;
                 self.parts[0].0.SetOffset(at(END * s, icon.y))?;
-                let text = self.text(&self.parts[1].1, &percent.to_string(), TEXT_FONT, 12.0 * s, 240, 40.0 * s)?;
+                let text =
+                    self.text(&self.parts[1].1, &percent.to_string(), TEXT_FONT, crate::text::BODY * s, 240, 40.0 * s)?;
                 self.parts[1].1.SetOffset(at(-(END * s + text.x), text.y))?;
                 // The same width from 0 to 100.
                 left = (END + 24.0 + GAP) * s;
@@ -329,7 +330,7 @@ impl ClockPill {
                 self.moon.SetOffset(at(8.0 * s, side))?;
                 self.satellite.draw(&self.comp, side as u32, &colors, b.plugged)?;
                 let label = format!("{}%", b.percent);
-                let text = self.text(&self.parts[1].1, &label, TEXT_FONT, 12.0 * s, 240, 60.0 * s)?;
+                let text = self.text(&self.parts[1].1, &label, TEXT_FONT, crate::text::BODY * s, 240, 60.0 * s)?;
                 self.parts[1].1.SetOffset(at(-(END * s + text.x), text.y))?;
                 left = 8.0 * s + side + GAP * s;
                 right = END * s + text.x + GAP * s;
@@ -347,7 +348,7 @@ impl ClockPill {
                     icon.SetOffset(at(x, g.y))?;
                     x += g.x;
                     if !alone {
-                        let t = self.text(label, &part.text, TEXT_FONT, 12.0 * s, part.alpha, max)?;
+                        let t = self.text(label, &part.text, TEXT_FONT, crate::text::BODY * s, part.alpha, max)?;
                         label.SetOffset(at(x + space, t.y))?;
                         x += space + t.x;
                     }
@@ -358,7 +359,7 @@ impl ClockPill {
                 let mut x = END * s;
                 if let (true, Some(part)) = (alone, list.first()) {
                     let label = &self.parts[1].1;
-                    let t = self.text(label, &part.text, TEXT_FONT, 12.0 * s, part.alpha, max)?;
+                    let t = self.text(label, &part.text, TEXT_FONT, crate::text::BODY * s, part.alpha, max)?;
                     label.SetOffset(at(-(x + t.x), t.y))?;
                     x += t.x;
                     // Seconds change the width a little: room in steps.
@@ -368,7 +369,7 @@ impl ClockPill {
                 for (i, part) in list.iter().enumerate().skip(1).rev() {
                     let Some((icon, label)) = self.parts.get(i) else { continue };
                     let from = x;
-                    let t = self.text(label, &part.text, TEXT_FONT, 12.0 * s, part.alpha, max)?;
+                    let t = self.text(label, &part.text, TEXT_FONT, crate::text::BODY * s, part.alpha, max)?;
                     label.SetOffset(at(-(x + t.x), t.y))?;
                     x += t.x + space;
                     let g = self.text(icon, &part.glyph.to_string(), ICON_FONT, 11.5 * s, part.alpha, 40.0 * s)?;

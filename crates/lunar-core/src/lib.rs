@@ -14,6 +14,7 @@ pub mod diagnostics;
 pub mod display;
 pub mod eject;
 pub mod files;
+pub mod focus;
 pub mod hotkey;
 pub mod i18n;
 pub mod ical;

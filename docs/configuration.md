@@ -140,6 +140,7 @@ Windows afterwards is left alone until this setting changes.
 | `power_button` | bool | `true` | A button at the start of the dock (a tile in the accent color) that opens the Lunar Start menu when `[shell] win_key = "menu"`, and otherwise the power options: lock, sign out, sleep, hibernate (where Windows allows them), restart and shut down. Its label names what it opens |
 | `badges` | bool | `true` | A red count on an app's icon for its notifications in the action center. Needs notification access, like the island's notifications |
 | `icon_style` | string | `"normal"` | App icons in their own colors (`normal`), in shades of the accent (`tinted`) or in grey (`mono`). The recolored icons are made once when the dock loads them |
+| `icon_base` | bool | `true` | Every icon on the same rounded square, so icons of any shape line up; one that is a full square already fills it. Off shows each app's own shape |
 | `trash` | bool | `true` | The Recycle Bin at the end of the dock: its icon shows whether it is empty, a click opens it, files dropped on it go to it, and its menu empties it (with Windows' confirmation) |
 | `icon_size` | number | `48` | 16 to 256 | Icon size at rest, in logical pixels |
 | `spacing` | number | `6` | 0 to 64 | Gap between icons |
@@ -157,7 +158,7 @@ Windows afterwards is left alone until this setting changes.
 | `tint_opacity` | number | `0.45` | 0 to 1 | Tint opacity over the blur |
 | `edge_light` | number | `0.35` | 0 to 1 | Brightness of the 1 px edge light |
 | `reserve_space` | bool | `false` | | Keep maximized windows off the dock. By default the dock floats over windows, which fill the screen to the bottom edge |
-| `animation_ms` | integer | `110` | 0 to 1000 | Animation duration; `0` disables animations |
+| `animation_ms` | integer | `100` | 0 to 1000 | Animation duration; `0` disables animations |
 | `labels` | bool | `true` | | Show the app name beside the icon under the cursor. Unnamed pinned apps and running apps use the program's own description (for example "Google Chrome") |
 
 ## `[topbar]`

@@ -11,6 +11,7 @@
 //! Beside a snapped window it offers the others for the empty part of the
 //! screen.
 
+use crate::text::{BODY, PANEL_RADIUS, SOFT, STRONG};
 use lunar_core::desktops::{walk, Desktops, Spot};
 use lunar_core::i18n::{tr, Lang, Text};
 use lunar_core::snap::{Area, Zone};
@@ -37,7 +38,7 @@ use windows::UI::Composition::{CompositionSurfaceBrush, ContainerVisual, SpriteV
 
 const TEXT_FONT: &str = "Segoe UI Variable Text";
 const ICON: f32 = 18.0;
-const RADIUS: f32 = 18.0;
+const RADIUS: f32 = PANEL_RADIUS;
 /// Share of the monitor the panel may take.
 const AREA: f32 = 0.86;
 /// A shorter Alt+Tab switches without showing the panel.
@@ -478,9 +479,9 @@ impl Switcher {
             if window.title.is_empty() { "…" } else { &window.title },
             &TextStyle {
                 font: TEXT_FONT,
-                size: 12.5 * s,
+                size: BODY * s,
                 weight: Weight::Regular,
-                color: crate::theme::ink(if window.minimized { 165 } else { 235 }),
+                color: crate::theme::ink(if window.minimized { SOFT } else { STRONG }),
                 max_width: tw - indent,
             },
         )?;

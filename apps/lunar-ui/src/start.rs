@@ -14,7 +14,11 @@
 //! the menu never writes the settings file itself. Like the launcher it
 //! takes the focus and closes as soon as another window has it.
 
+use crate::text::{
+    BODY, CAPTION, CARD_RADIUS, DISPLAY, FAINT, HEADING, PANEL_RADIUS, SMALL_RADIUS, SOFT, STRONG, TITLE,
+};
 use lunar_core::config::{StartCollection, StartConfig, StartStyle, ThemeLook, COLLECTION_COLORS};
+use lunar_core::focus::Direction;
 use lunar_core::i18n::{tr, Lang, Text};
 use lunar_core::start::{
     add_to, greeting, group_by_letter, letter_of, moon_phase, moon_pixels, move_app, move_collection, move_to,
@@ -32,15 +36,17 @@ use ui_kit::{argb, Color, Composition, Vector2, Vector3, WindowRoot};
 use windows::core::{h, Result, PCWSTR};
 use windows::Foundation::TimeSpan;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
+use windows::Win32::Graphics::Gdi::SetWindowRgn;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_TAB, VK_UP,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, GetForegroundWindow, KillTimer, PostMessageW,
     SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TrackPopupMenu, HMENU, HWND_TOPMOST, MF_GRAYED, MF_POPUP,
-    MF_SEPARATOR, MF_STRING, SWP_NOACTIVATE, SW_HIDE, SW_SHOW, TPM_BOTTOMALIGN, TPM_LEFTBUTTON, TPM_RETURNCMD,
-    WM_ACTIVATE, WM_ACTIVATEAPP, WM_APP, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_RBUTTONUP, WM_TIMER,
+    MF_SEPARATOR, MF_STRING, SWP_NOACTIVATE, SW_SHOW, TPM_BOTTOMALIGN, TPM_LEFTBUTTON, TPM_RETURNCMD, WM_ACTIVATE,
+    WM_ACTIVATEAPP, WM_APP, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_RBUTTONUP, WM_TIMER,
 };
 use windows::UI::Composition::{CompositionSurfaceBrush, ContainerVisual, SpriteVisual};
 
@@ -55,7 +61,7 @@ const TIMER_CLOCK: usize = 81;
 /// Puts the rounded window shape back once the slide-in is over.
 const TIMER_SETTLE: usize = 82;
 /// How long the slide-in runs, in ms.
-const SLIDE_MS: u32 = 260;
+const SLIDE_MS: u32 = ui_kit::anim::MORPH_MS;
 const FOCUS_POLL_MS: u32 = 150;
 const FOCUS_GRACE: Duration = Duration::from_millis(1000);
 /// A toggle this soon after closing is the click that closed it.
@@ -103,7 +109,7 @@ const GLYPH_SESSION: char = '\u{E77B}';
 const GLYPH_RECENT: char = '\u{E81C}';
 const GLYPH_CHEVRON: char = '\u{E70D}';
 const PAD: f32 = 26.0;
-const RADIUS: f32 = 22.0;
+const RADIUS: f32 = PANEL_RADIUS;
 const SEARCH_H: f32 = 46.0;
 const CARD_GAP: f32 = 14.0;
 const TILE: f32 = 44.0;
@@ -190,6 +196,27 @@ enum Hit {
     Act(usize),
     /// Bismuth: lock, sign out and the other session actions.
     Session,
+}
+
+impl Hit {
+    /// The part of the menu it belongs to, for the Tab key.
+    fn area(self) -> u8 {
+        match self {
+            Hit::Search => 0,
+            Hit::Tab(_) => 1,
+            Hit::Tile(..) | Hit::Title(_) | Hit::Expand(_) => 2,
+            Hit::Letter(_) => 3,
+            Hit::App(_) | Hit::Place(_) => 4,
+            Hit::Recent(_) => 5,
+            Hit::NewCollection | Hit::AllApps | Hit::Back => 6,
+            _ => 7,
+        }
+    }
+
+    /// Part of something that scrolls with the wheel.
+    fn scrolls(self) -> bool {
+        matches!(self, Hit::Tile(..) | Hit::Title(_) | Hit::Expand(_) | Hit::App(_) | Hit::Recent(_))
+    }
 }
 
 /// Where a dragged app lands.
@@ -366,6 +393,10 @@ pub struct StartMenu {
     avatar: Option<(String, u32, Option<CompositionSurfaceBrush>)>,
     hits: Vec<(f32, f32, f32, f32, Hit)>,
     hover: Option<Hit>,
+    /// The arrow keys chose `hover`, not the mouse; and where the mouse
+    /// rests meanwhile.
+    keyed: bool,
+    mouse: (i32, i32),
     /// A collection being renamed, and the name typed so far.
     editing: Option<(usize, String)>,
     user: String,
@@ -466,6 +497,8 @@ impl StartMenu {
             avatar: None,
             hits: Vec::new(),
             hover: None,
+            keyed: false,
+            mouse: (i32::MIN, i32::MIN),
             editing: None,
             user,
             requests: Vec::new(),
@@ -542,6 +575,7 @@ impl StartMenu {
         self.card_row = 0;
         self.list_first = 0;
         self.hover = None;
+        self.keyed = false;
         self.editing = None;
         self.load_apps();
         self.load_recent();
@@ -617,15 +651,11 @@ impl StartMenu {
     /// to the windows below), or to nothing while the panel slides in.
     fn shape(&self) {
         let (bx, by) = (self.base.0 as i32, self.base.1 as i32);
-        let r = (RADIUS * self.scale * 2.0) as i32;
-        unsafe {
-            if self.sliding {
-                SetWindowRgn(self.hwnd, None, true);
-            } else {
-                let rgn =
-                    CreateRoundRectRgn(bx, by, bx + self.width as i32 + 1, by + self.height.ceil() as i32 + 1, r, r);
-                SetWindowRgn(self.hwnd, Some(rgn), true);
-            }
+        if self.sliding {
+            unsafe { SetWindowRgn(self.hwnd, None, true) };
+        } else {
+            let size = (self.width as i32, self.height.ceil() as i32);
+            crate::motion::shape(self.hwnd, (bx, by), size, RADIUS * self.scale);
         }
     }
 
@@ -633,6 +663,7 @@ impl StartMenu {
     /// side dock, like a dash), growing from the Windows button and
     /// fading in. Off when Windows' animations are off.
     fn animate_in(&mut self) {
+        crate::motion::cancel_close(self.hwnd);
         self.sliding = crate::theme::animations();
         self.shape();
         if self.sliding {
@@ -692,8 +723,14 @@ impl StartMenu {
             let _ = KillTimer(Some(self.hwnd), TIMER_FOCUS);
             let _ = KillTimer(Some(self.hwnd), TIMER_CLOCK);
             let _ = KillTimer(Some(self.hwnd), TIMER_SETTLE);
-            let _ = ShowWindow(self.hwnd, SW_HIDE);
         }
+        if crate::motion::close(self.hwnd, &self.win.root) {
+            self.release();
+        }
+    }
+
+    /// Lets go of what only an open menu needs.
+    fn release(&mut self) {
         // A closed menu keeps only the collections' icons.
         if let Err(e) = self.pool.clear() {
             log::warn!("start menu: {e}");
@@ -901,7 +938,7 @@ impl StartMenu {
             self.rect(x, y, side, side, side / 2.0, crate::theme::active(255))?;
             let color = crate::theme::on_active();
             let initial: String = self.user.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
-            let img = self.image(&initial, TEXT_FONT, 14.0, Weight::SemiBold, color, side)?;
+            let img = self.image(&initial, TEXT_FONT, HEADING, Weight::SemiBold, color, side)?;
             self.put(&img, x + (side - img.1) / 2.0, y + (side - img.2) / 2.0)?;
         }
         if self.hover == Some(Hit::Avatar) {
@@ -956,7 +993,9 @@ impl StartMenu {
     /// The hover fill behind a clickable box, and its hit zone.
     fn hover_fill(&mut self, x: f32, y: f32, w: f32, h: f32, hit: Hit, radius: f32) -> Result<()> {
         if self.hover == Some(hit) {
-            self.rect(x, y, w, h, radius, crate::theme::hover(22))?;
+            // The keyboard's choice stands out more: no pointer marks it.
+            let fill = if self.keyed { crate::theme::row(44) } else { crate::theme::hover(22) };
+            self.rect(x, y, w, h, radius, fill)?;
         }
         self.hit_box(x, y, w, h, hit);
         Ok(())
@@ -995,7 +1034,7 @@ impl StartMenu {
         let s = self.scale;
         let sh = SEARCH_H * s;
         let (r, g, b) = crate::theme::accent_rgb();
-        self.rect(x, y, w, sh, 14.0 * s, crate::theme::ink(14))?;
+        self.rect(x, y, w, sh, CARD_RADIUS * s, crate::theme::ink(14))?;
         // A thin accent outline.
         let line = (1.0 * s).max(1.0);
         self.rect(x, y + sh - line * 2.0, w, line * 2.0, line, argb(150, r, g, b))?;
@@ -1004,13 +1043,13 @@ impl StartMenu {
         let label = tr(self.lang, Text::StartSearch).to_string();
         let hints = tr(self.lang, Text::CommandHints);
         let right = if w > 420.0 * s {
-            let img = self.ink(hints, 11.0, Weight::Regular, 120, w / 2.0)?;
+            let img = self.ink(hints, CAPTION, Weight::Regular, FAINT, w / 2.0)?;
             self.put(&img, x + w - img.1 - 16.0 * s, y + (sh - img.2) / 2.0)?;
             img.1 + 24.0 * s
         } else {
             0.0
         };
-        let img = self.ink(&label, 14.0, Weight::Regular, 135, w - 60.0 * s - right)?;
+        let img = self.ink(&label, HEADING, Weight::Regular, FAINT, w - 60.0 * s - right)?;
         self.put(&img, x + 44.0 * s, y + (sh - img.2) / 2.0)
     }
 
@@ -1018,10 +1057,10 @@ impl StartMenu {
     fn link(&mut self, text: &str, right: f32, y: f32, hit: Hit) -> Result<f32> {
         let s = self.scale;
         let color = crate::theme::link();
-        let img = self.image(text, TEXT_FONT, 12.5, Weight::SemiBold, color, 300.0 * s)?;
+        let img = self.image(text, TEXT_FONT, BODY, Weight::SemiBold, color, 300.0 * s)?;
         let (bw, bh) = (img.1 + 16.0 * s, 26.0 * s);
         let bx = right - bw;
-        self.hover_fill(bx, y, bw, bh, hit, 8.0 * s)?;
+        self.hover_fill(bx, y, bw, bh, hit, SMALL_RADIUS * s)?;
         self.put(&img, bx + 8.0 * s, y + (bh - img.2) / 2.0)?;
         Ok(bw)
     }
@@ -1043,7 +1082,7 @@ impl StartMenu {
         y += (SEARCH_H + 18.0) * s;
         let title = if self.all { Text::AllApps } else { Text::YourCollections };
         let img =
-            self.image(tr(self.lang, title), DISPLAY_FONT, 17.0, Weight::SemiBold, crate::theme::ink(245), inner)?;
+            self.image(tr(self.lang, title), DISPLAY_FONT, TITLE, Weight::SemiBold, crate::theme::ink(STRONG), inner)?;
         self.put(&img, x, y + (26.0 * s - img.2) / 2.0)?;
         if self.all {
             self.link(tr(self.lang, Text::Collections), x + inner, y, Hit::Back)?;
@@ -1071,30 +1110,49 @@ impl StartMenu {
         let moon = 64.0 * s;
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         self.moon(moon_phase(now as i64), x, y, moon)?;
-        let clock =
-            self.image(&sysinfo::time_text(false), DISPLAY_FONT, 38.0, Weight::SemiBold, crate::theme::ink(250), side)?;
+        let clock = self.image(
+            &sysinfo::time_text(false),
+            DISPLAY_FONT,
+            DISPLAY,
+            Weight::SemiBold,
+            crate::theme::ink(STRONG),
+            side,
+        )?;
         let tx = x + moon + 16.0 * s;
-        let (picture, locale) =
-            if self.lang == Lang::PtBr { ("dddd, d 'de' MMMM", "pt-BR") } else { ("dddd, MMMM d", "en-US") };
-        let date = self.ink(&sysinfo::date_with(picture, locale), 12.5, Weight::Regular, 150, side - tx - 16.0 * s)?;
+        // The longest date that fits beside the moon, never one cut short.
+        let (pictures, locale) = if self.lang == Lang::PtBr {
+            (["dddd, d 'de' MMMM", "ddd, d 'de' MMMM", "ddd, d 'de' MMM", "d 'de' MMM"], "pt-BR")
+        } else {
+            (["dddd, MMMM d", "ddd, MMMM d", "ddd, MMM d", "MMM d"], "en-US")
+        };
+        let room = side - tx - 16.0 * s;
+        let mut date = self.ink(&sysinfo::date_with(pictures[0], locale), BODY, Weight::Regular, FAINT, 1000.0 * s)?;
+        for picture in &pictures[1..] {
+            if date.1 <= room {
+                break;
+            }
+            date = self.ink(&sysinfo::date_with(picture, locale), BODY, Weight::Regular, FAINT, 1000.0 * s)?;
+        }
         let block = clock.2 + date.2;
         self.put(&clock, tx, y + (moon - block) / 2.0)?;
         self.put(&date, tx, y + (moon - block) / 2.0 + clock.2)?;
         y += moon + 22.0 * s;
         let (_, _, _, hour, _) = sysinfo::local_now();
         let hello = format!("{}, {}", tr(self.lang, greeting(u32::from(hour))), self.user);
-        let img = self.image(&hello, DISPLAY_FONT, 19.0, Weight::SemiBold, crate::theme::ink(240), side - 2.0 * x)?;
+        let img =
+            self.image(&hello, DISPLAY_FONT, TITLE, Weight::SemiBold, crate::theme::ink(STRONG), side - 2.0 * x)?;
         self.put(&img, x, y)?;
         y += img.2 + 22.0 * s;
 
         let footer = h - (30.0 + BUTTON) * s;
         if self.cfg.recommended {
             let label = tr(self.lang, Text::Continue).to_uppercase();
-            let img = self.ink(&label, 10.5, Weight::SemiBold, 130, side)?;
+            let img = self.ink(&label, CAPTION, Weight::SemiBold, FAINT, side)?;
             self.put(&img, x, y)?;
             y += img.2 + 10.0 * s;
             if self.recent.is_empty() {
-                let hint = self.ink(tr(self.lang, Text::NoRecommended), 12.0, Weight::Regular, 130, side - 2.0 * x)?;
+                let hint =
+                    self.ink(tr(self.lang, Text::NoRecommended), BODY, Weight::Regular, FAINT, side - 2.0 * x)?;
                 self.put(&hint, x, y)?;
             }
             let rh = 48.0 * s;
@@ -1115,24 +1173,24 @@ impl StartMenu {
         let px = side - x - b;
         self.hover_fill(px, footer, b, b, Hit::Power, 10.0 * s)?;
         if self.hover != Some(Hit::Power) {
-            self.rect(px, footer, b, b, 10.0 * s, crate::theme::ink(12))?;
+            self.rect(px, footer, b, b, SMALL_RADIUS * s, crate::theme::ink(12))?;
         }
         self.glyph(GLYPH_POWER, 15.0, 230, px, footer, b)?;
         let lx = px - b - 8.0 * s;
         self.hover_fill(lx, footer, b, b, Hit::Lock, 10.0 * s)?;
         if self.hover != Some(Hit::Lock) {
-            self.rect(lx, footer, b, b, 10.0 * s, crate::theme::ink(12))?;
+            self.rect(lx, footer, b, b, SMALL_RADIUS * s, crate::theme::ink(12))?;
         }
         self.glyph(GLYPH_LOCK, 15.0, 230, lx, footer, b)?;
         let user = self.user.clone();
-        let img = self.ink(&user, 13.0, Weight::SemiBold, 230, lx - x - avatar - 20.0 * s)?;
+        let img = self.ink(&user, BODY, Weight::SemiBold, STRONG, lx - x - avatar - 20.0 * s)?;
         self.put(&img, x + avatar + 10.0 * s, footer + (avatar - img.2) / 2.0)
     }
 
     /// A recent file: icon, name and folder.
     fn recent_row(&mut self, path: &str, x: f32, y: f32, w: f32, h: f32, hit: Hit) -> Result<()> {
         let s = self.scale;
-        self.hover_fill(x, y, w, h, hit, 10.0 * s)?;
+        self.hover_fill(x, y, w, h, hit, SMALL_RADIUS * s)?;
         let icon = 28.0 * s;
         self.put_icon(path, x + 8.0 * s, y + (h - icon) / 2.0, icon)?;
         let p = Path::new(path);
@@ -1141,8 +1199,8 @@ impl StartMenu {
             p.parent().and_then(|d| d.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let tx = x + 8.0 * s + icon + 10.0 * s;
         let max = x + w - tx - 8.0 * s;
-        let a = self.ink(&name, 12.5, Weight::Regular, 235, max)?;
-        let b = self.ink(&folder, 11.0, Weight::Regular, 135, max)?;
+        let a = self.ink(&name, BODY, Weight::Regular, STRONG, max)?;
+        let b = self.ink(&folder, CAPTION, Weight::Regular, FAINT, max)?;
         let ty = y + (h - a.2 - b.2) / 2.0;
         self.put(&a, tx, ty)?;
         self.put(&b, tx, ty + a.2)
@@ -1218,7 +1276,7 @@ impl StartMenu {
 
     fn card(&mut self, c: usize, x: f32, y: f32, w: f32, h: f32) -> Result<()> {
         let s = self.scale;
-        self.rect(x, y, w, h, 16.0 * s, crate::theme::ink(10))?;
+        self.rect(x, y, w, h, CARD_RADIUS * s, crate::theme::ink(10))?;
         let col = self.shown[c].clone();
         // Title: a dot in the collection's color, the name, the count.
         let ty = y + 14.0 * s;
@@ -1230,9 +1288,9 @@ impl StartMenu {
             Some((e, text)) if *e == c => format!("{text}|"),
             _ => col.name.clone(),
         };
-        let img = self.ink(&name, 13.0, Weight::SemiBold, 240, w - 90.0 * s)?;
+        let img = self.ink(&name, BODY, Weight::SemiBold, STRONG, w - 90.0 * s)?;
         self.put(&img, x + 32.0 * s, ty + (th - img.2) / 2.0)?;
-        let count = self.ink(&col.apps.len().to_string(), 11.0, Weight::Regular, 120, 60.0 * s)?;
+        let count = self.ink(&col.apps.len().to_string(), CAPTION, Weight::Regular, FAINT, 60.0 * s)?;
         self.put(&count, x + w - 16.0 * s - count.1, ty + (th - count.2) / 2.0)?;
         let body = ty + th + 12.0 * s;
         // Dropping anywhere on the card puts the app at its end.
@@ -1265,13 +1323,13 @@ impl StartMenu {
             if more > 0 {
                 let rest = col.apps.len() - shown;
                 self.rect(ix, body, icon, icon, icon * 0.3, crate::theme::ink(22))?;
-                let n = self.ink(&format!("+{rest}"), 11.0, Weight::SemiBold, 210, icon)?;
+                let n = self.ink(&format!("+{rest}"), CAPTION, Weight::SemiBold, STRONG, icon)?;
                 self.put(&n, ix + (icon - n.1) / 2.0, body + (icon - n.2) / 2.0)?;
             }
             return Ok(());
         }
         if col.apps.is_empty() {
-            let hint = self.ink(tr(self.lang, Text::EmptyCollection), 11.0, Weight::Regular, 125, w - 32.0 * s)?;
+            let hint = self.ink(tr(self.lang, Text::EmptyCollection), CAPTION, Weight::Regular, FAINT, w - 32.0 * s)?;
             self.put(&hint, x + 16.0 * s, body + 4.0 * s)?;
             return Ok(());
         }
@@ -1293,9 +1351,9 @@ impl StartMenu {
                 10.0 * s,
             )?;
             self.rect(cx + (cell - tile) / 2.0, body, tile, tile, tile * 0.3, crate::theme::ink(22))?;
-            let n = self.ink(&format!("+{}", col.apps.len() - take), 13.0, Weight::SemiBold, 215, tile)?;
+            let n = self.ink(&format!("+{}", col.apps.len() - take), BODY, Weight::SemiBold, STRONG, tile)?;
             self.put(&n, cx + (cell - n.1) / 2.0, body + (tile - n.2) / 2.0)?;
-            let label = self.ink(tr(self.lang, Text::ShowAll), 10.5, Weight::Regular, 170, cell - 6.0 * s)?;
+            let label = self.ink(tr(self.lang, Text::ShowAll), CAPTION, Weight::Regular, SOFT, cell - 6.0 * s)?;
             self.put(&label, cx + (cell - label.1) / 2.0, body + tile + 5.0 * s)?;
         }
         for (i, app) in col.apps.iter().enumerate().take(take) {
@@ -1313,7 +1371,7 @@ impl StartMenu {
             let dragged = self.drag.as_ref().is_some_and(|d| d.from == Some((c, app.at)));
             if !dragged {
                 self.put_icon(&app.target, cx + (cell - tile) / 2.0, cy, tile)?;
-                let img = self.ink(&app.name, 10.5, Weight::Regular, 215, cell - 6.0 * s)?;
+                let img = self.ink(&app.name, CAPTION, Weight::Regular, STRONG, cell - 6.0 * s)?;
                 self.put(&img, cx + (cell - img.1) / 2.0, cy + tile + 5.0 * s)?;
             }
             // Left half: before this app; right half: after it.
@@ -1337,8 +1395,13 @@ impl StartMenu {
     fn render_letters(&mut self, x: f32, y: f32, w: f32) -> Result<()> {
         let s = self.scale;
         let label = tr(self.lang, Text::JumpToLetter).to_uppercase();
-        let img = self.ink(&label, 10.0, Weight::SemiBold, 125, w)?;
+        let img = self.ink(&label, CAPTION, Weight::SemiBold, FAINT, w)?;
         self.put(&img, x, y)?;
+        let names: Vec<&str> = self.apps.iter().map(|(n, _)| n.as_str()).collect();
+        let present: Vec<char> = group_by_letter(&names)
+            .into_iter()
+            .filter_map(|l| if let ListLine::Header(h) = l { Some(h) } else { None })
+            .collect();
         let letters: Vec<char> = std::iter::once('#').chain('A'..='Z').collect();
         let gap = 3.0 * s;
         let bw = ((w - gap * (letters.len() - 1) as f32) / letters.len() as f32).min(24.0 * s);
@@ -1346,10 +1409,14 @@ impl StartMenu {
         let by = y + img.2 + 6.0 * s;
         for (i, ch) in letters.into_iter().enumerate() {
             let bx = x + i as f32 * (bw + gap);
-            let fill = if self.hover == Some(Hit::Letter(ch)) { 34 } else { 10 };
-            self.rect(bx, by, bw, bh, 6.0 * s, crate::theme::ink(fill))?;
-            self.hit_box(bx, by, bw, bh, Hit::Letter(ch));
-            let t = self.ink(&ch.to_string(), 11.0, Weight::Regular, 200, bw)?;
+            let fill = if self.hover == Some(Hit::Letter(ch)) { 44 } else { 10 };
+            self.rect(bx, by, bw, bh, SMALL_RADIUS * s, crate::theme::ink(fill))?;
+            // A letter no app starts with is dim and does nothing.
+            let any = present.contains(&ch);
+            if any {
+                self.hit_box(bx, by, bw, bh, Hit::Letter(ch));
+            }
+            let t = self.ink(&ch.to_string(), CAPTION, Weight::Regular, if any { STRONG } else { 70 }, bw)?;
             self.put(&t, bx + (bw - t.1) / 2.0, by + (bh - t.2) / 2.0)?;
         }
         Ok(())
@@ -1476,9 +1543,9 @@ impl StartMenu {
         let s = self.scale;
         let side = 24.0 * s;
         let (bx, by) = (x + 4.0 * s, y + (LINE_APP * s - 2.0 * s - side) / 2.0);
-        self.rect(bx, by, side, side, 7.0 * s, crate::theme::active(150))?;
+        self.rect(bx, by, side, side, SMALL_RADIUS * s, crate::theme::active(150))?;
         let color = crate::theme::on_active();
-        let img = self.image(&letter.to_string(), TEXT_FONT, 12.5, Weight::SemiBold, color, side)?;
+        let img = self.image(&letter.to_string(), TEXT_FONT, BODY, Weight::SemiBold, color, side)?;
         self.put(&img, bx + (side - img.1) / 2.0, by + (side - img.2) / 2.0)
     }
 
@@ -1496,13 +1563,13 @@ impl StartMenu {
         hit: Hit,
     ) -> Result<()> {
         let s = self.scale;
-        self.hover_fill(x, y, w, h, hit, 10.0 * s)?;
+        self.hover_fill(x, y, w, h, hit, SMALL_RADIUS * s)?;
         self.put_icon(target, x + 10.0 * s, y + (h - icon) / 2.0, icon)?;
         let tx = x + 10.0 * s + icon + 12.0 * s;
-        let img = self.ink(name, 13.0, Weight::Regular, 238, w - (tx - x) - 10.0 * s)?;
+        let img = self.ink(name, BODY, Weight::Regular, STRONG, w - (tx - x) - 10.0 * s)?;
         match note {
             Some(n) => {
-                let b = self.ink(n, 11.0, Weight::Regular, 130, w - (tx - x) - 10.0 * s)?;
+                let b = self.ink(n, CAPTION, Weight::Regular, FAINT, w - (tx - x) - 10.0 * s)?;
                 let ty = y + (h - img.2 - b.2) / 2.0;
                 self.put(&img, tx, ty)?;
                 self.put(&b, tx, ty + img.2)
@@ -1572,10 +1639,10 @@ impl StartMenu {
                     // The corona around the tab's moon says it.
                     ThemeLook::Eclipse => crate::theme::ink(12),
                 };
-                self.rect(6.0 * s, y, rail - 12.0 * s, tab_h - 4.0 * s, 12.0 * s, fill)?;
+                self.rect(6.0 * s, y, rail - 12.0 * s, tab_h - 4.0 * s, CARD_RADIUS * s, fill)?;
                 self.hit_box(6.0 * s, y, rail - 12.0 * s, tab_h - 4.0 * s, hit);
             } else {
-                self.hover_fill(6.0 * s, y, rail - 12.0 * s, tab_h - 4.0 * s, hit, 12.0 * s)?;
+                self.hover_fill(6.0 * s, y, rail - 12.0 * s, tab_h - 4.0 * s, hit, CARD_RADIUS * s)?;
             }
             let moon = 26.0 * s;
             let picture = match crate::theme::style() {
@@ -1585,7 +1652,7 @@ impl StartMenu {
             };
             self.moon_picture(picture, (rail - moon) / 2.0, y + 6.0 * s, moon)?;
             let over = crate::theme::over_accent(on);
-            let img = self.ink(&name, 9.5, Weight::Regular, if on { 245 } else { 190 }, rail - 10.0 * s)?;
+            let img = self.ink(&name, CAPTION, Weight::Regular, if on { STRONG } else { SOFT }, rail - 10.0 * s)?;
             drop(over);
             self.put(&img, (rail - img.1) / 2.0, y + 6.0 * s + moon + 4.0 * s)?;
             y += tab_h;
@@ -1607,7 +1674,8 @@ impl StartMenu {
             (Some((e, text)), Tab::Collection(c)) if *e == c => format!("{text}|"),
             _ => title,
         };
-        let img = self.image(&title, DISPLAY_FONT, 20.0, Weight::SemiBold, crate::theme::ink(245), inner - 40.0 * s)?;
+        let img =
+            self.image(&title, DISPLAY_FONT, TITLE, Weight::SemiBold, crate::theme::ink(STRONG), inner - 40.0 * s)?;
         if let Tab::Collection(c) = self.tab {
             let dot = 9.0 * s;
             self.rect(x + 2.0 * s, y + (img.2 - dot) / 2.0, dot, dot, dot / 2.0, solid(self.shown[c].color, 255))?;
@@ -1632,7 +1700,7 @@ impl StartMenu {
                 ListKind::Recent => tr(self.lang, Text::NoRecommended),
                 _ => tr(self.lang, Text::EmptyCollection),
             };
-            let img = self.ink(text, 12.0, Weight::Regular, 130, inner)?;
+            let img = self.ink(text, BODY, Weight::Regular, FAINT, inner)?;
             self.put(&img, x, y + 6.0 * s)?;
         }
         self.render_list(x - 6.0 * s, y, inner + 6.0 * s, footer - 10.0 * s, kind)?;
@@ -1640,14 +1708,14 @@ impl StartMenu {
         // Lock and power.
         let px = w - 22.0 * s - b;
         for (bx, hit, glyph) in [(px, Hit::Power, GLYPH_POWER), (px - b - 8.0 * s, Hit::Lock, GLYPH_LOCK)] {
-            self.hover_fill(bx, footer, b, b, hit, 10.0 * s)?;
+            self.hover_fill(bx, footer, b, b, hit, SMALL_RADIUS * s)?;
             if self.hover != Some(hit) {
-                self.rect(bx, footer, b, b, 10.0 * s, crate::theme::ink(12))?;
+                self.rect(bx, footer, b, b, SMALL_RADIUS * s, crate::theme::ink(12))?;
             }
             self.glyph(glyph, 15.0, 230, bx, footer, b)?;
         }
         let user = self.user.clone();
-        let img = self.ink(&user, 12.5, Weight::SemiBold, 200, inner / 2.0)?;
+        let img = self.ink(&user, BODY, Weight::SemiBold, STRONG, inner / 2.0)?;
         self.put(&img, x, footer + (b - img.2) / 2.0)
     }
 
@@ -1668,24 +1736,24 @@ impl StartMenu {
         let ax = w - pad - avatar;
         self.put_avatar(ax, top + (bar - avatar) / 2.0, avatar)?;
         let user = self.user.clone();
-        let name = self.ink(&user, 14.0, Weight::Regular, 235, 220.0 * s)?;
+        let name = self.ink(&user, HEADING, Weight::Regular, STRONG, 220.0 * s)?;
         let nx = ax - 12.0 * s - name.1;
         self.put(&name, nx, top + (bar - name.2) / 2.0)?;
         let sx = pad + bar + 8.0 * s;
         let sw = (nx - 24.0 * s - sx).max(120.0 * s);
         self.hover_fill(sx, top, sw, bar, Hit::Search, 10.0 * s)?;
         self.glyph(GLYPH_SEARCH, 13.0, 190, sx + 4.0 * s, top, bar - 4.0 * s)?;
-        let hint = self.ink(tr(self.lang, Text::SearchShort), 13.0, Weight::Regular, 170, sw - bar)?;
+        let hint = self.ink(tr(self.lang, Text::SearchShort), BODY, Weight::Regular, SOFT, sw - bar)?;
         self.put(&hint, sx + bar, top + (bar - hint.2) / 2.0)?;
 
         // Bottom: apps or places, then the power actions.
         let foot = h - 10.0 * s - bar;
         let mut x = pad - 4.0 * s;
         for (places, glyph, text) in [(false, GLYPH_APPS, Text::Applications), (true, GLYPH_PLACES, Text::Places)] {
-            let label = self.ink(tr(self.lang, text), 13.0, Weight::Regular, 230, 200.0 * s)?;
+            let label = self.ink(tr(self.lang, text), BODY, Weight::Regular, STRONG, 200.0 * s)?;
             let bw = label.1 + bar + 10.0 * s;
             if self.places == places {
-                self.rect(x, foot, bw, bar, 9.0 * s, crate::theme::ink(16))?;
+                self.rect(x, foot, bw, bar, SMALL_RADIUS * s, crate::theme::ink(16))?;
                 self.hit_box(x, foot, bw, bar, Hit::Mode(places));
             } else {
                 self.hover_fill(x, foot, bw, bar, Hit::Mode(places), 9.0 * s)?;
@@ -1695,7 +1763,7 @@ impl StartMenu {
             x += bw + 6.0 * s;
         }
         let mut right = w - pad + 4.0 * s;
-        let session = self.ink(tr(self.lang, Text::Session), 13.0, Weight::Regular, 230, 200.0 * s)?;
+        let session = self.ink(tr(self.lang, Text::Session), BODY, Weight::Regular, STRONG, 200.0 * s)?;
         let chevron = 18.0 * s;
         let bw = session.1 + bar + chevron + 6.0 * s;
         right -= bw;
@@ -1710,7 +1778,7 @@ impl StartMenu {
                 Action::Restart => (GLYPH_RESTART, Text::Restart),
                 _ => (GLYPH_POWER, Text::ShutDown),
             };
-            let label = self.ink(tr(self.lang, text), 13.0, Weight::Regular, 230, 200.0 * s)?;
+            let label = self.ink(tr(self.lang, text), BODY, Weight::Regular, STRONG, 200.0 * s)?;
             let bw = label.1 + bar + 6.0 * s;
             right -= bw + 4.0 * s;
             if right < x + 8.0 * s {
@@ -1750,10 +1818,10 @@ impl StartMenu {
             }
             let hit = Hit::Tab(tab);
             if self.tab == tab && !self.places {
-                self.rect(lx, y, side, row - 4.0 * s, 8.0 * s, crate::theme::ink(18))?;
+                self.rect(lx, y, side, row - 4.0 * s, SMALL_RADIUS * s, crate::theme::ink(18))?;
                 self.hit_box(lx, y, side, row - 4.0 * s, hit);
             } else {
-                self.hover_fill(lx, y, side, row - 4.0 * s, hit, 8.0 * s)?;
+                self.hover_fill(lx, y, side, row - 4.0 * s, hit, SMALL_RADIUS * s)?;
             }
             let mark = 22.0 * s;
             match tab {
@@ -1781,7 +1849,7 @@ impl StartMenu {
                 (Some((e, text)), Tab::Collection(c)) if *e == c => format!("{text}|"),
                 _ => name,
             };
-            let img = self.ink(&name, 13.5, Weight::Regular, 235, side - mark - 24.0 * s)?;
+            let img = self.ink(&name, HEADING, Weight::Regular, STRONG, side - mark - 24.0 * s)?;
             self.put(&img, lx + 14.0 * s + mark, y + (row - 4.0 * s - img.2) / 2.0)?;
             y += row;
         }
@@ -1800,7 +1868,7 @@ impl StartMenu {
             Tab::Collection(c) if c < self.shown.len() => self.bismuth_grid(c, cx, body, cw, bottom),
             Tab::Recent => {
                 if self.recent.is_empty() {
-                    let img = self.ink(tr(self.lang, Text::NoRecommended), 12.0, Weight::Regular, 140, cw)?;
+                    let img = self.ink(tr(self.lang, Text::NoRecommended), BODY, Weight::Regular, FAINT, cw)?;
                     self.put(&img, cx + 8.0 * s, body + 8.0 * s)?;
                 }
                 self.render_list(cx, body, cw - 12.0 * s, bottom, ListKind::Recent)
@@ -1814,7 +1882,7 @@ impl StartMenu {
         let s = self.scale;
         let col = self.shown[c].clone();
         if col.apps.is_empty() {
-            let img = self.ink(tr(self.lang, Text::EmptyCollection), 12.0, Weight::Regular, 140, w)?;
+            let img = self.ink(tr(self.lang, Text::EmptyCollection), BODY, Weight::Regular, FAINT, w)?;
             self.put(&img, x + 8.0 * s, top + 8.0 * s)?;
             self.drops.push(DropZone {
                 area: (x, top, w, bottom - top),
@@ -1853,7 +1921,7 @@ impl StartMenu {
             }
             let (target, name) = (app.target.clone(), app.name.clone());
             self.put_icon(&target, tx + (cell_w - icon) / 2.0, ty + 14.0 * s, icon)?;
-            let img = self.ink(&name, 12.5, Weight::Regular, 230, cell_w - 12.0 * s)?;
+            let img = self.ink(&name, BODY, Weight::Regular, STRONG, cell_w - 12.0 * s)?;
             self.put(&img, tx + (cell_w - img.1) / 2.0, ty + 14.0 * s + icon + 8.0 * s)?;
         }
         // Past the last tile: appended at the end.
@@ -1889,15 +1957,15 @@ impl StartMenu {
             let ty = top + (i / BISMUTH_COLS) as f32 * cell_h;
             self.hover_fill(tx + 2.0 * s, ty, cell_w - 4.0 * s, cell_h - 6.0 * s, Hit::Place(i), 8.0 * s)?;
             self.put_icon(target, tx + (cell_w - icon) / 2.0, ty + 12.0 * s, icon)?;
-            let img = self.ink(tr(self.lang, *text), 12.5, Weight::Regular, 230, cell_w - 12.0 * s)?;
+            let img = self.ink(tr(self.lang, *text), BODY, Weight::Regular, STRONG, cell_w - 12.0 * s)?;
             self.put(&img, tx + (cell_w - img.1) / 2.0, ty + 12.0 * s + icon + 8.0 * s)?;
         }
         let mut y = top + PLACES.len().div_ceil(BISMUTH_COLS) as f32 * cell_h + 8.0 * s;
-        let title = self.ink(&tr(self.lang, Text::Continue).to_uppercase(), 10.5, Weight::SemiBold, 150, w)?;
+        let title = self.ink(&tr(self.lang, Text::Continue).to_uppercase(), CAPTION, Weight::SemiBold, FAINT, w)?;
         self.put(&title, x + 8.0 * s, y)?;
         y += title.2 + 6.0 * s;
         if self.recent.is_empty() {
-            let img = self.ink(tr(self.lang, Text::NoRecommended), 12.0, Weight::Regular, 140, w)?;
+            let img = self.ink(tr(self.lang, Text::NoRecommended), BODY, Weight::Regular, FAINT, w)?;
             return self.put(&img, x + 8.0 * s, y + 4.0 * s);
         }
         let rh = 44.0 * s;
@@ -2051,8 +2119,13 @@ impl StartMenu {
                 return;
             }
         }
+        // Drawing under a still mouse sends a move too: the keyboard's
+        // choice stays until the mouse really moves.
+        if std::mem::replace(&mut self.mouse, pt) == pt {
+            return;
+        }
         let hit = self.hit_at(pt);
-        if hit != self.hover {
+        if hit != self.hover || std::mem::take(&mut self.keyed) {
             self.hover = hit;
             self.render();
         }
@@ -2086,8 +2159,81 @@ impl StartMenu {
         self.render();
     }
 
+    /// Moves the keyboard's choice to box `i` of the last render.
+    fn choose(&mut self, i: usize) {
+        self.hover = self.hits.get(i).map(|h| h.4);
+        self.keyed = true;
+        self.render();
+    }
+
+    fn areas(&self) -> Vec<lunar_core::focus::Area> {
+        self.hits.iter().map(|h| (h.0, h.1, h.2, h.3)).collect()
+    }
+
+    /// The box of the keyboard's choice, once there is one.
+    fn chosen(&self) -> Option<usize> {
+        let hover = self.hover.filter(|_| self.keyed)?;
+        self.hits.iter().position(|h| h.4 == hover)
+    }
+
+    /// The first thing worth opening: an app, else whatever comes first.
+    fn first_choice(&self) -> Option<usize> {
+        let find = |wanted: &dyn Fn(Hit) -> bool| self.hits.iter().position(|h| wanted(h.4));
+        find(&|h| matches!(h, Hit::Tile(..)))
+            .or_else(|| find(&|h| matches!(h, Hit::App(_) | Hit::Recent(_) | Hit::Place(_))))
+            .or_else(|| find(&|_| true))
+    }
+
+    /// An arrow key: the nearest box that way, scrolling what scrolls.
+    fn step(&mut self, direction: Direction) {
+        let Some(from) = self.chosen() else {
+            if let Some(i) = self.first_choice() {
+                self.choose(i);
+            }
+            return;
+        };
+        let hit = self.hits[from].4;
+        let mut next = lunar_core::focus::towards(&self.areas(), from, direction);
+        let leaves = next.is_none_or(|i| self.hits[i].4.area() != hit.area());
+        let vertical = matches!(direction, Direction::Up | Direction::Down);
+        if vertical && leaves && hit.scrolls() {
+            let before = (self.list_first, self.card_row);
+            self.on_wheel(if direction == Direction::Up { 120 } else { -120 });
+            if before != (self.list_first, self.card_row) {
+                // The boxes moved: go on from the same one, or from the
+                // edge it left through.
+                next = match self.chosen() {
+                    Some(i) => lunar_core::focus::towards(&self.areas(), i, direction),
+                    None => {
+                        let same = |h: &(f32, f32, f32, f32, Hit)| h.4.area() == hit.area();
+                        match direction {
+                            Direction::Up => self.hits.iter().rposition(same),
+                            _ => self.hits.iter().position(same),
+                        }
+                    }
+                };
+            }
+        }
+        if let Some(i) = next {
+            self.choose(i);
+        }
+    }
+
+    /// Tab: the first box of the next part of the menu.
+    fn next_area(&mut self, back: bool) {
+        let groups: Vec<u8> = self.hits.iter().map(|h| h.4.area()).collect();
+        if let Some(i) = lunar_core::focus::next_group(&groups, self.chosen(), back) {
+            self.choose(i);
+        }
+    }
+
     fn on_click(&mut self, pt: (i32, i32)) {
         let hit = self.hit_at(pt);
+        self.act(hit);
+    }
+
+    /// What a click on `hit`, or Enter on it, does.
+    fn act(&mut self, hit: Option<Hit>) {
         if self.editing.is_some() && !matches!(hit, Some(Hit::Title(_))) {
             self.commit_rename();
         }
@@ -2525,6 +2671,27 @@ impl StartMenu {
             self.commit_rename();
             return true;
         }
+        if self.editing.is_none() && self.drag.is_none() {
+            let direction = match vk {
+                k if k == VK_LEFT.0 => Some(Direction::Left),
+                k if k == VK_RIGHT.0 => Some(Direction::Right),
+                k if k == VK_UP.0 => Some(Direction::Up),
+                k if k == VK_DOWN.0 => Some(Direction::Down),
+                _ => None,
+            };
+            if let Some(direction) = direction {
+                self.step(direction);
+                return true;
+            }
+            if vk == VK_TAB.0 {
+                self.next_area(unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0);
+                return true;
+            }
+            if vk == VK_RETURN.0 && self.chosen().is_some() {
+                self.act(self.hover);
+                return true;
+            }
+        }
         if vk != VK_ESCAPE.0 {
             return false;
         }
@@ -2591,6 +2758,11 @@ impl StartMenu {
                 return None;
             }
             WM_TIMER if wparam.0 == TIMER_FOCUS => self.check_focus(),
+            WM_TIMER if wparam.0 == crate::motion::TIMER_CLOSED => {
+                if crate::motion::finish(self.hwnd) {
+                    self.release();
+                }
+            }
             WM_TIMER if wparam.0 == TIMER_SETTLE => {
                 unsafe {
                     let _ = KillTimer(Some(self.hwnd), TIMER_SETTLE);

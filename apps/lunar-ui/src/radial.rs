@@ -110,11 +110,11 @@ impl Radial {
         let fade = c.CreateContainerVisual()?;
         fade.SetRelativeSizeAdjustment(Vector2 { x: 1.0, y: 1.0 })?;
         fade.SetOpacity(0.0)?;
-        fade.SetImplicitAnimations(&anim::implicit_scalar(c, 140, &["Opacity"])?)?;
+        fade.SetImplicitAnimations(&anim::implicit_scalar(c, anim::OPEN_MS, &["Opacity"])?)?;
         win.root.Children()?.InsertAtTop(&fade)?;
         let content = c.CreateContainerVisual()?;
         content.SetRelativeSizeAdjustment(Vector2 { x: 1.0, y: 1.0 })?;
-        content.SetImplicitAnimations(&anim::implicit(c, 180, &["Scale"], &[])?)?;
+        content.SetImplicitAnimations(&anim::implicit(c, anim::OPEN_MS, &["Scale"], &[])?)?;
         fade.Children()?.InsertAtTop(&content)?;
 
         let style = GlassStyle { corner_radius: 100.0, tint: argb(175, 18, 20, 25), edge_light: 0.35 };

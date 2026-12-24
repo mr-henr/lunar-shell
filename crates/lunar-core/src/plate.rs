@@ -216,6 +216,150 @@ pub fn round_corners(bgra: &mut [u8], w: u32, h: u32, radius: f32) {
     }
 }
 
+/// Corner radius of the base under dock icons, as a share of its side.
+pub const BASE_RADIUS: f32 = 0.22;
+/// Share of the base a program's drawing spans.
+const BASE_SHARE: f32 = 0.74;
+/// Down to this share a small drawing keeps its own pixels, sharp, instead
+/// of being enlarged.
+const BASE_SHARE_MIN: f32 = 0.56;
+/// Share of its box an icon must fill to count as a tile already.
+const TILE: f32 = 0.9;
+
+/// `px` on a rounded base `size` pixels wide, so icons of any shape line up
+/// alike. An icon that is a tile already becomes the base itself. The base
+/// is `plate`, or `other` when the drawing would hardly show on `plate`.
+/// Returns `None` for an empty picture.
+pub fn on_base(px: &Pixels, size: u32, plate: (u8, u8, u8), other: (u8, u8, u8)) -> Option<Pixels> {
+    let (w, h) = (px.width as usize, px.height as usize);
+    if size < 8 || px.bgra.len() < w * h * 4 {
+        return None;
+    }
+    let (x0, y0, x1, y1) = drawing_box(px)?;
+    let (bw, bh) = (x1 - x0, y1 - y0);
+    let n = size as usize;
+    let nf = size as f32;
+    let mut full = 0usize;
+    // The drawing's average color, weighted by how much each pixel shows.
+    let (mut sum, mut shown) = ([0.0f64; 3], 0.0f64);
+    for y in y0..y1 {
+        for p in px.bgra[(y * w + x0) * 4..(y * w + x1) * 4].chunks_exact(4) {
+            full += usize::from(p[3] >= 250);
+            for (s, v) in sum.iter_mut().zip(p) {
+                *s += f64::from(*v);
+            }
+            shown += f64::from(p[3]);
+        }
+    }
+    let average = sum.map(|s| (s * 255.0 / shown.max(1.0)) as f32);
+    let square = bw.abs_diff(bh) <= bw.max(bh) / 12;
+    let tile = square && full as f32 >= TILE * (bw * bh) as f32;
+
+    let base = if tile {
+        // Its own color fills the corners it leaves clear.
+        let at = |x: usize, y: usize| &px.bgra[(y * w + x) * 4..(y * w + x) * 4 + 4];
+        let edge = at(x0 + bw / 2, y0 + (bh / 20).max(1).min(bh - 1));
+        (edge[2], edge[1], edge[0])
+    } else {
+        let alike = [plate.2, plate.1, plate.0].iter().zip(average).all(|(p, a)| (f32::from(*p) - a).abs() < 45.0);
+        if alike {
+            other
+        } else {
+            plate
+        }
+    };
+    let long = bw.max(bh) as f32;
+    let span = if tile { nf } else { long.clamp(nf * BASE_SHARE_MIN, nf * BASE_SHARE) };
+    let (dw, dh) = ((bw as f32 * span / long).round().max(1.0), (bh as f32 * span / long).round().max(1.0));
+    let drawing = scaled(px, (x0, y0, x1, y1), dw as usize, dh as usize);
+    let (ox, oy) = (((nf - dw) / 2.0).round() as usize, ((nf - dh) / 2.0).round() as usize);
+
+    let mut out = vec![0u8; n * n * 4];
+    for y in 0..n {
+        // A touch lighter at the top, as if lit from above.
+        let lit = if tile { 1.0 } else { 1.08 - 0.14 * y as f32 / nf };
+        for x in 0..n {
+            let cover = coverage(x as f32 + 0.5, y as f32 + 0.5, nf, nf * BASE_RADIUS);
+            let mut p = [f32::from(base.2) * lit, f32::from(base.1) * lit, f32::from(base.0) * lit, 255.0];
+            if (ox..ox + dw as usize).contains(&x) && (oy..oy + dh as usize).contains(&y) {
+                let i = ((y - oy) * dw as usize + x - ox) * 4;
+                let through = 1.0 - drawing[i + 3] / 255.0;
+                for c in 0..4 {
+                    p[c] = drawing[i + c] + p[c].min(255.0) * through;
+                }
+            }
+            for c in 0..4 {
+                out[(y * n + x) * 4 + c] = (p[c].clamp(0.0, 255.0) * cover).round() as u8;
+            }
+        }
+    }
+    Some(Pixels { width: size, height: size, bgra: out })
+}
+
+/// The box around everything visible in `px`.
+fn drawing_box(px: &Pixels) -> Option<(usize, usize, usize, usize)> {
+    let (w, h) = (px.width as usize, px.height as usize);
+    let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
+    for y in 0..h {
+        for x in 0..w {
+            if px.bgra[(y * w + x) * 4 + 3] >= CLEAR {
+                x0 = x0.min(x);
+                y0 = y0.min(y);
+                x1 = x1.max(x + 1);
+                y1 = y1.max(y + 1);
+            }
+        }
+    }
+    (x1 > x0 && y1 > y0).then_some((x0, y0, x1, y1))
+}
+
+/// For each of `to` pixels, the source pixels it blends and their weights:
+/// a triangle as wide as one target pixel, so shrinking averages and
+/// enlarging interpolates.
+fn weights(from: usize, to: usize) -> Vec<Vec<(usize, f32)>> {
+    let step = from as f32 / to as f32;
+    let reach = step.max(1.0);
+    (0..to)
+        .map(|t| {
+            let center = (t as f32 + 0.5) * step - 0.5;
+            let lo = (center - reach).ceil() as i64;
+            let hi = (center + reach).floor() as i64;
+            let mut list: Vec<(usize, f32)> = (lo..=hi)
+                .map(|s| (s.clamp(0, from as i64 - 1) as usize, 1.0 - (s as f32 - center).abs() / reach))
+                .filter(|(_, k)| *k > 0.0)
+                .collect();
+            let total: f32 = list.iter().map(|(_, k)| k).sum();
+            list.iter_mut().for_each(|(_, k)| *k /= total);
+            list
+        })
+        .collect()
+}
+
+/// The part of `px` inside the box, resized to `w` by `h`.
+fn scaled(px: &Pixels, (x0, y0, x1, y1): (usize, usize, usize, usize), w: usize, h: usize) -> Vec<f32> {
+    let (across, down) = (weights(x1 - x0, w), weights(y1 - y0, h));
+    let mut rows = vec![0f32; w * (y1 - y0) * 4];
+    for y in 0..y1 - y0 {
+        for (x, list) in across.iter().enumerate() {
+            for (s, k) in list {
+                let i = ((y0 + y) * px.width as usize + x0 + s) * 4;
+                for c in 0..4 {
+                    rows[(y * w + x) * 4 + c] += f32::from(px.bgra[i + c]) * k;
+                }
+            }
+        }
+    }
+    let mut out = vec![0f32; w * h * 4];
+    for (y, list) in down.iter().enumerate() {
+        for (s, k) in list {
+            for i in 0..w * 4 {
+                out[y * w * 4 + i] += rows[s * w * 4 + i] * k;
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -243,6 +387,43 @@ mod tests {
             }
         }
         Pixels { width: size, height: size, bgra }
+    }
+
+    #[test]
+    fn icons_of_any_shape_share_one_base() {
+        let (dark, white) = ((50, 52, 60), (245, 245, 248));
+        let at = |p: &Pixels, x: u32, y: u32| {
+            let i = ((y * p.width + x) * 4) as usize;
+            [p.bgra[i], p.bgra[i + 1], p.bgra[i + 2], p.bgra[i + 3]]
+        };
+        // A 32 px red square in a clear 48 px icon: not a tile when it is
+        // half empty, here a cross.
+        let cross = |color: [u8; 4]| {
+            let mut px = Pixels { width: 48, height: 48, bgra: vec![0; 48 * 48 * 4] };
+            for y in 0..48usize {
+                for x in 0..48usize {
+                    if (18..30).contains(&x) || (18..30).contains(&y) {
+                        px.bgra[(y * 48 + x) * 4..(y * 48 + x) * 4 + 4].copy_from_slice(&color);
+                    }
+                }
+            }
+            px
+        };
+        let out = on_base(&cross([0, 0, 255, 255]), 76, dark, white).unwrap();
+        assert_eq!((out.width, out.height), (76, 76));
+        assert_eq!(at(&out, 0, 0)[3], 0, "the corner is cut");
+        assert_eq!(at(&out, 38, 38), [0, 0, 255, 255], "the drawing is in the middle");
+        assert!(at(&out, 38, 4)[2] < 70, "on the dark base");
+        // 48 of 76 pixels: kept as they are, so the arm is still 12 wide.
+        assert_eq!((14..62).filter(|&x| at(&out, x, 20)[2] == 255).count(), 12);
+        // A dark drawing gets the light base.
+        let out = on_base(&cross([40, 40, 40, 255]), 76, dark, white).unwrap();
+        assert!(at(&out, 38, 4)[2] > 200);
+        // A tile is its own base, edge to edge.
+        let out = on_base(&tile(64, 20), 76, dark, white).unwrap();
+        assert_eq!(at(&out, 38, 1), [215, 120, 0, 255]);
+        assert_eq!(at(&out, 0, 0)[3], 0);
+        assert_eq!(on_base(&Pixels { width: 16, height: 16, bgra: vec![0; 1024] }, 76, dark, white), None);
     }
 
     #[test]

@@ -7,10 +7,12 @@
 
 use crate::canvas::{Canvas, Style};
 use crate::settings_art as art;
+use crate::text;
 use lunar_core::config::{self, BarItem, BarPart, Config, ThemeLook};
 use lunar_core::i18n::Lang;
 use lunar_core::settings::Value;
 use lunar_core::settings::{self, Control, Row, Show, SECTIONS};
+use shell_win::access::{self, Node, Role};
 use shell_win::{launch, windows_list};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -20,17 +22,17 @@ use ui_kit::surface::Weight;
 use ui_kit::{anim, argb, Composition, Vector2, Vector3, WindowRoot};
 use windows::core::{Result, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
+use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME,
-    VK_NEXT, VK_PRIOR, VK_UP,
+    GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_DOWN, VK_END, VK_ESCAPE,
+    VK_HOME, VK_NEXT, VK_PRIOR, VK_RETURN, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, GetWindowRect, IsIconic, KillTimer, SetTimer,
-    SetWindowPos, ShowWindow, TrackPopupMenu, HTCAPTION, HWND_NOTOPMOST, MF_GRAYED, MF_STRING, SWP_NOACTIVATE, SW_HIDE,
-    SW_RESTORE, SW_SHOW, TPM_LEFTALIGN, TPM_RETURNCMD, WM_CAPTURECHANGED, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_TIMER,
+    SetWindowPos, ShowWindow, TrackPopupMenu, HTCAPTION, HWND_NOTOPMOST, MF_GRAYED, MF_STRING, SWP_NOACTIVATE,
+    SW_RESTORE, SW_SHOW, TPM_LEFTALIGN, TPM_RETURNCMD, WM_CAPTURECHANGED, WM_CHAR, WM_GETOBJECT, WM_KEYDOWN,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_TIMER,
 };
 use windows::UI::Composition::{CompositionSurfaceBrush, ContainerVisual};
 
@@ -62,7 +64,7 @@ const TRACK_W: f32 = 180.0;
 const CHIP_H: f32 = 28.0;
 /// Height of one line of chips, with the space under it.
 const CHIP_LINE: f32 = 34.0;
-const CHIP_TEXT: f32 = 12.5;
+const CHIP_TEXT: f32 = text::BODY;
 /// Pixels scrolled by one notch of the wheel.
 const WHEEL: f32 = 96.0;
 
@@ -147,6 +149,11 @@ pub struct SettingsWindow {
     hover_tile: Rounded,
     hover_side: Rounded,
     hovered: Option<Hit>,
+    /// What the Tab key is on, and the line around it: on the page and
+    /// outside it.
+    focus: Option<Hit>,
+    page_ring: Rounded,
+    side_ring: Rounded,
     chrome_hits: Vec<(Area, Hit)>,
     /// In page coordinates.
     page_hits: Vec<(Area, Hit)>,
@@ -177,7 +184,7 @@ impl SettingsWindow {
         ui_kit::backdrop::enable(hwnd);
         let win = comp.attach(hwnd)?;
         let c = &comp.compositor;
-        let style = GlassStyle { corner_radius: 16.0, tint: argb(190, 20, 22, 27), edge_light: 0.3 };
+        let style = GlassStyle { corner_radius: text::PANEL_RADIUS, tint: argb(190, 20, 22, 27), edge_light: 0.3 };
         let glass = Glass::new(c, &style, &c.CreateImplicitAnimationCollection()?)?;
         win.root.Children()?.InsertAtTop(&glass.visual)?;
         let hover_side = Rounded::filled_ink(c, &win.root, 14)?;
@@ -190,6 +197,8 @@ impl SettingsWindow {
         let hover_row = Rounded::filled_ink(c, &page, 9)?;
         let hover_tile = Rounded::filled_ink(c, &page, 24)?;
         let body = Canvas::over(comp.clone(), &page)?;
+        let page_ring = Rounded::filled_ink(c, &page, 0)?;
+        let side_ring = Rounded::filled_ink(c, &win.root, 0)?;
         Ok(Self {
             hwnd,
             comp,
@@ -203,6 +212,9 @@ impl SettingsWindow {
             hover_tile,
             hover_side,
             hovered: None,
+            focus: None,
+            page_ring,
+            side_ring,
             chrome_hits: Vec::new(),
             page_hits: Vec::new(),
             rows: Vec::new(),
@@ -259,6 +271,7 @@ impl SettingsWindow {
         self.avail_h = (work.bottom - work.top - 2 * margin).max(240);
         self.scroll = 0.0;
         self.query.clear();
+        self.focus = None;
         let free = dock.map_or(work, |d| beside(work, d, margin));
         // Beside the dock when most of the window fits there: the page
         // scrolls anyway.
@@ -274,18 +287,18 @@ impl SettingsWindow {
         // An ordinary window, under the dock when the screen is small, so
         // Show desktop (Win + D) minimizes it like any other.
         let z = HWND_NOTOPMOST;
+        crate::motion::shape(self.hwnd, (0, 0), (w, h), text::PANEL_RADIUS * self.scale);
         unsafe {
-            let r = (32.0 * self.scale) as i32;
-            SetWindowRgn(self.hwnd, Some(CreateRoundRectRgn(0, 0, w + 1, h + 1, r, r)), true);
             let _ = SetWindowPos(self.hwnd, Some(z), x, y, w, h, SWP_NOACTIVATE);
         }
         self.placed = RECT { left: x, top: y, right: x + w, bottom: y + h };
         let _ = self.glass.set_bounds(0.0, 0.0, w as f32, h as f32);
         // Glass and window shape share the radius at this display's scale.
-        let _ = self.glass.set_corner_radius(16.0 * self.scale);
+        let _ = self.glass.set_corner_radius(text::PANEL_RADIUS * self.scale);
         self.render();
         self.point_at(None);
         let opening = !self.visible;
+        crate::motion::cancel_close(self.hwnd);
         self.visible = true;
         if opening {
             // Shown cloaked until the first frame is drawn, so it never
@@ -320,9 +333,13 @@ impl SettingsWindow {
         }
         self.visible = false;
         self.drag = None;
-        unsafe {
-            let _ = ShowWindow(self.hwnd, SW_HIDE);
+        if crate::motion::close(self.hwnd, &self._win.root) {
+            self.release();
         }
+    }
+
+    /// Lets go of what only an open window needs.
+    fn release(&mut self) {
         self.chrome.release();
         self.body.release();
         self.pictures = HashMap::new();
@@ -345,7 +362,7 @@ impl SettingsWindow {
     /// Moves the page to `scroll`; `smooth` for the wheel and the keys.
     fn scroll_to(&mut self, scroll: f32, smooth: bool) {
         self.scroll = scroll.clamp(0.0, (self.page_h - self.view_h()).max(0.0)).round();
-        let moves = anim::implicit(&self.comp.compositor, if smooth { 160 } else { 0 }, &["Offset"], &[]);
+        let moves = anim::implicit(&self.comp.compositor, if smooth { anim::OPEN_MS } else { 0 }, &["Offset"], &[]);
         if let Ok(moves) = moves {
             let _ = self.page.SetImplicitAnimations(&moves);
         }
@@ -392,6 +409,8 @@ impl SettingsWindow {
             log::warn!("settings render: {e}");
         }
         self.scroll_to(self.scroll, false);
+        self.place_focus();
+        self.announce();
     }
 
     fn style(size: f32, bold: bool, alpha: u8) -> Style {
@@ -452,18 +471,25 @@ impl SettingsWindow {
         c.begin();
 
         // Name and search box.
-        c.text("Lunar", Self::style(18.0, true, 245), wide, 20.0 * s, 16.0 * s)?;
+        c.text("Lunar", Self::style(text::TITLE, true, text::STRONG), wide, 20.0 * s, 16.0 * s)?;
         let find = (12.0 * s, 54.0 * s, (SIDE - 24.0) * s, 34.0 * s);
-        c.rect(find.0, find.1, find.2, find.3, 9.0 * s, ink(if self.query.is_empty() { 14 } else { 26 }))?;
+        c.rect(
+            find.0,
+            find.1,
+            find.2,
+            find.3,
+            crate::text::SMALL_RADIUS * s,
+            ink(if self.query.is_empty() { 14 } else { 26 }),
+        )?;
         let icon = |size: f32, alpha: u8| Style(ICONS, size, Weight::Regular, alpha);
         let (_, gh) = c.measure(GLYPH_SEARCH, icon(12.0, 170), wide)?;
         c.text(GLYPH_SEARCH, icon(12.0, 170), wide, find.0 + 10.0 * s, find.1 + (find.3 - gh) / 2.0)?;
         let (shown, alpha) = match (self.query.is_empty(), lang) {
-            (false, _) => (format!("{}|", self.query), 245),
-            (true, Lang::En) => ("Type to search".to_string(), 130),
-            (true, Lang::PtBr) => ("Digite para buscar".to_string(), 130),
+            (false, _) => (format!("{}|", self.query), text::STRONG),
+            (true, Lang::En) => ("Type to search".to_string(), text::FAINT),
+            (true, Lang::PtBr) => ("Digite para buscar".to_string(), text::FAINT),
         };
-        let st = Self::style(13.0, false, alpha);
+        let st = Self::style(text::BODY, false, alpha);
         let room = find.2 - 60.0 * s;
         let (_, th) = c.measure(&shown, st, room)?;
         c.text(&shown, st, room, find.0 + 32.0 * s, find.1 + (find.3 - th) / 2.0)?;
@@ -479,9 +505,10 @@ impl SettingsWindow {
         let room = (SIDE - 24.0 - 44.0 - 8.0) * s;
         let mut widest = 0.0f32;
         for section in SECTIONS {
-            widest = widest.max(c.measure(section.title.get(lang), Self::style(13.5, true, 235), wide)?.0);
+            widest =
+                widest.max(c.measure(section.title.get(lang), Self::style(text::HEADING, true, text::STRONG), wide)?.0);
         }
-        let size = if widest > room { (13.5 * room / widest).max(11.0) } else { 13.5 };
+        let size = if widest > room { (text::HEADING * room / widest).max(text::CAPTION) } else { text::HEADING };
         for (i, section) in SECTIONS.iter().enumerate() {
             let on = i == self.section && self.query.is_empty();
             let r = (12.0 * s, (SECTION_TOP + i as f32 * SECTION_H) * s, (SIDE - 24.0) * s, (SECTION_H - 4.0) * s);
@@ -490,13 +517,13 @@ impl SettingsWindow {
                     ThemeLook::Classic => crate::theme::accent(80).into(),
                     _ => crate::theme::row(34),
                 };
-                c.rect(r.0, r.1, r.2, r.3, 9.0 * s, fill)?;
+                c.rect(r.0, r.1, r.2, r.3, crate::text::SMALL_RADIUS * s, fill)?;
             }
             let glyph = section.icon.to_string();
             let gs = icon(15.0, if on { 250 } else { 185 });
             let (gw, gh) = c.measure(&glyph, gs, wide)?;
             c.text(&glyph, gs, wide, r.0 + 20.0 * s - gw / 2.0, r.1 + (r.3 - gh) / 2.0)?;
-            let st = Self::style(size, on, if on { 250 } else { 215 });
+            let st = Self::style(size, on, text::STRONG);
             let (_, th) = c.measure(section.title.get(lang), st, wide)?;
             c.text(section.title.get(lang), st, wide, r.0 + 40.0 * s, r.1 + (r.3 - th) / 2.0)?;
             self.chrome_hits.push((r, Hit::Section(i)));
@@ -513,7 +540,7 @@ impl SettingsWindow {
                 let r = (12.0 * s, base + n as f32 * 30.0 * s, (SIDE - 24.0) * s, 28.0 * s);
                 let (gw, gh) = c.measure(glyph, icon(12.0, 160), wide)?;
                 c.text(glyph, icon(12.0, 160), wide, r.0 + 20.0 * s - gw / 2.0, r.1 + (r.3 - gh) / 2.0)?;
-                let st = Self::style(12.0, false, 185);
+                let st = Self::style(text::BODY, false, text::SOFT);
                 let (_, th) = c.measure(text, st, r.2 - 44.0 * s)?;
                 c.text(text, st, r.2 - 44.0 * s, r.0 + 40.0 * s, r.1 + (r.3 - th) / 2.0)?;
                 self.chrome_hits.push((r, hit));
@@ -533,8 +560,8 @@ impl SettingsWindow {
                 Lang::PtBr => (format!("Busca: {}", self.query), format!("{n} opções encontradas em todas as seções.")),
             }
         };
-        c.text(&title, Self::style(21.0, true, 250), 420.0 * s, x0, 14.0 * s)?;
-        c.text(&intro, Self::style(12.5, false, 155), w - x0 - 60.0 * s, x0, 47.0 * s)?;
+        c.text(&title, Self::style(text::TITLE, true, text::STRONG), 420.0 * s, x0, 14.0 * s)?;
+        c.text(&intro, Self::style(text::BODY, false, text::FAINT), w - x0 - 60.0 * s, x0, 47.0 * s)?;
         let close = (w - 44.0 * s, 14.0 * s, 30.0 * s, 30.0 * s);
         let (gw, gh) = c.measure(GLYPH_CLOSE, icon(11.0, 225), wide)?;
         c.text(GLYPH_CLOSE, icon(11.0, 225), wide, close.0 + (close.2 - gw) / 2.0, close.1 + (close.3 - gh) / 2.0)?;
@@ -544,7 +571,7 @@ impl SettingsWindow {
                 Lang::En => "✓ Saved and applied",
                 Lang::PtBr => "✓ Salvo e já aplicado",
             };
-            let st = Self::style(12.0, true, 250);
+            let st = Self::style(text::BODY, true, text::STRONG);
             let (nw, nh) = c.measure(note, st, wide)?;
             let (pw, ph) = (nw + 22.0 * s, nh + 10.0 * s);
             let px = close.0 - 12.0 * s - pw;
@@ -616,8 +643,8 @@ impl SettingsWindow {
         while i < items.len() {
             if let Item::Title(title) = items[i] {
                 y += if i > 0 { 8.0 * s } else { 0.0 };
-                let (_, th) = self.measure(title, 13.0, true, 225)?;
-                self.text(title, 13.0, true, 225, left + 2.0 * s, y + HEADING_H * s - th - 9.0 * s)?;
+                let (_, th) = self.measure(title, text::BODY, true, text::STRONG)?;
+                self.text(title, text::BODY, true, text::STRONG, left + 2.0 * s, y + HEADING_H * s - th - 9.0 * s)?;
                 y += HEADING_H * s;
                 i += 1;
                 continue;
@@ -629,7 +656,7 @@ impl SettingsWindow {
                 heights.push((*at, self.row_height(*at, x1 - x0, snapshot.as_ref())?));
             }
             let total: f32 = heights.iter().map(|(_, h)| h).sum();
-            self.rect((left, y, right - left, total), 12.0 * s, crate::theme::ink(11))?;
+            self.rect((left, y, right - left, total), crate::text::CARD_RADIUS * s, crate::theme::ink(11))?;
             for (n, (at, h)) in heights.iter().enumerate() {
                 if n > 0 {
                     self.rect((x0, y, x1 - x0, 1.0_f32.max(s.floor())), 0.0, crate::theme::ink(14))?;
@@ -644,7 +671,7 @@ impl SettingsWindow {
                 Lang::En => "Nothing found. Try another word.",
                 Lang::PtBr => "Nada encontrado. Tente outra palavra.",
             };
-            self.text(text, 14.0, false, 170, left + 2.0 * s, y + 12.0 * s)?;
+            self.text(text, text::HEADING, false, text::SOFT, left + 2.0 * s, y + 12.0 * s)?;
         }
         self.page_h = y + 14.0 * s;
         self.body.end()
@@ -726,7 +753,7 @@ impl SettingsWindow {
         self.rows.push(band);
         // The row just changed glows for a moment.
         if self.saved.as_deref() == Some(row.key) {
-            self.rect(band, 9.0 * s, crate::theme::accent(40))?;
+            self.rect(band, crate::text::SMALL_RADIUS * s, crate::theme::accent(40))?;
         }
         let hint = self.hint_of(row, snapshot);
         let moot = hint.as_ref().is_some_and(|(_, m)| *m);
@@ -740,15 +767,15 @@ impl SettingsWindow {
             (Control::Choice(_), Show::Gallery | Show::Swatches) => true,
             _ => false,
         };
-        let (lw, lh) = self.measure(label, 14.0, false, 238)?;
+        let (lw, lh) = self.measure(label, text::HEADING, false, text::STRONG)?;
         let block = lh + if hint.is_some() { HINT_H * s } else { 0.0 };
         let ly = if below { y + 12.0 * s } else { y + (h - block) / 2.0 };
         self.body.fade = fade;
-        self.text(label, 14.0, false, 238, x0, ly)?;
+        self.text(label, text::HEADING, false, text::STRONG, x0, ly)?;
         if let Some((text, _)) = &hint {
             // What to change stays easy to read.
             self.body.fade = if moot { 0.85 } else { 1.0 };
-            self.text(text, 12.0, false, 150, x0, ly + lh + 1.0 * s)?;
+            self.text(text, text::BODY, false, text::FAINT, x0, ly + lh + 1.0 * s)?;
             self.body.fade = fade;
         }
         let value = match &self.drag {
@@ -843,12 +870,12 @@ impl SettingsWindow {
                 None => art::draw(&mut self.body, row.key, value, pic, s)?,
             }
             let name = words.get(self.lang);
-            let mut size = 12.0;
-            while size > 9.5 && self.measure(name, size, picked, 235)?.0 > tw + gap * 0.5 {
+            let mut size = text::BODY;
+            while size > 9.5 && self.measure(name, size, picked, text::STRONG)?.0 > tw + gap * 0.5 {
                 size -= 0.5;
             }
             let line = (x, top + th + 4.0 * s, tw, (TILE_NAME_H - 4.0) * s);
-            self.text_mid(name, size, picked, if picked { 250 } else { 190 }, line)?;
+            self.text_mid(name, size, picked, if picked { text::STRONG } else { text::SOFT }, line)?;
             let hit = (x - edge, top - edge, tw + 2.0 * edge, th + TILE_NAME_H * s + edge);
             self.page_hits.push((hit, Hit::Choice(at, k)));
         }
@@ -902,12 +929,12 @@ impl SettingsWindow {
                 ring(&mut self.body, 2.5 * s, gap.into())?;
             }
             art::swatch(&mut self.body, row.key, value, dot)?;
-            let mut size = 11.5;
-            while size > 9.0 && self.measure(name, size, picked, 235)?.0 > each - 2.0 * s {
+            let mut size = text::CAPTION;
+            while size > 9.0 && self.measure(name, size, picked, text::STRONG)?.0 > each - 2.0 * s {
                 size -= 0.5;
             }
             let line = (x, dot.1 + side + 6.0 * s, each, 18.0 * s);
-            self.text_mid(name, size, picked, if picked { 250 } else { 180 }, line)?;
+            self.text_mid(name, size, picked, if picked { text::STRONG } else { text::SOFT }, line)?;
             if let Some(k) = k {
                 self.page_hits.push(((x, y - 4.0 * s, each, SWATCH_H * s), Hit::Choice(at, k)));
             }
@@ -926,11 +953,11 @@ impl SettingsWindow {
         let s = self.scale;
         let lang = self.lang;
         // Shrunk until they fit beside the label.
-        let (mut size, mut inner) = (12.5, 24.0 * s);
+        let (mut size, mut inner) = (text::BODY, 24.0 * s);
         let widths = loop {
             let mut widths = Vec::with_capacity(options.len());
             for (_, words) in options {
-                widths.push(self.measure(words.get(lang), size, true, 235)?.0 + inner);
+                widths.push(self.measure(words.get(lang), size, true, text::STRONG)?.0 + inner);
             }
             if widths.iter().sum::<f32>() <= x1 - x0 || size <= 10.0 {
                 break widths;
@@ -942,15 +969,15 @@ impl SettingsWindow {
         let sh = 30.0 * s;
         let top = y + (h - sh) / 2.0;
         let mut x = x1 - total - 2.0 * s;
-        self.rect((x - 2.0 * s, top, total + 4.0 * s, sh), 9.0 * s, crate::theme::ink(18))?;
+        self.rect((x - 2.0 * s, top, total + 4.0 * s, sh), crate::text::SMALL_RADIUS * s, crate::theme::ink(18))?;
         for (k, ((value, words), sw)) in options.iter().zip(widths).enumerate() {
             let picked = value.eq_ignore_ascii_case(current);
             let seg = (x, top + 2.0 * s, sw, sh - 4.0 * s);
             if picked {
-                self.rect(seg, 7.0 * s, crate::theme::active(210))?;
+                self.rect(seg, crate::text::SMALL_RADIUS * s, crate::theme::active(210))?;
             }
             let _on = crate::theme::over_accent(picked);
-            self.text_mid(words.get(lang), size, picked, if picked { 250 } else { 205 }, seg)?;
+            self.text_mid(words.get(lang), size, picked, text::STRONG, seg)?;
             self.page_hits.push((seg, Hit::Choice(at, k)));
             x += sw;
         }
@@ -963,15 +990,15 @@ impl SettingsWindow {
         let mid = y + h / 2.0;
         let text = settings::show_number(row.show, value, self.lang);
         let value_w = 62.0 * s;
-        let (vw, vh) = self.measure(&text, 13.5, true, 245)?;
-        self.text(&text, 13.5, true, 245, x1 - vw, mid - vh / 2.0)?;
+        let (vw, vh) = self.measure(&text, text::HEADING, true, text::STRONG)?;
+        self.text(&text, text::HEADING, true, text::STRONG, x1 - vw, mid - vh / 2.0)?;
         let b = 26.0 * s;
         let plus = (x1 - value_w - b, mid - b / 2.0, b, b);
         let track = (plus.0 - 14.0 * s - TRACK_W * s, plus.0 - 14.0 * s);
         let minus = (track.0 - 14.0 * s - b, mid - b / 2.0, b, b);
         for (r, glyph, up) in [(minus, "−", false), (plus, "+", true)] {
-            self.rect(r, 7.0 * s, crate::theme::ink(22))?;
-            self.text_mid(glyph, 15.0, true, 220, r)?;
+            self.rect(r, crate::text::SMALL_RADIUS * s, crate::theme::ink(22))?;
+            self.text_mid(glyph, text::HEADING, true, text::STRONG, r)?;
             self.page_hits.push((r, Hit::Step(at, up)));
         }
         let line = 5.0 * s;
@@ -1000,15 +1027,15 @@ impl SettingsWindow {
         let ch = CHIP_H * s;
         for (k, (name, (cx, line, cw))) in names.iter().zip(chips).enumerate() {
             let chip = (x0 + cx, y + line as f32 * CHIP_LINE * s, cw, ch);
-            self.rect(chip, 8.0 * s, crate::theme::ink(26))?;
-            self.text_mid(name, CHIP_TEXT, false, 235, chip)?;
+            self.rect(chip, crate::text::SMALL_RADIUS * s, crate::theme::ink(26))?;
+            self.text_mid(name, CHIP_TEXT, false, text::STRONG, chip)?;
             self.page_hits.push((chip, Hit::Chip(at, k)));
         }
         let add = (x0 + plus.0, y + plus.1 as f32 * CHIP_LINE * s, ch, ch);
-        self.rect(add, 8.0 * s, crate::theme::active(190))?;
+        self.rect(add, crate::text::SMALL_RADIUS * s, crate::theme::active(190))?;
         {
             let _on = crate::theme::over_accent(true);
-            self.text_mid("+", 15.0, true, 250, add)?;
+            self.text_mid("+", text::HEADING, true, text::STRONG, add)?;
         }
         self.page_hits.push((add, Hit::Add(at)));
         if names.is_empty() {
@@ -1016,8 +1043,8 @@ impl SettingsWindow {
                 Lang::En => "Empty. Use + to add an item.",
                 Lang::PtBr => "Vazio. Use + para adicionar um item.",
             };
-            let (_, eh) = self.measure(empty, 12.5, false, 140)?;
-            self.text(empty, 12.5, false, 140, add.0 + add.2 + 10.0 * s, add.1 + (ch - eh) / 2.0)?;
+            let (_, eh) = self.measure(empty, text::BODY, false, text::FAINT)?;
+            self.text(empty, text::BODY, false, text::FAINT, add.0 + add.2 + 10.0 * s, add.1 + (ch - eh) / 2.0)?;
         }
         Ok(())
     }
@@ -1029,7 +1056,7 @@ impl SettingsWindow {
     fn bar_preview(&mut self, x0: f32, x1: f32, y: f32, title: &str) -> Result<()> {
         let s = self.scale;
         let ink = crate::theme::ink;
-        self.text(title, 12.0, false, 150, x0, y + 6.0 * s)?;
+        self.text(title, text::BODY, false, text::FAINT, x0, y + 6.0 * s)?;
         let bar = (x0, y + 28.0 * s, x1 - x0, 34.0 * s);
         // The bar's own glass is dark or light with the theme.
         let plate = if ink(255).R > 128 { argb(255, 10, 11, 14) } else { argb(255, 236, 238, 242) };
@@ -1099,7 +1126,7 @@ impl SettingsWindow {
         };
         if draw {
             let h = 20.0 * s;
-            self.rect((x, mid - h / 2.0, total, h), 6.0 * s, crate::theme::accent(80))?;
+            self.rect((x, mid - h / 2.0, total, h), crate::text::SMALL_RADIUS * s, crate::theme::accent(80))?;
         }
         for (n, &p) in pieces.iter().enumerate() {
             if n > 0 {
@@ -1132,7 +1159,7 @@ impl SettingsWindow {
             BarItem::Battery => (Some("\u{E708}"), Some("68%")),
             BarItem::Clocks => (Some("\u{E774}"), Some(if pt { "Lisboa 20:54" } else { "London 20:54" })),
         };
-        let alpha = 225;
+        let alpha = text::STRONG;
         let mut w = 0.0;
         if let Some(g) = glyph {
             let (gw, gh) = self.measure_in(ICONS, g, size, false, alpha)?;
@@ -1165,7 +1192,7 @@ impl SettingsWindow {
         let mut out = Vec::with_capacity(names.len());
         let (mut x, mut line) = (0.0, 0);
         for name in names {
-            let w = self.measure(name, CHIP_TEXT, false, 235)?.0 + inner;
+            let w = self.measure(name, CHIP_TEXT, false, text::STRONG)?.0 + inner;
             if x > 0.0 && x + w > room {
                 (x, line) = (0.0, line + 1);
             }
@@ -1176,6 +1203,151 @@ impl SettingsWindow {
             (x, line) = (0.0, line + 1);
         }
         Ok((out, (x, line)))
+    }
+
+    // ---------------------------------------------------- keyboard and reader
+
+    /// What Tab stops at, in reading order, with its area on the window as
+    /// if nothing were scrolled, and whether it is on the page.
+    fn stops(&self) -> Vec<(Area, Hit, bool)> {
+        let s = self.scale;
+        let side = self.chrome_hits.iter().map(|(a, h)| (*a, *h, false));
+        let page =
+            self.page_hits.iter().map(|((x, y, w, h), hit)| ((x + SIDE * s, y + HEADER_H * s, *w, *h), *hit, true));
+        side.chain(page).filter(|(_, h, _)| !matches!(h, Hit::Slide(_))).collect()
+    }
+
+    /// Tab or Shift+Tab: the next thing that can be pressed.
+    fn move_focus(&mut self, back: bool) {
+        let stops = self.stops();
+        let n = stops.len();
+        if n == 0 {
+            return;
+        }
+        let next = match self.focus.and_then(|f| stops.iter().position(|(_, h, _)| *h == f)) {
+            // The page first: the sections have the up and down arrows.
+            None => stops.iter().position(|(_, _, page)| *page).unwrap_or(0),
+            Some(i) if back => (i + n - 1) % n,
+            Some(i) => (i + 1) % n,
+        };
+        let ((_, y, _, h), hit, page) = stops[next];
+        self.focus = Some(hit);
+        if page {
+            let s = self.scale;
+            let (top, bottom) = (y - HEADER_H * s, y - HEADER_H * s + h);
+            let room = 24.0 * s;
+            if top - room < self.scroll {
+                self.scroll_to(top - room, true);
+            } else if bottom + room > self.scroll + self.view_h() {
+                self.scroll_to(bottom + room - self.view_h(), true);
+            }
+        }
+        self.place_focus();
+        self.announce();
+    }
+
+    /// Rings what the Tab key is on.
+    fn place_focus(&self) {
+        let s = self.scale;
+        let find = |hits: &[(Area, Hit)]| hits.iter().find(|(_, h)| Some(*h) == self.focus).map(|(a, _)| *a);
+        let c = &self.comp.compositor;
+        for (ring, area) in [(&self.page_ring, find(&self.page_hits)), (&self.side_ring, find(&self.chrome_hits))] {
+            let _ = ring.visual.SetIsVisible(area.is_some());
+            if let Some((x, y, w, h)) = area {
+                let _ = ring.set_fill(c, crate::theme::focus_ring());
+                let _ = ring.set_rect(x, y, w, h, text::SMALL_RADIUS * s);
+            }
+        }
+    }
+
+    /// What a screen reader finds here.
+    fn access_nodes(&self) -> Vec<Node> {
+        let pt = self.lang == Lang::PtBr;
+        let w = |en: &str, p: &str| if pt { p } else { en }.to_string();
+        let snapshot = settings::snapshot(&self.cfg);
+        let value = |at: At| snapshot.as_ref().and_then(|v| settings::lookup(v, row_of(at).key)).cloned();
+        let label = |at: At| row_of(at).label.get(self.lang).to_string();
+        let view = (HEADER_H * self.scale, HEADER_H * self.scale + self.view_h());
+        self.stops()
+            .into_iter()
+            .map(|((x, y, width, height), hit, page)| {
+                let y = if page { y - self.scroll } else { y };
+                let (mut role, mut state, mut help) = (Role::Button, false, String::new());
+                let name = match hit {
+                    Hit::Section(i) => {
+                        role = Role::Option;
+                        state = i == self.section && self.query.is_empty();
+                        SECTIONS[i].title.get(self.lang).to_string()
+                    }
+                    Hit::Close => w("Close", "Fechar"),
+                    Hit::ClearSearch => w("Clear search", "Limpar busca"),
+                    Hit::OpenFile => w("Open the settings file", "Abrir o arquivo de configurações"),
+                    Hit::Diagnostics => w("Write a diagnostics report", "Gerar relatório de diagnóstico"),
+                    Hit::Toggle(at) => {
+                        role = Role::Toggle;
+                        state = value(at).and_then(|v| v.as_bool()).unwrap_or(false);
+                        help = self.hint_of(row_of(at), snapshot.as_ref()).map(|(h, _)| h).unwrap_or_default();
+                        label(at)
+                    }
+                    Hit::Choice(at, k) => {
+                        role = Role::Option;
+                        match row_of(at).control {
+                            Control::Choice(options) => {
+                                state = value(at).is_some_and(|v| v.as_str() == Some(options[k].0));
+                                format!("{}: {}", label(at), options[k].1.get(self.lang))
+                            }
+                            _ => label(at),
+                        }
+                    }
+                    Hit::Step(at, up) => {
+                        let now = value(at)
+                            .map(|v| settings::show_number(row_of(at).show, &v, self.lang))
+                            .unwrap_or_default();
+                        let what = if up { w("more", "aumentar") } else { w("less", "diminuir") };
+                        format!("{}, {now}: {what}", label(at))
+                    }
+                    Hit::Slide(at) => label(at),
+                    Hit::Reset(at) => format!("{}: {}", label(at), w("back to the default", "voltar ao padrão")),
+                    Hit::Chip(at, k) => {
+                        let item = self.item_names(row_of(at).key).get(k).cloned().unwrap_or_default();
+                        format!("{}: {item}", label(at))
+                    }
+                    Hit::Add(at) => format!("{}: {}", label(at), w("add", "adicionar")),
+                    Hit::Action(at) => {
+                        help = self.hint_of(row_of(at), snapshot.as_ref()).map(|(h, _)| h).unwrap_or_default();
+                        match row_of(at).control {
+                            Control::Action(name) => format!("{}: {}", label(at), name.get(self.lang)),
+                            _ => label(at).to_string(),
+                        }
+                    }
+                };
+                Node {
+                    id: access::id_of(&format!("{hit:?}")),
+                    role,
+                    name,
+                    help,
+                    area: (x, y, x + width, y + height),
+                    state,
+                    focused: self.focus == Some(hit),
+                    hidden: page && (y + height < view.0 || y > view.1),
+                }
+            })
+            .collect()
+    }
+
+    /// Tells a screen reader, if there is one, what changed.
+    fn announce(&self) {
+        if self.visible {
+            access::update(self.hwnd, || self.access_nodes());
+        }
+    }
+
+    /// Presses what the keyboard or a screen reader chose.
+    fn press(&mut self, hit: Hit) {
+        self.activate(hit);
+        if self.visible {
+            self.render();
+        }
     }
 
     // ------------------------------------------------------------- input
@@ -1242,6 +1414,13 @@ impl SettingsWindow {
         let mut cursor = POINT::default();
         unsafe {
             let _ = GetCursorPos(&mut cursor);
+            // From the keyboard, under what it is on.
+            let on = self.stops().into_iter().find(|(_, h, _)| Some(*h) == self.focus);
+            if let Some(((x, y, _, h), _, page)) = on {
+                let y = if page { y - self.scroll } else { y };
+                cursor = POINT { x: x as i32, y: (y + h) as i32 };
+                let _ = ClientToScreen(self.hwnd, &mut cursor);
+            }
             let r = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN, cursor.x, cursor.y, None, self.hwnd, None);
             let _ = DestroyMenu(menu);
             r.0 as usize
@@ -1377,11 +1556,13 @@ impl SettingsWindow {
     fn open_section(&mut self, i: usize) {
         self.section = i;
         self.scroll = 0.0;
+        self.focus = self.focus.filter(|f| *f == Hit::Section(i));
         self.query.clear();
         self.render();
     }
 
     fn on_click(&mut self, x: f32, y: f32) {
+        self.focus = None;
         let Some((_, hit)) = self.hit_at(x, y) else { return };
         self.activate(hit);
         self.render();
@@ -1440,6 +1621,10 @@ impl SettingsWindow {
 
     /// Typing searches every section.
     fn on_char(&mut self, c: u16) {
+        // The space that pressed what Tab is on.
+        if c == u16::from(b' ') && self.focus.is_some() {
+            return;
+        }
         match char::from_u32(c as u32) {
             Some('\u{8}') => {
                 self.query.pop();
@@ -1451,6 +1636,7 @@ impl SettingsWindow {
             }
             _ => return,
         }
+        self.focus = None;
         self.scroll = 0.0;
         self.render();
         self.point_at(None);
@@ -1466,6 +1652,12 @@ impl SettingsWindow {
                 self.render();
             }
             k if k == VK_ESCAPE.0 => self.hide(),
+            k if k == VK_TAB.0 => self.move_focus(unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0),
+            k if (k == VK_RETURN.0 || k == VK_SPACE.0) && self.focus.is_some() => {
+                if let Some(hit) = self.focus {
+                    self.press(hit);
+                }
+            }
             k if k == VK_DOWN.0 => self.open_section((self.section + 1) % n),
             k if k == VK_UP.0 => self.open_section((self.section + n - 1) % n),
             k if k == VK_NEXT.0 => self.scroll_to(self.scroll + page, true),
@@ -1500,7 +1692,13 @@ impl SettingsWindow {
                 unsafe {
                     let _ = KillTimer(Some(self.hwnd), TIMER_REVEAL);
                 }
+                crate::motion::open(self.hwnd, &self._win.root);
                 windows_list::set_cloaked(self.hwnd, false);
+            }
+            WM_TIMER if wparam.0 == crate::motion::TIMER_CLOSED => {
+                if crate::motion::finish(self.hwnd) {
+                    self.release();
+                }
             }
             WM_TIMER if wparam.0 == TIMER_SAVED => {
                 unsafe {
@@ -1562,6 +1760,18 @@ impl SettingsWindow {
                 let delta = ((wparam.0 >> 16) & 0xFFFF) as u16 as i16;
                 self.scroll_to(self.scroll - delta as f32 / 120.0 * WHEEL * self.scale, true);
                 self.point_at(None);
+            }
+            WM_GETOBJECT => {
+                let name = if self.lang == Lang::PtBr { "Configurações do Lunar" } else { "Lunar settings" };
+                return access::answer(self.hwnd, wparam, lparam, name, || self.access_nodes());
+            }
+            access::WM_ACCESS_INVOKE => {
+                let wanted = wparam.0 as i32;
+                let found = self.stops().into_iter().find(|(_, h, _)| access::id_of(&format!("{h:?}")) == wanted);
+                if let Some((_, hit, _)) = found.filter(|_| self.visible) {
+                    self.focus = Some(hit);
+                    self.press(hit);
+                }
             }
             WM_CHAR => self.on_char(wparam.0 as u16),
             WM_KEYDOWN => {

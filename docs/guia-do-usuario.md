@@ -57,6 +57,10 @@ e uma chave no arquivo `%APPDATA%\Lunar\config.toml`, descrita em
   botão direito para esvaziar.
 - **Widgets na dock:** clima, foco e relógio podem virar ícones vivos
   (botão direito na dock > **Adicionar**).
+- **Pontos sob o ícone:** um por janela aberta, até três. Um ponto na cor
+  de destaque que pulsa quer dizer que o app pede a sua atenção.
+- **Ícones do mesmo tamanho:** ícones de formato irregular ficam sobre
+  uma base arredondada. Desligue em Configurações > Dock.
 - **Contador de notificações:** o número vermelho no ícone mostra
   quantas notificações o app tem.
 - **Aparência:** em Configurações > Dock você escolhe posição (embaixo,
@@ -142,6 +146,9 @@ A pílula no centro da barra.
 ## Busca (launcher) e menu Iniciar
 
 - **Abrir:** toque a tecla **Windows**, digite e aperte **Enter**.
+- **Resultados por tipo:** apps, configurações, pastas e arquivos vêm em
+  grupos com título; a linha embaixo mostra as teclas que agem sobre o
+  selecionado.
 - **Filtrar:** **Tab** alterna entre Tudo, Apps, Configurações, Pastas e
   Arquivos. Prefixos `a:` `s:` `p:` `f:` fazem o mesmo.
 - **Ferramentas do Windows:** Gerenciamento de Disco, Gerenciador de
@@ -159,7 +166,8 @@ A pílula no centro da barra.
 - **Fechar:** **Esc** limpa o texto e, de novo, fecha a busca; a janela
   que estava na frente recebe o foco de volta.
 - **Menu Iniciar do Lunar:** em Configurações você pode trocar a tecla
-  Windows para abrir o menu Iniciar do Lunar, com coleções de apps.
+  Windows para abrir o menu Iniciar do Lunar, com coleções de apps. As
+  setas andam por ele, **Tab** vai para o próximo grupo e **Enter** abre.
 - **Memória:** três minutos depois de fechada, a busca devolve o índice
   de arquivos e os ícones, e carrega tudo de novo na próxima vez.
 
@@ -169,6 +177,8 @@ O botão na direita da barra superior.
 
 - **Wi-Fi e Bluetooth:** clique para ligar ou desligar; a seta abre a
   lista de redes ou aparelhos. Redes com senha pedem a senha ali mesmo.
+- **Pelo teclado:** as setas andam entre os botões e mudam os controles
+  deslizantes, e **Enter** liga ou desliga um botão.
 - **Emparelhar um dispositivo Bluetooth:** deixe-o em modo de
   emparelhamento, abra a seta do Bluetooth e escolha **Emparelhar um
   dispositivo**; clique nele quando aparecer. Se surgir um código,
@@ -297,6 +307,7 @@ Em **Configurações > Descanso e bloqueio**:
 | Win + Esc | Liga ou desliga o Lunar |
 | Ctrl + Alt + Shift + Esc | Saída de emergência: restaura a barra do Windows e fecha |
 | Ctrl + arrastar arquivo | Conversor de arquivos |
+| Tab, Enter nas Configurações | Ir de opção em opção, mudar a atual. Para cima e para baixo trocam a seção |
 
 Os outros atalhos Win + tecla continuam com o Windows.
 
@@ -305,6 +316,8 @@ Os outros atalhos Win + tecla continuam com o Windows.
 - **Algo estranho na tela:** **Ctrl + Alt + Shift + Esc** fecha o Lunar e
   devolve a barra do Windows.
 - **Lunar fechado e barra sumida:** rode `lunar-ui.exe --restore-taskbar`.
+- **Leitores de tela:** o Narrador e o NVDA leem a dock e as
+  Configurações. As outras partes ainda não são descritas.
 - **Relatar um problema:** em Configurações, **Relatório de
   diagnóstico…** salva um arquivo de texto na Área de Trabalho com a
   versão do Windows, os monitores, as configurações e o fim dos logs.

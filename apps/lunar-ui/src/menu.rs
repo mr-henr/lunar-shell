@@ -10,6 +10,7 @@
 //! the same panel ("Customize the dock ›"), which comes with a way back.
 //! Window rows can carry a close button of their own.
 
+use crate::text::{BODY, CAPTION, CARD_RADIUS, FAINT, HEADING, SOFT, STRONG};
 use std::cell::RefCell;
 use std::rc::Rc;
 use ui_kit::glass::{Glass, GlassStyle};
@@ -18,15 +19,14 @@ use ui_kit::surface::{TextStyle, Weight};
 use ui_kit::{argb, Composition, Vector2, Vector3, WindowRoot};
 use windows::core::{w, Result, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SPACE, VK_UP};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow, GetMessageW, KillTimer,
-    LoadCursorW, PostMessageW, RegisterClassW, SetTimer, SetWindowPos, ShowWindow, TranslateMessage, HWND_TOPMOST,
-    IDC_ARROW, MSG, SWP_NOACTIVATE, SW_SHOW, WINDOW_EX_STYLE, WM_CLOSE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_NCLBUTTONDOWN, WM_NULL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_TIMER, WNDCLASSW,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetForegroundWindow, GetMessageW, KillTimer, LoadCursorW,
+    PostMessageW, RegisterClassW, SetTimer, SetWindowPos, ShowWindow, TranslateMessage, HWND_TOPMOST, IDC_ARROW, MSG,
+    SWP_NOACTIVATE, SW_SHOW, WINDOW_EX_STYLE, WM_CLOSE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
+    WM_MOUSEMOVE, WM_NCLBUTTONDOWN, WM_NULL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_TIMER, WNDCLASSW,
     WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::UI::Composition::{CompositionBrush, ContainerVisual, SpriteVisual};
@@ -39,7 +39,7 @@ const PAD: f32 = 6.0;
 const ROW: f32 = 34.0;
 const HEADER: f32 = 54.0;
 const LINE: f32 = 9.0;
-const RADIUS: f32 = 14.0;
+const RADIUS: f32 = CARD_RADIUS;
 const TIMER_FOCUS: usize = 1;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 
@@ -135,7 +135,7 @@ enum Hit {
 struct State {
     hwnd: HWND,
     comp: Rc<Composition>,
-    _win: WindowRoot,
+    win: WindowRoot,
     glass: Glass,
     layer: ContainerVisual,
     scale: f32,
@@ -255,7 +255,7 @@ fn run(
     let state = State {
         hwnd,
         comp: comp.clone(),
-        _win: win,
+        win,
         glass,
         layer,
         scale,
@@ -270,6 +270,7 @@ fn run(
     };
     STATE.with(|s| *s.borrow_mut() = Some(state));
     with(|s| s.render());
+    with(|s| crate::motion::open(s.hwnd, &s.win.root));
     unsafe {
         let _ = ShowWindow(hwnd, SW_SHOW);
     }
@@ -322,9 +323,12 @@ fn run(
 fn finish(hwnd: HWND) {
     unsafe {
         let _ = KillTimer(Some(hwnd), TIMER_FOCUS);
-        let _ = DestroyWindow(hwnd);
     }
-    STATE.with(|s| s.borrow_mut().take());
+    // It fades out by itself while its command already runs.
+    if let Some(state) = STATE.with(|s| s.borrow_mut().take()) {
+        let root = state.win.root.clone();
+        crate::motion::retire(hwnd, &root, Box::new(state));
+    }
 }
 
 fn with<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
@@ -427,10 +431,10 @@ impl State {
                         tx += side + 12.0 * s;
                     }
                     let max = w - tx - pad - 8.0 * s;
-                    let t = self.text(title, TEXT_FONT, 14.0, Weight::SemiBold, ink(245), max)?;
+                    let t = self.text(title, TEXT_FONT, HEADING, Weight::SemiBold, ink(STRONG), max)?;
                     match note {
                         Some(n) => {
-                            let b = self.text(n, TEXT_FONT, 11.5, Weight::Regular, ink(140), max)?;
+                            let b = self.text(n, TEXT_FONT, CAPTION, Weight::Regular, ink(FAINT), max)?;
                             let top = y + (h - t.height - b.height) / 2.0;
                             self.put(&t, tx, top)?;
                             self.put(&b, tx, top + t.height)?;
@@ -456,7 +460,7 @@ impl State {
                 }
                 Entry::Choice { glyph, label, active, .. } => {
                     let end = if *active { 30.0 * s } else { 0.0 };
-                    self.row(*glyph, label, ink(if *active { 250 } else { 205 }), y, h, w - end, false)?;
+                    self.row(*glyph, label, ink(if *active { STRONG } else { SOFT }), y, h, w - end, false)?;
                     if *active {
                         let (font, color) = (ICON_FONT, argb(255, ar, ag, ab));
                         let mark = self.text(&glyph::CHECK.to_string(), font, 12.0, Weight::Regular, color, end)?;
@@ -478,7 +482,15 @@ impl State {
                             1.5 * s,
                         )?;
                     }
-                    self.row(glyph::WINDOW, label, ink(if *active { 250 } else { 205 }), y, h, w - 34.0 * s, false)?;
+                    self.row(
+                        glyph::WINDOW,
+                        label,
+                        ink(if *active { STRONG } else { SOFT }),
+                        y,
+                        h,
+                        w - 34.0 * s,
+                        false,
+                    )?;
                     // Its own close button, on the right.
                     let side = 26.0 * s;
                     let bx = w - pad - side - 4.0 * s;
@@ -523,7 +535,7 @@ impl State {
         self.put(&g, gx + (16.0 * s - g.width) / 2.0, y + (h - g.height) / 2.0)?;
         let tx = gx + 16.0 * s + 12.0 * s;
         let max = w - tx - pad - if more { 28.0 * s } else { 10.0 * s };
-        let t = self.text(label, TEXT_FONT, 13.0, Weight::Regular, color, max)?;
+        let t = self.text(label, TEXT_FONT, BODY, Weight::Regular, color, max)?;
         self.put(&t, tx, y + (h - t.height) / 2.0)?;
         if more {
             let m = self.text(
@@ -554,12 +566,10 @@ impl State {
         let wk = self.work;
         x = x.clamp(wk.left + gap, (wk.right - w - gap).max(wk.left));
         y = y.clamp(wk.top + gap, (wk.bottom - h - gap).max(wk.top));
-        let r = (RADIUS * self.scale * 2.0) as i32;
         unsafe {
             let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);
-            let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, r, r);
-            SetWindowRgn(self.hwnd, Some(rgn), true);
         }
+        crate::motion::shape(self.hwnd, (0, 0), (w, h), RADIUS * self.scale);
     }
 
     fn hit_at(&self, x: i32, y: i32) -> Option<Hit> {
@@ -669,6 +679,10 @@ impl State {
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    // Its answers would reach a menu opened after it.
+    if crate::motion::closing(hwnd) {
+        return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+    }
     let point = || ((lparam.0 & 0xFFFF) as u16 as i16 as i32, ((lparam.0 >> 16) & 0xFFFF) as u16 as i16 as i32);
     match msg {
         WM_MOUSEMOVE => {

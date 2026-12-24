@@ -294,6 +294,10 @@ pub fn close(hwnd: HWND) {
 
 /// Subscribes `hwnd` to window created, destroyed and activated events.
 /// Returns the id of the message that will carry them.
+/// `wparam` of the shell hook message when a window flashes its taskbar
+/// button (`HSHELL_FLASH`); `lparam` is the window.
+pub const SHELL_FLASH: usize = 0x8006;
+
 pub fn register_shell_hook(hwnd: HWND) -> u32 {
     unsafe {
         let _ = RegisterShellHookWindow(hwnd);
@@ -325,6 +329,18 @@ pub fn force_foreground(hwnd: HWND) {
         if attach {
             let _ = AttachThreadInput(me, fg_thread, false);
         }
+    }
+}
+
+/// Hands the keyboard from `from` to the window behind it, as Windows does
+/// when a window is hidden. Nothing happens when another window has it.
+pub fn give_focus_back(from: HWND) {
+    if unsafe { GetForegroundWindow() } != from {
+        return;
+    }
+    let next = enumerate_all().into_iter().find(|w| w.handle() != from && !w.minimized).map(|w| w.handle());
+    unsafe {
+        let _ = SetForegroundWindow(next.unwrap_or_else(|| windows::Win32::UI::WindowsAndMessaging::GetShellWindow()));
     }
 }
 

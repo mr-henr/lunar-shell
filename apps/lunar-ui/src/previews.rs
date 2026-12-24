@@ -2,6 +2,7 @@
 //! thumbnail of each (drawn by DWM) with its title. Click one to switch to
 //! it; the close button on the hovered card closes it.
 
+use crate::text::{BODY, CARD_RADIUS, FAINT, STRONG};
 use lunar_core::config::DockPosition;
 use shell_win::thumbnail::Thumbnail;
 use shell_win::windows_list::{self, AppWindow};
@@ -91,7 +92,7 @@ impl Previews {
         ui_kit::backdrop::enable(hwnd);
         let win = comp.attach(hwnd)?;
         let c = &comp.compositor;
-        let style = GlassStyle { corner_radius: 14.0, tint: argb(160, 20, 22, 27), edge_light: 0.3 };
+        let style = GlassStyle { corner_radius: CARD_RADIUS, tint: argb(160, 20, 22, 27), edge_light: 0.3 };
         let glass = Glass::new(c, &style, &c.CreateImplicitAnimationCollection()?)?;
         win.root.Children()?.InsertAtTop(&glass.visual)?;
         let layer = c.CreateContainerVisual()?;
@@ -202,9 +203,9 @@ impl Previews {
                 text,
                 &TextStyle {
                     font: TEXT_FONT,
-                    size: 12.5 * s,
+                    size: BODY * s,
                     weight: Weight::Regular,
-                    color: if win.minimized { crate::theme::ink(150) } else { crate::theme::ink(235) },
+                    color: if win.minimized { crate::theme::ink(FAINT) } else { crate::theme::ink(STRONG) },
                     // Starts at the left edge and stops before the close button.
                     max_width: tw - (CLOSE + GAP * 2.0) * s,
                 },
