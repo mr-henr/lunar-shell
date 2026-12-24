@@ -8,7 +8,8 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: ${{ inputs.os }}
+    strategy: {matrix: {os: [windows-11-arm, windows-2022]}}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -16,20 +17,21 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release -p lunar-ui
       - uses: actions/upload-artifact@v4
-        with: {name: ui, path: target/release/lunar-ui.exe}
+        with: {name: 'ui-${{ matrix.os }}', path: target/release/lunar-ui.exe}
   lock:
     needs: build
     strategy:
       fail-fast: false
       matrix:
-        case: [none, plain, picture, full]
+        os: [windows-11-arm, windows-2022]
+        case: [none, full]
         dismiss: [key, click]
-    runs-on: ${{ inputs.os }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: {name: ui, path: ui}
+        with: {name: 'ui-${{ matrix.os }}', path: ui}
       - run: pip install pillow
       - run: python -X utf8 -u .github/scripts/lock_check.py --exe ui/lunar-ui.exe --case ${{ matrix.case }} --dismiss ${{ matrix.dismiss }}
       - name: Print

@@ -149,6 +149,14 @@ if a.case != "none":
     if a.case == "picture":
         p.kill()
         time.sleep(2)
+W = r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
+P = r"HKLM\SOFTWARE\Policies\Microsoft\Windows\Personalization"
+subprocess.run(["reg", "query", P])
+subprocess.run(["reg", "query", W, "/v", "AutoAdminLogon"])
+subprocess.run(["reg", "query", W, "/v", "ForceAutoLogon"])
+for name in ("AutoAdminLogon", "ForceAutoLogon"):
+    subprocess.run(["reg", "add", W, "/v", name, "/t", "REG_SZ", "/d", "0", "/f"])
+subprocess.run(["reg", "delete", P, "/v", "NoLockScreen", "/f"])
 say("before", *state())
 shot("a-before")
 say("Win+L")
