@@ -271,6 +271,16 @@ size and modification time, so an edited source is encoded again. Only the
 current copy is kept. The original plays meanwhile, and the player switches
 when the copy is ready.
 
+## While the PC is locked
+
+While the PC is locked Lunar keeps out of the way (`shell_win::session`).
+Windows shows the lock screen's picture on the user's own desktop, where
+hooks still run and windows can still come to the front, so from
+`WTS_SESSION_LOCK` to `WTS_SESSION_UNLOCK` the keyboard and mouse hooks let
+everything through, no window is brought to the front, no key is simulated,
+the dock, the bar and the island hide and open panels close. The dock's
+watch timer asks Windows again, in case the unlock message is missed.
+
 ## Multiple monitors
 
 The dock, top bar, island, control center and widgets all live on one

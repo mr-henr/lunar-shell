@@ -48,6 +48,7 @@ pub mod projection;
 pub mod radios;
 pub mod recent;
 pub mod recycle;
+pub mod session;
 pub mod snap;
 pub mod sound;
 pub mod startup;

@@ -411,6 +411,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Lunar keeps out of the way while the PC is locked: the dock and the bar hide, shortcuts and clicks are all left to the lock screen, and no window is brought to the front.
 - The top bar's tips no longer show over an open panel, nor the dock's names over the Start menu.
 - The moon in the notification center says what it does under the mouse.
 - A song without artwork shows a note in its place on the island instead of an empty square.
