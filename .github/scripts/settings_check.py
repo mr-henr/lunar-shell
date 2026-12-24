@@ -1824,7 +1824,7 @@ def lock_screen():
     time.sleep(1)
     after = lock_picture()
     print("lock screen after:", after, flush=True)
-    expect(after.split("|")[-1] == seen["windows"].split("|")[-1], f"{seen['windows']} became {after}")
+    expect(after == seen["windows"], f"{seen['windows']} became {after}")
     return "o Windows recebeu as seis imagens, combinou com o estilo e devolveu a original"
 
 

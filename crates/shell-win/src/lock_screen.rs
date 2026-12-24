@@ -58,7 +58,7 @@ fn copy_current(to: &Path) -> Result<()> {
 /// Windows: it stays where it is and needs no copy.
 fn windows_own() -> Option<PathBuf> {
     let uri = LockScreen::OriginalImageFile().and_then(|u| u.RawUri()).ok()?.to_string_lossy();
-    let path = PathBuf::from(uri.strip_prefix("file:///")?.replace("%20", " ").replace('/', "\\"));
+    let path = PathBuf::from(uri.trim_start_matches("file:///").replace("%20", " ").replace('/', "\\"));
     let web = PathBuf::from(std::env::var_os("WINDIR")?).join("Web").to_string_lossy().to_lowercase();
     (path.to_string_lossy().to_lowercase().starts_with(&web) && path.is_file()).then_some(path)
 }
