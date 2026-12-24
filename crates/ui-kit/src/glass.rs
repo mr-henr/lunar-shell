@@ -8,7 +8,7 @@ use windows::UI::Color;
 use windows::UI::Composition::{
     CompositionColorBrush, CompositionColorGradientStop, CompositionLinearGradientBrush,
     CompositionRoundedRectangleGeometry, CompositionSpriteShape, Compositor, ContainerVisual,
-    ImplicitAnimationCollection,
+    ImplicitAnimationCollection, SpriteVisual,
 };
 
 /// How the theme lights the edge of every plate.
@@ -85,6 +85,23 @@ thread_local! {
     static EDGE: Cell<Edge> = const { Cell::new(Edge::Top) };
     static EDGES: RefCell<Vec<EdgeLight>> = const { RefCell::new(Vec::new()) };
     static NEXT_ID: Cell<u64> = const { Cell::new(1) };
+    /// Live backdrop sprites, so [`renew_backdrops`] reaches every plate.
+    static BACKDROPS: RefCell<Vec<(u64, SpriteVisual)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Gives every live plate a new backdrop brush from DWM. Right after
+/// sign-in DWM can hand out a backdrop that stays black until the window
+/// is created again; a new brush picks up the real one.
+pub fn renew_backdrops(c: &Compositor) -> usize {
+    BACKDROPS.with(|list| {
+        let mut n = 0;
+        for (_, sprite) in list.borrow().iter() {
+            if c.CreateHostBackdropBrush().and_then(|b| sprite.SetBrush(&b)).is_ok() {
+                n += 1;
+            }
+        }
+        n
+    })
 }
 
 /// A plate's tint as shown: its own color, chosen by the user for this
@@ -175,6 +192,7 @@ impl Glass {
         backdrop.SetBrush(&c.CreateHostBackdropBrush()?)?;
         backdrop.SetRelativeSizeAdjustment(full)?;
         visual.Children()?.InsertAtTop(&backdrop)?;
+        let backdrop_entry = backdrop.clone();
 
         // 2. Color tint over the blur.
         let tint = c.CreateSpriteVisual()?;
@@ -185,6 +203,7 @@ impl Glass {
             id
         });
         TINTS.with(|t| t.borrow_mut().push((id, brush.clone(), style.tint, false)));
+        BACKDROPS.with(|b| b.borrow_mut().push((id, backdrop_entry)));
         tint.SetBrush(&brush)?;
         tint.SetRelativeSizeAdjustment(full)?;
         visual.Children()?.InsertAtTop(&tint)?;
@@ -304,6 +323,7 @@ impl Drop for Glass {
         let id = self.id;
         let _ = TINTS.try_with(|t| t.borrow_mut().retain(|(i, _, _, _)| *i != id));
         let _ = EDGES.try_with(|l| l.borrow_mut().retain(|e| e.id != id));
+        let _ = BACKDROPS.try_with(|l| l.borrow_mut().retain(|(i, _)| *i != id));
     }
 }
 

@@ -410,6 +410,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Started at sign-in, Lunar gives its glass a new backdrop from Windows 15 seconds and 1 minute later: right after sign-in Windows can hand out one that stays black, and the top bar once showed all black until Lunar restarted.
 - The dock and the top bar no longer hide when Windows' own touch keyboard or emoji panel, or the Start and Search hosts, take the foreground: Lunar took their invisible full-screen windows for a full-screen app. The top bar keeps the last app's name while they are in front, instead of "textinputhost".
 - Long lines of synced lyrics were cut with an ellipsis in the media card. They now wrap and show whole, and the card is as tall as the song's longest lines need, so it does not change size while the song plays.
 - The dock's first button said "Power" under the mouse while a click opened the Start menu. It now says "Start menu", and "Power" only when it opens the power options.
