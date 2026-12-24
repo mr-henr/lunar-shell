@@ -299,8 +299,17 @@ nothing is drawn unless `on_battery` is on.
 The lock screen's picture is set with
 `Windows.System.UserProfile.LockScreen`, on a short-lived thread
 (`apps/lunar-ui/src/screens.rs`). `shell_win::lock_screen` first copies the
-picture that was there to `%APPDATA%\Lunar\lockscreen-before.jpg`. No API
-lets an app draw on the lock screen, so the clock and the PIN stay Windows'.
+picture that was there to `%APPDATA%\Lunar\lockscreen-before.jpg`, unless it
+is one that comes with Windows, whose path is enough. No API lets an app draw
+on the lock screen, so the clock and the PIN stay Windows'.
+
+While the PC is locked Lunar keeps out of the way (`shell_win::session`).
+Windows shows the lock screen's picture on the user's own desktop, where
+hooks still run and windows can still come to the front, so from
+`WTS_SESSION_LOCK` to `WTS_SESSION_UNLOCK` the keyboard and mouse hooks let
+everything through, no window is brought to the front, no key is simulated,
+the dock, the bar and the island hide and open panels close. The dock's
+watch timer asks Windows again, in case the unlock message is missed.
 
 ## Multiple monitors
 

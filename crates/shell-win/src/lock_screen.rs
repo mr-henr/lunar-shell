@@ -54,6 +54,15 @@ fn copy_current(to: &Path) -> Result<()> {
     std::fs::write(to, bytes).map_err(windows::core::Error::from)
 }
 
+/// The picture on the lock screen now, when it is one that comes with
+/// Windows: it stays where it is and needs no copy.
+fn windows_own() -> Option<PathBuf> {
+    let uri = LockScreen::OriginalImageFile().and_then(|u| u.RawUri()).ok()?.to_string_lossy();
+    let path = PathBuf::from(uri.strip_prefix("file:///")?.replace("%20", " ").replace('/', "\\"));
+    let web = PathBuf::from(std::env::var_os("WINDIR")?).join("Web").to_string_lossy().to_lowercase();
+    (path.to_string_lossy().to_lowercase().starts_with(&web) && path.is_file()).then_some(path)
+}
+
 fn show(file: &Path) -> Result<()> {
     let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(file))?.join()?;
     LockScreen::SetImageFileAsync(&file)?.join()
@@ -86,8 +95,11 @@ pub fn set(name: &str, file: &[u8]) {
     }
     let mut record = recorded.unwrap_or_else(|| {
         let copy = lunar_core::config::config_dir().join("lockscreen-before.jpg");
-        let before = copy_current(&copy).map_err(|e| log::warn!("lock screen: picture there not copied: {e}")).ok();
-        Record { now: String::new(), before: before.map(|_| copy.to_string_lossy().into()), spotlight: spotlight() }
+        let before = windows_own().or_else(|| {
+            copy_current(&copy).map_err(|e| log::warn!("lock screen: picture there not copied: {e}")).ok()?;
+            Some(copy)
+        });
+        Record { now: String::new(), before: before.map(|p| p.to_string_lossy().into()), spotlight: spotlight() }
     });
     // Written first: whatever happens next, the way back is known.
     if let Err(e) = std::fs::write(record_path(), record.to_text()) {

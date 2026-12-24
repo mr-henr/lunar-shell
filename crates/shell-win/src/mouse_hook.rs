@@ -20,7 +20,8 @@ static USERS: AtomicU32 = AtomicU32::new(0);
 static THREAD: AtomicU32 = AtomicU32::new(0);
 
 unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if code >= 0 {
+    // On the lock screen every click is Windows'.
+    if code >= 0 && !crate::session::locked() {
         let info = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
         let users = USERS.load(Ordering::Relaxed);
         if users & DRAG != 0 {

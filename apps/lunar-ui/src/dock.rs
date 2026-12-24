@@ -775,6 +775,7 @@ impl Dock {
         }
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+            shell_win::session::watch(self.hwnd);
             SetTimer(Some(self.hwnd), TIMER_WATCH, WATCH_INTERVAL_MS, None);
             if RegisterHotKey(
                 Some(self.hwnd),
@@ -860,6 +861,7 @@ impl Dock {
             let _ = UnregisterHotKey(Some(self.hwnd), HOTKEY_EMERGENCY);
             let _ = UnregisterHotKey(Some(self.hwnd), HOTKEY_LAUNCHER);
         }
+        shell_win::session::stop_watching(self.hwnd);
         keyboard::uninstall();
         shell_win::desktop::stop_watching_layout();
         dragdrop::revoke(self.hwnd);
@@ -3429,7 +3431,7 @@ impl Dock {
             TIMER_WATCH => {
                 // "Minimize all" (Win + M) or an app can minimize the dock,
                 // parking it in a corner: it is never meant to be.
-                if unsafe { IsIconic(self.hwnd) }.as_bool() {
+                if unsafe { IsIconic(self.hwnd) }.as_bool() && !shell_win::session::locked() {
                     log::info!("dock was minimized by something else: restoring it");
                     unsafe {
                         let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
@@ -3441,6 +3443,7 @@ impl Dock {
                     self.layout_window();
                     self.render();
                 }
+                shell_win::session::check();
                 self.update_fullscreen();
                 self.update_covered();
                 // Explorer sometimes brings its taskbar back (updates, restarts).
@@ -3475,15 +3478,21 @@ impl Dock {
         }
     }
 
-    /// Hides the dock while a full-screen app (game, video, F11 browser) is in
+    /// The PC was locked or unlocked.
+    pub fn on_session_change(&mut self) {
+        self.update_fullscreen();
+    }
+
+    /// Hides the dock while the PC is locked or a full-screen app (game, video, F11 browser) is in
     /// the foreground, like the macOS dock, and keeps it above every other
     /// window the rest of the time.
     fn update_fullscreen(&mut self) {
         let fg = unsafe { GetForegroundWindow() };
-        if fg == self.hwnd {
+        let locked = shell_win::session::locked();
+        if fg == self.hwnd && !locked {
             return;
         }
-        let now = !fg.is_invalid() && covers_monitor(fg, Self::monitor_rect());
+        let now = locked || (!fg.is_invalid() && covers_monitor(fg, Self::monitor_rect()));
         if now != self.fullscreen {
             self.fullscreen = now;
             log::info!("full-screen app {}", if now { "entered: hiding dock" } else { "left: showing dock" });

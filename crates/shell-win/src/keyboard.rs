@@ -90,7 +90,13 @@ fn send_mask() {
 }
 
 unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if code >= 0 {
+    if code >= 0 && crate::session::locked() {
+        // Every key is the lock screen's. The Windows key of Win+L goes up
+        // out of sight: what was held is forgotten.
+        STATE.with(|s| *s.borrow_mut() = WinKey::default());
+        ALT_TAB.with(|s| *s.borrow_mut() = AltTab::default());
+        CTRL_ESC.store(false, Ordering::Relaxed);
+    } else if code >= 0 {
         let info = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
         let ours = info.flags.0 & LLKHF_INJECTED.0 != 0 && info.dwExtraInfo == LUNAR_INPUT_TAG;
         let vk = info.vkCode as u16;
@@ -210,6 +216,9 @@ pub fn send_win_combo(key: u16) {
 /// Presses `keys` in order and releases them in reverse. They are tagged as
 /// Lunar's, so the hook does not take them.
 pub fn send_keys(keys: &[VIRTUAL_KEY]) {
+    if crate::session::locked() {
+        return;
+    }
     let input = |vk: VIRTUAL_KEY, up: bool| {
         let mut flags = if up { KEYEVENTF_KEYUP } else { Default::default() };
         if matches!(vk, VK_LEFT | VK_RIGHT) {
