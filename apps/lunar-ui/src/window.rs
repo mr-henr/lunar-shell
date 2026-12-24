@@ -257,6 +257,12 @@ const TRIM_AFTER_MS: u32 = 3000;
 /// changes scales over a second or so after the first message.
 const TIMER_DISPLAY: usize = 43;
 const DISPLAY_SETTLE_MS: u32 = 1500;
+/// Renews the glass backdrops a while after a start at sign-in, when DWM
+/// can still hand out a black one (the top bar showed all black once).
+const TIMER_BACKDROP: usize = 44;
+const BACKDROP_RENEW_MS: [u32; 2] = [15_000, 60_000];
+/// Lunar started this soon after Windows did counts as a start at sign-in.
+const SIGN_IN_WINDOW_MS: u64 = 5 * 60_000;
 /// Dock watch ticks (2 s each) between memory log lines: 5 minutes.
 const MEMORY_LOG_TICKS: u32 = 150;
 
@@ -315,6 +321,8 @@ struct App {
     panels_open: bool,
     /// Watch ticks since memory use was last logged.
     memory_ticks: u32,
+    /// Glass backdrop renewals done after a start at sign-in.
+    backdrop_renewals: usize,
     /// `--smoke` self-test in progress.
     smoke: Option<crate::smoke::Smoke>,
 }
@@ -446,6 +454,17 @@ impl App {
                 // let the driver and the heap release their memory.
                 self.comp.graphics.trim();
                 shell_win::sysinfo::compact_heap();
+            }
+            WM_TIMER if wparam.0 == TIMER_BACKDROP => {
+                let renewed = ui_kit::glass::renew_backdrops(&self.comp.compositor);
+                self.backdrop_renewals += 1;
+                log::info!("glass: {renewed} backdrops renewed after sign-in");
+                unsafe {
+                    let _ = KillTimer(Some(d.hwnd()), TIMER_BACKDROP);
+                    if let Some(&ms) = BACKDROP_RENEW_MS.get(self.backdrop_renewals) {
+                        SetTimer(Some(d.hwnd()), TIMER_BACKDROP, ms, None);
+                    }
+                }
             }
             WM_TIMER if wparam.0 == TIMER_DISPLAY => {
                 unsafe {
@@ -1764,12 +1783,20 @@ pub fn run() -> Result<i32> {
         bar_fed: std::time::Instant::now() - std::time::Duration::from_secs(5),
         panels_open: false,
         memory_ticks: 0,
+        backdrop_renewals: 0,
         smoke: crate::smoke::Smoke::from_args(),
     };
     APP.with(|a| *a.borrow_mut() = Some(app));
     with_app(|app| {
         app.dock.show();
         app.check_battery();
+        // SAFETY: plain call, no arguments.
+        let uptime = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+        if uptime < SIGN_IN_WINDOW_MS {
+            unsafe {
+                SetTimer(Some(app.dock.hwnd()), TIMER_BACKDROP, BACKDROP_RENEW_MS[0], None);
+            }
+        }
         if app.smoke.is_some() {
             log::info!("smoke run started");
             unsafe {
