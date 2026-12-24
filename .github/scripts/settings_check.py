@@ -705,15 +705,19 @@ needs_pc("dock.this_display_only", "precisa de dois monitores", [False, True])
 needs_pc("dock.badges", "precisa de um app com contador real (WhatsApp, Teams)", [False, True])
 
 # Top bar
-@check("topbar.enabled")
+# With the clock in the middle, the island has to let go of the bar too.
+@check("topbar.enabled", topbar__center=["clock"], topbar__right=["quick", "notifications"])
 def topbar():
     got = []
+    mark = LogMark()
     for on in (False, True):
         choose("topbar.enabled", on)
         time.sleep(1)
         got.append((visible(lunar("TopBar")), work_area()[1]))
         look("topbar.enabled", str(on), bar())
     expect(got[0][0] is False and got[1][0] is True, f"bar window visible: {got}")
+    complaints = [line for line in mark.new().splitlines() if "WARN: island" in line]
+    expect(not complaints, f"the island complained: {complaints}")
     return "a janela da barra some e volta, com o espaço dela"
 
 
