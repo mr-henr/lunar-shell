@@ -85,6 +85,31 @@ pub fn windows_tools(lang: Lang, installed: &[InstalledApp]) -> Vec<WindowsTool>
     lunar_core::windows_tools::windows_tools(lang, &dir, &known, |p| std::path::Path::new(p).exists())
 }
 
+/// Where the program `exe` (`msedge.exe`) is, for those that registered
+/// themselves under "App Paths".
+pub fn registered_path(exe: &str) -> Option<String> {
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
+    let key = crate::wide(&format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe}"));
+    [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE].into_iter().find_map(|root| {
+        let mut buf = [0u16; 520];
+        let mut size = (buf.len() * 2) as u32;
+        let read = unsafe {
+            RegGetValueW(
+                root,
+                PCWSTR(key.as_ptr()),
+                PCWSTR::null(),
+                RRF_RT_REG_SZ,
+                None,
+                Some(buf.as_mut_ptr() as *mut _),
+                Some(&mut size),
+            )
+        };
+        let len = buf.iter().position(|c| *c == 0).unwrap_or(0);
+        let path = String::from_utf16_lossy(&buf[..len]).trim_matches('"').to_string();
+        (read.is_ok() && !path.is_empty()).then_some(path)
+    })
+}
+
 /// The "File description" of an executable (e.g. "Google Chrome" for
 /// `chrome.exe`), in the first language its version resource lists.
 pub fn exe_description(path: &str) -> Option<String> {

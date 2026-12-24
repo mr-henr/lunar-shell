@@ -378,6 +378,8 @@ pub struct TopBar {
     next_notice: u32,
     /// The same message under the bar, when there is no island.
     message: crate::tip::Tip,
+    /// A panel is open right under the bar, where the tips would show.
+    covered: bool,
 }
 
 impl TopBar {
@@ -527,6 +529,7 @@ impl TopBar {
             notices: Vec::new(),
             next_notice: u32::MAX - 0x2000,
             message: crate::tip::Tip::default(),
+            covered: false,
         };
         if let Err(e) = shell_win::dragdrop::register(hwnd, WM_TOPBAR_DROP) {
             log::warn!("top bar: no file drops: {e}");
@@ -1867,6 +1870,14 @@ impl TopBar {
         std::mem::take(&mut self.notifications_requested)
     }
 
+    /// Keeps the tips away while a panel is open right under the bar.
+    pub fn set_covered(&mut self, covered: bool) {
+        if covered && !self.covered {
+            self.hide_tip();
+        }
+        self.covered = covered;
+    }
+
     /// Marks the clock while the widgets panel is open.
     pub fn set_panel_open(&mut self, open: bool) {
         if open != self.panel_open {
@@ -2259,7 +2270,7 @@ impl TopBar {
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_TIP);
         }
-        let Some(zone) = self.hover else { return };
+        let Some(zone) = self.hover.filter(|_| !self.covered) else { return };
         let Some(&(a, b, _)) = self.zones.iter().find(|(_, _, z)| *z == zone) else { return };
         let text = self.name_of(zone);
         if text.is_empty() {

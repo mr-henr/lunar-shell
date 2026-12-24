@@ -676,6 +676,7 @@ impl App {
         }
         self.feed_island();
         self.dock.set_stack_open(self.stack.is_visible());
+        self.dock.set_start_open(self.start.is_visible());
         let hovering = self.previews.key().is_some_and(|k| self.dock.hovered_app() == Some(k));
         self.previews.keep_alive(hovering && !fullscreen);
         self.dock.set_previews_open(self.previews.key().map(String::from));
@@ -713,6 +714,12 @@ impl App {
             }
             bar.set_widgets_button(self.cfg.widgets.enabled);
             bar.set_panel_open(self.widgets.is_open());
+            bar.set_covered(
+                self.widgets.is_open()
+                    || self.controls.is_visible()
+                    || self.notices.is_visible()
+                    || self.tray_panel.is_visible(),
+            );
             bar.set_pomodoro(self.widgets.topbar_label());
             // Weather and agenda change slowly: looked at once a second.
             if self.bar_fed.elapsed() >= std::time::Duration::from_secs(1) {

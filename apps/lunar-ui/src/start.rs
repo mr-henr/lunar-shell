@@ -14,6 +14,7 @@
 //! the menu never writes the settings file itself. Like the launcher it
 //! takes the focus and closes as soon as another window has it.
 
+use crate::menu::{glyph, Entry, Side};
 use crate::text::{
     BODY, CAPTION, CARD_RADIUS, DISPLAY, FAINT, HEADING, PANEL_RADIUS, SMALL_RADIUS, SOFT, STRONG, TITLE,
 };
@@ -33,20 +34,19 @@ use ui_kit::glass::{Glass, GlassStyle};
 use ui_kit::rounded::{Fill, Rounded};
 use ui_kit::surface::{TextStyle, Weight};
 use ui_kit::{argb, Color, Composition, Vector2, Vector3, WindowRoot};
-use windows::core::{h, Result, PCWSTR};
+use windows::core::{h, Result};
 use windows::Foundation::TimeSpan;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::Graphics::Gdi::SetWindowRgn;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, GetForegroundWindow, KillTimer, PostMessageW,
-    SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TrackPopupMenu, HMENU, HWND_TOPMOST, MF_GRAYED, MF_POPUP,
-    MF_SEPARATOR, MF_STRING, SWP_NOACTIVATE, SW_SHOW, TPM_BOTTOMALIGN, TPM_LEFTBUTTON, TPM_RETURNCMD, WM_ACTIVATE,
-    WM_ACTIVATEAPP, WM_APP, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_RBUTTONUP, WM_TIMER,
+    GetCursorPos, GetForegroundWindow, KillTimer, PostMessageW, SetTimer, SetWindowPos, ShowWindow, HWND_TOPMOST,
+    SWP_NOACTIVATE, SW_SHOW, WM_ACTIVATE, WM_ACTIVATEAPP, WM_APP, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP, WM_TIMER,
 };
 use windows::UI::Composition::{CompositionSurfaceBrush, ContainerVisual, SpriteVisual};
 
@@ -973,7 +973,7 @@ impl StartMenu {
             (CMD_PICTURE, tr(lang, Text::ChoosePicture), true),
             (CMD_ACCOUNT_PICTURE, tr(lang, Text::AccountPicture), !self.cfg.avatar.is_empty()),
         ]);
-        match track(self.hwnd, m) {
+        match self.track(m) {
             CMD_PICTURE => {
                 // The menu closes first: the file dialog takes the focus.
                 self.hide();
@@ -1980,6 +1980,29 @@ impl StartMenu {
         Ok(())
     }
 
+    /// Where a menu of the button `hit` opens: over it, not on it.
+    fn above(&self, hit: Hit) -> (POINT, Side) {
+        let Some(&(l, t, r, _, _)) = self.hits.iter().find(|h| h.4 == hit) else { return (cursor(), Side::Above) };
+        let mut at = POINT { x: (self.base.0 + (l + r) / 2.0) as i32, y: (self.base.1 + t) as i32 };
+        unsafe {
+            let _ = ClientToScreen(self.hwnd, &mut at);
+        }
+        (at, Side::Above)
+    }
+
+    /// Shows a menu at the mouse and returns the chosen command, or 0.
+    fn track(&self, entries: Vec<Entry>) -> usize {
+        self.track_at(entries, cursor(), Side::Right)
+    }
+
+    fn track_at(&self, entries: Vec<Entry>, at: POINT, side: Side) -> usize {
+        let work = shell_win::monitors::chosen().work;
+        let picked = crate::menu::show(&self.comp, entries, at, side, work);
+        // Back to typing: a new name, or the search.
+        windows_list::force_foreground(self.hwnd);
+        picked.unwrap_or(0)
+    }
+
     /// Lock, sign out and the rest of the session's actions.
     fn session_menu(&mut self) {
         use shell_win::power::Action;
@@ -1988,20 +2011,9 @@ impl StartMenu {
             .into_iter()
             .filter(|a| matches!(a, Action::Lock | Action::SignOut | Action::Hibernate))
             .collect();
-        let entries: Vec<(usize, &str, bool)> = actions
-            .iter()
-            .enumerate()
-            .map(|(n, a)| {
-                let text = match a {
-                    Action::Lock => Text::Lock,
-                    Action::SignOut => Text::SignOut,
-                    _ => Text::Hibernate,
-                };
-                (CMD_POWER + n, tr(lang, text), true)
-            })
-            .collect();
-        let m = build(&entries);
-        let cmd = track(self.hwnd, m);
+        let entries = actions.iter().enumerate().map(|(n, a)| power_entry(CMD_POWER + n, *a, lang)).collect();
+        let (at, side) = self.above(Hit::Session);
+        let cmd = self.track_at(entries, at, side);
         if let Some(action) = cmd.checked_sub(CMD_POWER).and_then(|n| actions.get(n)).copied() {
             self.hide();
             shell_win::power::run(action);
@@ -2322,7 +2334,10 @@ impl StartMenu {
             }
             Hit::Session => self.session_menu(),
             Hit::Power => {
-                if power_menu(self.hwnd, self.lang, true) {
+                let (at, side) = self.above(Hit::Power);
+                let settings = power_menu(&self.comp, self.lang, true, at, side);
+                windows_list::force_foreground(self.hwnd);
+                if settings {
                     self.hide();
                     self.requests.push(Request::Settings);
                 }
@@ -2332,21 +2347,13 @@ impl StartMenu {
 
     /// The collections as a submenu, each entry `CMD_COLLECTION + n`,
     /// `skip` grayed, and "New collection" last.
-    fn collections_submenu(&self, skip: Option<usize>) -> HMENU {
-        let Ok(sub) = (unsafe { CreatePopupMenu() }) else { return HMENU::default() };
-        for (n, col) in self.cfg.collections.iter().enumerate() {
-            let t = shell_win::wide(&col.name);
-            let flags = if skip == Some(n) { MF_STRING | MF_GRAYED } else { MF_STRING };
-            unsafe {
-                let _ = AppendMenuW(sub, flags, CMD_COLLECTION + n, PCWSTR(t.as_ptr()));
-            }
-        }
-        let t = shell_win::wide(&format!("+ {}", tr(self.lang, Text::NewCollection)));
-        unsafe {
-            let _ = AppendMenuW(sub, MF_SEPARATOR, 0, None);
-            let _ = AppendMenuW(sub, MF_STRING, CMD_NEW, PCWSTR(t.as_ptr()));
-        }
-        sub
+    fn collections_page(&self, label: Text, skip: Option<usize>) -> Entry {
+        let names = self.cfg.collections.iter().enumerate();
+        let mut entries: Vec<Entry> =
+            names.map(|(n, col)| plain(CMD_COLLECTION + n, &col.name, skip != Some(n))).collect();
+        entries.push(Entry::Line);
+        entries.push(Entry::item(CMD_NEW, glyph::ADD, tr(self.lang, Text::NewCollection)));
+        Entry::Page { glyph: None, label: tr(self.lang, label).to_string(), entries }
     }
 
     fn on_right_click(&mut self, pt: (i32, i32)) {
@@ -2361,27 +2368,20 @@ impl StartMenu {
             Some(Hit::Tile(c, i)) => {
                 let Some(app) = self.shown.get(c).and_then(|col| col.apps.get(i)).cloned() else { return };
                 let last = i + 1 == self.shown[c].apps.len();
-                let m = build(&[
+                let mut m = build(&[
                     (CMD_OPEN, tr(lang, Text::Open), true),
                     (0, "", true),
                     (CMD_FIRST, tr(lang, Text::MoveToFront), i > 0),
                     (CMD_LEFT, tr(lang, Text::MoveLeft), i > 0),
                     (CMD_RIGHT, tr(lang, Text::MoveRight), !last),
                 ]);
-                let sub = self.collections_submenu(Some(c));
-                let label = shell_win::wide(tr(lang, Text::MoveTo));
-                unsafe {
-                    let _ = AppendMenuW(m, MF_POPUP, sub.0 as usize, PCWSTR(label.as_ptr()));
-                }
-                build_into(
-                    m,
-                    &[
-                        (CMD_REMOVE, tr(lang, Text::RemoveFromCollection), true),
-                        (0, "", true),
-                        (CMD_PIN_DOCK, tr(lang, Text::PinToDock), true),
-                    ],
-                );
-                let cmd = track(self.hwnd, m);
+                m.push(self.collections_page(Text::MoveTo, Some(c)));
+                m.extend(build(&[
+                    (CMD_REMOVE, tr(lang, Text::RemoveFromCollection), true),
+                    (0, "", true),
+                    (CMD_PIN_DOCK, tr(lang, Text::PinToDock), true),
+                ]));
+                let cmd = self.track(m);
                 let mut cols = self.cfg.collections.clone();
                 let at = app.at;
                 // The shown neighbor's place, for moves past hidden apps.
@@ -2425,33 +2425,29 @@ impl StartMenu {
             Some(Hit::Title(c)) => {
                 let count = self.cfg.collections.len();
                 let compact = self.cfg.collections.get(c).is_some_and(|col| col.compact);
-                let m = build(&[
+                let mut m = build(&[
                     (CMD_RENAME, tr(lang, Text::Rename), true),
                     (CMD_COMPACT, tr(lang, if compact { Text::Expand } else { Text::Compact }), !self.tabbed()),
                 ]);
-                let Ok(colors) = (unsafe { CreatePopupMenu() }) else { return };
                 let names = ["Azul", "Âmbar", "Menta", "Rosa", "Lavanda", "Pêssego"];
                 let names_en = ["Blue", "Amber", "Mint", "Pink", "Lavender", "Peach"];
-                for (n, name) in names.iter().enumerate() {
-                    let t = shell_win::wide(if lang == Lang::PtBr { name } else { names_en[n] });
-                    unsafe {
-                        let _ = AppendMenuW(colors, MF_STRING, CMD_COLOR + n, PCWSTR(t.as_ptr()));
-                    }
-                }
-                let label = shell_win::wide(tr(lang, Text::Color));
-                unsafe {
-                    let _ = AppendMenuW(m, MF_POPUP, colors.0 as usize, PCWSTR(label.as_ptr()));
-                }
-                build_into(
-                    m,
-                    &[
-                        (CMD_EARLIER, tr(lang, Text::MoveUp), c > 0),
-                        (CMD_LATER, tr(lang, Text::MoveDown), c + 1 < count),
-                        (0, "", true),
-                        (CMD_DELETE, tr(lang, Text::DeleteCollection), true),
-                    ],
-                );
-                let cmd = track(self.hwnd, m);
+                let names = if lang == Lang::PtBr { names } else { names_en };
+                let current = self.cfg.collections.get(c).map(|col| col.color.clone()).unwrap_or_default();
+                let colors = names.iter().zip(COLLECTION_COLORS).enumerate().map(|(n, (name, color))| Entry::Choice {
+                    id: CMD_COLOR + n,
+                    glyph: glyph::PERSONALIZE,
+                    label: name.to_string(),
+                    active: current.eq_ignore_ascii_case(color),
+                });
+                let label = tr(lang, Text::Color).to_string();
+                m.push(Entry::Page { glyph: None, label, entries: colors.collect() });
+                m.extend(build(&[
+                    (CMD_EARLIER, tr(lang, Text::MoveUp), c > 0),
+                    (CMD_LATER, tr(lang, Text::MoveDown), c + 1 < count),
+                    (0, "", true),
+                ]));
+                m.push(Entry::danger(CMD_DELETE, glyph::DELETE, tr(lang, Text::DeleteCollection)));
+                let cmd = self.track(m);
                 let mut cols = self.cfg.collections.clone();
                 let changed = match cmd {
                     CMD_RENAME => {
@@ -2492,14 +2488,10 @@ impl StartMenu {
             }
             Some(Hit::App(i)) => {
                 let Some((name, target)) = self.apps.get(i).cloned() else { return };
-                let m = build(&[(CMD_OPEN, tr(lang, Text::Open), true), (0, "", true)]);
-                let sub = self.collections_submenu(None);
-                let label = shell_win::wide(tr(lang, Text::AddTo));
-                unsafe {
-                    let _ = AppendMenuW(m, MF_POPUP, sub.0 as usize, PCWSTR(label.as_ptr()));
-                }
-                build_into(m, &[(CMD_PIN_DOCK, tr(lang, Text::PinToDock), true)]);
-                let cmd = track(self.hwnd, m);
+                let mut m = build(&[(CMD_OPEN, tr(lang, Text::Open), true), (0, "", true)]);
+                m.push(self.collections_page(Text::AddTo, None));
+                m.extend(build(&[(CMD_PIN_DOCK, tr(lang, Text::PinToDock), true)]));
+                let cmd = self.track(m);
                 let mut cols = self.cfg.collections.clone();
                 match cmd {
                     CMD_OPEN => {
@@ -2525,7 +2517,7 @@ impl StartMenu {
                     (CMD_OPEN, tr(lang, Text::Open), true),
                     (CMD_LOCATION, tr(lang, Text::OpenFileLocation), true),
                 ]);
-                match track(self.hwnd, m) {
+                match self.track(m) {
                     CMD_OPEN => {
                         self.hide();
                         open(&item.path);
@@ -2538,8 +2530,8 @@ impl StartMenu {
                 }
             }
             _ => {
-                let m = build(&[(CMD_NEW, &format!("+ {}", tr(lang, Text::NewCollection)), true)]);
-                if track(self.hwnd, m) == CMD_NEW {
+                let m = vec![Entry::item(CMD_NEW, glyph::ADD, tr(lang, Text::NewCollection))];
+                if self.track(m) == CMD_NEW {
                     self.add_collection(None);
                 }
             }
@@ -2836,7 +2828,6 @@ fn open(target: &str) {
     }
 }
 
-/// A new popup menu with `entries` (see [`build_into`]).
 /// Bismuth's power buttons: sleep (where the PC has it), restart, shut down.
 fn bismuth_actions() -> &'static [shell_win::power::Action] {
     use shell_win::power::Action;
@@ -2849,87 +2840,58 @@ fn bismuth_actions() -> &'static [shell_win::power::Action] {
     })
 }
 
-fn build(entries: &[(usize, &str, bool)]) -> HMENU {
-    let m = unsafe { CreatePopupMenu() }.unwrap_or_default();
-    build_into(m, entries)
+/// Entries of a menu: `(0, "", _)` is a line; a false flag grays the entry.
+fn build(entries: &[(usize, &str, bool)]) -> Vec<Entry> {
+    let one = |&(cmd, text, enabled): &(usize, &str, bool)| match cmd {
+        0 => Entry::Line,
+        _ => plain(cmd, text, enabled),
+    };
+    entries.iter().map(one).collect()
 }
 
-/// Appends `entries` to `m`: `(0, "", _)` is a line; a false flag grays
-/// the entry.
-fn build_into(m: HMENU, entries: &[(usize, &str, bool)]) -> HMENU {
-    for (cmd, text, enabled) in entries {
-        let t = shell_win::wide(text);
-        unsafe {
-            if *cmd == 0 {
-                let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
-            } else {
-                let flags = if *enabled { MF_STRING } else { MF_STRING | MF_GRAYED };
-                let _ = AppendMenuW(m, flags, *cmd, PCWSTR(t.as_ptr()));
-            }
-        }
-    }
-    m
+/// A command without an icon.
+fn plain(id: usize, label: &str, enabled: bool) -> Entry {
+    Entry::Item { id, glyph: None, label: label.to_string(), enabled, danger: false }
 }
 
-/// Shows `m` at the mouse, destroys it (submenus too) and returns the
-/// chosen command, or 0.
-fn track(hwnd: HWND, m: HMENU) -> usize {
-    if m.is_invalid() {
-        return 0;
-    }
-    let mut cursor = POINT::default();
+fn cursor() -> POINT {
+    let mut at = POINT::default();
     unsafe {
-        let _ = GetCursorPos(&mut cursor);
-        let _ = SetForegroundWindow(hwnd);
-        let r =
-            TrackPopupMenu(m, TPM_RETURNCMD | TPM_LEFTBUTTON | TPM_BOTTOMALIGN, cursor.x, cursor.y, None, hwnd, None);
-        let _ = DestroyMenu(m);
-        r.0 as usize
+        let _ = GetCursorPos(&mut at);
     }
+    at
 }
 
-/// The power options, like the Start menu's, at the mouse. With
+fn power_entry(id: usize, action: shell_win::power::Action, lang: Lang) -> Entry {
+    let (glyph, text) = crate::quick_menu::power_words(action);
+    Entry::item(id, glyph, tr(lang, text))
+}
+
+/// The power options, like the Start menu's, next to `at` on `side`. With
 /// `settings`, a last entry opens Lunar's settings; returns true if it was
 /// chosen. Shared with the dock's Windows button.
-pub fn power_menu(hwnd: HWND, lang: Lang, settings: bool) -> bool {
+pub fn power_menu(comp: &Rc<Composition>, lang: Lang, settings: bool, at: POINT, side: Side) -> bool {
     use shell_win::power::Action;
-    let Ok(m) = (unsafe { CreatePopupMenu() }) else { return false };
     let actions = shell_win::power::available();
+    let mut entries = Vec::new();
     let mut separated = false;
     for (n, action) in actions.iter().enumerate() {
-        let text = match action {
-            Action::Lock => Text::Lock,
-            Action::SignOut => Text::SignOut,
-            Action::Sleep => Text::Sleep,
-            Action::Hibernate => Text::Hibernate,
-            Action::Restart => Text::Restart,
-            Action::ShutDown => Text::ShutDown,
-        };
-        let t = shell_win::wide(tr(lang, text));
-        unsafe {
-            // A line between the session actions and the power ones.
-            if !separated && !matches!(action, Action::Lock | Action::SignOut) {
-                separated = true;
-                let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
-            }
-            let _ = AppendMenuW(m, MF_STRING, CMD_POWER + n, PCWSTR(t.as_ptr()));
+        // A line between the session actions and the power ones.
+        if !separated && !matches!(action, Action::Lock | Action::SignOut) {
+            separated = true;
+            entries.push(Entry::Line);
         }
+        entries.push(power_entry(CMD_POWER + n, *action, lang));
     }
-    let label = shell_win::wide(tr(lang, Text::LunarSettings));
     if settings {
-        unsafe {
-            let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
-            let _ = AppendMenuW(m, MF_STRING, CMD_LUNAR_SETTINGS, PCWSTR(label.as_ptr()));
-        }
+        entries.push(Entry::Line);
+        entries.push(Entry::item(CMD_LUNAR_SETTINGS, glyph::SETTINGS, tr(lang, Text::LunarSettings)));
     }
-    let cmd = track(hwnd, m);
-    if cmd == CMD_LUNAR_SETTINGS {
-        return true;
-    }
-    if let Some(action) = cmd.checked_sub(CMD_POWER).and_then(|i| actions.get(i)) {
+    let picked = crate::menu::show(comp, entries, at, side, shell_win::monitors::chosen().work);
+    if let Some(action) = picked.and_then(|cmd| cmd.checked_sub(CMD_POWER)).and_then(|i| actions.get(i)) {
         shell_win::power::run(*action);
     }
-    false
+    picked == Some(CMD_LUNAR_SETTINGS)
 }
 
 impl StartMenu {
