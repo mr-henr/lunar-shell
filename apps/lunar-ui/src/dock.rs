@@ -3747,7 +3747,7 @@ fn covers_monitor(hwnd: HWND, mon: RECT) -> bool {
     if matches!(class.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
         return false;
     }
-    if unsafe { IsZoomed(hwnd) }.as_bool() || is_overlay(hwnd) {
+    if unsafe { IsZoomed(hwnd) }.as_bool() || is_overlay(hwnd) || shell_win::windows_list::is_shell_surface(hwnd) {
         return false;
     }
     let mut rc = RECT::default();
