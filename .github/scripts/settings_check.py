@@ -84,6 +84,15 @@ def bounds(h):
     return r.left, r.top, r.right, r.bottom
 
 
+def panel(h):
+    """What is seen of a window: its shape, without the room it slides in."""
+    l, t, r, b = bounds(h)
+    shape = wintypes.RECT()
+    if u32.GetWindowRgnBox(h, ctypes.byref(shape)) > 1:
+        return l + shape.left, t + shape.top, l + shape.right, t + shape.bottom
+    return l, t, r, b
+
+
 def lunar(name):
     return "LunarShell." + name
 
@@ -1354,7 +1363,7 @@ def start_style():
     # Bismuth's "Session" button, at the bottom right, opens a menu over it.
     choose("start.style", "bismuth")
     command("start", 2.0)
-    _, _, r, b = bounds(window(lunar("Start")))
+    _, _, r, b = panel(window(lunar("Start")))
     s = scale()
     click(r - 56 * s, b - 30 * s)
     menu = lunar("Menu")
