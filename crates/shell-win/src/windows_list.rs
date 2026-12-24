@@ -104,7 +104,9 @@ fn packaged_app_id(pid: u32) -> Option<String> {
 
 /// A window of Windows' own shell that takes the foreground without being an
 /// app: the touch keyboard and emoji panel (TextInputHost), the Start and
-/// Search hosts, and the like. Some of them cover the whole monitor while
+/// Search hosts, and the like. The lock screen (LockApp) is not one of them:
+/// it must hide the dock and the bar like any full-screen app, or they stay
+/// above it. Some of them cover the whole monitor while
 /// invisible or cloaked, and must not hide the dock.
 pub fn is_shell_surface(hwnd: HWND) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
@@ -120,7 +122,6 @@ pub fn is_shell_surface(hwnd: HWND) -> bool {
             | "startmenuexperiencehost.exe"
             | "searchapp.exe"
             | "searchhost.exe"
-            | "lockapp.exe"
     )
 }
 
