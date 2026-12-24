@@ -61,7 +61,7 @@ fn title_of(hwnd: HWND) -> String {
     String::from_utf16_lossy(&buf[..n])
 }
 
-pub(crate) fn is_cloaked(hwnd: HWND) -> bool {
+pub fn is_cloaked(hwnd: HWND) -> bool {
     let mut cloaked = 0u32;
     let hr = unsafe {
         DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, size_of::<u32>() as u32)
