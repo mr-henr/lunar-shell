@@ -24,8 +24,8 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-11-arm, windows-2022]
-        case: [none, full]
-        dismiss: [key, click]
+        case: [full]
+        dismiss: [stay, cycle]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
     steps:

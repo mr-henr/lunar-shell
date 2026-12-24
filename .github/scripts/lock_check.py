@@ -150,28 +150,64 @@ if a.case != "none":
         p.kill()
         time.sleep(2)
 W = r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
-P = r"HKLM\SOFTWARE\Policies\Microsoft\Windows\Personalization"
-subprocess.run(["reg", "query", P])
-subprocess.run(["reg", "query", W, "/v", "AutoAdminLogon"])
-subprocess.run(["reg", "query", W, "/v", "ForceAutoLogon"])
+LOG = Path(os.environ["LOCALAPPDATA"]) / "Lunar" / "logs" / "ui.log"
+u32.FindWindowW.restype = wintypes.HWND
+FAILED = []
+
+
+def shown(name):
+    h = u32.FindWindowW("LunarShell." + name, None)
+    return bool(h and u32.IsWindowVisible(h))
+
+
+def expect(ok, what):
+    say("ok  " if ok else "FAIL", what)
+    if not ok:
+        FAILED.append(what)
+
+
+def until(f, seconds=8):
+    end = time.time() + seconds
+    while time.time() < end:
+        if f():
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def windows():
+    return {n: shown(n) for n in ("Dock", "Launcher", "Start", "TopBar", "Island", "Widgets")}
+
+
+stay = a.dismiss == "stay"
 for name in ("AutoAdminLogon", "ForceAutoLogon"):
-    subprocess.run(["reg", "add", W, "/v", name, "/t", "REG_SZ", "/d", "0", "/f"])
-subprocess.run(["reg", "delete", P, "/v", "NoLockScreen", "/f"])
-say("before", *state())
-shot("a-before")
-say("Win+L")
-tap(0x5B, 0x4C)
-if not watch(4, lambda s: s[2] == 0 or s[0] != "Default"):
-    say("Win+L was not taken from injected keys; LockWorkStation:", u32.LockWorkStation())
-watch(6)
-shot("b-locked")
-subprocess.run(["tasklist", "/fi", "imagename eq LockApp.exe"])
-subprocess.run(["tasklist", "/fi", "imagename eq LogonUI.exe"])
-for i in range(3):
-    if input_desktop() != "Default":
-        break
-    say("dismiss with", a.dismiss, i + 1)
-    tap(0x20) if a.dismiss == "key" else click()
-    watch(5, lambda s: s[0] != "Default")
-shot("c-dismissed")
-say("RESULT", json.dumps({"case": a.case, "dismiss": a.dismiss, "end": state()}))
+    if stay:
+        subprocess.run(["reg", "add", W, "/v", name, "/t", "REG_SZ", "/d", "0", "/f"], capture_output=True)
+say("before", *state(), windows())
+expect(shown("Dock"), "the dock shows before")
+tap(0x5B)
+time.sleep(1.5)
+say("after the Windows key", windows())
+opened = [n for n, v in windows().items() if v and n in ("Launcher", "Start")]
+expect(opened, "the Windows key opens Lunar's own")
+mark = len(LOG.read_text("utf-8", "replace"))
+u32.LockWorkStation()
+expect(until(lambda: "session: locked" in LOG.read_text("utf-8", "replace")[mark:]), "Lunar hears of the lock")
+if stay:
+    expect(until(lambda: not shown("Dock"), 3), "the dock hides")
+    time.sleep(9)
+    now = windows()
+    say("locked for 9 s", now, state())
+    expect(state()[2] == 0, "still locked")
+    expect(not any(now.values()), "nothing of Lunar's shows")
+else:
+    expect(until(lambda: "session: unlocked" in LOG.read_text("utf-8", "replace")[mark:], 20), "Lunar hears of the unlock")
+    expect(until(lambda: shown("Dock"), 10), "the dock is back")
+    time.sleep(2)
+    say("after the unlock", windows(), state())
+    expect(not shown(opened[0]) if opened else True, "what was open closed")
+    tap(0x5B)
+    expect(until(lambda: opened and shown(opened[0]), 4), "the Windows key works again")
+print(LOG.read_text("utf-8", "replace")[mark:])
+say("RESULT", FAILED or "all ok")
+raise SystemExit(bool(FAILED))
