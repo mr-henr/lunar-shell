@@ -104,7 +104,9 @@ fn packaged_app_id(pid: u32) -> Option<String> {
 
 /// A window of Windows' own shell that takes the foreground without being an
 /// app: the touch keyboard and emoji panel (TextInputHost), the Start and
-/// Search hosts, and the like. Some of them cover the whole monitor while
+/// Search hosts, and the like. The lock screen (LockApp) is not one of them:
+/// it must hide the dock and the bar like any full-screen app, or they stay
+/// above it. Some of them cover the whole monitor while
 /// invisible or cloaked, and must not hide the dock.
 pub fn is_shell_surface(hwnd: HWND) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
@@ -120,7 +122,6 @@ pub fn is_shell_surface(hwnd: HWND) -> bool {
             | "startmenuexperiencehost.exe"
             | "searchapp.exe"
             | "searchhost.exe"
-            | "lockapp.exe"
     )
 }
 
@@ -253,6 +254,10 @@ pub fn is_desktop(hwnd: HWND) -> bool {
 pub fn activate(hwnd: HWND) {
     use windows::Win32::UI::Input::KeyboardAndMouse::{keybd_event, KEYEVENTF_KEYUP, VK_MENU};
     use windows::Win32::UI::WindowsAndMessaging::SwitchToThisWindow;
+    // Nothing takes the front from the lock screen.
+    if crate::session::locked() {
+        return;
+    }
     unsafe {
         if IsIconic(hwnd).as_bool() {
             let _ = ShowWindow(hwnd, SW_RESTORE);
@@ -284,6 +289,9 @@ pub fn activate(hwnd: HWND) {
 /// input, here an empty mouse event that moves nothing.
 pub fn allow_foreground() {
     use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_MOUSE};
+    if crate::session::locked() {
+        return;
+    }
     let empty = INPUT { r#type: INPUT_MOUSE, ..Default::default() };
     unsafe {
         SendInput(&[empty], size_of::<INPUT>() as i32);
@@ -336,6 +344,9 @@ pub fn taskbar_created_message() -> u32 {
 /// would refuse it, by briefly sharing input state with the current
 /// foreground thread. Used for the launcher, which the user just summoned.
 pub fn force_foreground(hwnd: HWND) {
+    if crate::session::locked() {
+        return;
+    }
     unsafe {
         let fg = GetForegroundWindow();
         let fg_thread = GetWindowThreadProcessId(fg, None);
@@ -357,7 +368,7 @@ pub fn force_foreground(hwnd: HWND) {
 /// Hands the keyboard from `from` to the window behind it, as Windows does
 /// when a window is hidden. Nothing happens when another window has it.
 pub fn give_focus_back(from: HWND) {
-    if unsafe { GetForegroundWindow() } != from {
+    if crate::session::locked() || unsafe { GetForegroundWindow() } != from {
         return;
     }
     let next = enumerate_all().into_iter().find(|w| w.handle() != from && !w.minimized).map(|w| w.handle());

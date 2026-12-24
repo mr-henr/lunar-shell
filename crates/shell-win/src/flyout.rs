@@ -90,6 +90,10 @@ fn known() -> Option<HWND> {
 /// couple of window queries): Explorer may restart, or may not have created
 /// the indicator yet. The calling thread must pump messages.
 pub fn hide() {
+    // It shows over the lock screen: not touched there.
+    if crate::session::locked() {
+        return;
+    }
     let Some(host) = known().or_else(find) else {
         HOST.store(0, Ordering::Relaxed);
         wait();

@@ -35,13 +35,13 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, KillTimer, LoadCursorW,
-    PostMessageW, PostQuitMessage, RegisterClassW, SetTimer, TranslateMessage, CS_DBLCLKS, ENDSESSION_CLOSEAPP,
-    IDC_ARROW, MA_ACTIVATE, MA_NOACTIVATE, MSG, WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY,
-    WM_DEVICECHANGE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION, WM_GETOBJECT, WM_HOTKEY, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_QUERYENDSESSION, WM_RBUTTONDOWN,
-    WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EndMenu, FindWindowW, GetMessageW, KillTimer,
+    LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassW, SetTimer, TranslateMessage, CS_DBLCLKS,
+    ENDSESSION_CLOSEAPP, IDC_ARROW, MA_ACTIVATE, MA_NOACTIVATE, MSG, WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_CLOSE,
+    WM_DESTROY, WM_DEVICECHANGE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION, WM_GETOBJECT, WM_HOTKEY,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_QUERYENDSESSION,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_EX_APPWINDOW,
+    WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 /// Not exported by the `windows` crate under this feature set.
@@ -491,8 +491,16 @@ impl App {
                     self.check_memory();
                 }
             }
+            WM_WTSSESSION_CHANGE => {
+                d.on_session_change();
+                if shell_win::session::locked() {
+                    self.close_panels();
+                }
+            }
+            // Pressed just before, or at, the lock screen.
+            WM_WINKEY | WM_DESKTOP_MENU if shell_win::session::locked() => {}
             WM_HOTKEY => {
-                if d.on_hotkey(wparam.0 as i32) {
+                if d.on_hotkey(wparam.0 as i32) && !shell_win::session::locked() {
                     self.widgets.hide();
                     self.launcher.toggle();
                 }
@@ -593,6 +601,22 @@ impl App {
         Some(LRESULT(0))
     }
 
+    /// Closes everything that opens for a moment; the lock screen comes.
+    fn close_panels(&mut self) {
+        self.previews.hide();
+        self.switcher.close();
+        self.launcher.hide();
+        self.start.hide();
+        self.controls.hide();
+        self.widgets.hide();
+        self.stack.hide();
+        self.tray_panel.hide();
+        self.notices.hide();
+        if let Some(radial) = self.radial.as_mut() {
+            radial.hide();
+        }
+    }
+
     /// Work that follows any message: settings changed by a surface, and
     /// hiding the top bar with the dock while a full-screen app runs.
     fn after_message(&mut self) {
@@ -676,6 +700,7 @@ impl App {
         }
         self.feed_island();
         self.dock.set_stack_open(self.stack.is_visible());
+        self.dock.set_start_open(self.start.is_visible());
         let hovering = self.previews.key().is_some_and(|k| self.dock.hovered_app() == Some(k));
         self.previews.keep_alive(hovering && !fullscreen);
         self.dock.set_previews_open(self.previews.key().map(String::from));
@@ -713,6 +738,12 @@ impl App {
             }
             bar.set_widgets_button(self.cfg.widgets.enabled);
             bar.set_panel_open(self.widgets.is_open());
+            bar.set_covered(
+                self.widgets.is_open()
+                    || self.controls.is_visible()
+                    || self.notices.is_visible()
+                    || self.tray_panel.is_visible(),
+            );
             bar.set_pomodoro(self.widgets.topbar_label());
             // Weather and agenda change slowly: looked at once a second.
             if self.bar_fed.elapsed() >= std::time::Duration::from_secs(1) {
@@ -1600,6 +1631,19 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             }
             unsafe { PostQuitMessage(EXIT_CODE.with(|c| c.get())) };
             return LRESULT(0);
+        }
+        // Noted even while a menu is open, which closes: a menu keeps the
+        // keyboard.
+        WM_WTSSESSION_CHANGE => {
+            shell_win::session::note(wparam.0);
+            if shell_win::session::locked() {
+                unsafe {
+                    let _ = EndMenu();
+                    if let Ok(menu) = FindWindowW(w!("LunarShell.Menu"), None) {
+                        let _ = PostMessageW(Some(menu), WM_CLOSE, WPARAM(0), LPARAM(0));
+                    }
+                }
+            }
         }
         // Noted even while a menu is open; the top bar looks at it later.
         WM_DEVICECHANGE => shell_win::eject::note_change(),

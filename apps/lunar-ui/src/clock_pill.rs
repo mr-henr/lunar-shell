@@ -129,6 +129,8 @@ pub struct ClockPill {
     left: Wing,
     right: Wing,
     art: Rounded,
+    /// A note in the artwork's place when the song has none.
+    art_note: SpriteVisual,
     title: SpriteVisual,
     artist: SpriteVisual,
     bars: Vec<SpriteVisual>,
@@ -190,6 +192,8 @@ impl ClockPill {
             Ok(v)
         };
         let art = Rounded::new(c, &left.media)?;
+        let art_note = c.CreateSpriteVisual()?;
+        art.visual.Children()?.InsertAtTop(&art_note)?;
         art.visual.SetImplicitAnimations(&anim::implicit_scalar(c, 220, &["Opacity"])?)?;
         let mut bars = Vec::new();
         for _ in 0..3 {
@@ -217,6 +221,7 @@ impl ClockPill {
             ring_shapes,
             left,
             right,
+            art_note,
             art,
             bars,
             dancing: false,
@@ -281,6 +286,15 @@ impl ClockPill {
                         .SetBrush(&self.comp.compositor.CreateColorBrushWithColor(crate::theme::ink(50))?)?,
                 }
                 self.art.set_rect(5.0 * s, middle(side), side, side, 5.0 * s)?;
+                self.art_note.SetIsVisible(art.is_none())?;
+                if art.is_none() {
+                    let g = self.text(&self.art_note, crate::island::GLYPH_NOTE, ICON_FONT, 10.0 * s, 200, side)?;
+                    self.art_note.SetOffset(Vector3 {
+                        x: ((side - g.x) / 2.0).round(),
+                        y: ((side - g.y) / 2.0).round(),
+                        z: 0.0,
+                    })?;
+                }
                 self.art.visual.SetOpacity(if *playing { 1.0 } else { 0.55 })?;
                 left = 5.0 * s + side + GAP * s;
                 let (bw, bh, gap) = (2.5 * s, 11.0 * s, 2.5 * s);

@@ -97,6 +97,7 @@ const COLLAPSE_AFTER_MS: u128 = 300;
 
 const TEXT_FONT: &str = "Segoe UI Variable Text";
 const ICON_FONT: &str = "Segoe MDL2 Assets";
+pub const GLYPH_NOTE: &str = "\u{E8D6}";
 /// The close button of a notification, in logical pixels.
 const CLOSE_SIZE: f32 = 22.0;
 const GLYPH_PREV: char = '\u{E892}';
@@ -226,6 +227,8 @@ struct NotifyLayer {
 struct CompactLayer {
     root: ContainerVisual,
     art: Rounded,
+    /// A note in the artwork's place when the song has none.
+    art_note: SpriteVisual,
     title: SpriteVisual,
     bars: Vec<SpriteVisual>,
 }
@@ -233,6 +236,8 @@ struct CompactLayer {
 struct ExpandedLayer {
     root: ContainerVisual,
     art: Rounded,
+    /// A note in the artwork's place when the song has none.
+    art_note: SpriteVisual,
     title: SpriteVisual,
     artist: SpriteVisual,
     app: SpriteVisual,
@@ -514,11 +519,14 @@ impl Island {
             b.SetBrush(&ui_kit::ink::brush(c, 235)?)?;
             bars.push(b);
         }
-        let compact = CompactLayer { root, art, title, bars };
+        let art_note = sprite(&art.visual.cast()?)?;
+        let compact = CompactLayer { root, art, art_note, title, bars };
 
         let root = layer(&glass.visual)?;
+        let art = Rounded::new(c, &root)?;
         let expanded = ExpandedLayer {
-            art: Rounded::new(c, &root)?,
+            art_note: sprite(&art.visual.cast()?)?,
+            art,
             title: sprite(&root)?,
             artist: sprite(&root)?,
             app: sprite(&root)?,
@@ -1125,6 +1133,7 @@ impl Island {
         let pad = (h - 4.0 * s) / 2.0 - 2.0 * s;
         let art = h - 8.0 * s;
         self.compact.art.set_rect(4.0 * s + pad / 2.0, 4.0 * s, art, art, 6.0 * s)?;
+        self.note(&self.compact.art_note, (art, art), 11.0)?;
         let title =
             if media.artist.is_empty() { media.title.clone() } else { format!("{} · {}", media.title, media.artist) };
         let tx = 4.0 * s + pad / 2.0 + art + 9.0 * s;
@@ -1154,6 +1163,7 @@ impl Island {
         let art_h = ART * s;
         let art_w = if media.is_video() { (art_h * 16.0 / 9.0).round() } else { art_h };
         self.expanded.art.set_rect(m, m, art_w, art_h, 10.0 * s)?;
+        self.note(&self.expanded.art_note, (art_w, art_h), 24.0)?;
         let col = m + art_w + 14.0 * s;
         let col_w = self.header_width();
         let (_, t1) =
@@ -1257,6 +1267,16 @@ impl Island {
         let s = self.scale;
         let side = (PIN_SIZE * s).round();
         ((self.card_width() * s - PIN_M * s - side).round(), (PIN_M * s).round(), side)
+    }
+
+    /// Draws the note that stands for a missing artwork, in a box `w` by `h`.
+    fn note(&self, sprite: &SpriteVisual, (w, h): (f32, f32), size: f32) -> Result<()> {
+        sprite.SetIsVisible(self.art_brush.is_none())?;
+        if self.art_brush.is_some() {
+            return Ok(());
+        }
+        let (gw, gh) = self.text(sprite, GLYPH_NOTE, Style(ICON_FONT, size, Weight::Regular, SOFT), w)?;
+        sprite.SetOffset(Vector3 { x: ((w - gw) / 2.0).round(), y: ((h - gh) / 2.0).round(), z: 0.0 })
     }
 
     /// Room for the title, between the artwork and the pin button (its place

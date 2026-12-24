@@ -399,6 +399,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Every menu of the Start menu, and the power menu of the dock's Windows button, is drawn like Lunar's other menus, with icons, and opens over its button instead of on it.
 - Panels open from the item that was clicked and fade out when they close, with three durations for the whole shell (`[dock] animation_ms` stays for the dock). Nothing moves when Windows' animation effects are off.
 - The top bar's items light up under the mouse and say what they are, and the volume icon follows the level.
 - The CPU and memory numbers have a fixed width, so the bar no longer moves as they change.
@@ -412,6 +413,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Lunar keeps out of the way while the PC is locked: the dock and the bar hide, shortcuts and clicks are all left to the lock screen, and no window is brought to the front.
+- The top bar's tips no longer show over an open panel, nor the dock's names over the Start menu.
+- The moon in the notification center says what it does under the mouse.
+- A song without artwork shows a note in its place on the island instead of an empty square.
+- The media card names a browser opened with a profile of its own ("Microsoft Edge" instead of "msedge").
 - Started at sign-in, Lunar gives its glass a new backdrop from Windows 15 seconds and 1 minute later: right after sign-in Windows can hand out one that stays black, and the top bar once showed all black until Lunar restarted.
 - The dock and the top bar no longer hide when Windows' own touch keyboard or emoji panel, or the Start and Search hosts, take the foreground: Lunar took their invisible full-screen windows for a full-screen app. The top bar keeps the last app's name while they are in front, instead of "textinputhost".
 - Long lines of synced lyrics were cut with an ellipsis in the media card. They now wrap and show whole, and the card is as tall as the song's longest lines need, so it does not change size while the song plays.

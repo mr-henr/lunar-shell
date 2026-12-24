@@ -900,6 +900,10 @@ impl ControlCenter {
         POINT { x: rc.left, y: rc.top + y as i32 }
     }
 
+    pub fn is_visible(&self) -> bool {
+        self.visible
+    }
+
     /// Opens one of the lists beside the panel and returns the choice.
     fn list(&mut self, entries: Vec<crate::menu::Entry>, tile_y: f32) -> Option<usize> {
         let at = self.beside(tile_y);

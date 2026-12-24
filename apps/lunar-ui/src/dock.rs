@@ -568,6 +568,8 @@ pub struct Dock {
     previews_open: Option<String>,
     /// A stack panel is open: no label over it, and the dock stays.
     stack_open: bool,
+    /// The Start menu is open beside the dock, where the names would show.
+    start_open: bool,
     /// When a widened input region is surely in effect; growing waits for it.
     region_ready: Instant,
     /// A drag was cancelled with the button still down: its release is not a click.
@@ -674,6 +676,7 @@ impl Dock {
             preview_request: None,
             previews_open: None,
             stack_open: false,
+            start_open: false,
             pin_programs: HashMap::new(),
             amount: 0.0,
             last_cursor: None,
@@ -772,6 +775,7 @@ impl Dock {
         }
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+            shell_win::session::watch(self.hwnd);
             SetTimer(Some(self.hwnd), TIMER_WATCH, WATCH_INTERVAL_MS, None);
             if RegisterHotKey(
                 Some(self.hwnd),
@@ -857,6 +861,7 @@ impl Dock {
             let _ = UnregisterHotKey(Some(self.hwnd), HOTKEY_EMERGENCY);
             let _ = UnregisterHotKey(Some(self.hwnd), HOTKEY_LAUNCHER);
         }
+        shell_win::session::stop_watching(self.hwnd);
         keyboard::uninstall();
         shell_win::desktop::stop_watching_layout();
         dragdrop::revoke(self.hwnd);
@@ -2108,7 +2113,7 @@ impl Dock {
         let hovered = hovered.filter(|_| self.cfg.dock.labels);
         // The previews show the titles; the label would sit under them.
         let hovered = hovered.filter(|&i| self.previews_open.as_deref() != Some(self.items[i].key.as_str()));
-        let hovered = hovered.filter(|_| !self.stack_open);
+        let hovered = hovered.filter(|_| !self.stack_open && !self.start_open);
         let Some(i) = hovered.filter(|&i| !self.items[i].name.is_empty()) else {
             return self.label.hide();
         };
@@ -2655,7 +2660,14 @@ impl Dock {
         self.preview_hover.as_deref()
     }
 
-    /// Which app's previews are on screen; its label is hidden meanwhile.
+    /// Whether the Start menu is open (see [`Dock::start_open`]).
+    pub fn set_start_open(&mut self, open: bool) {
+        if open && !self.start_open {
+            let _ = self.label.hide();
+        }
+        self.start_open = open;
+    }
+
     /// Whether a stack panel is open (see [`Dock::stack_open`]).
     pub fn set_stack_open(&mut self, open: bool) {
         if open != self.stack_open {
@@ -3123,7 +3135,8 @@ impl Dock {
         }
         // The menu opens at the cursor, over the button's name: hide it.
         let _ = self.label.hide();
-        if crate::start::power_menu(self.hwnd, self.lang, true) {
+        let (at, side) = self.menu_anchor();
+        if crate::start::power_menu(&self.comp, self.lang, true, at, side) {
             self.settings_requested = true;
         }
     }
@@ -3418,7 +3431,7 @@ impl Dock {
             TIMER_WATCH => {
                 // "Minimize all" (Win + M) or an app can minimize the dock,
                 // parking it in a corner: it is never meant to be.
-                if unsafe { IsIconic(self.hwnd) }.as_bool() {
+                if unsafe { IsIconic(self.hwnd) }.as_bool() && !shell_win::session::locked() {
                     log::info!("dock was minimized by something else: restoring it");
                     unsafe {
                         let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
@@ -3430,6 +3443,7 @@ impl Dock {
                     self.layout_window();
                     self.render();
                 }
+                shell_win::session::check();
                 self.update_fullscreen();
                 self.update_covered();
                 // Explorer sometimes brings its taskbar back (updates, restarts).
@@ -3464,15 +3478,21 @@ impl Dock {
         }
     }
 
-    /// Hides the dock while a full-screen app (game, video, F11 browser) is in
+    /// The PC was locked or unlocked.
+    pub fn on_session_change(&mut self) {
+        self.update_fullscreen();
+    }
+
+    /// Hides the dock while the PC is locked or a full-screen app (game, video, F11 browser) is in
     /// the foreground, like the macOS dock, and keeps it above every other
     /// window the rest of the time.
     fn update_fullscreen(&mut self) {
         let fg = unsafe { GetForegroundWindow() };
-        if fg == self.hwnd {
+        let locked = shell_win::session::locked();
+        if fg == self.hwnd && !locked {
             return;
         }
-        let now = !fg.is_invalid() && covers_monitor(fg, Self::monitor_rect());
+        let now = locked || (!fg.is_invalid() && covers_monitor(fg, Self::monitor_rect()));
         if now != self.fullscreen {
             self.fullscreen = now;
             log::info!("full-screen app {}", if now { "entered: hiding dock" } else { "left: showing dock" });

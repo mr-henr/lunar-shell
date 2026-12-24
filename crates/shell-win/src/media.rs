@@ -83,11 +83,31 @@ impl MediaInfo {
         if !self.app_display.is_empty() {
             return self.app_display.clone();
         }
+        self.short_id()
+    }
+
+    /// The app's id without its path, package and extension.
+    fn short_id(&self) -> String {
         let id = self.app_id.rsplit(['\\', '!']).next().unwrap_or(&self.app_id);
         let id = id.split('_').next().unwrap_or(id);
         let id = id.strip_suffix(".exe").unwrap_or(id);
         id.rsplit('.').next().unwrap_or(id).to_string()
     }
+}
+
+/// The app's name: as the Start menu shows it, else as its program
+/// describes itself (a browser opened with a profile of its own gives only
+/// "msedge"). Needs COM.
+fn name_of(app_id: &str, short: &str) -> Option<String> {
+    let named = crate::apps::display_name(app_id).filter(|n| !n.eq_ignore_ascii_case(short));
+    named.or_else(|| {
+        let exe = crate::apps::registered_path(&format!("{short}.exe")).or_else(|| {
+            crate::windows_list::enumerate().into_iter().map(|w| w.exe_path).find(|path| {
+                std::path::Path::new(path).file_stem().is_some_and(|stem| stem.eq_ignore_ascii_case(short))
+            })
+        })?;
+        crate::apps::exe_description(&exe)
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -221,10 +241,14 @@ fn run(rx: Receiver<Command>, tx: Sender<Command>, hwnd: isize, msg: u32) -> win
                 }
                 let mut info = current.as_ref().and_then(|s| read(s, last.as_ref()));
                 if let Some(i) = info.as_mut() {
-                    i.app_display = names
-                        .entry(i.app_id.clone())
-                        .or_insert_with(|| crate::apps::display_name(&i.app_id).unwrap_or_default())
-                        .clone();
+                    // Only a name that was found is kept: the program may
+                    // not have a window yet.
+                    if !names.contains_key(&i.app_id) {
+                        if let Some(name) = name_of(&i.app_id, &i.short_id()) {
+                            names.insert(i.app_id.clone(), name);
+                        }
+                    }
+                    i.app_display = names.get(&i.app_id).cloned().unwrap_or_default();
                 }
                 if info != last {
                     last = info.clone();
