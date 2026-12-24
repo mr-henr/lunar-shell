@@ -41,6 +41,18 @@ pub fn terminal() -> (&'static str, String) {
     }
 }
 
+/// Icon and words of a power action, the same in every menu.
+pub fn power_words(action: Action) -> (char, Text) {
+    match action {
+        Action::Lock => ('\u{E72E}', Text::Lock),
+        Action::SignOut => ('\u{F3B1}', Text::SignOut),
+        Action::Sleep => ('\u{E708}', Text::Sleep),
+        Action::Hibernate => ('\u{E823}', Text::Hibernate),
+        Action::Restart => ('\u{E777}', Text::Restart),
+        Action::ShutDown => ('\u{E7E8}', Text::ShutDown),
+    }
+}
+
 /// Shows the menu and does what is chosen; what belongs to the app is
 /// returned. The window that was in front gets the focus back first.
 pub fn show(comp: &Rc<Composition>, lang: Lang) -> Option<Request> {
@@ -55,14 +67,7 @@ pub fn show(comp: &Rc<Composition>, lang: Lang) -> Option<Request> {
     let power_page = power::available()
         .into_iter()
         .map(|action| {
-            let (glyph, text) = match action {
-                Action::Lock => ('\u{E72E}', Text::Lock),
-                Action::SignOut => ('\u{F3B1}', Text::SignOut),
-                Action::Sleep => ('\u{E708}', Text::Sleep),
-                Action::Hibernate => ('\u{E823}', Text::Hibernate),
-                Action::Restart => ('\u{E777}', Text::Restart),
-                Action::ShutDown => ('\u{E7E8}', Text::ShutDown),
-            };
+            let (glyph, text) = power_words(action);
             item(Command::Power(action), glyph, tr(lang, text))
         })
         .collect();

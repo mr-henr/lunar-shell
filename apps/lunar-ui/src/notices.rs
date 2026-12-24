@@ -21,7 +21,8 @@ use ui_kit::rounded::{Fill, Rounded};
 use ui_kit::surface::{TextStyle, Weight};
 use ui_kit::{Color, Composition, Vector2, Vector3, WindowRoot};
 use windows::core::Result;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -34,6 +35,9 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 const TIMER_FOCUS: usize = 70;
 /// Redraws the "5 min" times while the panel shows.
 const TIMER_MINUTE: usize = 71;
+/// The moon has been under the mouse for a while: says what it does.
+const TIMER_TIP: usize = 72;
+const TIP_DELAY_MS: u32 = 500;
 const FOCUS_POLL_MS: u32 = 150;
 const FOCUS_GRACE: Duration = Duration::from_millis(1000);
 
@@ -176,6 +180,7 @@ pub struct NoticePanel {
     visible: bool,
     shown_at: Instant,
     had_focus: bool,
+    tip: crate::tip::Tip,
 }
 
 impl NoticePanel {
@@ -225,6 +230,7 @@ impl NoticePanel {
             visible: false,
             shown_at: Instant::now(),
             had_focus: false,
+            tip: crate::tip::Tip::default(),
         })
     }
 
@@ -292,6 +298,7 @@ impl NoticePanel {
             let _ = KillTimer(Some(self.hwnd), TIMER_FOCUS);
             let _ = KillTimer(Some(self.hwnd), TIMER_MINUTE);
         }
+        self.hide_tip();
         if crate::motion::close(self.hwnd, &self._win.root) {
             self.release();
         }
@@ -772,12 +779,46 @@ impl NoticePanel {
         }
         let hit = self.hit(x, y);
         if hit != self.hover {
+            self.hide_tip();
+            if hit == Some(Hit::Quiet) {
+                unsafe {
+                    SetTimer(Some(self.hwnd), TIMER_TIP, TIP_DELAY_MS, None);
+                }
+            }
             self.hover = hit;
             self.render();
         }
     }
 
+    fn hide_tip(&mut self) {
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), TIMER_TIP);
+        }
+        self.tip.hide();
+    }
+
+    /// The moon has no words on it: names it under the mouse.
+    fn show_tip(&mut self) {
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), TIMER_TIP);
+        }
+        let moon = self.hits.iter().find(|h| h.4 == Hit::Quiet).map(|&(x, y, w, h, _)| (x + w / 2.0, y + h));
+        let Some((x, y)) = moon.filter(|_| self.visible && self.hover == Some(Hit::Quiet)) else { return };
+        let mut at = POINT { x: x as i32, y: y as i32 };
+        unsafe {
+            let _ = ClientToScreen(self.hwnd, &mut at);
+        }
+        let name = tr(self.lang, Text::DoNotDisturb);
+        let text = match (self.quiet, self.lang) {
+            (false, _) => name.to_string(),
+            (true, Lang::En) => format!("{name}: on"),
+            (true, Lang::PtBr) => format!("{name}: ligado"),
+        };
+        self.tip.show(&self.comp, &text, at.x, at.y, shell_win::monitors::chosen().rect);
+    }
+
     fn on_click(&mut self, x: f32, y: f32) {
+        self.hide_tip();
         let Some(hit) = self.hit(x, y) else { return };
         match hit {
             Hit::Open(i) => {
@@ -853,6 +894,7 @@ impl NoticePanel {
             }
             WM_MOUSELEAVE => {
                 self.tracking = false;
+                self.hide_tip();
                 if self.hover.take().is_some() && self.visible {
                     self.render();
                 }
@@ -871,6 +913,7 @@ impl NoticePanel {
                 }
             }
             WM_TIMER if wparam.0 == TIMER_FOCUS => self.check_focus(),
+            WM_TIMER if wparam.0 == TIMER_TIP => self.show_tip(),
             WM_TIMER if wparam.0 == crate::motion::TIMER_CLOSED => {
                 if crate::motion::finish(self.hwnd) {
                     self.release();

@@ -1284,8 +1284,33 @@ def banners():
     return f"desliga o aviso do Windows de {got[True]} app(s) e devolve ao desligar"
 
 
+def tips_and_panels():
+    """A tip shows for an item of the bar, and not over an open panel."""
+    tip = lunar("Tip")
+    w, _ = screen_size()
+    s = scale()
+    park()
+    time.sleep(0.8)
+    # The network icon, left of the volume and the bell.
+    move(w - 85 * s, 14 * s)
+    alone = wait(lambda: visible(tip), 3)
+    park()
+    time.sleep(0.8)
+    command("controls", 1.5)
+    move(w - 85 * s, 14 * s)
+    time.sleep(1.5)
+    covered = visible(tip)
+    look("shell.respect_do_not_disturb", "dica com a central aberta", whole())
+    command("controls-hide", 0.8)
+    park()
+    expect(alone, "no tip under the bar's network icon")
+    expect(not covered, "a tip shows over the control center")
+
+
 @check("shell.respect_do_not_disturb")
 def quiet():
+    tips_and_panels()
+    settings_open()
     path = r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings"
     name = "NOC_GLOBAL_SETTING_TOASTS_ENABLED"
     got = {}
@@ -1324,7 +1349,32 @@ def start_menu():
     return pic
 
 
-visual("start.style", ["phases", "bismuth", "orbit"], start_menu, 0.02)
+def start_style():
+    seen = differ("start.style", ["phases", "bismuth", "orbit"], start_menu, 0.02)
+    # Bismuth's "Session" button, at the bottom right, opens a menu over it.
+    choose("start.style", "bismuth")
+    command("start", 2.0)
+    _, _, r, b = bounds(window(lunar("Start")))
+    s = scale()
+    click(r - 56 * s, b - 30 * s)
+    menu = lunar("Menu")
+    opened = wait(lambda: visible(menu), 3)
+    time.sleep(0.6)
+    look("start.style", "Sessão", whole())
+    windows = visible("#32768")
+    bottom = bounds(window(menu))[3] if opened else 0
+    key("esc")
+    time.sleep(0.6)
+    still = visible(lunar("Start"))
+    command("start-hide", 0.8)
+    settings_open()
+    expect(opened and not windows, "Session did not open Lunar's menu")
+    expect(bottom <= b - 40 * s, "the session menu covers its button")
+    expect(still, "closing the session menu closed the Start menu")
+    return seen
+
+
+CHECKS["start.style"] = (start_style, {})
 visual("start.tint", ["graphite", "midnight", "#7A121A", "plum", "forest", "espresso", "default"], start_menu, 0.3, DARK)
 CHECKS["start.tint_opacity"] = (number("start.tint_opacity", start_menu, 0.02), {"start__tint": "#7A121A"})
 

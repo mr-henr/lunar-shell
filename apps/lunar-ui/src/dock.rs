@@ -568,6 +568,8 @@ pub struct Dock {
     previews_open: Option<String>,
     /// A stack panel is open: no label over it, and the dock stays.
     stack_open: bool,
+    /// The Start menu is open beside the dock, where the names would show.
+    start_open: bool,
     /// When a widened input region is surely in effect; growing waits for it.
     region_ready: Instant,
     /// A drag was cancelled with the button still down: its release is not a click.
@@ -674,6 +676,7 @@ impl Dock {
             preview_request: None,
             previews_open: None,
             stack_open: false,
+            start_open: false,
             pin_programs: HashMap::new(),
             amount: 0.0,
             last_cursor: None,
@@ -2108,7 +2111,7 @@ impl Dock {
         let hovered = hovered.filter(|_| self.cfg.dock.labels);
         // The previews show the titles; the label would sit under them.
         let hovered = hovered.filter(|&i| self.previews_open.as_deref() != Some(self.items[i].key.as_str()));
-        let hovered = hovered.filter(|_| !self.stack_open);
+        let hovered = hovered.filter(|_| !self.stack_open && !self.start_open);
         let Some(i) = hovered.filter(|&i| !self.items[i].name.is_empty()) else {
             return self.label.hide();
         };
@@ -2655,7 +2658,14 @@ impl Dock {
         self.preview_hover.as_deref()
     }
 
-    /// Which app's previews are on screen; its label is hidden meanwhile.
+    /// Whether the Start menu is open (see [`Dock::start_open`]).
+    pub fn set_start_open(&mut self, open: bool) {
+        if open && !self.start_open {
+            let _ = self.label.hide();
+        }
+        self.start_open = open;
+    }
+
     /// Whether a stack panel is open (see [`Dock::stack_open`]).
     pub fn set_stack_open(&mut self, open: bool) {
         if open != self.stack_open {
@@ -3123,7 +3133,8 @@ impl Dock {
         }
         // The menu opens at the cursor, over the button's name: hide it.
         let _ = self.label.hide();
-        if crate::start::power_menu(self.hwnd, self.lang, true) {
+        let (at, side) = self.menu_anchor();
+        if crate::start::power_menu(&self.comp, self.lang, true, at, side) {
             self.settings_requested = true;
         }
     }
