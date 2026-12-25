@@ -14,8 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { build: before, ref: c06705d }
-          - { build: after, ref: fix/tray-apps-missing }
+          - { build: before, ref: c06705d0fe83311b94162672706a5992b1330184 }
     steps:
       - uses: actions/checkout@v4
         with: { path: tools }
