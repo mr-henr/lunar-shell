@@ -414,6 +414,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- A log that reaches 1 MB is kept as `ui.old.log` (or `supervisor.old.log`, `screensaver.old.log`) instead of being deleted, so the hours before are still there for a report.
 - The top bar's tray could lose every app and stay empty even after Lunar started again: Windows 10 can leave its own taskbar in a higher window layer (seen while a game's installer opened), where Lunar no longer found it. Lunar now finds it in any layer, and keeps the icons up to date with the CPU, memory and brightness figures off too.
 - Lunar keeps out of the way while the PC is locked: the dock and the bar hide, shortcuts and clicks are all left to the lock screen, and no window is brought to the front.
 - The top bar's tips no longer show over an open panel, nor the dock's names over the Start menu.
