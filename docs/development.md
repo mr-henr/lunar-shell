@@ -51,6 +51,10 @@ after Lunar starts. It fails when maximized windows would cover the top bar
 space reserved", on an ERROR or panic in `ui.log`, or on a crash event. Every
 test build goes through it before it is handed over.
 
+When the tray in the top bar is empty,
+[`scripts/check-tray.ps1`](../scripts/check-tray.ps1) repeats Lunar's steps
+to read Explorer's tray and shows which one fails, without changing anything.
+
 `lunar-ui --smoke <seconds>` starts Lunar as usual, then on a schedule
 opens and closes the launcher, the settings window, the control center and
 the widgets, writes a diagnostics report into the log folder, stays idle
