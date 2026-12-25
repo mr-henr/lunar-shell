@@ -1748,7 +1748,16 @@ def saver_try():
         time.sleep(0.6)
         expect(not window(SAVER), f"{name} reached the button under it")
         expect(read_map()[0] == before, f"{name} moved the page: {before} became {read_map()[0]}")
-    return "o botão abre, uma tecla ou um clique fecha e a página fica onde estava"
+    # The hand still on the mouse closes nothing; moving it later does.
+    press("screensaver.try", "action")
+    expect(wait(lambda: visible(SAVER), 8, 0.03), "the button did not open the screen saver again")
+    for _ in range(5):
+        u32.mouse_event(0x0001, 20, 10, 0, 0)
+        time.sleep(0.1)
+    time.sleep(2)
+    expect(visible(SAVER), "the rest of the click's movement closed it")
+    leave_saver(lambda: u32.mouse_event(0x0001, 200, 100, 0, 0))
+    return "o botão abre, uma tecla, um clique ou o mouse fecha e a página fica onde estava"
 
 
 @check("screensaver.minutes", **SAVER_ON)

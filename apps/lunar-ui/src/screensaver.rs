@@ -17,7 +17,7 @@ use lunar_core::config::{self, Config, ScreensaverStyle};
 use lunar_core::i18n::Lang;
 use lunar_core::screensaver::{self as scene, Request};
 use std::cell::RefCell;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use ui_kit::surface::{TextStyle, Weight};
 use ui_kit::{argb, Color, Composition, Vector2, Vector3, WindowRoot};
 use windows::core::{w, Result, PCWSTR};
@@ -52,6 +52,9 @@ const TIMER_FRAME: usize = 1;
 const TIMER_SECOND: usize = 2;
 /// Pixels the mouse may move without anyone being back (a bumped desk).
 const MOUSE_SLACK: i32 = 8;
+/// The hand that clicked "Lock" or "Try" is still on the mouse: moving it
+/// closes nothing this soon after opening. Keys and buttons always do.
+const HAND_LEAVES: Duration = Duration::from_secs(2);
 /// Set in a key message's `lparam` when the key was already down.
 const KEY_REPEATS: isize = 1 << 30;
 
@@ -699,6 +702,10 @@ impl Saver {
                 self.rebuild();
             }
             _ if self.preview => {}
+            WM_MOUSEMOVE if self.started.elapsed() < HAND_LEAVES => {
+                self.last_input = last_input();
+                let _ = unsafe { GetCursorPos(&mut self.mouse) };
+            }
             WM_MOUSEMOVE => return self.mouse_moved(MOUSE_SLACK),
             WM_ACTIVATE => return (wparam.0 & 0xFFFF) as u32 == WA_INACTIVE,
             // The key that pressed "Try" may still be down and repeating.
