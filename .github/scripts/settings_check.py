@@ -1875,12 +1875,16 @@ def straight_to_pin():
     record = CONFIG.with_name("curtain.txt")
     record.write_text(f"ours=false\nignored_by={sys.getwindowsversion().build}\n")
     try:
-        press("lockscreen.straight_to_pin", "toggle")
-        time.sleep(1.5)
-        expect(policy() is None and not value_of(config(), "lockscreen.straight_to_pin"), "it turned on anyway")
+        command("settings-hide", 0.6)
+        find("lockscreen.picture", "choice", "tide")
+        wheel(-10)
+        time.sleep(1)
+        expect(find("lockscreen.straight_to_pin", "toggle") is None, "it still takes clicks")
         look("lockscreen.straight_to_pin", "indisponível", grab(bounds(window(lunar("Settings")))))
     finally:
         record.unlink()
+        command("settings-hide", 0.6)
+        settings_open()
     return "o Windows recebe a política e a perde ao desligar; onde não funciona, fica indisponível com o motivo"
 
 

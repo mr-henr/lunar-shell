@@ -677,10 +677,12 @@ pub const SECTIONS: &[Section] = &[
                 "The clock and the PIN over it stay Windows' own.",
                 "O relógio e o PIN por cima continuam os do Windows.",
             )),
-            toggle(STRAIGHT_TO_PIN, w("Straight to the PIN", "Ir direto ao PIN")).about(w(
-                "Without the picture that lifts first, also with Win + L. Asks for the administrator.",
-                "Sem a imagem que sobe antes, também no Win + L. Pede o administrador.",
-            )),
+            toggle(STRAIGHT_TO_PIN, w("Straight to the PIN", "Ir direto ao PIN"))
+                .about(w(
+                    "Without the picture that lifts first, also with Win + L. Asks for the administrator.",
+                    "Sem a imagem que sobe antes, também no Win + L. Pede o administrador.",
+                ))
+                .requires(&[Requirement::Proven(STRAIGHT_TO_PIN)]),
         ],
     },
     Section {

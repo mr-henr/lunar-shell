@@ -267,6 +267,7 @@ impl SettingsWindow {
     /// dock's rectangle on screen) when there is room; on a screen too short
     /// for that it stays centred and goes above the dock instead.
     pub fn show(&mut self, dock: Option<RECT>) {
+        self.check_host();
         let dpi = unsafe { GetDpiForWindow(self.hwnd) };
         self.scale = if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 };
         self.chrome.scale = self.scale;
@@ -688,22 +689,28 @@ impl SettingsWindow {
         let missing = settings::unavailable(row, &self.host, self.lang)
             .or_else(|| snapshot.and_then(|root| settings::missing(row, root, self.lang)));
         missing
-            .or_else(|| self.unavailable(row.key))
             .map(|m| (m, true))
             .or_else(|| self.display_off_first(row.key).map(|t| (t, false)))
             .or_else(|| row.hint.map(|h| (h.get(self.lang).to_string(), false)))
     }
 
-    /// Why an option does not work on this PC, as found out here.
-    fn unavailable(&self, key: &str) -> Option<String> {
-        if key != settings::STRAIGHT_TO_PIN || !shell_win::curtain::ignored_by_windows() {
-            return None;
+    /// Reads again what this PC's Windows can do, with what was found out
+    /// in use, and shows it.
+    pub fn check_host(&mut self) {
+        let mut host = shell_win::sysinfo::host();
+        if shell_win::curtain::ignored_by_windows() {
+            host.refuse(
+                settings::STRAIGHT_TO_PIN,
+                "this Windows shows the picture anyway.",
+                "este Windows mostra a imagem mesmo assim.",
+            );
         }
-        let text = match self.lang {
-            Lang::PtBr => "Indisponível: este Windows mostra a imagem mesmo assim.",
-            Lang::En => "Unavailable: this Windows shows the picture anyway.",
-        };
-        Some(text.into())
+        if host != self.host {
+            self.host = host;
+            if self.visible {
+                self.render();
+            }
+        }
     }
 
     /// Under the screen saver's options: Windows turns the display off
@@ -1645,10 +1652,6 @@ impl SettingsWindow {
             Hit::Toggle(at) => {
                 let row = row_of(at);
                 let on = settings::get(&self.cfg, row.key).and_then(|v| v.as_bool()).unwrap_or(false);
-                // It can still be turned off.
-                if !on && self.unavailable(row.key).is_some() {
-                    return;
-                }
                 self.apply(row.key, Value::Boolean(!on));
             }
             Hit::Choice(at, k) => {

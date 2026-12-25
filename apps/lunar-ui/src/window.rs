@@ -507,6 +507,8 @@ impl App {
                 if shell_win::session::locked() {
                     shell_win::curtain::watch();
                     self.close_panels();
+                } else {
+                    self.settings.check_host();
                 }
             }
             // Pressed just before, or at, the lock screen.
