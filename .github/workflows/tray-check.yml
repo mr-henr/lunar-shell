@@ -7,19 +7,37 @@ permissions:
   contents: read
 jobs:
   tray:
+    name: ${{ matrix.build }}
     runs-on: windows-2022
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { build: before, ref: c06705d }
+          - { build: after, ref: fix/tray-apps-missing }
     steps:
       - uses: actions/checkout@v4
+        with: { path: tools }
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.ref }}", path: src }
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with: { workspaces: src }
       - run: cargo build --release -p lunar-ui
+        working-directory: src
+      # Windows' own Start, opened before Lunar, lifts the taskbar to the
+      # higher band that the PC with the empty tray was left in.
       - shell: powershell
         run: |
-          $app = "Add-Type -AssemblyName System.Windows.Forms, System.Drawing; `$n = New-Object System.Windows.Forms.NotifyIcon; `$n.Icon = [System.Drawing.SystemIcons]::Warning; `$n.Text = 'Check'; `$n.Visible = `$true; [System.Windows.Forms.Application]::Run()"
-          Start-Process powershell -ArgumentList '-NoProfile', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($app)))
-          Start-Sleep 5
-          Start-Process target\release\lunar-ui.exe
-          Start-Sleep 12
-          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check-tray.ps1
-          Get-Content "$env:LOCALAPPDATA\Lunar\logs\ui.log" | Select-String 'tray|top bar|Explorer'
+          Add-Type 'using System; using System.Runtime.InteropServices; public static class K { [DllImport("user32")] public static extern void keybd_event(byte k, byte s, uint f, IntPtr e); }'
+          function Start-Menu { [K]::keybd_event(0x5B,0,1,0); [K]::keybd_event(0x5B,0,3,0); Start-Sleep 3 }
+          function Check($what) { "=== $what"; powershell -NoProfile -ExecutionPolicy Bypass -File tools\scripts\check-tray.ps1 }
+          function Log { Get-Content "$env:LOCALAPPDATA\Lunar\logs\ui.log" | Select-String "started|stopped|apps find|icons from Explorer" }
+          Check 'Start closed, no Lunar'
+          Start-Menu
+          Check 'Start open, no Lunar'
+          Start-Process src\target\release\lunar-ui.exe
+          Start-Sleep 10
+          Check 'Start open, Lunar running'
+          Log
