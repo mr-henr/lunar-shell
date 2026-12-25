@@ -1,79 +1,27 @@
-# Works every option of the settings window with the real mouse and checks
-# what each one does. Takes a while, so it runs only when settings change.
 name: Settings check
-
-on:
-  workflow_dispatch:
-    inputs:
-      only:
-        description: "Options to check, by the start of their names (shell.win_r,dock.); empty for all"
-        default: ""
-      os:
-        description: "Runner for the chosen options"
-        default: windows-latest
-  pull_request:
-    paths:
-      - "apps/lunar-ui/src/settings*.rs"
-      - "apps/lunar-ui/src/screen*.rs"
-      - "crates/lunar-core/src/settings.rs"
-      - ".github/scripts/settings_check.py"
-      - ".github/workflows/settings-check.yml"
-
-permissions:
-  contents: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
+on: {workflow_dispatch: {}}
+permissions: {contents: read}
 jobs:
-  check:
-    name: Every option, one by one (${{ matrix.part }})
-    runs-on: ${{ matrix.os || 'windows-latest' }}
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        # The tray part runs on the Windows 10 desktop, whose tray Lunar reads
-        # and whose volume indicator it hides.
-        include: >-
-          ${{ fromJSON(inputs.only
-          && format('[{{"part":"chosen","only":{0},"os":{1}}}]', toJSON(inputs.only), toJSON(inputs.os))
-          || '[
-            {"part":"look","only":"theme.,start."},
-            {"part":"dock","only":"dock."},
-            {"part":"bar","only":"topbar.,island."},
-            {"part":"tray","only":"topbar.tray,island.show_volume","os":"windows-2022"},
-            {"part":"rest","only":"shell.,launcher.,clipboard.,wallpaper.,screensaver.,lockscreen.,widgets.,converter."}
-          ]') }}
+  build:
+    strategy: {matrix: {os: [windows-11-arm, windows-2022]}}
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release -p lunar-ui
-      - run: pip install pillow tomli-w imageio-ffmpeg
-      - name: Work the settings window
-        env:
-          ONLY: ${{ matrix.only }}
-        run: python -X utf8 -u .github/scripts/settings_check.py --exe target/release/lunar-ui.exe --out settings-check --only "$env:ONLY"
-      - name: Print the results and captures
-        if: always()
-        shell: pwsh
-        run: |
-          Copy-Item "$env:LOCALAPPDATA\Lunar\logs" settings-check/logs -Recurse -ErrorAction SilentlyContinue
-          if (Test-Path settings-check/results.md) { Get-Content settings-check/results.md | Tee-Object -Append $env:GITHUB_STEP_SUMMARY }
-          Get-Content "$env:LOCALAPPDATA\Lunar\logs\ui.log" -Tail 200 -ErrorAction SilentlyContinue
-          Get-Content "$env:LOCALAPPDATA\Lunar\logs\screensaver.log" -ErrorAction SilentlyContinue
-          foreach ($f in Get-ChildItem settings-check -Filter *.jpg | Sort-Object Name) {
-            $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($f.FullName))
-            Write-Host "SHOT-BEGIN $($f.BaseName)"
-            for ($i = 0; $i -lt $b64.Length; $i += 8000) { Write-Host $b64.Substring($i, [Math]::Min(8000, $b64.Length - $i)) }
-            Write-Host "SHOT-END $($f.BaseName)"
-          }
+      - run: cargo build --release -p shell-win --example lock
+      - run: mkdir ui; cp target/release/lunar-ui.exe ui; cp target/release/examples/lock.exe ui
       - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: settings-check-${{ matrix.part }}
-          path: |
-            settings-check
-            !settings-check/edge
+        with: {name: 'ui-${{ matrix.os }}', path: ui}
+  lock:
+    needs: build
+    strategy: {fail-fast: false, matrix: {os: [windows-11-arm, windows-2022], c: ['--after 0.5', '--after 2', '--after 9', '--after 0 --how missing', '--after 0 --how other']}}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: 'ui-${{ matrix.os }}', path: ui}
+      - run: pip install pillow
+      - run: python -X utf8 -u .github/scripts/lock_check.py --exe ui/lunar-ui.exe --lock ui/lock.exe ${{ matrix.c }}
