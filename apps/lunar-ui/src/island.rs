@@ -2713,7 +2713,11 @@ impl Island {
     /// The island goes around the clock: the clock is in the middle of the
     /// bar and no full-screen app hides it.
     fn wraps(&self) -> bool {
-        self.cfg.enabled && self.cfg.around_clock && self.clock.is_some() && !self.hidden_for_fullscreen
+        self.cfg.enabled
+            && self.cfg.around_clock
+            && self.bar_height > 0.0
+            && self.clock.is_some()
+            && !self.hidden_for_fullscreen
     }
 
     /// Where the bar has the clock; `None` when it is not in the middle.
@@ -2843,7 +2847,7 @@ impl Island {
         };
         // Whole pixels, so the ring's thin line stays sharp.
         let y = (3.0 * self.scale).round();
-        let h = (self.bar_height * self.scale).round() - 2.0 * y;
+        let h = clock_pill::height((self.bar_height * self.scale).round(), y);
         self.pill.show(spot, y, h, self.scale, &content)
     }
 

@@ -303,6 +303,8 @@ picture that was there to `%APPDATA%\Lunar\lockscreen-before.jpg`, unless it
 is one that comes with Windows, whose path is enough. No API lets an app draw
 on the lock screen, so the clock and the PIN stay Windows'.
 
+## While the PC is locked
+
 While the PC is locked Lunar keeps out of the way (`shell_win::session`).
 Windows shows the lock screen's picture on the user's own desktop, where
 hooks still run and windows can still come to the front, so from

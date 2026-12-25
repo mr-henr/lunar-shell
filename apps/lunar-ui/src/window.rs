@@ -260,7 +260,9 @@ const TRIM_AFTER_MS: u32 = 3000;
 const TIMER_DISPLAY: usize = 43;
 const DISPLAY_SETTLE_MS: u32 = 1500;
 /// Renews the glass backdrops a while after a start at sign-in, when DWM
-/// can still hand out a black one (the top bar showed all black once).
+/// can still hand out a black one, and creates the top bar window again
+/// the first time: its glass stayed black for good when it was created a
+/// second after Explorer started.
 const TIMER_BACKDROP: usize = 44;
 const BACKDROP_RENEW_MS: [u32; 2] = [15_000, 60_000];
 /// Lunar started this soon after Windows did counts as a start at sign-in.
@@ -458,13 +460,22 @@ impl App {
                 shell_win::sysinfo::compact_heap();
             }
             WM_TIMER if wparam.0 == TIMER_BACKDROP => {
+                let dock_hwnd = d.hwnd();
                 let renewed = ui_kit::glass::renew_backdrops(&self.comp.compositor);
-                self.backdrop_renewals += 1;
                 log::info!("glass: {renewed} backdrops renewed after sign-in");
+                // A top bar created while Explorer is still starting can keep
+                // a black glass for good; a new window gets the real one
+                // (seen on a laptop at most sign-ins). Once, the first time.
+                if self.backdrop_renewals == 0 && self.cfg.topbar.enabled && self.topbar.is_some() {
+                    self.close_topbar();
+                    self.topbar = create_topbar(&self.comp, &self.cfg);
+                    log::info!("top bar: window created again after sign-in");
+                }
+                self.backdrop_renewals += 1;
                 unsafe {
-                    let _ = KillTimer(Some(d.hwnd()), TIMER_BACKDROP);
+                    let _ = KillTimer(Some(dock_hwnd), TIMER_BACKDROP);
                     if let Some(&ms) = BACKDROP_RENEW_MS.get(self.backdrop_renewals) {
-                        SetTimer(Some(d.hwnd()), TIMER_BACKDROP, ms, None);
+                        SetTimer(Some(dock_hwnd), TIMER_BACKDROP, ms, None);
                     }
                 }
             }

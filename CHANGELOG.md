@@ -418,7 +418,8 @@ All notable changes to this project are documented here. The format follows
 - The moon in the notification center says what it does under the mouse.
 - A song without artwork shows a note in its place on the island instead of an empty square.
 - The media card names a browser opened with a profile of its own ("Microsoft Edge" instead of "msedge").
-- Started at sign-in, Lunar gives its glass a new backdrop from Windows 15 seconds and 1 minute later: right after sign-in Windows can hand out one that stays black, and the top bar once showed all black until Lunar restarted.
+- The top bar was often all black after a restart, until Lunar was turned off and on (Win + Esc): created a second after Explorer started, its glass never got the picture behind it. Started at sign-in, Lunar now creates the bar's window again 15 seconds later, and gives every glass a new backdrop then and after a minute.
+- The dock and the top bar hide under the lock screen again. A test build left them above it, and Win + L could leave the PC stuck on the lock picture.
 - The dock and the top bar no longer hide when Windows' own touch keyboard or emoji panel, or the Start and Search hosts, take the foreground: Lunar took their invisible full-screen windows for a full-screen app. The top bar keeps the last app's name while they are in front, instead of "textinputhost".
 - Long lines of synced lyrics were cut with an ellipsis in the media card. They now wrap and show whole, and the card is as tall as the song's longest lines need, so it does not change size while the song plays.
 - The dock's first button said "Power" under the mouse while a click opened the Start menu. It now says "Start menu", and "Power" only when it opens the power options.
