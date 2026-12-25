@@ -237,6 +237,9 @@ The button on the right of the top bar.
 - **Settings:** options are pictures, color samples and sliders, by
   section. Just type to search all of them. A dimmed option says what to
   turn on first, and the arrow beside a name goes back to the default.
+  An option your PC or its Windows edition cannot use (the battery
+  options on a desktop PC, for example) is shown turned off, says why,
+  and can only be turned off.
 - **Visual style:** **Classic**, **Moonlight** (dark glass lit by the
   moon, with today's moon on the dock) or **Eclipse** (black glass with
   rings of light in your accent color). It changes everything at once.

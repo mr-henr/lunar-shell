@@ -163,6 +163,8 @@ pub struct SettingsWindow {
     pictures: HashMap<(&'static str, u32, u32), CompositionSurfaceBrush>,
     cfg: Config,
     lang: Lang,
+    /// What this PC's Windows can do.
+    host: lunar_core::host::Host,
     section: usize,
     /// What was typed to search; empty shows the section.
     query: String,
@@ -202,6 +204,7 @@ impl SettingsWindow {
         let page_ring = Rounded::filled_ink(c, &page, 0)?;
         let side_ring = Rounded::filled_ink(c, &win.root, 0)?;
         Ok(Self {
+            host: shell_win::sysinfo::host(),
             hwnd,
             comp,
             _win: win,
@@ -679,10 +682,11 @@ impl SettingsWindow {
         self.body.end()
     }
 
-    /// The line under a row's label: what to change first when the option
-    /// has no effect, else its explanation.
+    /// The line under a row's label: why the option cannot work on this PC,
+    /// or what to change first when it has no effect, else its explanation.
     fn hint_of(&self, row: &Row, snapshot: Option<&Value>) -> Option<(String, bool)> {
-        let missing = snapshot.and_then(|root| settings::missing(row, root, self.lang));
+        let missing = settings::unavailable(row, &self.host, self.lang)
+            .or_else(|| snapshot.and_then(|root| settings::missing(row, root, self.lang)));
         missing
             .or_else(|| self.unavailable(row.key))
             .map(|m| (m, true))
@@ -836,6 +840,11 @@ impl SettingsWindow {
             undo = Some((r, Hit::Reset(at)));
         }
         let under = (x0, ly + block + 10.0 * s, w, y + h - (ly + block + 10.0 * s));
+        // Where this PC cannot do it, the option takes no clicks, except
+        // to turn it off if it was on.
+        let refused = settings::unavailable(row, &self.host, self.lang).is_some();
+        let switched_on = value.as_ref().and_then(|v| v.as_bool()).unwrap_or(false);
+        let hits_from = self.page_hits.len();
         match row.control {
             Control::Heading | Control::BarPreview => {}
             Control::Toggle => {
@@ -874,8 +883,14 @@ impl SettingsWindow {
                 self.number(at, row, &value, (x1, y, h))?;
             }
         }
-        // Over the row's own area.
-        self.page_hits.extend(undo);
+        if refused {
+            if !(matches!(row.control, Control::Toggle) && switched_on) {
+                self.page_hits.truncate(hits_from);
+            }
+        } else {
+            // Over the row's own area.
+            self.page_hits.extend(undo);
+        }
         self.body.fade = 1.0;
         Ok(())
     }

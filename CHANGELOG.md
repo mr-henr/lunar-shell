@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Options that need something this PC or its Windows does not have (a battery, Windows 11, a given edition, or something Windows refused when tried) show turned off in Settings, with the reason, and can only be turned off. The battery options use it on desktop PCs.
 - Three lunar screen savers, chosen in Settings > Screen saver and lock: a live eclipse, a clock with the moon going around it once a minute, and the Earth rising over the moon's horizon. Windows opens them after the idle time and asks for the PIN on the way back; Lunar runs nothing until then, and on battery the screen is only black unless you choose otherwise (`[screensaver]`).
 - Lock, in Lunar's menus, opens the lunar screen saver when it asks for the PIN, and locks the PC as soon as it closes, however soon.
 - Straight to the PIN (`[lockscreen] straight_to_pin`, off by default) leaves out the picture Windows shows before the PIN. Where Windows ignores it, the option turns unavailable and says why.

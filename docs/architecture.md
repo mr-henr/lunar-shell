@@ -219,6 +219,13 @@ lists each row's key path (`"dock.autohide"`), its words in English and
 Portuguese, its control (toggle, choice, number with range and step), how
 to show it (`Show`: pictures, color samples, percent) and the settings it
 `needs` to have an effect.
+A row can also say what the PC must have (`requires`: a
+`lunar_core::host::Requirement` such as `Battery`, `Windows11`, a build, a
+list of editions, or `Proven(name)` for a limit only found by trying).
+`shell_win::sysinfo::host()` reads the build, `EditionID` and the battery
+once; where a requirement is not met the row shows the reason in place of
+its explanation and takes no clicks, except to turn off an option that was
+on. A refusal found at run time is recorded with `Host::refuse`.
 Values are read and written through the TOML form of `Config`, so a change
 goes through the same deserializing and sanitizing as a hand-edited file,
 and a unit test checks that every row points at a real setting of the
