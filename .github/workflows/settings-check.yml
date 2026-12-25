@@ -14,6 +14,7 @@ on:
   pull_request:
     paths:
       - "apps/lunar-ui/src/settings*.rs"
+      - "apps/lunar-ui/src/screen*.rs"
       - "crates/lunar-core/src/settings.rs"
       - ".github/scripts/settings_check.py"
       - ".github/workflows/settings-check.yml"
@@ -43,7 +44,7 @@ jobs:
             {"part":"dock","only":"dock."},
             {"part":"bar","only":"topbar.,island."},
             {"part":"tray","only":"topbar.tray,island.show_volume","os":"windows-2022"},
-            {"part":"rest","only":"shell.,launcher.,clipboard.,wallpaper.,widgets.,converter."}
+            {"part":"rest","only":"shell.,launcher.,clipboard.,wallpaper.,screensaver.,lockscreen.,widgets.,converter."}
           ]') }}
     steps:
       - uses: actions/checkout@v4
@@ -62,6 +63,7 @@ jobs:
           Copy-Item "$env:LOCALAPPDATA\Lunar\logs" settings-check/logs -Recurse -ErrorAction SilentlyContinue
           if (Test-Path settings-check/results.md) { Get-Content settings-check/results.md | Tee-Object -Append $env:GITHUB_STEP_SUMMARY }
           Get-Content "$env:LOCALAPPDATA\Lunar\logs\ui.log" -Tail 200 -ErrorAction SilentlyContinue
+          Get-Content "$env:LOCALAPPDATA\Lunar\logs\screensaver.log" -ErrorAction SilentlyContinue
           foreach ($f in Get-ChildItem settings-check -Filter *.jpg | Sort-Object Name) {
             $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($f.FullName))
             Write-Host "SHOT-BEGIN $($f.BaseName)"

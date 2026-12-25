@@ -18,7 +18,8 @@ Download `LunarShell-Setup-<version>.exe` from the
   started again at the end; settings are kept.
 - **Uninstalling** (Settings > Apps): Lunar is asked to close, the native
   taskbar is restored, and the files, the sign-in start (when it starts
-  this install) and the wallpaper cache are removed. Settings in
+  this install) and the wallpaper cache are removed. The screen saver and
+  the lock screen's picture from before Lunar come back. Settings in
   `%APPDATA%\Lunar` and the logs in `%LOCALAPPDATA%\Lunar\logs` are kept,
   so a reinstall finds them; delete those folders to remove them too.
 

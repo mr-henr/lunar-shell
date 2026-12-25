@@ -93,6 +93,35 @@ are off. A paused video costs no CPU or GPU time.
 The wallpaper uses the monitor chosen in `[shell] display`. When it is
 turned off or Lunar quits, the normal Windows wallpaper is repainted.
 
+## `[screensaver]`
+
+Lunar's screen saver, in the place of Windows' own. Off by default.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `enabled` | bool | `false` | Register Lunar's screen saver in Windows. Turning it off puts back the one that was there |
+| `style` | `"eclipse"` \| `"orbit"` \| `"horizon"` | `"eclipse"` | `eclipse`: the moon crosses the sun in ten minutes, with the corona at totality; `orbit`: the clock with a small moon going around it once a minute; `horizon`: the Earth rising over the moon |
+| `minutes` | integer | `5` | Minutes without mouse or keyboard before it shows, 1 to 60. It only shows when Windows keeps the display on for longer than this (Windows Settings > System > Power & sleep) |
+| `lock` | bool | `true` | Windows locks the PC when the screen saver closes, so it asks for the PIN or password |
+| `on_battery` | bool | `false` | Draw the scene on battery too. When off, the screen is only black on battery and nothing moves |
+
+The screen saver keeps working while Lunar is closed, since Windows opens
+it. The clock follows `[topbar] clock_hours`. The scene shows on the monitor
+of `[shell] display`; the others are black. With Windows' animation effects
+off, the scene stands still and only the clock changes. A screen saver set
+by the administrator of a company PC wins over Lunar's.
+
+## `[lockscreen]`
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `picture` | `"windows"` \| `"match"` \| `"ring"` \| `"blood"` \| `"crescent"` \| `"earth"` \| `"aurora"` \| `"tide"` | `"windows"` | The picture on Windows' lock screen. `windows` changes nothing; `match` follows `[theme] look` (`tide` for `classic`, `crescent` for `luar`, `ring` for `eclipse`) |
+
+The clock, the notifications and the PIN over the picture are Windows' own
+and cannot be changed by an app. Windows Spotlight is turned off while a
+Lunar picture is in use and comes back with `windows`. A picture chosen in
+Windows afterwards is left alone until this setting changes.
+
 ## `[dock]`
 
 | Key | Type | Default | Range | Description |

@@ -19,9 +19,10 @@ This guide shows how to use Lunar day to day. Every option has a name in
 8. [Widgets](#widgets)
 9. [Clipboard and converter](#clipboard-and-converter)
 10. [Appearance and wallpaper](#appearance-and-wallpaper)
-11. [Multiple monitors](#multiple-monitors)
-12. [Keyboard shortcuts](#keyboard-shortcuts)
-13. [Troubleshooting and safety](#troubleshooting-and-safety)
+11. [Screen saver and lock screen](#screen-saver-and-lock-screen)
+12. [Multiple monitors](#multiple-monitors)
+13. [Keyboard shortcuts](#keyboard-shortcuts)
+14. [Troubleshooting and safety](#troubleshooting-and-safety)
 
 ## Getting started
 
@@ -248,6 +249,24 @@ The button on the right of the top bar.
   Gradient, or the still Moon and Eclipse, made for the styles above.
   Video pauses when windows cover the desktop, on battery and in
   full-screen games, and Lunar makes a light copy of it.
+
+## Screen saver and lock screen
+
+In **Settings > Screen saver and lock**:
+
+- **Lunar screen saver** takes the place of Windows' own. Choose **Live
+  eclipse**, **Orbit** (the clock with a moon marking the seconds) or
+  **Horizon** (the Earth rising over the moon), and press **Try** to see it.
+- It shows after the minutes you choose, as long as Windows keeps the
+  display on for longer than that; the option warns you when it does not.
+  Moving the mouse or pressing a key
+  leaves it, and Windows asks for your PIN or password.
+- On battery the screen is only black, to save power. **Show the scene on
+  battery** changes that.
+- **Picture** puts one of six Lunar pictures on Windows' lock screen, or the
+  one that matches your visual style. The clock and the PIN over it are
+  Windows' own. **Windows' own** brings your picture back.
+- With the portable version, turn both off before deleting Lunar's folder.
 
 ## Multiple monitors
 

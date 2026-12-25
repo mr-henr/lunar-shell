@@ -79,6 +79,7 @@ see the [roadmap](docs/roadmap.md).
 | Widgets in a central panel with tabs (clock, Win + W or the top bar), set up by a question on first use, with a gallery that explains and searches them; edit mode, stacks, side panel or desktop; weather, focus timer, tasks with due days, notes, kanban, calendar, world clocks, photos, devices, system monitor, shortcuts, reminders, clipboard, agenda (iCal), music | Implemented |
 | Themes: Windows or custom accent color, glass color presets and one transparency setting for every surface | Implemented |
 | Live wallpaper behind the desktop icons: video decoded by the GPU, animated aurora and gradient styles drawn by the compositor, or the still Moon and Eclipse pictures; paused while covered, locked, on battery or on battery saver | Implemented |
+| Screen savers opened by Windows itself (live eclipse, orbit clock and Earthrise), with the PIN on the way back, and six original pictures for the lock screen, one of which can follow the visual style | Implemented, to be validated on hardware |
 | Settings window: every common option as pictures, color samples, switches and sliders, with search, applied live | Implemented |
 | Visual styles: Classic, Moonlight (Luar) and Eclipse, one choice for every surface | Implemented |
 | `Win + Esc` turns Lunar off (back to the Windows taskbar) and on again; optional start with Windows | Implemented |

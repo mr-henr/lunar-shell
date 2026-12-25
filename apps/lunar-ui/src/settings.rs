@@ -61,6 +61,8 @@ const TILE_NAME_H: f32 = 24.0;
 const SWATCH: f32 = 30.0;
 const SWATCH_H: f32 = 62.0;
 const TRACK_W: f32 = 180.0;
+/// A number's buttons, track and value together.
+const NUMBER_W: f32 = TRACK_W + 62.0 + 2.0 * 26.0 + 2.0 * 14.0;
 const CHIP_H: f32 = 28.0;
 /// Height of one line of chips, with the space under it.
 const CHIP_LINE: f32 = 34.0;
@@ -94,6 +96,8 @@ enum Hit {
     Chip(At, usize),
     /// The add button of the top bar part in a row.
     Add(At),
+    /// The button of a row that does something at once.
+    Action(At),
     OpenFile,
     Diagnostics,
 }
@@ -391,6 +395,7 @@ impl SettingsWindow {
                 Hit::Reset(at) => (at, "reset", String::new()),
                 Hit::Chip(at, k) => (at, "chip", k.to_string()),
                 Hit::Add(at) => (at, "add", String::new()),
+                Hit::Action(at) => (at, "action", String::new()),
                 _ => continue,
             };
             let (x, y) = (ox + x, oy + y - self.scroll);
@@ -678,12 +683,43 @@ impl SettingsWindow {
     /// has no effect, else its explanation.
     fn hint_of(&self, row: &Row, snapshot: Option<&Value>) -> Option<(String, bool)> {
         let missing = snapshot.and_then(|root| settings::missing(row, root, self.lang));
-        missing.map(|m| (m, true)).or_else(|| row.hint.map(|h| (h.get(self.lang).to_string(), false)))
+        missing
+            .map(|m| (m, true))
+            .or_else(|| self.display_off_first(row.key).map(|t| (t, false)))
+            .or_else(|| row.hint.map(|h| (h.get(self.lang).to_string(), false)))
+    }
+
+    /// Under the screen saver's options: Windows turns the display off
+    /// before it can show.
+    fn display_off_first(&self, key: &str) -> Option<String> {
+        let plugged = match key {
+            "screensaver.minutes" => true,
+            "screensaver.on_battery" if self.cfg.screensaver.on_battery => false,
+            _ => return None,
+        };
+        let off = shell_win::power_mode::display_off_after(plugged)?;
+        let min = lunar_core::screensaver::display_off_first(self.cfg.screensaver.minutes, off)?;
+        Some(match (self.lang, plugged) {
+            (Lang::PtBr, true) => format!("Não aparece: o Windows desliga a tela em {min} min."),
+            (Lang::PtBr, false) => format!("Não aparece na bateria: o Windows desliga a tela em {min} min."),
+            (Lang::En, true) => format!("Never shows: Windows turns the display off in {min} min."),
+            (Lang::En, false) => format!("Never shows on battery: Windows turns the display off in {min} min."),
+        })
     }
 
     /// Small drawings that fit at the right of the label.
     fn beside_label(options: usize) -> bool {
         options <= 3
+    }
+
+    /// How many pictures of `n` options go on a line: large ones that would
+    /// get too small take more lines.
+    fn per_line(show: Show, n: usize) -> usize {
+        if show == Show::Gallery && n > 5 {
+            4
+        } else {
+            n
+        }
     }
 
     /// The size of each option's picture when `n` share a line `w` wide.
@@ -711,8 +747,10 @@ impl SettingsWindow {
                 label + 6.0 * s + (plus.1 + 1) as f32 * CHIP_LINE * s + 6.0 * s
             }
             (Control::Choice(options), show @ (Show::Pictures | Show::Gallery)) => {
-                let (_, th) = self.tile_size(show, options.len(), w);
-                let tiles = th + TILE_NAME_H * s;
+                let line = Self::per_line(show, options.len());
+                let (_, th) = self.tile_size(show, line, w);
+                let lines = options.len().div_ceil(line) as f32;
+                let tiles = lines * (th + TILE_NAME_H * s) + (lines - 1.0) * TILE_GAP * s;
                 if show == Show::Pictures && Self::beside_label(options.len()) {
                     tiles + 24.0 * s
                 } else {
@@ -760,7 +798,15 @@ impl SettingsWindow {
         if let Some((text, _)) = &hint {
             // What to change stays easy to read.
             self.body.fade = if moot { 0.85 } else { 1.0 };
-            self.text(text, text::BODY, false, text::FAINT, x0, ly + lh + 1.0 * s)?;
+            let mut size = text::BODY;
+            if matches!(row.control, Control::Number { .. }) {
+                // Never under the buttons at the right.
+                let room = w - NUMBER_W * s - 10.0 * s;
+                while size > 9.5 && self.measure(text, size, false, text::FAINT)?.0 > room {
+                    size -= 0.5;
+                }
+            }
+            self.text(text, size, false, text::FAINT, x0, ly + lh + 1.0 * s)?;
             self.body.fade = fade;
         }
         let value = match &self.drag {
@@ -769,7 +815,7 @@ impl SettingsWindow {
         };
         // Changed from the default: an arrow puts it back.
         let mut undo = None;
-        if value.as_ref() != defaults.and_then(|v| settings::lookup(v, row.key)) {
+        if row.control.has_value() && value.as_ref() != defaults.and_then(|v| settings::lookup(v, row.key)) {
             let b = 22.0 * s;
             let r = (x0 + lw + 6.0 * s, ly + (lh - b) / 2.0, b, b);
             let (gw, gh) = self.measure_in(ICONS, GLYPH_UNDO, 10.5, false, 130)?;
@@ -800,6 +846,16 @@ impl SettingsWindow {
                 }
             }
             Control::Order => self.order(at, row.key, under)?,
+            Control::Action(name) => {
+                let name = name.get(self.lang);
+                let (tw, _) = self.measure(name, 13.0, true, 235)?;
+                let bh = 30.0 * s;
+                let bw = tw + 32.0 * s;
+                let button = (x1 - bw, y + (h - bh) / 2.0, bw, bh);
+                self.rect(button, 9.0 * s, crate::theme::ink(28))?;
+                self.text_mid(name, 13.0, true, 235, button)?;
+                self.page_hits.push((button, Hit::Action(at)));
+            }
             Control::Number { .. } => {
                 let Some(value) = value else { return Ok(()) };
                 self.number(at, row, &value, (x1, y, h))?;
@@ -824,13 +880,16 @@ impl SettingsWindow {
         under: f32,
     ) -> Result<()> {
         let s = self.scale;
-        let (tw, th) = self.tile_size(row.show, options.len(), w);
+        let line = Self::per_line(row.show, options.len());
+        let (tw, th) = self.tile_size(row.show, line, w);
         let gap = TILE_GAP * s;
-        let total = options.len() as f32 * (tw + gap) - gap;
-        let (mut x, top) = if below { (x0, under) } else { (x0 + w - total, y + (h - th - TILE_NAME_H * s) / 2.0) };
+        let total = line as f32 * (tw + gap) - gap;
+        let (left, first) = if below { (x0, under) } else { (x0 + w - total, y + (h - th - TILE_NAME_H * s) / 2.0) };
         let radius = if row.show == Show::Gallery { 9.0 } else { 7.0 } * s;
         for (k, (value, words)) in options.iter().enumerate() {
             let picked = value.eq_ignore_ascii_case(current);
+            let x = left + (k % line) as f32 * (tw + gap);
+            let top = first + (k / line) as f32 * (th + TILE_NAME_H * s + gap);
             let pic = (x, top, tw, th);
             let edge = 3.0 * s;
             if picked {
@@ -850,7 +909,6 @@ impl SettingsWindow {
             self.text_mid(name, size, picked, if picked { text::STRONG } else { text::SOFT }, line)?;
             let hit = (x - edge, top - edge, tw + 2.0 * edge, th + TILE_NAME_H * s + edge);
             self.page_hits.push((hit, Hit::Choice(at, k)));
-            x += tw + gap;
         }
         Ok(())
     }
@@ -1286,6 +1344,13 @@ impl SettingsWindow {
                         format!("{}: {item}", label(at))
                     }
                     Hit::Add(at) => format!("{}: {}", label(at), w("add", "adicionar")),
+                    Hit::Action(at) => {
+                        help = self.hint_of(row_of(at), snapshot.as_ref()).map(|(h, _)| h).unwrap_or_default();
+                        match row_of(at).control {
+                            Control::Action(name) => format!("{}: {}", label(at), name.get(self.lang)),
+                            _ => label(at).to_string(),
+                        }
+                    }
                 };
                 Node {
                     id: access::id_of(&format!("{hit:?}")),
@@ -1511,6 +1576,13 @@ impl SettingsWindow {
         self.slide(x);
     }
 
+    /// Shows the section of the setting `key`.
+    pub fn open_at(&mut self, key: &str) {
+        if let Some(i) = SECTIONS.iter().position(|s| s.rows.iter().any(|r| r.key == key)) {
+            self.open_section(i);
+        }
+    }
+
     /// Shows section `i` from its top.
     fn open_section(&mut self, i: usize) {
         self.section = i;
@@ -1555,6 +1627,11 @@ impl SettingsWindow {
             }
             Hit::Chip(at, k) => self.edit_chip(row_of(at).key, k),
             Hit::Add(at) => self.add_chip(row_of(at).key),
+            Hit::Action(at) => {
+                if row_of(at).key == settings::TRY_SCREENSAVER {
+                    crate::screens::show_saver();
+                }
+            }
             // Dragged, not clicked: see `on_press`.
             Hit::Slide(_) => {}
             Hit::Reset(at) => {
@@ -1580,13 +1657,13 @@ impl SettingsWindow {
             return;
         }
         match char::from_u32(c as u32) {
+            // Nothing typed yet: the page stays where it is.
+            Some(' ' | '\u{8}') if self.query.is_empty() => return,
             Some('\u{8}') => {
                 self.query.pop();
             }
             Some(c) if !c.is_control() && self.query.chars().count() < 40 => {
-                if !(self.query.is_empty() && c == ' ') {
-                    self.query.push(c);
-                }
+                self.query.push(c);
             }
             _ => return,
         }

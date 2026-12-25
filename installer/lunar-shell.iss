@@ -86,9 +86,13 @@ Filename: "{sys}\timeout.exe"; Parameters: "/t 2 /nobreak"; Flags: runhidden wai
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM lunar.exe"; Flags: runhidden waituntilterminated; RunOnceId: "KillSupervisor"
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM lunar-ui.exe"; Flags: runhidden waituntilterminated; RunOnceId: "KillUi"
 Filename: "{app}\lunar-ui.exe"; Parameters: "--restore-taskbar"; Flags: runhidden waituntilterminated; RunOnceId: "RestoreTaskbar"
+; Windows' own screen saver and lock screen picture, as they were.
+Filename: "{app}\lunar-ui.exe"; Parameters: "--restore-screens"; Flags: runhidden waituntilterminated; RunOnceId: "RestoreScreens"
 
 [UninstallDelete]
 ; The wallpaper cache (light copies of videos) is rebuilt freely. Settings
 ; in %APPDATA%\Lunar and the logs are kept, so a reinstall keeps them and
 ; a problem can still be reported after uninstalling.
 Type: filesandordirs; Name: "{localappdata}\Lunar\wallpapers"
+; Windows keeps a copy of its own of the lock screen's picture.
+Type: filesandordirs; Name: "{localappdata}\Lunar\lockscreen"

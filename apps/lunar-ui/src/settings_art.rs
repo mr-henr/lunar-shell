@@ -22,6 +22,16 @@ pub fn picture(key: &str, value: &str) -> Option<&'static [u8]> {
         ("wallpaper.style", "gradient") => include_bytes!("../res/thumbs/wallpaper-gradient.jpg"),
         ("wallpaper.style", "moon") => include_bytes!("../res/thumbs/wallpaper-moon.jpg"),
         ("wallpaper.style", "eclipse") => include_bytes!("../res/thumbs/wallpaper-eclipse.jpg"),
+        ("screensaver.style", "eclipse") => include_bytes!("../res/thumbs/saver-eclipse.jpg"),
+        ("screensaver.style", "orbit") => include_bytes!("../res/thumbs/saver-orbit.jpg"),
+        ("screensaver.style", "horizon") => include_bytes!("../res/thumbs/saver-horizon.jpg"),
+        ("lockscreen.picture", "match") => include_bytes!("../res/thumbs/lock-match.jpg"),
+        ("lockscreen.picture", "ring") => include_bytes!("../res/thumbs/lock-ring.jpg"),
+        ("lockscreen.picture", "blood") => include_bytes!("../res/thumbs/lock-blood.jpg"),
+        ("lockscreen.picture", "crescent") => include_bytes!("../res/thumbs/lock-crescent.jpg"),
+        ("lockscreen.picture", "earth") => include_bytes!("../res/thumbs/lock-earth.jpg"),
+        ("lockscreen.picture", "aurora") => include_bytes!("../res/thumbs/lock-aurora.jpg"),
+        ("lockscreen.picture", "tide") => include_bytes!("../res/thumbs/lock-tide.jpg"),
         _ => return None,
     })
 }
@@ -169,6 +179,12 @@ pub fn draw(c: &mut Canvas, key: &str, value: &str, area: Area, s: f32) -> Resul
             put(sx, sy, sw, sh, sw.min(sh) / 2.0, argb(255, 255, 206, 120))?;
             let hill = ph * 0.26;
             put(px, py + ph - hill, pw, hill, 0.0, argb(255, 40, 58, 96))?;
+        }
+        ("lockscreen.picture", _) => {
+            // Windows' four panes.
+            for (px, py) in [(37.0, 17.0), (51.0, 17.0), (37.0, 31.0), (51.0, 31.0)] {
+                put(px, py, 12.0, 12.0, 1.0, argb(255, 108, 160, 226))?;
+            }
         }
         ("wallpaper.style", _) => {
             // The user's own video.

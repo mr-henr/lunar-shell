@@ -18,9 +18,9 @@ use windows::Win32::Graphics::Direct3D11::{
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteFontCollection, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
-    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-    DWRITE_LINE_METRICS, DWRITE_TEXT_METRICS, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
-    DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP,
+    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_LIGHT, DWRITE_FONT_WEIGHT_NORMAL,
+    DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_LINE_METRICS, DWRITE_TEXT_METRICS, DWRITE_TRIMMING,
+    DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Dxgi::{IDXGIDevice, IDXGIDevice3};
@@ -49,6 +49,7 @@ const FALLBACK_FAMILY: &str = "Segoe UI";
 /// Font weight for [`TextStyle`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Weight {
+    Light,
     Regular,
     SemiBold,
 }
@@ -168,6 +169,7 @@ impl Graphics {
     fn format(&self, style: &TextStyle) -> Result<IDWriteTextFormat> {
         let family = self.family(style.font);
         let weight = match style.weight {
+            Weight::Light => DWRITE_FONT_WEIGHT_LIGHT,
             Weight::Regular => DWRITE_FONT_WEIGHT_NORMAL,
             Weight::SemiBold => DWRITE_FONT_WEIGHT_SEMI_BOLD,
         };
@@ -271,6 +273,7 @@ impl Graphics {
             let utf16: Vec<u16> = text.encode_utf16().collect();
             let family = self.family(style.font);
             let weight = match style.weight {
+                Weight::Light => DWRITE_FONT_WEIGHT_LIGHT,
                 Weight::Regular => DWRITE_FONT_WEIGHT_NORMAL,
                 Weight::SemiBold => DWRITE_FONT_WEIGHT_SEMI_BOLD,
             };
@@ -411,6 +414,41 @@ impl Graphics {
             Ok(())
         })?;
         brush.SetStretch(CompositionStretch::None)?;
+        Ok(brush)
+    }
+
+    /// A disc of `size` pixels across with smooth edges, colored from its
+    /// center out by `stops` (offset, color).
+    pub fn disc(&self, size: u32, stops: &[(f32, Color)]) -> Result<CompositionSurfaceBrush> {
+        use windows::Win32::Graphics::Direct2D::Common::D2D1_GRADIENT_STOP;
+        use windows::Win32::Graphics::Direct2D::{
+            ID2D1RenderTarget, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2,
+            D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES,
+        };
+        let stops: Vec<D2D1_GRADIENT_STOP> = stops
+            .iter()
+            .map(|(position, c)| D2D1_GRADIENT_STOP {
+                position: *position,
+                color: D2D1_COLOR_F {
+                    r: c.R as f32 / 255.0,
+                    g: c.G as f32 / 255.0,
+                    b: c.B as f32 / 255.0,
+                    a: c.A as f32 / 255.0,
+                },
+            })
+            .collect();
+        let brush = self.draw(size, size, |dc, x, y| unsafe {
+            let r = size as f32 / 2.0;
+            let center = Vector2 { x: x + r, y: y + r };
+            let colors =
+                ID2D1RenderTarget::CreateGradientStopCollection(dc, &stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
+            let props = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES { center, radiusX: r, radiusY: r, ..Default::default() };
+            let fill = dc.CreateRadialGradientBrush(&props, None, &colors)?;
+            // Half a pixel in, so the smooth edge is not cut off.
+            dc.FillEllipse(&D2D1_ELLIPSE { point: center, radiusX: r - 0.5, radiusY: r - 0.5 }, &fill);
+            Ok(())
+        })?;
+        brush.SetStretch(CompositionStretch::Fill)?;
         Ok(brush)
     }
 

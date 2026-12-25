@@ -79,6 +79,7 @@ implementadas; veja o [roadmap](docs/roadmap.md).
 | Widgets em um painel central com abas (relógio, Win + W ou barra superior), montado por uma pergunta no primeiro uso, com galeria que explica e busca cada um; modo de edição, pilhas, painel lateral ou na área de trabalho; clima, foco, tarefas com prazo, notas, kanban, calendário, relógios mundiais, fotos, aparelhos, monitor do sistema, atalhos, lembretes, área de transferência, agenda (iCal), música | Implementado |
 | Temas: cor de destaque do Windows ou personalizada, cores de vidro prontas e uma opção de transparência para todas as superfícies | Pronto |
 | Papel de parede animado atrás dos ícones: vídeo decodificado pela GPU, estilos aurora e gradiente desenhados pelo compositor, ou as imagens paradas Lua e Eclipse; pausado quando coberto, bloqueado, na bateria ou na economia de bateria | Pronto |
+| Descansos de tela abertos pelo próprio Windows (eclipse ao vivo, relógio em órbita e nascer da Terra), com o PIN na volta, e seis imagens originais para a tela de bloqueio, que podem combinar com o estilo visual | Pronto, falta validar em hardware |
 | Janela de configurações: as opções mais usadas como desenhos, amostras de cor, chaves e controles deslizantes, com busca, aplicadas na hora | Pronto |
 | Estilos visuais: Clássico, Luar e Eclipse, uma escolha para todas as superfícies | Pronto |
 | `Win + Esc` desliga o Lunar (volta à barra do Windows) e liga de novo; opção de iniciar com o Windows | Pronto |
