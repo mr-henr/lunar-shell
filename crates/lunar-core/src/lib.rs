@@ -15,6 +15,7 @@ pub mod display;
 pub mod eject;
 pub mod files;
 pub mod focus;
+pub mod host;
 pub mod hotkey;
 pub mod i18n;
 pub mod ical;

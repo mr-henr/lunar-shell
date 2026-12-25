@@ -5,6 +5,7 @@
 //! edited by hand.
 
 use crate::config::{BarEdit, BarItem, Config};
+use crate::host::{Host, Requirement};
 use crate::i18n::Lang;
 pub use toml::Value;
 
@@ -71,6 +72,10 @@ pub struct Row {
     /// Settings (key, value) without which this one has no effect. The row
     /// stays usable, but is dimmed and says what to change.
     pub needs: &'static [(&'static str, &'static str)],
+    /// What the PC must have for the option to work. Where it lacks it, the
+    /// option is shown turned off with the reason, and can only be turned
+    /// off.
+    pub requires: &'static [Requirement],
 }
 
 /// How a setting's value is presented.
@@ -105,6 +110,10 @@ impl Row {
     const fn needs(self, needs: &'static [(&'static str, &'static str)]) -> Row {
         Row { needs, ..self }
     }
+
+    pub const fn requires(self, requires: &'static [Requirement]) -> Row {
+        Row { requires, ..self }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -118,7 +127,7 @@ pub struct Section {
 }
 
 const fn toggle(key: &'static str, label: Words) -> Row {
-    Row { key, label, control: Control::Toggle, hint: None, show: Show::Plain, needs: &[] }
+    Row { key, label, control: Control::Toggle, hint: None, show: Show::Plain, needs: &[], requires: &[] }
 }
 
 const fn number(key: &'static str, label: Words, min: f64, max: f64, step: f64) -> Row {
@@ -129,6 +138,7 @@ const fn number(key: &'static str, label: Words, min: f64, max: f64, step: f64) 
         hint: None,
         show: Show::Plain,
         needs: &[],
+        requires: &[],
     }
 }
 
@@ -140,27 +150,28 @@ const fn integer(key: &'static str, label: Words, min: f64, max: f64, step: f64)
         hint: None,
         show: Show::Plain,
         needs: &[],
+        requires: &[],
     }
 }
 
 const fn order(key: &'static str, label: Words) -> Row {
-    Row { key, label, control: Control::Order, hint: None, show: Show::Plain, needs: &[] }
+    Row { key, label, control: Control::Order, hint: None, show: Show::Plain, needs: &[], requires: &[] }
 }
 
 const fn heading(label: Words) -> Row {
-    Row { key: "", label, control: Control::Heading, hint: None, show: Show::Plain, needs: &[] }
+    Row { key: "", label, control: Control::Heading, hint: None, show: Show::Plain, needs: &[], requires: &[] }
 }
 
 const fn preview(label: Words) -> Row {
-    Row { key: "", label, control: Control::BarPreview, hint: None, show: Show::Plain, needs: &[] }
+    Row { key: "", label, control: Control::BarPreview, hint: None, show: Show::Plain, needs: &[], requires: &[] }
 }
 
 const fn action(key: &'static str, label: Words, button: Words) -> Row {
-    Row { key, label, control: Control::Action(button), hint: None, show: Show::Plain, needs: &[] }
+    Row { key, label, control: Control::Action(button), hint: None, show: Show::Plain, needs: &[], requires: &[] }
 }
 
 const fn choice(key: &'static str, label: Words, options: &'static [(&'static str, Words)]) -> Row {
-    Row { key, label, control: Control::Choice(options), hint: None, show: Show::Plain, needs: &[] }
+    Row { key, label, control: Control::Choice(options), hint: None, show: Show::Plain, needs: &[], requires: &[] }
 }
 
 /// The key of the button that shows the screen saver at once.
@@ -483,13 +494,16 @@ pub const SECTIONS: &[Section] = &[
             toggle("island.show_volume", w("Volume and brightness", "Volume e brilho"))
                 .needs(&[("island.enabled", "true")])
                 .about(w(
-                    "Takes the place of Windows 10's own indicator.",
-                    "Fica no lugar do indicador original do Windows 10.",
+                    "Takes the place of Windows' own indicator.",
+                    "Fica no lugar do indicador original do Windows.",
                 )),
-            toggle("island.show_battery", w("Battery", "Bateria")).needs(&[("island.enabled", "true")]).about(w(
-                "Shows when the charger goes in or out, a full and a low charge.",
-                "Avisa ao ligar ou tirar o carregador, carga cheia e baixa.",
-            )),
+            toggle("island.show_battery", w("Battery", "Bateria"))
+                .needs(&[("island.enabled", "true")])
+                .requires(&[Requirement::Battery])
+                .about(w(
+                    "Shows when the charger goes in or out, a full and a low charge.",
+                    "Avisa ao ligar ou tirar o carregador, carga cheia e baixa.",
+                )),
             heading(w("Notifications", "Notificações")),
             toggle("island.show_notifications", w("Notifications", "Notificações"))
                 .needs(&[("island.enabled", "true")]),
@@ -595,9 +609,11 @@ pub const SECTIONS: &[Section] = &[
                     "Poupa CPU e bateria com janelas cobrindo a tela.",
                 )),
             toggle("wallpaper.pause_on_battery_saver", w("Pause on battery saver", "Pausar na economia de bateria"))
-                .needs(&[("wallpaper.enabled", "true")]),
+                .needs(&[("wallpaper.enabled", "true")])
+                .requires(&[Requirement::Battery]),
             toggle("wallpaper.pause_on_battery", w("Pause on battery", "Pausar na bateria"))
-                .needs(&[("wallpaper.enabled", "true")]),
+                .needs(&[("wallpaper.enabled", "true")])
+                .requires(&[Requirement::Battery]),
             toggle("wallpaper.optimize", w("Light copy of heavy videos", "Cópia leve de vídeos pesados"))
                 .needs(&[("wallpaper.enabled", "true"), ("wallpaper.style", "video")])
                 .about(w(
@@ -637,6 +653,7 @@ pub const SECTIONS: &[Section] = &[
                 .about(w("Windows locks the PC as usual.", "O Windows bloqueia o PC como sempre.")),
             toggle("screensaver.on_battery", w("Show the scene on battery", "Mostrar a cena na bateria"))
                 .needs(&[("screensaver.enabled", "true")])
+                .requires(&[Requirement::Battery])
                 .about(w("When off, the screen is only black.", "Desligado, a tela só fica preta.")),
             heading(w("Lock screen", "Tela de bloqueio")),
             choice(
@@ -952,6 +969,11 @@ pub fn missing(row: &Row, root: &Value, lang: Lang) -> Option<String> {
     })
 }
 
+/// Why `row` cannot work on this PC, in words; `None` when it can.
+pub fn unavailable(row: &Row, host: &Host, lang: Lang) -> Option<String> {
+    crate::host::unavailable(row.requires, host, lang)
+}
+
 /// Lowercase without accents, for searching.
 fn plain(text: &str) -> String {
     text.to_lowercase()
@@ -1008,6 +1030,22 @@ pub fn search(query: &str) -> Vec<(usize, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn battery_options_are_refused_without_one() {
+        use crate::host::Edition;
+        let desktop = Host { build: 19045, edition: Edition::Home, battery: false, refused: Vec::new() };
+        for key in [
+            "island.show_battery",
+            "screensaver.on_battery",
+            "wallpaper.pause_on_battery",
+            "wallpaper.pause_on_battery_saver",
+        ] {
+            let why = unavailable(row(key).unwrap(), &desktop, Lang::PtBr);
+            assert_eq!(why.as_deref(), Some("Indisponível: este PC não tem bateria."), "{key}");
+        }
+        assert_eq!(unavailable(row("dock.autohide").unwrap(), &desktop, Lang::PtBr), None);
+    }
 
     /// Settings shown by earlier versions: none may disappear.
     const SHOWN: &[&str] = &[

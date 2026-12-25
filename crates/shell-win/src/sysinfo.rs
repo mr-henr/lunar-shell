@@ -167,6 +167,26 @@ pub fn is_windows11() -> bool {
     reg_string(w!("CurrentBuildNumber")).and_then(|b| b.parse::<u32>().ok()).unwrap_or(0) >= 22000
 }
 
+/// What this PC's Windows can do, for the options that depend on it. Read
+/// once: none of it changes while Lunar runs.
+pub fn host() -> lunar_core::host::Host {
+    use lunar_core::host::{Edition, Host};
+    use std::sync::OnceLock;
+    static HOST: OnceLock<Host> = OnceLock::new();
+    HOST.get_or_init(|| {
+        let build = reg_string(w!("CurrentBuildNumber")).and_then(|b| b.parse().ok()).unwrap_or(0);
+        let edition = reg_string(w!("EditionID")).map_or(Edition::Unknown, |id| Edition::from_id(&id));
+        let mut st = windows::Win32::System::Power::SYSTEM_POWER_STATUS::default();
+        let read = unsafe { windows::Win32::System::Power::GetSystemPowerStatus(&mut st) }.is_ok();
+        // 128: no system battery; 255: unknown, which refuses nothing.
+        let battery = !read || st.BatteryFlag == 255 || st.BatteryFlag & 128 == 0;
+        let host = Host { build, edition, battery, refused: Vec::new() };
+        log::info!("host: build {build}, {edition:?} edition, battery {battery}");
+        host
+    })
+    .clone()
+}
+
 pub fn os_description() -> String {
     let build: u32 = reg_string(w!("CurrentBuildNumber")).and_then(|b| b.parse().ok()).unwrap_or(0);
     let ubr = {

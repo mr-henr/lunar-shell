@@ -483,6 +483,31 @@ def needs_pc(name, why, values=()):
     CHECKS[name] = (run, {})
 
 
+def battery_here():
+    """Whether this machine has a battery, as Lunar reads it."""
+    ask = "(Get-CimInstance Win32_Battery | Measure-Object).Count"
+    out = subprocess.run(["powershell", "-NoProfile", "-Command", ask], capture_output=True, text=True).stdout
+    print("batteries:", out.strip(), flush=True)
+    return out.strip() not in ("", "0")
+
+
+def needs_battery(name, why, values=()):
+    """Without a battery the option shows turned off, with the reason, and
+    can only be turned off."""
+
+    def run():
+        if battery_here():
+            for v in values:
+                choose(name, v)
+            raise NotHere(why)
+        if find(name, "toggle") is not None:
+            choose(name, False)
+        expect(find(name, "toggle") is None, "without a battery the option still takes clicks")
+        raise NotHere(why + "; sem bateria aparece desativada")
+
+    CHECKS[name] = (run, {})
+
+
 class NotHere(Exception):
     """Works in the window and the file; the effect needs other hardware."""
 
@@ -1143,7 +1168,7 @@ def all_lyrics():
 
 
 CHECKS["island.lyrics"] = (all_lyrics, {})
-needs_pc("island.show_battery", "precisa de um notebook com bateria", [False, True])
+needs_battery("island.show_battery", "precisa de um notebook com bateria", [False, True])
 
 
 def toast():
@@ -1792,7 +1817,7 @@ def saver_lock():
     return "o Windows passa a pedir a senha; o descanso desenha também na área separada"
 
 
-needs_pc("screensaver.on_battery", "precisa de um notebook na bateria", [True, False])
+needs_battery("screensaver.on_battery", "precisa de um notebook na bateria", [True, False])
 
 
 def lock_picture():
@@ -1938,8 +1963,8 @@ def wallpaper_covered():
     return "pausa sob uma janela maximizada só com a opção ligada"
 
 
-needs_pc("wallpaper.pause_on_battery_saver", "precisa de um notebook na economia de bateria", [False, True])
-needs_pc("wallpaper.pause_on_battery", "precisa de um notebook na bateria", [True, False])
+needs_battery("wallpaper.pause_on_battery_saver", "precisa de um notebook na economia de bateria", [False, True])
+needs_battery("wallpaper.pause_on_battery", "precisa de um notebook na bateria", [True, False])
 
 # Widgets and converter
 def win_w():

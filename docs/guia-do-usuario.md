@@ -248,6 +248,9 @@ O botão na direita da barra superior.
 - **Configurações:** as opções são desenhos, amostras de cor e controles
   deslizantes, por seção. É só digitar para buscar em todas. Uma opção
   apagada diz o que ligar antes, e a seta ao lado do nome volta ao padrão.
+  Uma opção que o seu PC ou a edição do Windows dele não consegue usar (as
+  de bateria num PC de mesa, por exemplo) aparece desativada, diz o motivo
+  e só pode ser desligada.
 - **Estilo visual:** **Clássico**, **Luar** (vidro escuro iluminado pela
   lua, com a lua de hoje na dock) ou **Eclipse** (vidro preto com anéis de
   luz na sua cor de destaque). Muda tudo de uma vez.
