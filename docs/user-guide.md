@@ -261,6 +261,8 @@ In **Settings > Screen saver and lock**:
   display on for longer than that; the option warns you when it does not.
   Moving the mouse or pressing a key
   leaves it, and Windows asks for your PIN or password.
+- While it asks for the PIN, **Lock** in Lunar's menus opens it at once. The
+  PC locks as soon as you leave it, however soon. Win + L stays Windows' own.
 - On battery the screen is only black, to save power. **Show the scene on
   battery** changes that.
 - **Picture** puts one of six Lunar pictures on Windows' lock screen, or the

@@ -122,13 +122,20 @@ fn shutdown_exe(args: &[&str]) {
     }
 }
 
+/// Locks the PC, as Win+L does.
+pub(crate) fn lock_now() {
+    if let Err(e) = unsafe { LockWorkStation() } {
+        log::warn!("lock: {e}");
+    }
+}
+
 /// Does it now, as the Start menu would.
 pub fn run(action: Action) {
     log::info!("power: {action:?}");
     match action {
         Action::Lock => {
-            if let Err(e) = unsafe { LockWorkStation() } {
-                log::warn!("lock: {e}");
+            if !crate::screensaver::lock() {
+                lock_now();
             }
         }
         Action::SignOut => shutdown_exe(&["/l"]),

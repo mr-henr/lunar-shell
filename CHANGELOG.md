@@ -9,6 +9,7 @@ All notable changes to this project are documented here. The format follows
 ### Added
 
 - Three lunar screen savers, chosen in Settings > Screen saver and lock: a live eclipse, a clock with the moon going around it once a minute, and the Earth rising over the moon's horizon. Windows opens them after the idle time and asks for the PIN on the way back; Lunar runs nothing until then, and on battery the screen is only black unless you choose otherwise (`[screensaver]`).
+- Lock, in Lunar's menus, opens the lunar screen saver when it asks for the PIN, and locks the PC as soon as it closes, however soon.
 - Six original pictures for Windows' lock screen, or the one that goes with the visual style (`[lockscreen] picture`). The screen saver and the picture from before come back when the options are turned off or Lunar is uninstalled.
 - Screen readers (Narrator, NVDA) can read and use the dock and the Settings window: each icon with its open windows and notifications, each option with its state.
 - Settings with the keyboard: Tab and Shift + Tab go from option to option with a ring around the current one, Enter or Space changes it.

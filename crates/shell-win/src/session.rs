@@ -64,7 +64,8 @@ fn set(locked: bool) {
     }
 }
 
-fn ask() -> Option<bool> {
+/// What Windows says now; `None` when it does not know.
+pub(crate) fn ask() -> Option<bool> {
     let mut data = PWSTR::null();
     let mut size = 0u32;
     unsafe { WTSQuerySessionInformationW(None, WTS_CURRENT_SESSION, WTSSessionInfoEx, &mut data, &mut size) }.ok()?;

@@ -273,6 +273,9 @@ Em **Configurações > Descanso e bloqueio**:
   demore mais que isso para desligar a tela; a opção avisa quando não é o
   caso. Mexer o mouse ou apertar uma
   tecla fecha, e o Windows pede o seu PIN ou senha.
+- Se ele pede o PIN, **Bloquear** nos menus do Lunar abre o descanso na
+  hora. O PC é bloqueado assim que você sai dele, mesmo que seja logo. O
+  Win + L continua o do Windows.
 - Na bateria a tela só fica preta, para economizar. **Mostrar a cena na
   bateria** muda isso.
 - **Imagem** põe uma das seis imagens do Lunar na tela de bloqueio do

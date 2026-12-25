@@ -7,17 +7,28 @@
 
 use lunar_core::config::ScreensaverConfig;
 use lunar_core::screensaver::{self, Before};
+use std::time::{Duration, Instant};
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
+use windows::Win32::Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, LPARAM, WPARAM};
 use windows::Win32::Storage::FileSystem::GetShortPathNameW;
 use windows::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyW, RegDeleteValueW, RegGetValueW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, REG_SZ,
     RRF_RT_REG_SZ,
 };
+use windows::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
 use windows::Win32::UI::WindowsAndMessaging::{
-    SystemParametersInfoW, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SPI_SETSCREENSAVEACTIVE, SPI_SETSCREENSAVESECURE,
-    SPI_SETSCREENSAVETIMEOUT, SYSTEM_PARAMETERS_INFO_ACTION,
+    GetShellWindow, PostMessageW, SystemParametersInfoW, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SPI_SETSCREENSAVEACTIVE,
+    SPI_SETSCREENSAVESECURE, SPI_SETSCREENSAVETIMEOUT, SYSTEM_PARAMETERS_INFO_ACTION, WM_SYSCOMMAND,
 };
+
+/// Held by the screen saver's process while it shows.
+pub const RUNNING: PCWSTR = w!("Local\\LunarShell.Saver");
+/// `SC_SCREENSAVE`: opens the screen saver chosen in Windows.
+const SCREENSAVE: usize = 0xF140;
+/// How long the screen saver has to show before the PC is locked without it.
+const TO_SHOW: Duration = Duration::from_secs(3);
+/// How long the PC may take to be locked once the screen saver is gone.
+const TO_LOCK: Duration = Duration::from_secs(5);
 
 const DESKTOP: PCWSTR = w!("Control Panel\\Desktop");
 /// Where a company sets the screen saver for its PCs; it wins over ours.
@@ -159,4 +170,65 @@ pub fn restore() {
         }
     }
     let _ = std::fs::remove_file(path);
+}
+
+fn running() -> bool {
+    match unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, RUNNING) } {
+        Ok(mutex) => {
+            unsafe {
+                let _ = CloseHandle(mutex);
+            }
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+fn wait_until(limit: Duration, done: impl Fn() -> bool) -> bool {
+    let start = Instant::now();
+    while !done() {
+        if start.elapsed() >= limit {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    true
+}
+
+/// Locks the PC with Lunar's screen saver in front, when it is the one in
+/// Windows and asks for the PIN. False when it is not: nothing was done.
+///
+/// Windows does not ask for the PIN when a screen saver closes in its first
+/// seconds, which suits one that came by itself but not someone who asked to
+/// lock. So the PC is locked here as soon as the screen saver is gone, and
+/// also when it does not show.
+pub fn lock() -> bool {
+    let on = |v: Option<String>| v.is_some_and(|v| v.trim() == "1");
+    let now = current();
+    if !now.is_lunar() || !on(now.active) || !on(now.secure) {
+        return false;
+    }
+    let spawned = std::thread::Builder::new().name("lock".into()).spawn(|| {
+        let asked =
+            unsafe { PostMessageW(Some(GetShellWindow()), WM_SYSCOMMAND, WPARAM(SCREENSAVE), LPARAM(0)) }.is_ok();
+        if asked && wait_until(TO_SHOW, running) {
+            while running() {
+                std::thread::sleep(Duration::from_millis(40));
+            }
+        } else {
+            log::warn!("lock: the screen saver did not show; locking without it");
+        }
+        let locked = wait_until(TO_LOCK, || {
+            let locked = crate::session::ask() == Some(true);
+            if !locked {
+                // Windows may still be leaving the screen saver's desktop.
+                crate::power::lock_now();
+            }
+            locked
+        });
+        if !locked {
+            log::error!("lock: Windows did not lock the PC");
+        }
+    });
+    spawned.is_ok()
 }

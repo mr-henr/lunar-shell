@@ -164,7 +164,7 @@ pub fn run(request: Request, args: &[String]) -> i32 {
         Request::Preview(window) => Some(HWND(window as *mut _)),
         Request::Show => None,
     };
-    let name = if parent.is_some() { w!("Local\\LunarShell.SaverPreview") } else { w!("Local\\LunarShell.Saver") };
+    let name = if parent.is_some() { w!("Local\\LunarShell.SaverPreview") } else { shell_win::screensaver::RUNNING };
     let _mutex = unsafe { CreateMutexW(None, false, name) };
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS && parent.is_none() {
         return 0;
