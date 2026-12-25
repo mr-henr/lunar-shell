@@ -12,15 +12,15 @@
 use lunar_core::tray::{self, Command};
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
-use windows::core::{w, BOOL, PCWSTR};
+use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, EnumWindows, FindWindowW, GetClassNameW, GetWindowThreadProcessId,
-    KillTimer, PostMessageW, RegisterClassW, RegisterWindowMessageW, SendMessageTimeoutW, SetTimer, SetWindowPos,
-    HWND_BOTTOM, HWND_BROADCAST, HWND_TOPMOST, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WM_COPYDATA,
-    WM_TIMER, WM_USER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowExW, FindWindowW, GetWindowThreadProcessId, KillTimer,
+    PostMessageW, RegisterClassW, RegisterWindowMessageW, SendMessageTimeoutW, SetTimer, SetWindowPos, HWND_BOTTOM,
+    HWND_BROADCAST, HWND_TOPMOST, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WM_COPYDATA, WM_TIMER,
+    WM_USER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 const CLASS: PCWSTR = w!("Shell_TrayWnd");
@@ -48,26 +48,24 @@ thread_local! {
 }
 
 /// Explorer's tray window: the `Shell_TrayWnd` that is not ours.
+///
+/// Walks with `FindWindowEx`, not `EnumWindows`: Windows 10 can leave
+/// Explorer's tray in a higher window band (seen after an installer took the
+/// front), and `EnumWindows` skips windows there.
 pub(crate) fn explorer_tray() -> Option<HWND> {
-    unsafe extern "system" fn find(hwnd: HWND, data: LPARAM) -> BOOL {
-        let mut buf = [0u16; 32];
-        let n = unsafe { GetClassNameW(hwnd, &mut buf) } as usize;
-        if String::from_utf16_lossy(&buf[..n]) == "Shell_TrayWnd" {
-            let mut pid = 0;
-            unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
-            if pid != std::process::id() {
-                // SAFETY: `data` is the address of the Option below.
-                unsafe { *(data.0 as *mut Option<HWND>) = Some(hwnd) };
-                return BOOL(0);
-            }
+    // The order can change while walking: a bound keeps it from going round.
+    const MOST: usize = 16;
+    let mut last = None;
+    for _ in 0..MOST {
+        let hwnd = unsafe { FindWindowExW(None, last, CLASS, PCWSTR::null()) }.ok().filter(|h| !h.is_invalid())?;
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        if pid != std::process::id() {
+            return Some(hwnd);
         }
-        BOOL(1)
+        last = Some(hwnd);
     }
-    let mut found: Option<HWND> = None;
-    unsafe {
-        let _ = EnumWindows(Some(find), LPARAM(&mut found as *mut _ as isize));
-    }
-    found
+    None
 }
 
 /// The icons Explorer's tray holds now, in the shown row and the overflow,
@@ -86,7 +84,7 @@ pub fn explorer_icons() -> Vec<Command> {
     use windows::Win32::System::Threading::{
         OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_OPERATION, PROCESS_VM_READ, PROCESS_VM_WRITE,
     };
-    use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, SendMessageW};
+    use windows::Win32::UI::WindowsAndMessaging::SendMessageW;
 
     const TB_GETBUTTON: u32 = WM_USER + 23;
     const TB_BUTTONCOUNT: u32 = WM_USER + 24;
@@ -102,8 +100,8 @@ pub fn explorer_icons() -> Vec<Command> {
     let child = |parent: Option<HWND>, class: PCWSTR| {
         unsafe { FindWindowExW(parent, None, class, PCWSTR::null()) }.ok().filter(|h| !h.is_invalid())
     };
-    let Some(tray) = explorer_tray() else { return Vec::new() };
-    let shown = child(Some(tray), w!("TrayNotifyWnd"))
+    let shown = explorer_tray()
+        .and_then(|tray| child(Some(tray), w!("TrayNotifyWnd")))
         .and_then(|n| child(Some(n), w!("SysPager")))
         .and_then(|p| child(Some(p), w!("ToolbarWindow32")));
     let overflow = child(None, w!("NotifyIconOverflowWindow")).and_then(|o| child(Some(o), w!("ToolbarWindow32")));

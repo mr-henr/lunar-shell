@@ -1525,7 +1525,9 @@ impl TopBar {
 
     fn schedule_stats(&self) {
         unsafe {
-            if self.cfg.show_cpu || self.cfg.show_ram || self.shows_brightness() {
+            // The tray is read here too: apps' calls do not reach Lunar while
+            // Explorer's tray is in a higher window band.
+            if self.shows_figures() || self.cfg.tray_icons {
                 SetTimer(Some(self.hwnd), TIMER_STATS, STATS_INTERVAL_MS, None);
             } else {
                 let _ = KillTimer(Some(self.hwnd), TIMER_STATS);
@@ -1944,6 +1946,11 @@ impl TopBar {
     /// clicked.
     pub fn take_widgets_request(&mut self) -> bool {
         std::mem::take(&mut self.widgets_requested)
+    }
+
+    /// Something on the bar is measured every few seconds.
+    fn shows_figures(&self) -> bool {
+        self.cfg.show_cpu || self.cfg.show_ram || self.shows_brightness()
     }
 
     /// Whether the bar shows the brightness item.
@@ -2730,8 +2737,11 @@ impl TopBar {
                 self.sync_tray();
             }
             WM_TIMER if wparam.0 == TIMER_STATS => {
-                self.brightness_due = self.brightness_due.saturating_sub(1);
                 self.sync_tray();
+                if !self.shows_figures() {
+                    return Some(LRESULT(0));
+                }
+                self.brightness_due = self.brightness_due.saturating_sub(1);
                 self.cpu_pct = self.cpu.sample();
                 push_sample(&mut self.cpu_hist, self.cpu_pct);
                 push_sample(&mut self.ram_hist, sysinfo::memory_load());
