@@ -1,0 +1,25 @@
+# Runs scripts/check-tray.ps1 beside a running Lunar, on Windows 10's tray.
+name: Tray check
+on:
+  push:
+    branches: [ci/tray-check]
+permissions:
+  contents: read
+jobs:
+  tray:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release -p lunar-ui
+      - shell: powershell
+        run: |
+          $app = "Add-Type -AssemblyName System.Windows.Forms, System.Drawing; `$n = New-Object System.Windows.Forms.NotifyIcon; `$n.Icon = [System.Drawing.SystemIcons]::Warning; `$n.Text = 'Check'; `$n.Visible = `$true; [System.Windows.Forms.Application]::Run()"
+          Start-Process powershell -ArgumentList '-NoProfile', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($app)))
+          Start-Sleep 5
+          Start-Process target\release\lunar-ui.exe
+          Start-Sleep 12
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\check-tray.ps1
+          Get-Content "$env:LOCALAPPDATA\Lunar\logs\ui.log" | Select-String 'tray|top bar|Explorer'
