@@ -1,36 +1,15 @@
 name: Settings check
 on: {workflow_dispatch: {}}
-permissions: {contents: read}
+permissions: {contents: read, actions: read}
 jobs:
-  build:
-    strategy: {matrix: {os: [windows-11-arm, windows-2022]}}
+  saver:
+    strategy: {fail-fast: false, matrix: {os: [windows-11-arm, windows-2022], after: [2, 9], nolock: [0, 1]}}
     runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release -p lunar-ui
-      - uses: actions/upload-artifact@v4
-        with: {name: 'ui-${{ matrix.os }}', path: target/release/lunar-ui.exe}
-  lock:
-    needs: build
-    strategy: {fail-fast: false, matrix: {case: [plain, full], dismiss: [cycle, stay]}}
-    runs-on: windows-11-arm
-    timeout-minutes: 12
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: {name: ui-windows-11-arm, path: ui}
+        with: {name: 'ui-${{ matrix.os }}', path: ui, run-id: 51806078637, github-token: '${{ github.token }}'}
       - run: pip install pillow
-      - run: python -X utf8 -u .github/scripts/lock_check.py --exe ui/lunar-ui.exe --case ${{ matrix.case }} --dismiss ${{ matrix.dismiss }}
-  part:
-    needs: build
-    strategy: {fail-fast: false, matrix: {only: [screensaver., lockscreen., shell.]}}
-    runs-on: windows-2022
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with: {name: ui-windows-2022, path: ui}
-      - run: pip install pillow tomli-w imageio-ffmpeg
-      - run: python -X utf8 -u .github/scripts/settings_check.py --exe ui/lunar-ui.exe --out settings-check --only "${{ matrix.only }}"
+      - run: python -X utf8 -u .github/scripts/lock_check.py --exe ui/lunar-ui.exe --after ${{ matrix.after }} --nolock ${{ matrix.nolock }}
+      - run: Get-Content "$env:LOCALAPPDATA\Lunar\logs\*.log"

@@ -127,87 +127,56 @@ def click():
 
 a = argparse.ArgumentParser()
 a.add_argument("--exe")
-a.add_argument("--case", default="none")
-a.add_argument("--dismiss", default="key")
+a.add_argument("--after", type=float)
+a.add_argument("--nolock", type=int)
 a = a.parse_args()
-OUT = Path("settings-check")
-OUT.mkdir(exist_ok=True)
-say("Windows", platform.version(), platform.machine(), "case", a.case, "dismiss", a.dismiss)
-subprocess.run(["query", "session"])
-if a.case != "none":
-    cfg = Path(os.environ["APPDATA"]) / "Lunar" / "config.toml"
-    cfg.parent.mkdir(parents=True, exist_ok=True)
-    text = '[shell]\nlanguage = "pt-BR"\n[theme]\nlook = "eclipse"\n'
-    if a.case in ("full", "picture"):
-        text += '[lockscreen]\npicture = "match"\n'
-    if a.case == "full":
-        text += '[screensaver]\nenabled = true\nminutes = 5\nlock = true\n'
-    cfg.write_text(text)
-    p = subprocess.Popen([a.exe])
-    time.sleep(25)
-    say("Lunar runs:", p.poll() is None)
-    if a.case == "picture":
-        p.kill()
-        time.sleep(2)
+import threading, winreg
 W = r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
-LOG = Path(os.environ["LOCALAPPDATA"]) / "Lunar" / "logs" / "ui.log"
-u32.FindWindowW.restype = wintypes.HWND
-FAILED = []
-
-
-def shown(name):
-    h = u32.FindWindowW("LunarShell." + name, None)
-    return bool(h and u32.IsWindowVisible(h))
-
-
-def expect(ok, what):
-    say("ok  " if ok else "FAIL", what)
-    if not ok:
-        FAILED.append(what)
-
-
-def until(f, seconds=8):
-    end = time.time() + seconds
-    while time.time() < end:
-        if f():
-            return True
-        time.sleep(0.1)
-    return False
-
-
-def windows():
-    return {n: shown(n) for n in ("Dock", "Launcher", "Start", "TopBar", "Island", "Widgets")}
-
-
-stay = a.dismiss == "stay"
+P = r"SOFTWARE\Policies\Microsoft\Windows\Personalization"
 for name in ("AutoAdminLogon", "ForceAutoLogon"):
-    if stay:
-        subprocess.run(["reg", "add", W, "/v", name, "/t", "REG_SZ", "/d", "0", "/f"], capture_output=True)
-say("before", *state(), windows())
-expect(shown("Dock"), "the dock shows before")
-tap(0x5B)
-time.sleep(1.5)
-say("after the Windows key", windows())
-opened = [n for n, v in windows().items() if v and n in ("Launcher", "Start")]
-expect(opened, "the Windows key opens Lunar's own")
-mark = len(LOG.read_text("utf-8", "replace"))
-u32.LockWorkStation()
-expect(until(lambda: "session: locked" in LOG.read_text("utf-8", "replace")[mark:]), "Lunar hears of the lock")
-if stay:
-    expect(until(lambda: not shown("Dock"), 3), "the dock hides")
-    time.sleep(9)
-    now = windows()
-    say("locked for 9 s", now, state())
-    expect(state()[2] == 0, "still locked")
-    expect(not any(now.values()), "nothing of Lunar's shows")
-else:
-    expect(until(lambda: "session: unlocked" in LOG.read_text("utf-8", "replace")[mark:], 20), "Lunar hears of the unlock")
-    expect(until(lambda: shown("Dock"), 10), "the dock is back")
-    time.sleep(2)
-    say("after the unlock", windows(), state())
-    expect(not shown(opened[0]) if opened else True, "what was open closed")
-    tap(0x5B)
-    expect(until(lambda: opened and shown(opened[0]), 4), "the Windows key works again")
-print(LOG.read_text("utf-8", "replace")[mark:])
-say("RESULT", FAILED or "all ok")
-raise SystemExit(bool(FAILED))
+    subprocess.run(["reg", "add", W, "/v", name, "/t", "REG_SZ", "/d", "0", "/f"], capture_output=True)
+if a.nolock:
+    with winreg.CreateKey(winreg.HKEY_LOCAL_MACHINE, P) as k:
+        winreg.SetValueEx(k, "NoLockScreen", 0, winreg.REG_DWORD, 1)
+exe = str(Path(a.exe).resolve())
+with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Control Panel\Desktop") as k:
+    for n, v in (("SCRNSAVE.EXE", exe), ("ScreenSaveActive", "1"), ("ScreenSaverIsSecure", "1"), ("ScreenSaveTimeOut", "600")):
+        winreg.SetValueEx(k, n, 0, winreg.REG_SZ, v)
+for action, v in ((0x0F, 600), (0x77, 1), (0x11, 1)):
+    u32.SystemParametersInfoW(action, v, None, 3)
+u32.FindWindowW.restype = wintypes.HWND
+u32.SetThreadDesktop.argtypes = [wintypes.HANDLE]
+u32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+u32.GetShellWindow.restype = wintypes.HWND
+
+
+def running(name):
+    r = subprocess.run(["tasklist", "/fi", f"imagename eq {name}"], capture_output=True, text=True).stdout
+    return name.lower() in r.lower()
+
+
+say("before", state(), "after", a.after, "nolock", a.nolock)
+u32.PostMessageW(u32.GetShellWindow(), 0x0112, 0xF140, 0)
+start = time.time()
+while time.time() - start < 8 and not running("lunar-ui.exe"):
+    time.sleep(0.05)
+say("saver process", running("lunar-ui.exe"))
+start = time.time()
+desk = u32.OpenInputDesktop(0, False, 0x10000000)
+say("saver on", state(), "open", bool(desk), ctypes.get_last_error())
+while time.time() - start < a.after:
+    time.sleep(0.05)
+say("just before the key", state())
+
+
+def press():
+    say("on its desktop", u32.SetThreadDesktop(desk), "window", describe(u32.GetForegroundWindow()))
+    tap(0x1B)
+
+
+if desk:
+    t = threading.Thread(target=press)
+    t.start()
+    t.join()
+watch(6)
+say("RESULT", json.dumps({"after": a.after, "nolock": a.nolock, "end": state(), "saver": running("lunar-ui.exe"), "LockApp": running("LockApp.exe"), "LogonUI": running("LogonUI.exe")}))
