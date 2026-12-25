@@ -17,12 +17,10 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
-using System.Text;
 
 public static class TrayCheck {
     delegate bool EnumProc(IntPtr h, IntPtr l);
     [DllImport("user32", SetLastError = true)] static extern bool EnumWindows(EnumProc f, IntPtr l);
-    [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
     [DllImport("user32", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr FindWindow(string c, string t);
     [DllImport("user32", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t);
     [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
@@ -74,22 +72,23 @@ public static class TrayCheck {
         var o = new List<string>();
         o.Add("Tray windows, front to back:");
         IntPtr explorer = IntPtr.Zero, first = IntPtr.Zero;
-        EnumWindows((h, l) => {
-            var s = new StringBuilder(64); GetClassName(h, s, 64);
-            string c = s.ToString();
-            if (c == "Shell_TrayWnd" || c == "NotifyIconOverflowWindow") {
-                o.Add("  " + c + " " + Describe(h));
+        // EnumWindows leaves out windows in a higher band, FindWindowEx does not.
+        var listed = new HashSet<IntPtr>();
+        EnumWindows((h, l) => { listed.Add(h); return true; }, IntPtr.Zero);
+        foreach (string c in new[] { "Shell_TrayWnd", "NotifyIconOverflowWindow" }) {
+            IntPtr h = IntPtr.Zero;
+            for (int i = 0; i < 16 && (h = FindWindowEx(IntPtr.Zero, h, c, null)) != IntPtr.Zero; i++) {
+                o.Add("  " + c + " " + Describe(h) + (listed.Contains(h) ? "" : "  <-- not in EnumWindows"));
                 uint pid; GetWindowThreadProcessId(h, out pid);
                 string name = Name(pid).ToLowerInvariant();
                 if (c == "Shell_TrayWnd" && first == IntPtr.Zero && name != "lunar-ui") first = h;
                 if (c == "Shell_TrayWnd" && explorer == IntPtr.Zero && name == "explorer") explorer = h;
             }
-            return true;
-        }, IntPtr.Zero);
+        }
         o.Add("Apps find: " + Describe(FindWindow("Shell_TrayWnd", null)));
         o.Add("Lunar takes for Explorer's: " + Describe(first) + (first == explorer ? "" : "  <-- NOT Explorer's"));
 
-        IntPtr notify = FindWindowEx(first, IntPtr.Zero, "TrayNotifyWnd", null);
+        IntPtr notify = first == IntPtr.Zero ? IntPtr.Zero : FindWindowEx(first, IntPtr.Zero, "TrayNotifyWnd", null);
         IntPtr pager = notify == IntPtr.Zero ? IntPtr.Zero : FindWindowEx(notify, IntPtr.Zero, "SysPager", null);
         IntPtr shown = pager == IntPtr.Zero ? IntPtr.Zero : FindWindowEx(pager, IntPtr.Zero, "ToolbarWindow32", null);
         IntPtr over = FindWindowEx(IntPtr.Zero, IntPtr.Zero, "NotifyIconOverflowWindow", null);

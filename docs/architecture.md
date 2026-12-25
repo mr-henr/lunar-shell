@@ -169,7 +169,11 @@ honoring add, modify, delete, hidden state and version. When the host
 starts it broadcasts `TaskbarCreated` so running apps add their icons
 again; the dock ignores that broadcast instead of treating it as an
 Explorer restart. Code that hides or restores Explorer's taskbar looks for
-a `Shell_TrayWnd` of another process, never the host.
+a `Shell_TrayWnd` of another process, never the host. It walks with
+`FindWindowEx`: Windows 10 can leave Explorer's tray in a higher window
+band, which `EnumWindows` skips. The host cannot go above it there, so apps'
+calls go straight to Explorer; the bar reads Explorer's list every 2 seconds
+all the same, and clicks still go to the apps.
 
 The top bar draws the visible icons before the clock and turns a click
 into the callback messages the app expects: button down and up, then
