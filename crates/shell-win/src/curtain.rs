@@ -3,7 +3,7 @@
 //! screen", `NoLockScreen` under `HKLM\SOFTWARE\Policies`.
 //!
 //! Microsoft documents the policy for the Pro, Enterprise and Education
-//! editions only. Whether it works here is therefore seen, not assumed:
+//! editions only, though Windows 10 Home (build 19045) follows it too. Whether it works here is therefore seen, not assumed:
 //! [`watch`] looks at the lock screen after the PC is locked, and what it
 //! finds is kept in `%APPDATA%\Lunar\curtain.txt`, for this build of Windows.
 //!

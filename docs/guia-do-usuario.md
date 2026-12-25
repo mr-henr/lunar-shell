@@ -285,8 +285,8 @@ Em **Configurações > Descanso e bloqueio**:
   Windows, ou a que combina com o seu estilo visual. O relógio e o PIN por
   cima continuam os do Windows. **A do Windows** devolve a sua imagem.
 - **Ir direto ao PIN** tira a imagem que sobe antes do PIN, também no
-  Win + L. O Windows pede o administrador. Algumas edições do Windows podem
-  ignorar isso: a opção então fica indisponível e diz o motivo.
+  Win + L. O Windows pede o administrador. Se o seu Windows ignorar
+  isso, a opção fica indisponível e diz o motivo.
 - Na versão portátil, desligue os dois antes de apagar a pasta do Lunar.
 
 ## Vários monitores

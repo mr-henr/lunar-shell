@@ -125,9 +125,10 @@ Windows afterwards is left alone until this setting changes.
 
 `straight_to_pin` is Windows' own policy "Do not display the lock screen"
 (`NoLockScreen`). Microsoft documents it for the Pro, Enterprise and
-Education editions. Lunar looks at the lock screen the next time the PC is
-locked; if this Windows ignores the policy, the option is unavailable and
-says so. A policy set by a company or by hand is never removed by Lunar.
+Education editions; it was also seen to work on Windows 10 Home Single
+Language (build 19045). No edition is refused in advance: Lunar looks at the
+lock screen the next time the PC is locked; if this Windows ignores the
+policy, the option is unavailable and says so. A policy set by a company or by hand is never removed by Lunar.
 
 ## `[dock]`
 
