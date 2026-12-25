@@ -268,6 +268,9 @@ In **Settings > Screen saver and lock**:
 - **Picture** puts one of six Lunar pictures on Windows' lock screen, or the
   one that matches your visual style. The clock and the PIN over it are
   Windows' own. **Windows' own** brings your picture back.
+- **Straight to the PIN** leaves out the picture that lifts before the PIN,
+  also with Win + L. Windows asks for the administrator. Some editions of
+  Windows may ignore it: the option then turns unavailable and says why.
 - With the portable version, turn both off before deleting Lunar's folder.
 
 ## Multiple monitors

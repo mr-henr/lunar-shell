@@ -116,11 +116,18 @@ by the administrator of a company PC wins over Lunar's.
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `picture` | `"windows"` \| `"match"` \| `"ring"` \| `"blood"` \| `"crescent"` \| `"earth"` \| `"aurora"` \| `"tide"` | `"windows"` | The picture on Windows' lock screen. `windows` changes nothing; `match` follows `[theme] look` (`tide` for `classic`, `crescent` for `luar`, `ring` for `eclipse`) |
+| `straight_to_pin` | bool | `false` | Leaves out the picture before the PIN, with Win + L and when the PC starts. Turning it on or off asks for the administrator |
 
 The clock, the notifications and the PIN over the picture are Windows' own
 and cannot be changed by an app. Windows Spotlight is turned off while a
 Lunar picture is in use and comes back with `windows`. A picture chosen in
 Windows afterwards is left alone until this setting changes.
+
+`straight_to_pin` is Windows' own policy "Do not display the lock screen"
+(`NoLockScreen`). Microsoft documents it for the Pro, Enterprise and
+Education editions. Lunar looks at the lock screen the next time the PC is
+locked; if this Windows ignores the policy, the option is unavailable and
+says so. A policy set by a company or by hand is never removed by Lunar.
 
 ## `[dock]`
 

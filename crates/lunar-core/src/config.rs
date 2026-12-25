@@ -298,6 +298,8 @@ pub enum LockPicture {
 #[serde(default)]
 pub struct LockScreenConfig {
     pub picture: LockPicture,
+    /// Leave out the picture Windows shows before the PIN.
+    pub straight_to_pin: bool,
 }
 
 /// Live video wallpaper behind the desktop icons.

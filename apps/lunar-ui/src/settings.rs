@@ -684,9 +684,22 @@ impl SettingsWindow {
     fn hint_of(&self, row: &Row, snapshot: Option<&Value>) -> Option<(String, bool)> {
         let missing = snapshot.and_then(|root| settings::missing(row, root, self.lang));
         missing
+            .or_else(|| self.unavailable(row.key))
             .map(|m| (m, true))
             .or_else(|| self.display_off_first(row.key).map(|t| (t, false)))
             .or_else(|| row.hint.map(|h| (h.get(self.lang).to_string(), false)))
+    }
+
+    /// Why an option does not work on this PC, as found out here.
+    fn unavailable(&self, key: &str) -> Option<String> {
+        if key != settings::STRAIGHT_TO_PIN || !shell_win::curtain::ignored_by_windows() {
+            return None;
+        }
+        let text = match self.lang {
+            Lang::PtBr => "Indisponível: este Windows mostra a imagem mesmo assim.",
+            Lang::En => "Unavailable: this Windows shows the picture anyway.",
+        };
+        Some(text.into())
     }
 
     /// Under the screen saver's options: Windows turns the display off
@@ -1617,6 +1630,10 @@ impl SettingsWindow {
             Hit::Toggle(at) => {
                 let row = row_of(at);
                 let on = settings::get(&self.cfg, row.key).and_then(|v| v.as_bool()).unwrap_or(false);
+                // It can still be turned off.
+                if !on && self.unavailable(row.key).is_some() {
+                    return;
+                }
                 self.apply(row.key, Value::Boolean(!on));
             }
             Hit::Choice(at, k) => {

@@ -307,6 +307,16 @@ picture that was there to `%APPDATA%\Lunar\lockscreen-before.jpg`, unless it
 is one that comes with Windows, whose path is enough. No API lets an app draw
 on the lock screen, so the clock and the PIN stay Windows'.
 
+`shell_win::curtain` turns Windows' `NoLockScreen` policy on and off through
+`reg.exe`, run as administrator, since it lives under `HKLM`. After each lock
+it checks that `LockApp.exe` is not in front, and keeps the finding in
+`curtain.txt` for that build of Windows.
+
+Lock, in Lunar's menus, opens the screen saver with `SC_SCREENSAVE`. Windows
+skips the PIN when a screen saver closes in its first seconds, so
+`shell_win::screensaver::lock` locks the PC itself once the screen saver is
+gone, or when it does not show.
+
 ## While the PC is locked
 
 While the PC is locked Lunar keeps out of the way (`shell_win::session`).

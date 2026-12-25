@@ -28,8 +28,33 @@ fn wanted(cfg: &Config) -> Wanted {
     (cfg.screensaver.clone(), lunar_core::lock_screen::name(cfg.lockscreen.picture, cfg.theme.look))
 }
 
+/// Turns the picture before the PIN off or on. Windows asks for the
+/// administrator: a refusal turns the option back.
+fn follow_curtain(straight: bool) {
+    let spawned = std::thread::Builder::new().name("curtain".into()).spawn(move || {
+        if shell_win::curtain::remove(straight) {
+            return;
+        }
+        let path = lunar_core::config::config_path();
+        let read = std::fs::read_to_string(&path).ok().and_then(|t| Config::from_toml(&t).ok());
+        let Some(mut cfg) = read else { return };
+        cfg.lockscreen.straight_to_pin = !straight;
+        if let Err(e) = cfg.save(&path) {
+            log::error!("could not save settings: {e}");
+        }
+    });
+    if let Err(e) = spawned {
+        log::error!("lock screen not followed: {e}");
+    }
+}
+
 /// Makes Windows follow `cfg`. `before` is what it followed until now.
 pub fn follow(cfg: &Config, before: Option<&Config>) {
+    // Only when it changes: nobody is asked for the administrator at sign-in.
+    let straight = cfg.lockscreen.straight_to_pin;
+    if !crate::smoke::running() && before.is_some_and(|b| b.lockscreen.straight_to_pin != straight) {
+        follow_curtain(straight);
+    }
     let now = wanted(cfg);
     // A smoke run leaves Windows' settings alone.
     if crate::smoke::running() || before.is_some_and(|b| wanted(b) == now) {

@@ -18,6 +18,7 @@ pub mod brightness;
 pub mod clipboard;
 pub mod controls;
 pub mod convert;
+pub mod curtain;
 pub mod desktop;
 pub mod desktop_click;
 pub mod desktop_view;

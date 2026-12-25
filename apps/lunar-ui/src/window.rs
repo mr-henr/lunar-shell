@@ -505,6 +505,7 @@ impl App {
             WM_WTSSESSION_CHANGE => {
                 d.on_session_change();
                 if shell_win::session::locked() {
+                    shell_win::curtain::watch();
                     self.close_panels();
                 }
             }

@@ -164,6 +164,8 @@ const fn choice(key: &'static str, label: Words, options: &'static [(&'static st
 }
 
 /// The key of the button that shows the screen saver at once.
+/// The option that leaves out the picture before the PIN.
+pub const STRAIGHT_TO_PIN: &str = "lockscreen.straight_to_pin";
 pub const TRY_SCREENSAVER: &str = "screensaver.try";
 
 /// Every section of the settings app, in order. Options that take free
@@ -658,6 +660,10 @@ pub const SECTIONS: &[Section] = &[
                 "The clock and the PIN over it stay Windows' own.",
                 "O relógio e o PIN por cima continuam os do Windows.",
             )),
+            toggle(STRAIGHT_TO_PIN, w("Straight to the PIN", "Ir direto ao PIN")).about(w(
+                "Without the picture that lifts first, also with Win + L. Asks for the administrator.",
+                "Sem a imagem que sobe antes, também no Win + L. Pede o administrador.",
+            )),
         ],
     },
     Section {
@@ -1105,6 +1111,7 @@ mod tests {
         "screensaver.lock",
         "screensaver.on_battery",
         "lockscreen.picture",
+        "lockscreen.straight_to_pin",
         "widgets.enabled",
         "widgets.win_w",
         "widgets.central",

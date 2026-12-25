@@ -115,6 +115,7 @@ fn main() {
         // Uninstalling: the screen saver and the lock screen from before.
         shell_win::screensaver::restore();
         shell_win::lock_screen::restore();
+        shell_win::curtain::remove(false);
         return;
     }
     if std::env::args().any(|a| a == "--install-autostart") {

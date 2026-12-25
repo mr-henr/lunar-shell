@@ -162,9 +162,14 @@ fn reg_string(name: PCWSTR) -> Option<String> {
 /// "Windows 11 24H2 (build 26100.2605)", for the log: test reports then
 /// say which Windows they came from. Builds from 22000 on are Windows 11
 /// (the registry product name still says Windows 10 there).
+/// The build of Windows, 0 when it cannot be read.
+pub fn windows_build() -> u32 {
+    reg_string(w!("CurrentBuildNumber")).and_then(|b| b.parse().ok()).unwrap_or(0)
+}
+
 /// Windows 11 (build 22000 or later).
 pub fn is_windows11() -> bool {
-    reg_string(w!("CurrentBuildNumber")).and_then(|b| b.parse::<u32>().ok()).unwrap_or(0) >= 22000
+    windows_build() >= 22000
 }
 
 pub fn os_description() -> String {

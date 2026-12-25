@@ -1832,6 +1832,33 @@ def lock_screen():
     return "o Windows recebeu as seis imagens, combinou com o estilo e devolveu a original"
 
 
+@check("lockscreen.straight_to_pin")
+def straight_to_pin():
+    def policy():
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Policies\Microsoft\Windows\Personalization") as k:
+                return winreg.QueryValueEx(k, "NoLockScreen")[0]
+        except OSError:
+            return None
+
+    expect(policy() is None, "the policy was there before")
+    choose("lockscreen.straight_to_pin", True)
+    expect(wait(lambda: policy() == 1, 8), "Windows did not get the policy")
+    choose("lockscreen.straight_to_pin", False)
+    expect(wait(lambda: policy() is None, 8), "the policy stayed")
+    # Seen not to work: unavailable, with the reason.
+    record = CONFIG.with_name("curtain.txt")
+    record.write_text(f"ours=false\nignored_by={sys.getwindowsversion().build}\n")
+    try:
+        press("lockscreen.straight_to_pin", "toggle")
+        time.sleep(1.5)
+        expect(policy() is None and not value_of(config(), "lockscreen.straight_to_pin"), "it turned on anyway")
+        look("lockscreen.straight_to_pin", "indisponível", grab(bounds(window(lunar("Settings")))))
+    finally:
+        record.unlink()
+    return "o Windows recebe a política e a perde ao desligar; onde não funciona, fica indisponível com o motivo"
+
+
 # Wallpaper
 WALL = {"wallpaper__enabled": True}
 
