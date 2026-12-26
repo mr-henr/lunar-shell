@@ -74,6 +74,10 @@ const REVEAL_FOR: Duration = Duration::from_secs(6);
 /// Shows the name of the tray icon under the mouse after a short rest.
 const TIMER_TIP: usize = 17;
 const TIP_DELAY_MS: u32 = 500;
+/// Looks whether the mouse is still on the bar, only while it is: Windows'
+/// own notice (`WM_MOUSELEAVE`) is lost while a menu is open.
+const TIMER_LEFT: usize = 20;
+const LEFT_POLL_MS: u32 = 250;
 /// Reads the removable devices once a change settles: a drive's letter
 /// comes a moment after the drive.
 const TIMER_DEVICES: usize = 18;
@@ -339,7 +343,8 @@ pub struct TopBar {
     clock_parts: Vec<(BarItem, f32)>,
     /// Screen span (bar pixels) of the clock with its group.
     clock_span: (f32, f32),
-    tracking: bool,
+    /// [`TIMER_LEFT`] runs: the mouse is on the bar.
+    watching: bool,
     /// The light behind the item under the mouse.
     hover_plate: Rounded,
     /// Name of the item under the mouse.
@@ -506,7 +511,7 @@ impl TopBar {
             clock_hover: false,
             clock_parts: Vec::new(),
             clock_span: (0.0, 0.0),
-            tracking: false,
+            watching: false,
             tip: crate::tip::Tip::default(),
             hover_plate,
             hover: None,
@@ -2073,6 +2078,9 @@ impl TopBar {
             log::info!("top bar was hidden or minimized by something else: showing it again");
         }
         self.hidden = hidden;
+        if hidden {
+            self.on_mouse_leave();
+        }
         unsafe {
             let _ = ShowWindow(self.hwnd, if hidden { SW_HIDE } else { SW_SHOWNOACTIVATE });
         }
@@ -2161,6 +2169,7 @@ impl TopBar {
     /// the tray drawer open while the mouse is on it, and names the tray
     /// icon under the mouse.
     fn on_mouse_move(&mut self, x: f32) {
+        self.track_leave();
         self.on_hover(x);
         if self.on_wing(x) {
             self.wing_events.push(WingEvent::Hover);
@@ -2170,17 +2179,13 @@ impl TopBar {
         }
         let half = 9.0 * self.scale;
         let over = x >= self.clock_span.0 - half && x <= self.clock_span.1 + half;
-        if over {
-            self.track_leave();
-        }
         self.set_clock_hover(over);
     }
 
-    /// Asks Windows for `WM_MOUSELEAVE` when the mouse leaves the bar.
+    /// Asks Windows for `WM_MOUSELEAVE` when the mouse leaves the bar. Asked
+    /// again on every move, which costs nothing: Windows drops the request
+    /// when it sends the notice, even if the notice was then lost.
     fn track_leave(&mut self) {
-        if self.tracking {
-            return;
-        }
         let mut tme = TRACKMOUSEEVENT {
             cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
             dwFlags: TME_LEAVE,
@@ -2190,7 +2195,21 @@ impl TopBar {
         unsafe {
             let _ = TrackMouseEvent(&mut tme);
         }
-        self.tracking = true;
+        if !self.watching {
+            self.watching = unsafe { SetTimer(Some(self.hwnd), TIMER_LEFT, LEFT_POLL_MS, None) } != 0;
+        }
+    }
+
+    /// The mouse left the bar: nothing on it stays lit, named or open.
+    fn on_mouse_leave(&mut self) {
+        if std::mem::take(&mut self.watching) {
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), TIMER_LEFT);
+            }
+        }
+        self.set_clock_hover(false);
+        self.hide_tip();
+        self.set_hover(None);
     }
 
     /// Puts the light behind the item under the mouse, or takes it away.
@@ -2223,16 +2242,10 @@ impl TopBar {
 
     fn on_hover(&mut self, x: f32) {
         let zone = self.zones.iter().find(|(a, b, _)| x >= *a && x <= *b).map(|&(_, _, z)| z);
-        if zone.is_some() {
-            self.track_leave();
-        }
-        if matches!(zone, Some(Zone::Tray(_) | Zone::TrayArrow)) || self.in_drawer(x) {
-            self.track_leave();
-            if self.drawer.is_open() {
-                // In use: the drawer waits until the mouse has left.
-                unsafe {
-                    SetTimer(Some(self.hwnd), TIMER_DRAWER_IDLE, DRAWER_IDLE_MS, None);
-                }
+        if self.drawer.is_open() && (matches!(zone, Some(Zone::Tray(_) | Zone::TrayArrow)) || self.in_drawer(x)) {
+            // In use: the drawer waits until the mouse has left.
+            unsafe {
+                SetTimer(Some(self.hwnd), TIMER_DRAWER_IDLE, DRAWER_IDLE_MS, None);
             }
         }
         if zone == self.hover {
@@ -2249,18 +2262,21 @@ impl TopBar {
         }
     }
 
-    /// True while the mouse is on a tray icon, the open drawer or its arrow.
-    fn mouse_on_tray(&self) -> bool {
+    /// Where the mouse is along the bar, or `None` when it is not on it.
+    fn mouse_at(&self) -> Option<f32> {
         let (mut pt, mut r) = (POINT::default(), RECT::default());
         unsafe {
             if GetCursorPos(&mut pt).is_err() || GetWindowRect(self.hwnd, &mut r).is_err() {
-                return false;
+                return None;
             }
         }
-        if pt.y < r.top || pt.y >= r.bottom || pt.x < r.left || pt.x >= r.right {
-            return false;
-        }
-        let x = (pt.x - r.left) as f32;
+        let on = pt.y >= r.top && pt.y < r.bottom && pt.x >= r.left && pt.x < r.right;
+        on.then_some((pt.x - r.left) as f32)
+    }
+
+    /// True while the mouse is on a tray icon, the open drawer or its arrow.
+    fn mouse_on_tray(&self) -> bool {
+        let Some(x) = self.mouse_at() else { return false };
         self.in_drawer(x)
             || self.zones.iter().any(|&(a, b, z)| x >= a && x <= b && matches!(z, Zone::Tray(_) | Zone::TrayArrow))
     }
@@ -2272,10 +2288,13 @@ impl TopBar {
         }
     }
 
-    /// Shows the tip of the tray icon under the mouse, under the bar.
+    /// Shows the tip of the item under the mouse, under the bar.
     fn show_tip(&mut self) {
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_TIP);
+        }
+        if self.mouse_at().is_none() {
+            return self.on_mouse_leave();
         }
         let Some(zone) = self.hover.filter(|_| !self.covered) else { return };
         let Some(&(a, b, _)) = self.zones.iter().find(|(_, _, z)| *z == zone) else { return };
@@ -2750,11 +2769,11 @@ impl TopBar {
                 }
             }
             WM_MOUSEMOVE => self.on_mouse_move((lparam.0 & 0xFFFF) as u16 as i16 as f32),
-            WM_MOUSELEAVE => {
-                self.tracking = false;
-                self.set_clock_hover(false);
-                self.hide_tip();
-                self.set_hover(None);
+            WM_MOUSELEAVE => self.on_mouse_leave(),
+            WM_TIMER if wparam.0 == TIMER_LEFT => {
+                if self.mouse_at().is_none() {
+                    self.on_mouse_leave();
+                }
             }
             WM_TOPBAR_VOLUME => self.on_volume(wparam.0 as f32 / 1000.0, lparam.0 != 0),
             WM_TOPBAR_OUTPUT => {
