@@ -732,6 +732,32 @@ needs_pc("dock.this_display_only", "precisa de dois monitores", [False, True])
 needs_pc("dock.badges", "precisa de um app com contador real (WhatsApp, Teams)", [False, True])
 
 # Top bar
+def tip_leaves():
+    """The label under an item goes away with the mouse, also after a menu of
+    the bar was open while the mouse left it."""
+    tip, menu = lunar("Tip"), lunar("Menu")
+    w, _ = screen_size()
+
+    def comes_and_goes(x, when):
+        move(x, 14)
+        expect(wait(lambda: visible(tip), 4), f"no label {when}")
+        park()
+        expect(wait(lambda: not visible(tip), 4), f"the label stayed {when}")
+
+    comes_and_goes(w // 2, "on the clock")
+    move(w - 24, 14)
+    time.sleep(0.2)
+    u32.mouse_event(0x0008, 0, 0, 0, 0)
+    u32.mouse_event(0x0010, 0, 0, 0, 0)
+    expect(wait(lambda: visible(menu), 4), "the bell's menu did not open")
+    park()
+    time.sleep(0.5)
+    key("esc")
+    expect(wait(lambda: not visible(menu), 4), "the bell's menu did not close")
+    comes_and_goes(w // 2, "on the clock after a menu")
+    comes_and_goes(w - 24, "on the bell after a menu")
+
+
 # With the clock in the middle, the island has to let go of the bar too.
 @check("topbar.enabled", topbar__center=["clock"], topbar__right=["quick", "notifications"])
 def topbar():
@@ -745,7 +771,8 @@ def topbar():
     expect(got[0][0] is False and got[1][0] is True, f"bar window visible: {got}")
     complaints = [line for line in mark.new().splitlines() if "WARN: island" in line]
     expect(not complaints, f"the island complained: {complaints}")
-    return "a janela da barra some e volta, com o espaço dela"
+    tip_leaves()
+    return "a janela da barra some e volta, com o espaço dela, e a descrição dos itens some com o mouse"
 
 
 visual("topbar.background", [False, True], bar, 0.02)
