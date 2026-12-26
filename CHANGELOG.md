@@ -416,6 +416,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The dock and the top bar could stay black after signing in, when Windows had not really restarted (signing out and in, or shutting down with Fast Startup): the fix for a black bar only counted the time since the PC started. Lunar now goes by the time since sign-in, and starts once more 35 seconds after it, so both windows are created again once Windows draws glass properly.
 - The label under a top bar item (the full date under the clock, for example) could stay on the screen after the mouse left, and did so for every item once the mouse had left the bar while one of its menus was open. It now always goes away with the mouse, and so does the light behind the item.
 - A log that reaches 1 MB is kept as `ui.old.log` (or `supervisor.old.log`, `screensaver.old.log`) instead of being deleted, so the hours before are still there for a report.
 - The top bar's tray could lose every app and stay empty even after Lunar started again: Windows 10 can leave its own taskbar in a higher window layer (seen while a game's installer opened), where Lunar no longer found it. Lunar now finds it in any layer, and keeps the icons up to date with the CPU, memory and brightness figures off too.

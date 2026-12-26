@@ -53,6 +53,11 @@ pub mod winkey;
 /// (Windows Restart Manager) closed it, so it should be started again.
 pub const RESTART_EXIT_CODE: i32 = 75;
 
+/// Exit code with which the UI asks the supervisor to start it again at
+/// once: right after sign-in, so its windows are created anew once Windows
+/// draws glass properly.
+pub const RELAUNCH_EXIT_CODE: i32 = 76;
+
 /// `wparam` of the `WM_CLOSE` the supervisor posts to the dock window when
 /// Win+Esc turns Lunar off, so the UI can tell it from a stray close.
 pub const TOGGLE_CLOSE_TAG: usize = 0x4C55_4E41;

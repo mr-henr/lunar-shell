@@ -83,3 +83,25 @@ pub(crate) fn ask() -> Option<bool> {
         _ => None,
     }
 }
+
+/// When this session signed in, as a `FILETIME` count (100 ns since 1601),
+/// and how long ago in milliseconds. `None` when Windows does not say.
+/// Unlike the time since the PC started, this is short after every sign-in,
+/// also after signing out and in again or after a shutdown with Fast
+/// Startup, where Windows keeps running underneath.
+pub fn signed_in() -> Option<(i64, u64)> {
+    let mut data = PWSTR::null();
+    let mut size = 0u32;
+    unsafe { WTSQuerySessionInformationW(None, WTS_CURRENT_SESSION, WTSSessionInfoEx, &mut data, &mut size) }.ok()?;
+    if data.is_null() {
+        return None;
+    }
+    let times = (size as usize >= size_of::<WTSINFOEXW>()).then(|| {
+        // SAFETY: Windows filled a WTSINFOEXW, whose only level is 1.
+        let info = unsafe { &(*data.0.cast::<WTSINFOEXW>()).Data.WTSInfoExLevel1 };
+        (info.LogonTime, info.CurrentTime)
+    });
+    unsafe { WTSFreeMemory(data.0.cast()) };
+    let (logon, now) = times?;
+    (logon > 0 && now >= logon).then(|| (logon, ((now - logon) / 10_000) as u64))
+}

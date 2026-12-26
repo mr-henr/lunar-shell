@@ -265,8 +265,21 @@ const DISPLAY_SETTLE_MS: u32 = 1500;
 /// second after Explorer started.
 const TIMER_BACKDROP: usize = 44;
 const BACKDROP_RENEW_MS: [u32; 2] = [15_000, 60_000];
-/// Lunar started this soon after Windows did counts as a start at sign-in.
+/// Lunar started this soon after sign-in counts as a start at sign-in.
 const SIGN_IN_WINDOW_MS: u64 = 5 * 60_000;
+/// After a start at sign-in Lunar starts once more, this long after the
+/// sign-in: windows created earlier can keep a black glass for good (the
+/// dock and the bar alike), and a window created 33 s after was right.
+const RELAUNCH_AFTER_SIGN_IN_MS: u64 = 35_000;
+
+/// The sign-in Lunar already started again for, so it does so once.
+fn relaunch_record() -> std::path::PathBuf {
+    lunar_core::config::config_dir().join("signin.txt")
+}
+
+fn relaunched_for(logon: i64) -> bool {
+    std::fs::read_to_string(relaunch_record()).is_ok_and(|t| t.trim() == logon.to_string())
+}
 /// Dock watch ticks (2 s each) between memory log lines: 5 minutes.
 const MEMORY_LOG_TICKS: u32 = 150;
 
@@ -327,6 +340,8 @@ struct App {
     memory_ticks: u32,
     /// Glass backdrop renewals done after a start at sign-in.
     backdrop_renewals: usize,
+    /// The sign-in (its `FILETIME`) to start again for, at the backdrop timer.
+    relaunch_logon: Option<i64>,
     /// `--smoke` self-test in progress.
     smoke: Option<crate::smoke::Smoke>,
 }
@@ -458,6 +473,23 @@ impl App {
                 // let the driver and the heap release their memory.
                 self.comp.graphics.trim();
                 shell_win::sysinfo::compact_heap();
+            }
+            WM_TIMER if wparam.0 == TIMER_BACKDROP && self.relaunch_logon.is_some() => {
+                let dock_hwnd = d.hwnd();
+                unsafe {
+                    let _ = KillTimer(Some(dock_hwnd), TIMER_BACKDROP);
+                }
+                if let Some(logon) = self.relaunch_logon.take() {
+                    if let Err(e) = std::fs::write(relaunch_record(), logon.to_string()) {
+                        log::warn!("sign-in: cannot note the new start ({e}); not starting again");
+                        return None;
+                    }
+                    request_exit(
+                        dock_hwnd,
+                        lunar_core::RELAUNCH_EXIT_CODE,
+                        "starting again after sign-in, for real glass",
+                    );
+                }
             }
             WM_TIMER if wparam.0 == TIMER_BACKDROP => {
                 let dock_hwnd = d.hwnd();
@@ -1842,6 +1874,7 @@ pub fn run() -> Result<i32> {
         panels_open: false,
         memory_ticks: 0,
         backdrop_renewals: 0,
+        relaunch_logon: None,
         smoke: crate::smoke::Smoke::from_args(),
     };
     APP.with(|a| *a.borrow_mut() = Some(app));
@@ -1851,9 +1884,24 @@ pub fn run() -> Result<i32> {
         app.check_battery();
         // SAFETY: plain call, no arguments.
         let uptime = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
-        if uptime < SIGN_IN_WINDOW_MS {
+        let signed_in = shell_win::session::signed_in();
+        // Windows can keep running under a sign-out or a shutdown with Fast
+        // Startup: the time since sign-in tells, not the time since start.
+        let age = signed_in.map_or(uptime, |(_, age)| age);
+        if age < SIGN_IN_WINDOW_MS && app.smoke.is_none() {
+            let first = signed_in.filter(|(logon, _)| !relaunched_for(*logon));
+            app.relaunch_logon = first.map(|(logon, _)| logon);
+            let ms = match first {
+                Some(_) => RELAUNCH_AFTER_SIGN_IN_MS.saturating_sub(age).max(1000) as u32,
+                None => BACKDROP_RENEW_MS[0],
+            };
+            log::info!(
+                "sign-in {} s ago: {}",
+                age / 1000,
+                if first.is_some() { "starting again once Windows has settled" } else { "renewing the glass" }
+            );
             unsafe {
-                SetTimer(Some(app.dock.hwnd()), TIMER_BACKDROP, BACKDROP_RENEW_MS[0], None);
+                SetTimer(Some(app.dock.hwnd()), TIMER_BACKDROP, ms, None);
             }
         }
         if app.smoke.is_some() {

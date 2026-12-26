@@ -65,6 +65,7 @@ fn after_exit(code: Option<i32>, tracker: &mut CrashTracker, now: Instant) -> Ne
     match code {
         Some(0) => Next::Wait,
         Some(c) if c == lunar_core::RESTART_EXIT_CODE => Next::Restart(RESTART_DELAY),
+        Some(c) if c == lunar_core::RELAUNCH_EXIT_CODE => Next::Restart(Duration::ZERO),
         _ if tracker.record(now) => Next::Restart(tracker.backoff()),
         _ => Next::GiveUp,
     }
@@ -364,6 +365,7 @@ mod tests {
         let now = Instant::now();
         assert_eq!(after_exit(Some(0), &mut t, now), Next::Wait);
         assert_eq!(after_exit(Some(lunar_core::RESTART_EXIT_CODE), &mut t, now), Next::Restart(RESTART_DELAY));
+        assert_eq!(after_exit(Some(lunar_core::RELAUNCH_EXIT_CODE), &mut t, now), Next::Restart(Duration::ZERO));
         assert!(matches!(after_exit(Some(1), &mut t, now), Next::Restart(_)));
         assert!(matches!(after_exit(None, &mut t, now), Next::Restart(_)));
         assert_eq!(after_exit(Some(1), &mut t, now), Next::GiveUp);
